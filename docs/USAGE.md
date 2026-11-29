@@ -49,17 +49,31 @@
 
 原地恢复、分支切换和确认合并要求原稿位于非同步的本地目录。OneDrive 等同步目录中的文档可以使用预览和另存功能。WordGit 生成的预览、对比稿位于 sessions 目录，没有自己的版本历史，不能直接提交；需要保留时请先另存到其他位置。
 
-WordGit 支持通过 GitHub 进行按版本协作，Word 负责排版、比较和修订。跨电脑预览时，字体、Word 版本、字段更新和打印设置仍可能影响分页。实时同屏共编不在本版范围内。
+WordGit 支持通过 GitHub、Gitee 或自建的 Git 服务器（Gitea、GitLab 等）进行按版本协作，Word 负责排版、比较和修订。跨电脑预览时，字体、Word 版本、字段更新和打印设置仍可能影响分页。实时同屏共编不在本版范围内。
 
-## 一份稿件关联一个 GitHub 仓库
+## 一份稿件关联一个远程仓库
 
 ### 第一位作者：关联已有历史
 
 1. 打开原稿，先提交当前修改。
-2. 在 GitHub 创建空仓库，保留分支初始化给 WordGit；给协作者授予相应访问权限。
+2. 在 GitHub、Gitee 或自建服务器上创建空仓库，保留分支初始化给 WordGit；给协作者授予相应访问权限。
 3. 点击 **关联仓库**，填写 HTTPS 地址（如 `https://github.com/owner/paper.git`）或 SSH 地址，以及远程分支名。
 4. 点击 **关联并获取**。此操作不会上传或覆盖正文。
 5. 点击 **推送**，上传当前分支的已提交历史。
+
+### 支持的仓库地址
+
+| 形式 | 示例 |
+| --- | --- |
+| HTTPS | `https://github.com/owner/paper.git`、`https://git.example.com:8443/group/sub/paper.git` |
+| SSH（scp 写法） | `git@gitee.com:owner/paper.git`、`gitea@git.example.com:owner/paper.git` |
+| SSH（带端口） | `ssh://git@git.example.com:2222/owner/paper.git` |
+| HTTP（明文） | `http://192.168.1.20:3000/owner/paper.git`，使用前会弹出警告 |
+
+- 自建服务器可以用域名或 IPv4 地址，可以带端口，路径可以有多级（如 GitLab 子组）。GitHub 和 Gitee 仍只接受 `用户/仓库` 两级路径。
+- 地址中不能包含账号口令、查询参数（`?`）、片段（`#`）、百分号转义或以 `-` 开头的片段；登录交给 Git 的凭据管理或 SSH 密钥。
+- HTTP 不加密，稿件内容和登录口令都以明文传输，只适合可信的内网。Git Credential Manager 默认拒绝为 HTTP 地址保存凭据，需要登录的 HTTP 仓库可能要另行配置 `credential.allowUnsafeRemotes`；优先改用 HTTPS 或 SSH。
+- 自建服务器使用自签名证书时，请在 Git 的全局配置中设置 `http.sslCAInfo` 或 `http.<地址>.sslCAInfo` 指向该证书，WordGit 的网络操作会读取这项配置。
 
 每份文档的远程关联保存在其本地历史仓库中。它沿用原来的提交号、父子关系、分支和存储格式；不重新初始化已有历史。更换仓库地址会先归档旧的远程跟踪版本，再切换地址；旧提交仍可在全部历史中查找。
 
@@ -86,13 +100,13 @@ WordGit 支持通过 GitHub 进行按版本协作，Word 负责排版、比较�
 
 ### 登录与连接
 
-HTTPS 使用 Git for Windows 配置的凭据管理器，插件不保存口令或令牌。首次连接可能打开浏览器登录；也可先按 [GitHub 官方说明](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) 配置 Git Credential Manager 或 GitHub CLI。SSH 使用预先配置的密钥，插件不会通过终端索要口令；在 Git 中设置过 `core.sshCommand`（例如使用 PuTTY 的 plink 或指定密钥）时沿用该设置，否则首次连接会自动记录 GitHub 的主机密钥。
+HTTPS 使用 Git for Windows 配置的凭据管理器，插件不保存口令或令牌。首次连接可能打开浏览器登录；也可先按 [GitHub 官方说明](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) 配置 Git Credential Manager 或 GitHub CLI。SSH 使用预先配置的密钥，插件不会通过终端索要口令；在 Git 中设置过 `core.sshCommand`（例如使用 PuTTY 的 plink 或指定密钥）时沿用该设置，否则首次连接会自动记录服务器的主机密钥。
 
 网络操作没有总时长限制，大仓库首次克隆在慢速网络下也能完成；连续约 3 分钟没有任何传输进展时自动停止。点击“取消”会同时结束 Git 启动的所有辅助进程。获取时会校验下载对象的结构，格式异常的对象会被拒绝。
 
 克隆得到的稿件带有 Windows 的“来自网络”标记，之后在资源管理器中直接打开时，Word 可能先以受保护视图显示，确认来源后点击“启用编辑”即可。
 
-GitHub 拒绝访问、网络超时或权限不足时，操作窗口会显示 Git 的错误。关联配置可保留供重试，已有本地历史和文档不删除。本版仅接受 GitHub HTTPS / SSH 地址；测试使用隔离的本地 Git 远程。GitHub 对旧整包大文件的限制仍适用，失败时不会通过改写历史自动绕过限制。
+服务器拒绝访问、网络超时或权限不足时，操作窗口会显示 Git 的错误。关联配置可保留供重试，已有本地历史和文档不删除。测试使用隔离的本地 Git 远程。托管平台对旧整包大文件的限制（如 GitHub 的单文件上限）仍适用，失败时不会通过改写历史自动绕过限制。
 
 ## 空间与历史压缩
 

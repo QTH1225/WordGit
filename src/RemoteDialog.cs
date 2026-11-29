@@ -12,14 +12,17 @@ namespace WordGit
 
     internal sealed class RemoteDialog : Form
     {
-        internal readonly TextBox Url = new TextBox { Dock = DockStyle.Fill, AccessibleName = "GitHub 仓库地址" };
+        internal readonly TextBox Url = new TextBox { Dock = DockStyle.Fill, AccessibleName = "远程仓库地址" };
         internal readonly TextBox Branch = new TextBox { Dock = DockStyle.Fill, AccessibleName = "远程分支" };
         internal readonly TextBox DocumentPath = new TextBox { Dock = DockStyle.Fill, AccessibleName = "克隆文档路径" };
         internal RemoteOptions Options { get; private set; }
 
+        internal const string InsecureRemoteWarning = "该地址使用 HTTP 明文连接：稿件内容和登录口令在网络上不加密，可能被同一网络中的他人窃取或篡改。\r\n\r\n" +
+            "建议改用 HTTPS 或 SSH 地址。仅在可信的内网中使用 HTTP。是否仍然继续？";
+
         internal RemoteDialog(bool clone, string url = null, string branch = "main")
         {
-            Text = clone ? "WordGit · 克隆远程稿件" : "WordGit · 关联 GitHub 仓库";
+            Text = clone ? "WordGit · 克隆远程稿件" : "WordGit · 关联远程仓库";
             Font = SystemFonts.MessageBoxFont;
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterParent;
@@ -30,8 +33,8 @@ namespace WordGit
             var layout = DialogLayout.Stack(8);
             for (var row = 0; row < 8; row++) layout.RowStyles.Add(new RowStyle(row == 6 ? SizeType.Percent : SizeType.AutoSize, row == 6 ? 100 : 0));
             Controls.Add(layout);
-            layout.Controls.Add(DialogLayout.Label("一份稿件关联一个 GitHub 仓库，使用 WordGit 分块历史。"), 0, 0);
-            layout.Controls.Add(DialogLayout.Label("GitHub 仓库地址（HTTPS / SSH）"), 0, 1);
+            layout.Controls.Add(DialogLayout.Label("一份稿件关联一个远程仓库：GitHub、Gitee 或自建的 Gitea / GitLab。"), 0, 0);
+            layout.Controls.Add(DialogLayout.Label("仓库地址（HTTPS / SSH，例如 https://git.example.com/用户/仓库.git）"), 0, 1);
             Url.Text = url ?? "";
             Url.ReadOnly = false;
             layout.Controls.Add(Url, 0, 2);
@@ -54,7 +57,7 @@ namespace WordGit
                 BackColor = SystemColors.Control, ForeColor = SystemColors.ControlText, Dock = DockStyle.Fill,
                 ScrollBars = ScrollBars.Vertical, MinimumSize = new Size(0, 85), TabStop = false,
                 Text = clone ? "从对方已推送的 WordGit 仓库下载历史，并还原为新的本地 DOCX。不会替换同名文档或已有历史。\r\n\r\n首次 HTTPS 连接可能由 Git for Windows 打开浏览器登录；SSH 需先配置密钥和主机信任。"
-                    : "首次上传请选择 GitHub 上的空仓库。关联后先获取远程历史，推送由你另外点击。更换地址时旧远程历史会归档保留。\r\n\r\n首次 HTTPS 连接可能由 Git for Windows 打开浏览器登录。获取不会覆盖当前稿，双方修改通过 Word 修订合并。" };
+                    : "首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。更换地址时旧远程历史会归档保留。\r\n\r\n首次 HTTPS 连接可能由 Git for Windows 打开浏览器登录。获取不会覆盖当前稿，双方修改通过 Word 修订合并。" };
             layout.Controls.Add(note, 0, 6);
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button("取消");
@@ -72,6 +75,9 @@ namespace WordGit
                     var path = clone ? Path.GetFullPath(DocumentPath.Text.Trim()) : null;
                     if (clone && (File.Exists(path) || Directory.Exists(path) || Path.GetExtension(path).ToLowerInvariant() != ".docx"))
                         throw new IOException("请选择一个尚不存在的 .docx 文件名，已有文件不会被覆盖。");
+                    if (normalized.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                        MessageBox.Show(this, InsecureRemoteWarning, "WordGit · 明文连接", MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                     Options = new RemoteOptions { Url = normalized, Branch = Branch.Text.Trim(), DocumentPath = path };
                     DialogResult = DialogResult.OK;
                 } catch (Exception error) { MessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }

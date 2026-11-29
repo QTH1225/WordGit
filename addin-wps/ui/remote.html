@@ -8,7 +8,7 @@
 <body class="dialog">
     <div class="grow">
         <p id="hint" class="hint"></p>
-        <div class="field"><label>仓库地址</label><input id="url" type="text" placeholder="https://github.com/用户/仓库.git 或 git@gitee.com:用户/仓库.git"></div>
+        <div class="field"><label>仓库地址</label><input id="url" type="text" placeholder="https://git.example.com/用户/仓库.git 或 git@gitee.com:用户/仓库.git"></div>
         <div class="field"><label>远程分支</label><input id="branch" type="text" value="main"></div>
         <div id="documentField" class="field" style="display:none"><label>保存位置</label>
             <div class="row"><input id="document" type="text"><button id="browse">选择…</button></div></div>
@@ -31,7 +31,7 @@
             $("document").value = home ? home.replace(/[\\/]$/, "") + (home.indexOf("\\") >= 0 ? "\\" : "/") + "协作稿件.docx" : "";
             $("ok").textContent = "克隆稿件";
         } else {
-            $("hint").textContent = "一份稿件关联一个 GitHub 或 Gitee 仓库。首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。";
+            $("hint").textContent = "一份稿件关联一个远程仓库：GitHub、Gitee 或自建的 Gitea / GitLab。首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。";
             $("ok").textContent = "关联并获取";
         }
         $("browse").onclick = function () {
@@ -40,8 +40,8 @@
         };
         $("ok").onclick = function () {
             var url = $("url").value.trim(), branch = $("branch").value.trim();
-            if (!/^(https:\/\/(github|gitee)\.com\/|git@(github|gitee)\.com:|ssh:\/\/git@(github|gitee)\.com\/)/i.test(url)) {
-                $("error").textContent = "请输入 GitHub 或 Gitee 仓库的 HTTPS 或 SSH 地址。"; return;
+            if (!/^(https?:\/\/[^\/\s]+\/\S+|ssh:\/\/[^@\/\s]+@[^\/\s]+\/\S+|[^@:\/\s]+@[^:\/\s]+:\S+)$/i.test(url)) {
+                $("error").textContent = "请输入仓库的 HTTPS、HTTP 或 SSH 地址，例如 https://git.example.com/用户/仓库.git 或 git@git.example.com:用户/仓库.git。"; return;
             }
             if (!branch) { $("error").textContent = "请填写远程分支。"; return; }
             var result = { url: url, branch: branch };

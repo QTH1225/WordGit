@@ -1,4 +1,5 @@
-//! Remote collaboration: one `origin` per document history, hosted on GitHub or Gitee.
+//! Remote collaboration: one `origin` per document history, hosted on GitHub, Gitee or a
+//! self-hosted Git server.
 //!
 //! Fetches never prune and archive force-pushed-away tips under `refs/wordgit/remote-backup/`,
 //! so a collaborator rewriting history cannot make already-fetched versions disappear.
@@ -17,6 +18,7 @@ const BACKUP_ROOT: &str = "refs/wordgit/remote-backup/";
 /// A run of timestamped backups protects against remote history rewrites; the cap prevents
 /// unbounded growth.
 const BACKUP_RETENTION: usize = 20;
+/// Well-known hosts whose repository addresses are always `owner/name`.
 const HOSTS: [&str; 2] = ["github.com", "gitee.com"];
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -61,9 +63,11 @@ pub fn reference_label(reference: &str) -> String {
     }
 }
 
-/// Accepts only plain GitHub/Gitee HTTPS or SSH repository addresses (no credentials, queries
-/// or command tricks) and returns the canonical form. `allow_local` admits an existing local
-/// directory (tests and offline collaboration).
+/// Accepts plain HTTP(S) or SSH repository addresses on GitHub, Gitee or a self-hosted server
+/// (Gitea, GitLab, …) and returns the canonical form. Credentials, queries, fragments, escapes
+/// and anything that could be read as a command-line option are refused. GitHub and Gitee keep
+/// their strict `owner/name` shape; other hosts may use nested groups. `allow_local` admits an
+/// existing local directory (tests and offline collaboration).
 pub fn normalize_remote_url(url: &str, allow_local: bool) -> Result<String> {
     let url = url.trim();
     if allow_local {
@@ -72,28 +76,94 @@ pub fn normalize_remote_url(url: &str, allow_local: bool) -> Result<String> {
             return Ok(fsutil::full_path(path).to_string_lossy().into_owned());
         }
     }
-    let invalid = || Error::invalid("请输入 GitHub 或 Gitee 仓库的 HTTPS 或 SSH 地址，不包含账号口令、查询参数或其他命令。");
+    parse_remote(url).ok_or_else(|| {
+        Error::invalid("请输入仓库的 HTTPS、HTTP 或 SSH 地址（如 https://主机/用户/仓库.git 或 git@主机:用户/仓库.git），不包含账号口令、查询参数或其他命令。")
+    })
+}
+
+fn parse_remote(url: &str) -> Option<String> {
     let lower = url.to_ascii_lowercase();
-    let mut parsed = None;
-    for host in HOSTS {
-        for prefix in [format!("https://{host}/"), format!("git@{host}:"), format!("ssh://git@{host}/")] {
-            if lower.starts_with(&prefix) {
-                parsed = Some((host, prefix.starts_with("https://"), &url[prefix.len()..]));
+    let scheme = ["https://", "http://", "ssh://"].into_iter().find(|s| lower.starts_with(s));
+    let (scheme, user, host, port, path) = match scheme {
+        Some(scheme) => {
+            let rest = &url[scheme.len()..];
+            let (authority, path) = rest.split_once('/')?;
+            let (user, host_port) = match authority.split_once('@') {
+                Some((user, host_port)) => (Some(user), host_port),
+                None => (None, authority),
+            };
+            // HTTP(S) never carries an account in the address (it would be stored in plain text);
+            // SSH always names the login user.
+            if (scheme == "ssh://") != user.is_some() {
+                return None;
+            }
+            let (host, port) = match host_port.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (host_port, None),
+            };
+            (scheme, user, host, port, path)
+        }
+        None => {
+            // scp-like `user@host:path`.
+            let (user, rest) = url.split_once('@')?;
+            let (host, path) = rest.split_once(':')?;
+            ("", Some(user), host, None, path)
+        }
+    };
+    let host = host.to_ascii_lowercase();
+    if !valid_host(&host) || user.is_some_and(|u| !valid_segment(u)) {
+        return None;
+    }
+    let port = match port {
+        Some(text) => {
+            if text.is_empty() || text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            match text.parse::<u16>().ok()? {
+                0 => return None,
+                number => Some(number),
             }
         }
-    }
-    let (host, https, rest) = parsed.ok_or_else(invalid)?;
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
-    let rest = if rest.to_ascii_lowercase().ends_with(".git") { &rest[..rest.len() - 4] } else { rest };
-    let mut parts = rest.split('/');
-    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else { return Err(invalid()) };
-    let valid = |s: &str| {
-        !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+        None => None,
     };
-    if !valid(owner) || !valid(name) {
-        return Err(invalid());
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let path = if path.to_ascii_lowercase().ends_with(".git") { &path[..path.len() - 4] } else { path };
+    let segments: Vec<&str> = path.split('/').collect();
+    let hosted = HOSTS.contains(&host.as_str());
+    let shape_ok = if hosted { segments.len() == 2 } else { (1..=16).contains(&segments.len()) };
+    if !shape_ok || !segments.iter().all(|s| valid_segment(s)) {
+        return None;
     }
-    Ok(if https { format!("https://{host}/{owner}/{name}.git") } else { format!("git@{host}:{owner}/{name}.git") })
+    let path = segments.join("/");
+    let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+    Some(match (scheme, user) {
+        ("https://" | "http://", _) => format!("{scheme}{host}{port}/{path}.git"),
+        (_, Some(user)) if port.is_empty() => format!("{user}@{host}:{path}.git"),
+        (_, Some(user)) => format!("ssh://{user}@{host}{port}/{path}.git"),
+        (_, None) => return None,
+    })
+}
+
+/// A DNS name or IPv4 address: dot-separated labels of letters, digits and inner hyphens.
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+/// A path segment or user name: no traversal, no leading `-` (option injection), no escapes.
+fn valid_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && !segment.starts_with('-')
+        && segment.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
 }
 
 impl Repo {
@@ -462,8 +532,53 @@ mod tests {
         assert!(normalize_remote_url("https://user:pw@github.com/a/b", false).is_err());
         assert!(normalize_remote_url("https://github.com/a/b?x=1", false).is_err());
         assert!(normalize_remote_url("https://github.com/../b", false).is_err());
-        assert!(normalize_remote_url("https://example.com/a/b", false).is_err());
         assert!(normalize_remote_url("--upload-pack=x", false).is_err());
+        // GitHub and Gitee keep the strict owner/name shape.
+        assert!(normalize_remote_url("https://github.com/a/b/c", false).is_err());
+        assert!(normalize_remote_url("git@gitee.com:a.git", false).is_err());
+    }
+
+    #[test]
+    fn self_hosted_remote_urls() {
+        let ok = |url: &str| normalize_remote_url(url, false).unwrap();
+        assert_eq!(ok("https://Git.Example.com/a/b"), "https://git.example.com/a/b.git");
+        assert_eq!(ok("HTTPS://git.example.com:8443/team/sub/doc.git/"), "https://git.example.com:8443/team/sub/doc.git");
+        assert_eq!(ok("http://192.168.1.20:3000/zuo/paper"), "http://192.168.1.20:3000/zuo/paper.git");
+        assert_eq!(ok("git@gitea.lan:zuo/paper.git"), "git@gitea.lan:zuo/paper.git");
+        assert_eq!(ok("gitea@git.example.com:zuo/paper"), "gitea@git.example.com:zuo/paper.git");
+        assert_eq!(ok("ssh://git@git.example.com/zuo/paper.git"), "git@git.example.com:zuo/paper.git");
+        assert_eq!(ok("ssh://git@git.example.com:2222/zuo/paper.git"), "ssh://git@git.example.com:2222/zuo/paper.git");
+        assert_eq!(ok("git@server:paper.git"), "git@server:paper.git");
+        for bad in [
+            "https://user@git.example.com/a/b",
+            "https://user:pw@git.example.com/a/b",
+            "http://git.example.com/a/b#x",
+            "https://git.example.com/a/b?x=1",
+            "https://git.example.com/a/%2e%2e/b",
+            "https://git.example.com/a/../b",
+            "https://git.example.com/-a/b",
+            "https://git.example.com",
+            "https://git.example.com/",
+            "https://git.example.com:0/a/b",
+            "https://git.example.com:70000/a/b",
+            "https://git.example.com:/a/b",
+            "https://-oProxyCommand=x/a/b",
+            "https://git..example.com/a/b",
+            "https://[::1]/a/b",
+            "ssh://git.example.com/a/b",
+            "ssh://-oProxyCommand=x@host/a/b",
+            "git@-oProxyCommand=x:a/b",
+            "-x@host:a/b",
+            "git@host:-u/b",
+            "git@host:a b/c",
+            "ext::sh -c touch% /tmp/x",
+            "file:///tmp/repo",
+            "ftp://git.example.com/a/b",
+            "git://git.example.com/a/b",
+            "C:\\repo",
+        ] {
+            assert!(normalize_remote_url(bad, false).is_err(), "{bad} should be rejected");
+        }
     }
 
     #[test]

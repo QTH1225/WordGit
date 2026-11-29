@@ -396,6 +396,13 @@
 
     // ---- remote ---------------------------------------------------------------------------------
 
+    // Unencrypted http:// exposes the document and the login; the user confirms explicitly.
+    async function acceptInsecureRemote(url) {
+        if (!/^http:\/\//i.test(url)) return true;
+        return WG.confirm("该地址使用 HTTP 明文连接：稿件内容和登录口令在网络上不加密，可能被同一网络中的他人窃取或篡改。\n\n" +
+            "建议改用 HTTPS 或 SSH 地址。仅在可信的内网中使用 HTTP。是否仍然继续？", "WordGit · 明文连接", "继续");
+    }
+
     WG.linkRemote = function () {
         return WG.run("关联仓库", async function () {
             var ctx = await currentStatus(false);
@@ -404,7 +411,7 @@
             var options = await WG.dialog("remote", "WordGit · 关联远程仓库", 560, 380, {
                 clone: false, url: remote.url || "", branch: remote.remote_branch || "main"
             });
-            if (!options) return null;
+            if (!options || !await acceptInsecureRemote(options.url)) return null;
             var result = await WG.withProgress("关联远程仓库", "正在关联并获取远程历史…", function (operation) {
                 return WG.call("remote/link", { document: ctx.path, url: options.url, branch: options.branch, operation: operation });
             });
@@ -415,7 +422,7 @@
     WG.cloneRemote = function () {
         return WG.run("克隆稿件", async function () {
             var options = await WG.dialog("remote", "WordGit · 克隆远程稿件", 560, 440, { clone: true, branch: "main" });
-            if (!options) return null;
+            if (!options || !await acceptInsecureRemote(options.url)) return null;
             var result = await WG.withProgress("克隆稿件", "正在下载远程历史…", function (operation) {
                 return WG.call("remote/clone", { url: options.url, branch: options.branch, document: options.document, operation: operation });
             });

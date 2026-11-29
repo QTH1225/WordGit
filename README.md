@@ -22,7 +22,7 @@
   <a href="#项目结构">项目结构</a>
 </p>
 
-WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你可以在编辑器里提交修改、查看历史、合并返稿，也可以通过 GitHub 或 Gitee 与协作者同步。
+WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你可以在编辑器里提交修改、查看历史、合并返稿，也可以通过 GitHub、Gitee 或自建的 Gitea / GitLab 与协作者同步。
 
 - **版本历史**：在提交图中查看分支和旧版，选择提交后预览、对比或恢复。
 - **返稿审阅**：基于送审版本生成修订合并稿，在侧栏处理批注和修订。原始返稿与合并结果都可在提交图中追溯。
@@ -75,11 +75,11 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
       <a href="docs/assets/review-merge-dialog.png"><img src="docs/assets/review-merge-dialog.png" alt="WordGit 返稿合并" width="100%"></a>
     </td>
     <td width="19%" align="left" valign="middle">
-      <strong>关&#8288;联&nbsp;GitHub&nbsp;仓&#8288;库</strong><br>
-      填写仓库地址和远程分支，连接协作仓库。
+      <strong>关&#8288;联&#8288;远&#8288;程&#8288;仓&#8288;库</strong><br>
+      填写仓库地址和远程分支，连接 GitHub、Gitee 或自建 Git 服务器上的协作仓库。
     </td>
     <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/link-repository-dialog.png"><img src="docs/assets/link-repository-dialog.png" alt="WordGit 关联 GitHub 仓库" width="100%"></a>
+      <a href="docs/assets/link-repository-dialog.png"><img src="docs/assets/link-repository-dialog.png" alt="WordGit 关联远程仓库" width="100%"></a>
     </td>
   </tr>
 </table>

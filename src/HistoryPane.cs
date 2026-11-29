@@ -600,7 +600,7 @@ namespace WordGit
             importReview.Enabled = data != null && data.Head != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
             compareLatest.Enabled = data != null && data.Head != null;
             var original = data != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
-            remoteStatus.Text = data == null || data.Remote == null ? "尚未关联 GitHub 仓库" : data.Remote.Caption;
+            remoteStatus.Text = data == null || data.Remote == null ? "尚未关联远程仓库" : data.Remote.Caption;
             hints.SetToolTip(remoteStatus, data == null || data.Remote == null ? "" : (data.Remote.Url ?? "") + Environment.NewLine + "同步数量以最近一次获取为准。");
             linkRemote.Enabled = original;
             var canFetchRemote = original && data.Remote != null && data.Remote.Linked;

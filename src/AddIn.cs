@@ -228,7 +228,7 @@ namespace WordGit
     <button id=""WordGitCompare"" label=""对&#x2060;比&#x2060;版&#x2060;本"" size=""large"" imageMso=""ReviewCompareMenu"" onAction=""OnCompare"" supertip=""选一版与当前稿对比，或按 Ctrl 选两版对比。"" />
   </group>
   <group id=""WordGitRemote"" label=""远程协作"">
-    <button id=""WordGitLinkRemote"" label=""关&#x2060;联&#x2060;仓&#x2060;库"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnLinkRemote"" supertip=""为当前稿件关联一个 GitHub 仓库并获取远程历史。"" />
+    <button id=""WordGitLinkRemote"" label=""关&#x2060;联&#x2060;仓&#x2060;库"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnLinkRemote"" supertip=""为当前稿件关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。"" />
     <button id=""WordGitCloneRemote"" label=""克&#x2060;隆&#x2060;稿&#x2060;件"" size=""large"" imageMso=""FileOpen"" onAction=""OnCloneRemote"" supertip=""从已有 WordGit 仓库下载历史，还原为新的本地稿件。"" />
     <button id=""WordGitFetchRemote"" label=""获&#x2060;取"" size=""large"" imageMso=""Refresh"" onAction=""OnFetchRemote"" supertip=""下载远程提交和分支，不改动当前文档。"" />
     <button id=""WordGitPullRemote"" label=""拉&#x2060;取"" size=""large"" imageMso=""FileOpen"" onAction=""OnPullRemote"" supertip=""获取后更新当前稿；双方有修改时生成 Word 修订合并稿。"" />
