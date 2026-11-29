@@ -26,6 +26,8 @@ namespace WordGit
         public Func<DocumentReviewItem, bool, bool> ResolveReviewItem;
         public bool CanResolveRevisions;
         public RemoteState Remote;
+        // Folder name of the document's WordGit project, or null for a standalone document.
+        public string ProjectName;
     }
 
     [ComVisible(true), Guid("F55EC3C1-B725-4ED8-9CA6-ED51D07C3361"), ProgId(HistoryPane.ProgId)]
@@ -600,8 +602,10 @@ namespace WordGit
             importReview.Enabled = data != null && data.Head != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
             compareLatest.Enabled = data != null && data.Head != null;
             var original = data != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
-            remoteStatus.Text = data == null || data.Remote == null ? "尚未关联远程仓库" : data.Remote.Caption;
-            hints.SetToolTip(remoteStatus, data == null || data.Remote == null ? "" : (data.Remote.Url ?? "") + Environment.NewLine + "同步数量以最近一次获取为准。");
+            var remoteCaption = data == null || data.Remote == null ? "尚未关联远程仓库" : data.Remote.Caption;
+            remoteStatus.Text = data != null && data.ProjectName != null ? "项目「" + data.ProjectName + "」 · " + remoteCaption : remoteCaption;
+            hints.SetToolTip(remoteStatus, data == null || data.Remote == null ? "" : (data.ProjectName != null ? "项目内所有稿件共用这个远程仓库。" + Environment.NewLine : "") +
+                (data.Remote.Url ?? "") + Environment.NewLine + "同步数量以最近一次获取为准。");
             linkRemote.Enabled = original;
             var canFetchRemote = original && data.Remote != null && data.Remote.Linked;
             var canPushOrPull = canFetchRemote && data.Head != null;

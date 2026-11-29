@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// Root of WordGit's per-user data:
-/// - `repositories/` one bare Git repository per document,
+/// - `repositories/` one bare Git repository per standalone document or project
+///   (`project-<id>.git`); imported standalone histories are kept under `retired/`,
 /// - `sessions/` previews, comparisons and pending merge drafts,
 /// - `logs/wordgit.log` errors, with the home folder redacted.
 #[derive(Clone, Debug)]

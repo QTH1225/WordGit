@@ -1,13 +1,30 @@
-//! A document's version history: one bare Git repository per document, chunked snapshots,
-//! branches, imported review drafts and storage maintenance.
+//! A document's version history: chunked snapshots, branches, imported review drafts and storage
+//! maintenance.
+//!
+//! A standalone document has a bare Git repository of its own and uses its refs directly
+//! (`HEAD`, `refs/heads/*`). A document inside a project folder shares the project's repository
+//! with the other documents there; its [`FileScope`] places all of its refs under its own id:
+//!
+//! | standalone                      | project file `<id>`                          |
+//! | ------------------------------- | -------------------------------------------- |
+//! | `HEAD`                          | `refs/wordgit/files/<id>/HEAD` (symbolic)     |
+//! | `refs/heads/<branch>`           | `refs/heads/<id>/<branch>`                    |
+//! | `refs/remotes/origin/<branch>`  | `refs/remotes/origin/<id>/<branch>`           |
+//! | `refs/wordgit/reviews/<commit>` | `refs/wordgit/files/<id>/reviews/<commit>`    |
+//!
+//! Callers (and the editor add-ins) always see the standalone names; [`Repo::storage_ref`] maps
+//! them to the stored refs. Every commit of a project file also records the file's path inside
+//! the project (`wordgit.path`), so a clone can rebuild the folder tree.
 
 use crate::docx;
 use crate::fsutil::{self, FileLock, Stamp};
 use crate::git::{Git, GitResult};
+use crate::remote::REMOTE_PREFIX;
 use crate::snapshot::{self, DocumentSnapshot, ObjectFormat, SnapshotPlan};
 use crate::{object_id, Error, Result};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -16,6 +33,11 @@ use std::time::{Duration, SystemTime};
 const FILE_NAME: &str = "document.docx";
 pub const HEADS: &str = "refs/heads/";
 pub const REVIEW_ARCHIVE_PREFIX: &str = "refs/wordgit/reviews/";
+/// Per-file refs of project documents (current branch, archived returns).
+pub const FILES_PREFIX: &str = "refs/wordgit/files/";
+/// Root-tree entry holding a project file's path inside the project folder.
+pub const PATH_FILE: &str = "wordgit.path";
+const PATH_LIMIT: u64 = 4096;
 const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
 const META_LIMIT: u64 = 16 * 1024 * 1024;
 /// Unreachable objects (failed imports, expired remote backups) are dropped after this age.
@@ -82,11 +104,21 @@ struct StoredSnapshot {
 
 pub type CommitHook = std::sync::Arc<dyn Fn(&Path) + Send + Sync>;
 
+/// One document inside a project repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct FileScope {
+    /// Stable id: the ref namespace of the file's branches (`<name>-<4 hex digits>`).
+    pub id: String,
+    /// Path inside the project folder, `/`-separated.
+    pub path: String,
+}
+
 #[derive(Clone)]
 pub struct Repo {
     root: PathBuf,
     git: Git,
     commit_created: Option<CommitHook>,
+    file: Option<FileScope>,
 }
 
 /// Location of a document's history: `<storage>/<sha256(full path)>.git`. On Windows and macOS,
@@ -100,7 +132,7 @@ pub fn repository_for(document: &Path, storage: &Path) -> PathBuf {
 
 /// .NET `ToUpperInvariant`: one-to-one simple case mapping, characters without a single-character
 /// upper case form are kept.
-fn upper_invariant(text: &str) -> String {
+pub(crate) fn upper_invariant(text: &str) -> String {
     text.chars()
         .map(|c| {
             let mut upper = c.to_uppercase();
@@ -141,7 +173,27 @@ impl Repo {
             Some(path) => path.to_path_buf(),
             None => Git::find()?,
         };
-        Ok(Repo { git: Git::new(executable, &root), root, commit_created: hook })
+        Ok(Repo { git: Git::new(executable, &root), root, commit_created: hook, file: None })
+    }
+
+    /// The same repository addressed as one project document.
+    pub fn with_file(mut self, file: FileScope) -> Result<Repo> {
+        validate_file_id(&file.id)?;
+        validate_project_path(&file.path)?;
+        self.file = Some(file);
+        Ok(self)
+    }
+
+    /// A project document known only by id (crash recovery, which never commits).
+    pub fn for_file_id(mut self, id: &str) -> Result<Repo> {
+        validate_file_id(id)?;
+        self.file = Some(FileScope { id: id.to_string(), path: String::new() });
+        Ok(self)
+    }
+
+    /// The project document this repository handle addresses; `None` for a standalone document.
+    pub fn file(&self) -> Option<&FileScope> {
+        self.file.as_ref()
     }
 
     pub fn path(&self) -> &Path {
@@ -154,6 +206,100 @@ impl Repo {
 
     pub fn exists(&self) -> bool {
         self.root.join("HEAD").is_file()
+    }
+
+    // ---- ref scoping -------------------------------------------------------------------------
+
+    /// Prefix of this document's local branches.
+    pub(crate) fn heads(&self) -> String {
+        match &self.file {
+            None => HEADS.into(),
+            Some(file) => format!("{HEADS}{}/", file.id),
+        }
+    }
+
+    /// The symbolic ref naming this document's current branch.
+    pub(crate) fn head_ref(&self) -> String {
+        match &self.file {
+            None => "HEAD".into(),
+            Some(file) => format!("{FILES_PREFIX}{}/HEAD", file.id),
+        }
+    }
+
+    /// Prefix of this document's remote-tracking branches.
+    pub(crate) fn tracking_prefix(&self) -> String {
+        match &self.file {
+            None => REMOTE_PREFIX.into(),
+            Some(file) => format!("{REMOTE_PREFIX}{}/", file.id),
+        }
+    }
+
+    fn review_prefix(&self) -> String {
+        match &self.file {
+            None => REVIEW_ARCHIVE_PREFIX.into(),
+            Some(file) => format!("{FILES_PREFIX}{}/reviews/", file.id),
+        }
+    }
+
+    /// Validates a local branch name and returns this document's stored ref for it.
+    pub fn local_ref(&self, branch: &str) -> Result<String> {
+        let full = branch_ref(branch)?;
+        Ok(format!("{}{}", self.heads(), &full[HEADS.len()..]))
+    }
+
+    /// Maps a name as callers see it (local branch, `refs/remotes/origin/<branch>` or
+    /// `refs/wordgit/reviews/<commit>`) to this document's stored ref.
+    pub fn storage_ref(&self, name: &str) -> Result<String> {
+        if let Some(commit) = name.strip_prefix(REVIEW_ARCHIVE_PREFIX) {
+            return Ok(format!("{}{}", self.review_prefix(), object_id(commit)?));
+        }
+        match name.strip_prefix(REMOTE_PREFIX) {
+            Some(rest) => Ok(format!("{}{}", self.tracking_prefix(), &branch_ref(rest)?[HEADS.len()..])),
+            None => self.local_ref(name),
+        }
+    }
+
+    /// The name callers see for one of this document's stored refs.
+    fn display_ref(&self, stored: &str) -> Option<String> {
+        if let Some(name) = stored.strip_prefix(&self.heads()) {
+            return Some(name.to_string());
+        }
+        if let Some(name) = stored.strip_prefix(&self.tracking_prefix()) {
+            return Some(format!("{REMOTE_PREFIX}{name}"));
+        }
+        stored.strip_prefix(&self.review_prefix()).map(|commit| format!("{REVIEW_ARCHIVE_PREFIX}{commit}"))
+    }
+
+    /// Every stored ref of this document with its commit: branches, remote-tracking branches,
+    /// archived returns and remote backups. A standalone repository holds only its own refs.
+    pub(crate) fn scoped_refs(&self) -> Result<Vec<(String, String)>> {
+        if !self.exists() {
+            return Ok(Vec::new());
+        }
+        let text = self.text(&["for-each-ref", "--format=%(objectname) %(refname)", HEADS, REMOTE_PREFIX, "refs/wordgit/"])?;
+        let backup = crate::remote::BACKUP_ROOT;
+        let mut result = Vec::new();
+        for line in lines(&text) {
+            let (id, name) = line.split_once(' ').ok_or_else(|| Error::data("无法读取仓库分支。"))?;
+            let mine = match &self.file {
+                None => true,
+                Some(file) => {
+                    name.starts_with(&self.heads())
+                        || name.starts_with(&self.tracking_prefix())
+                        || name.starts_with(&self.review_prefix())
+                        // `<backup root><stamp>/<id>/<branch>`
+                        || name
+                            .strip_prefix(backup)
+                            .and_then(|rest| rest.split_once('/'))
+                            .is_some_and(|(_, rest)| rest.starts_with(&format!("{}/", file.id)))
+                }
+            };
+            let symbolic = name == format!("{REMOTE_PREFIX}HEAD") || (name.starts_with(FILES_PREFIX) && name.ends_with("/HEAD"));
+            if mine && !symbolic {
+                result.push((object_id(id)?, name.to_string()));
+            }
+        }
+        Ok(result)
     }
 
     // ---- low-level helpers -------------------------------------------------------------------
@@ -201,9 +347,14 @@ impl Repo {
         if !self.exists() {
             return Ok("main".into());
         }
-        let reference = self.text(&["symbolic-ref", "HEAD"])?;
+        let result = self.invoke(None, None, &["symbolic-ref", "-q", &self.head_ref()])?;
+        // A project document gets its own HEAD with its first commit.
+        if result.code == 1 && self.file.is_some() {
+            return Ok("main".into());
+        }
+        let reference = result.text()?;
         reference
-            .strip_prefix(HEADS)
+            .strip_prefix(&self.heads())
             .map(str::to_string)
             .ok_or_else(|| Error::invalid("HEAD 未指向本地分支。"))
     }
@@ -218,7 +369,7 @@ impl Repo {
         if !self.exists() {
             return Ok(None);
         }
-        let reference = history_reference(branch)?;
+        let reference = self.storage_ref(branch)?;
         let result = self.invoke(None, None, &["rev-parse", "--verify", "-q", &reference])?;
         if result.code == 1 {
             return Ok(None);
@@ -234,24 +385,26 @@ impl Repo {
             Some(tip) => Some(format!("--merged={}", object_id(tip)?)),
             None => None,
         };
-        let mut args = vec!["for-each-ref", "--sort=refname", "--format=%(refname:strip=2)"];
+        let heads = self.heads();
+        let mut args = vec!["for-each-ref", "--sort=refname", "--format=%(refname)"];
         if let Some(merged) = merged.as_deref() {
             args.push(merged);
         }
-        args.push(HEADS);
-        Ok(lines(&self.text(&args)?))
+        args.push(&heads);
+        Ok(lines(&self.text(&args)?).iter().filter_map(|r| r.strip_prefix(&heads)).map(str::to_string).collect())
     }
 
     /// HEAD's target, local branches and archived returns. Fetching only moves remote-tracking
-    /// and backup refs.
+    /// and backup refs, and other project documents never touch these refs.
     pub fn reference_state(&self) -> Result<String> {
         if !self.exists() {
             return Ok(String::new());
         }
+        let head = self.invoke(None, None, &["symbolic-ref", "-q", &self.head_ref()])?;
+        let head = if head.code == 1 && self.file.is_some() { String::new() } else { head.text()? };
         Ok(format!(
-            "{}\n{}",
-            self.text(&["symbolic-ref", "HEAD"])?,
-            self.text(&["for-each-ref", "--format=%(objectname) %(refname)", HEADS, REVIEW_ARCHIVE_PREFIX])?
+            "{head}\n{}",
+            self.text(&["for-each-ref", "--format=%(objectname) %(refname)", &self.heads(), &self.review_prefix()])?
         ))
     }
 
@@ -264,7 +417,7 @@ impl Repo {
     }
 
     pub fn create_branch(&self, name: &str, revision: &str) -> Result<()> {
-        let reference = branch_ref(name)?;
+        let reference = self.local_ref(name)?;
         self.run(None, None, &["check-ref-format", &reference])?;
         if self.branches(None)?.iter().any(|b| b.eq_ignore_ascii_case(name) || b.to_lowercase() == name.to_lowercase()) {
             return Err(Error::invalid("同名分支已存在。"));
@@ -304,7 +457,7 @@ impl Repo {
         let file = self.plan_file(path)?;
         let checksum = &file.plan.checksum;
         let marker = format!("--grep=WordGit-Review-SHA256: {checksum}");
-        let matches = self.text(&["log", "--all", "--format=%H", "--fixed-strings", &marker, "--"])?;
+        let matches = self.log_scoped(&["--format=%H", "--fixed-strings", &marker])?;
         let mut reusable = None;
         for candidate in matches.lines() {
             if self.imported_review_base(candidate)?.as_deref() != Some(&basis) || self.snapshot_checksum(candidate)? != *checksum {
@@ -322,24 +475,24 @@ impl Repo {
         } else {
             self.extract_to(&basis, &mut std::io::sink())?;
             let prepared = self.import_plan(path, &file)?;
+            let tree = self.commit_tree(&prepared.tree)?;
             let file_name = path.file_name().map(|n| n.to_string_lossy().replace(['\r', '\n'], " ")).unwrap_or_default();
             let message = format!("导入审阅稿：{file_name}\n\nWordGit-Review-Base: {basis}\nWordGit-Review-SHA256: {checksum}\n");
-            object_id(&self.text_with(
-                message.as_bytes(), Some(&identity), &["commit-tree", &prepared.tree, "-p", &basis, "-F", "-"],
-            )?)?
+            object_id(&self.text_with(message.as_bytes(), Some(&identity), &["commit-tree", &tree, "-p", &basis, "-F", "-"])?)?
         };
         let source = format!("{REVIEW_ARCHIVE_PREFIX}{commit}");
         let mut updates = Vec::new();
         if self.branch_tip(&source)?.is_none() {
-            updates.push(format!("create {source} {commit}"));
+            updates.push(format!("create {} {commit}", self.storage_ref(&source)?));
         }
         let branch = if let Some(name) = new_branch {
             let points_at = format!("--points-at={commit}");
-            let aliases = self.text(&["for-each-ref", &points_at, "--format=%(refname:strip=2)", HEADS])?;
-            if let Some(existing) = aliases.lines().find(|alias| *alias != target_branch) {
+            let heads = self.heads();
+            let aliases = self.text(&["for-each-ref", &points_at, "--format=%(refname)", &heads])?;
+            if let Some(existing) = lines(&aliases).iter().filter_map(|a| a.strip_prefix(&heads)).find(|alias| *alias != target_branch) {
                 Some(existing.to_string())
             } else {
-                let reference = branch_ref(name)?;
+                let reference = self.local_ref(name)?;
                 self.run(None, None, &["check-ref-format", &reference])?;
                 if let Some(conflict) = review_branch_conflict(name, &self.branches(None)?) {
                     return Err(Error::invalid(conflict));
@@ -354,7 +507,7 @@ impl Repo {
             return Err(Error::invalid("导入期间当前分支或返稿文件发生变化，请重试。"));
         }
         if !updates.is_empty() {
-            updates.push(format!("verify {} {expected}", branch_ref(target_branch)?));
+            updates.push(format!("verify {} {expected}", self.local_ref(target_branch)?));
             self.ref_transaction(Some(&identity), &updates)?;
             self.notify_commit();
         }
@@ -406,8 +559,9 @@ impl Repo {
 
     /// Moves HEAD from `from` (at `old_tip`) to `to` (at `new_tip`) in one checked transaction.
     pub fn switch(&self, from: &str, old_tip: &str, to: &str, new_tip: &str) -> Result<()> {
-        let current_ref = branch_ref(from)?;
-        let target_ref = branch_ref(to)?;
+        let current_ref = self.local_ref(from)?;
+        let target_ref = self.local_ref(to)?;
+        let head_ref = self.head_ref();
         if self.active_branch()? != from || self.branch_tip(from)?.as_deref() != Some(old_tip) {
             return Err(Error::invalid("当前分支已变化，请刷新后重试。"));
         }
@@ -418,7 +572,7 @@ impl Repo {
                 &[
                     format!("verify {target_ref} {new_tip}"),
                     "option no-deref".into(),
-                    format!("symref-update HEAD {target_ref} ref {current_ref}"),
+                    format!("symref-update {head_ref} {target_ref} ref {current_ref}"),
                 ],
             );
         }
@@ -427,7 +581,7 @@ impl Repo {
         if self.branch_tip(to)?.as_deref() != Some(new_tip.as_str()) {
             return Err(Error::invalid("目标分支已变化，请刷新后重试。"));
         }
-        self.run(None, None, &["symbolic-ref", "HEAD", &target_ref])?;
+        self.run(None, None, &["symbolic-ref", &head_ref, &target_ref])?;
         Ok(())
     }
 
@@ -449,18 +603,25 @@ impl Repo {
         self.ref_transaction(
             None,
             &[
-                format!("verify HEAD {}", object_id(head)?),
+                format!("verify {} {}", self.head_ref(), object_id(head)?),
                 "option no-deref".into(),
-                format!("delete {} {}", branch_ref(target)?, object_id(target_tip)?),
+                format!("delete {} {}", self.local_ref(target)?, object_id(target_tip)?),
             ],
         )
     }
 
     /// Exclusive lock for one WordGit operation on this repository (shared with the Windows add-in).
+    /// A project's documents share one lock, so one operation runs on the project at a time.
     pub fn lock(&self) -> Result<FileLock> {
         std::fs::create_dir_all(&self.root)?;
         fsutil::try_lock(&self.root.join("wordgit.lock"))?
-            .ok_or_else(|| Error::invalid("另一处 WordGit 正在处理这个文档，请稍后重试。"))
+            .ok_or_else(|| Error::invalid("另一处 WordGit 正在处理这个文档或其所在项目，请稍后重试。"))
+    }
+
+    /// The operation lock when it is free right now.
+    pub fn try_lock(&self) -> Result<Option<FileLock>> {
+        std::fs::create_dir_all(&self.root)?;
+        fsutil::try_lock(&self.root.join("wordgit.lock"))
     }
 
     // ---- maintenance -------------------------------------------------------------------------
@@ -610,58 +771,93 @@ impl Repo {
         object_id(&result.text()?)
     }
 
-    /// Commits of one branch, or of every ref (`None`). `--all` deliberately includes
-    /// `refs/wordgit/remote-backup/*`: commits a collaborator force-pushed away stay visible
-    /// (unlabelled) instead of silently disappearing.
+    /// Commits of one branch, or of all of this document's refs (`None`). The latter deliberately
+    /// includes `refs/wordgit/remote-backup/*`: commits a collaborator force-pushed away stay
+    /// visible (unlabelled) instead of silently disappearing.
     pub fn history(&self, branch: Option<&str>) -> Result<Vec<Revision>> {
         if !self.exists() {
             return Ok(Vec::new());
         }
-        let selector = match branch {
-            Some(branch) => history_reference(branch)?,
-            None => "--all".into(),
+        let refs = self.scoped_refs()?;
+        let selectors: Vec<String> = match branch {
+            Some(branch) if self.branch_tip(branch)?.is_none() => return Ok(Vec::new()),
+            Some(branch) => vec![self.storage_ref(branch)?],
+            None => refs.iter().map(|(_, name)| name.clone()).collect(),
         };
+        if selectors.is_empty() {
+            return Ok(Vec::new());
+        }
         let raw = self
             .invoke(
+                Some(format!("{}\n", selectors.join("\n")).as_bytes()),
                 None,
-                None,
-                &[
-                    "log",
-                    &selector,
-                    "--topo-order",
-                    "--decorate=full",
-                    "-z",
-                    "--format=%H%x00%P%x00%aI%x00%an%x00%D%x00%s%x00%B",
-                    "--",
-                ],
+                &["log", "--stdin", "--topo-order", "-z", "--format=%H%x00%P%x00%aI%x00%an%x00%s%x00%B", "--"],
             )?
             .lenient_text()?;
         if raw.is_empty() {
             return Ok(Vec::new());
         }
+        let labels = self.labels(&refs)?;
         let raw = raw.strip_suffix('\0').unwrap_or(&raw);
         let fields: Vec<&str> = raw.split('\0').collect();
-        if !fields.len().is_multiple_of(7) {
+        if !fields.len().is_multiple_of(6) {
             return Err(Error::data("无法读取此仓库的版本历史。"));
         }
-        let mut revisions = Vec::with_capacity(fields.len() / 7);
-        for record in fields.chunks(7) {
+        let mut revisions = Vec::with_capacity(fields.len() / 6);
+        for record in fields.chunks(6) {
+            // Records after the first start with the newline `log -z` puts between entries.
+            let id = object_id(record[0].trim_start_matches('\n'))?;
             revisions.push(Revision {
-                // Records after the first start with the newline `log -z` puts between entries.
-                id: object_id(record[0].trim_start_matches('\n'))?,
                 parents: record[1].split(' ').filter(|p| !p.is_empty()).map(object_id).collect::<Result<_>>()?,
                 date: record[2].to_string(),
                 author: record[3].to_string(),
-                references: record[4]
-                    .split(", ")
-                    .filter(|r| !r.is_empty() && !r.starts_with("refs/wordgit/"))
-                    .map(|r| r.replace("refs/heads/", "").replace("refs/tags/", "").replace("refs/remotes/", ""))
-                    .collect(),
-                subject: record[5].to_string(),
-                message: record[6].trim_end().to_string(),
+                references: labels.get(&id).cloned().unwrap_or_default(),
+                subject: record[4].to_string(),
+                message: record[5].trim_end().to_string(),
+                id,
             });
         }
         Ok(revisions)
+    }
+
+    /// Branch labels per commit as Git would decorate them: `HEAD -> <current>` first, then the
+    /// other local branches, then `origin/<branch>`.
+    fn labels(&self, refs: &[(String, String)]) -> Result<BTreeMap<String, Vec<String>>> {
+        let active = self.active_branch()?;
+        let mut labels: BTreeMap<String, Vec<(u8, String)>> = BTreeMap::new();
+        for (id, stored) in refs {
+            let Some(name) = self.display_ref(stored) else { continue };
+            let label = if name.starts_with(REVIEW_ARCHIVE_PREFIX) {
+                continue;
+            } else if let Some(remote) = name.strip_prefix("refs/remotes/") {
+                (2, remote.to_string())
+            } else if name == active {
+                (0, format!("HEAD -> {name}"))
+            } else {
+                (1, name)
+            };
+            labels.entry(id.clone()).or_default().push(label);
+        }
+        Ok(labels
+            .into_iter()
+            .map(|(id, mut names)| {
+                names.sort();
+                (id, names.into_iter().map(|(_, name)| name).collect())
+            })
+            .collect())
+    }
+
+    /// `git log` over all of this document's refs.
+    fn log_scoped(&self, arguments: &[&str]) -> Result<String> {
+        let refs = self.scoped_refs()?;
+        if refs.is_empty() {
+            return Ok(String::new());
+        }
+        let input: String = refs.iter().map(|(_, name)| format!("{name}\n")).collect();
+        let mut args = vec!["log", "--stdin"];
+        args.extend_from_slice(arguments);
+        args.push("--");
+        self.text_with(input.as_bytes(), None, &args)
     }
 
     // ---- snapshots ---------------------------------------------------------------------------
@@ -1020,8 +1216,8 @@ impl Repo {
         source_branch: Option<&str>,
         source_tip: Option<&str>,
     ) -> Result<String> {
-        let reference = branch_ref(branch)?;
-        let tree = object_id(&prepared.tree)?;
+        let reference = self.local_ref(branch)?;
+        let tree = self.commit_tree(&object_id(&prepared.tree)?)?;
         let mut args: Vec<String> = vec!["commit-tree".into(), tree];
         if let Some(head) = expected_head {
             args.extend(["-p".into(), object_id(head)?]);
@@ -1044,11 +1240,55 @@ impl Repo {
         let old = expected_head.map(str::to_string).unwrap_or_else(|| "0".repeat(commit.len()));
         let mut operations = vec![format!("update {reference} {commit} {old}")];
         if let (Some(source), Some(tip)) = (source_branch, source_tip) {
-            operations.push(format!("verify {} {}", history_reference(source)?, object_id(tip)?));
+            operations.push(format!("verify {} {}", self.storage_ref(source)?, object_id(tip)?));
         }
         self.ref_transaction(Some(&identity), &operations)?;
+        if self.file.is_some() && expected_head.is_none() {
+            self.ensure_file_head(branch)?;
+        }
         self.notify_commit();
         Ok(commit)
+    }
+
+    /// A project document's HEAD appears with its first commit.
+    pub(crate) fn ensure_file_head(&self, branch: &str) -> Result<()> {
+        let head_ref = self.head_ref();
+        if self.invoke(None, None, &["symbolic-ref", "-q", &head_ref])?.code == 1 {
+            self.run(None, None, &["symbolic-ref", &head_ref, &self.local_ref(branch)?])?;
+        }
+        Ok(())
+    }
+
+    /// The root tree a commit records: the snapshot, plus the document's path for a project file.
+    fn commit_tree(&self, tree: &str) -> Result<String> {
+        let Some(file) = &self.file else { return object_id(tree) };
+        validate_project_path(&file.path)?;
+        let listing = self.invoke(None, None, &["ls-tree", "-z", &object_id(tree)?])?.checked()?.stdout;
+        let mut entries: Vec<u8> = Vec::new();
+        for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+            if !entry.ends_with(format!("\t{PATH_FILE}").as_bytes()) {
+                entries.extend_from_slice(entry);
+                entries.push(0);
+            }
+        }
+        let blob = object_id(&self.text_with(file.path.as_bytes(), None, &["hash-object", "-w", "--no-filters", "--stdin"])?)?;
+        entries.extend_from_slice(format!("100644 blob {blob}\t{PATH_FILE}\0").as_bytes());
+        object_id(&self.text_with(&entries, None, &["mktree", "-z"])?)
+    }
+
+    /// The project path recorded in `revision`, if it is a project document's commit.
+    pub fn recorded_path(&self, revision: &str) -> Result<Option<String>> {
+        let spec = format!("{}:{PATH_FILE}", object_id(revision)?);
+        let check = self.text_with(format!("{spec}\n").as_bytes(), None, &["cat-file", "--batch-check"])?;
+        let fields: Vec<&str> = check.split(' ').collect();
+        if fields.len() != 3 || fields[1] != "blob" || !crate::is_object_id(fields[0]) {
+            return Ok(None);
+        }
+        let stored = StoredSnapshot { kind: SnapshotKind::Whole, object: fields[0].into(), size: fields[2].parse().unwrap_or(u64::MAX) };
+        let bytes = self.read_small_blob(&stored, PATH_LIMIT)?;
+        let path = String::from_utf8(bytes).map_err(|_| Error::data("版本记录的文件路径无效。"))?;
+        validate_project_path(&path)?;
+        Ok(Some(path))
     }
 
     fn notify_commit(&self) {
@@ -1082,17 +1322,6 @@ pub fn branch_ref(branch: &str) -> Result<String> {
     Ok(format!("{HEADS}{branch}"))
 }
 
-/// A local branch name, remote-tracking branch, or a full archived return reference.
-pub fn history_reference(branch: &str) -> Result<String> {
-    if let Some(commit) = branch.strip_prefix(REVIEW_ARCHIVE_PREFIX) {
-        return Ok(format!("{REVIEW_ARCHIVE_PREFIX}{}", object_id(commit)?));
-    }
-    match branch.strip_prefix(crate::remote::REMOTE_PREFIX) {
-        Some(rest) => Ok(format!("{}{}", crate::remote::REMOTE_PREFIX, &branch_ref(rest)?[HEADS.len()..])),
-        None => branch_ref(branch),
-    }
-}
-
 /// Why a review branch name would clash with existing branches (also as a Git ref directory).
 pub fn review_branch_conflict(name: &str, branches: &[String]) -> Option<String> {
     let lower = name.to_lowercase();
@@ -1103,6 +1332,78 @@ pub fn review_branch_conflict(name: &str, branches: &[String]) -> Option<String>
             other == lower || lower.starts_with(&format!("{other}/")) || other.starts_with(&format!("{lower}/"))
         })
         .map(|conflict| format!("返稿分支「{name}」与已有分支「{conflict}」冲突。请换一个名称，例如 review-老师审阅。"))
+}
+
+/// A file id: one ref-safe segment `<name>-<4 hex digits>`.
+pub fn validate_file_id(id: &str) -> Result<()> {
+    let invalid = || Error::data(format!("项目文件标识无效：{id}"));
+    let (name, suffix) = id.rsplit_once('-').ok_or_else(invalid)?;
+    if name.is_empty() || id.contains('/') || suffix.len() != 4 || !suffix.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        return Err(invalid());
+    }
+    branch_ref(id).map_err(|_| invalid())?;
+    if id.starts_with('.') || id.ends_with(".lock") || id.contains("..") || id.contains("@{") {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// A readable, ref-safe id for a new project file: its file name plus a random suffix, so two
+/// collaborators adding files with the same name never share a ref namespace.
+pub fn new_file_id(path: &str) -> String {
+    let stem = path.rsplit('/').next().unwrap_or(path);
+    let stem = stem.strip_suffix(".docx").or_else(|| stem.strip_suffix(".DOCX")).unwrap_or(stem);
+    let mut name = String::new();
+    for c in stem.chars() {
+        let bad = c.is_whitespace() || c.is_control() || "~^:?*[\\\"<>|/@{}.".contains(c);
+        if bad {
+            if !name.ends_with('-') {
+                name.push('-');
+            }
+        } else {
+            name.push(c);
+        }
+        if name.chars().count() >= 40 {
+            break;
+        }
+    }
+    let name = name.trim_matches('-');
+    let name = if name.is_empty() { "doc" } else { name };
+    let id = format!("{name}-{}", &crate::random_hex(2));
+    if validate_file_id(&id).is_ok() {
+        id
+    } else {
+        format!("doc-{}", crate::random_hex(2))
+    }
+}
+
+/// A document path inside a project: relative, `/`-separated, a `.docx` file name, and no part
+/// that could leave the project folder or is invalid on Windows. Checked again whenever a path
+/// comes from a remote, because a collaborator's history decides where a clone writes files.
+pub fn validate_project_path(path: &str) -> Result<()> {
+    let invalid = || Error::data(format!("项目内的文件路径无效：{path}"));
+    if path.is_empty()
+        || path.len() > 1024
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || !path.to_ascii_lowercase().ends_with(".docx")
+        || path.chars().any(|c| c.is_control() || "\\:*?\"<>|".contains(c))
+    {
+        return Err(invalid());
+    }
+    for segment in path.split('/') {
+        let stem = segment.split('.').next().unwrap_or("");
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment.ends_with('.')
+            || segment.ends_with(' ')
+            || RESERVED_NAMES.contains(&upper_invariant(stem.trim_end()).as_str())
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }
 
 fn copy_exactly(input: &mut dyn Read, output: &mut dyn Write, size: u64) -> Result<()> {
@@ -1184,7 +1485,50 @@ mod tests {
         assert!(branch_ref("con").is_err());
         assert!(branch_ref("x/com1.txt").is_err());
         assert!(branch_ref("end.").is_err());
-        assert!(history_reference("refs/remotes/origin/main").unwrap() == "refs/remotes/origin/main");
+    }
+
+    fn scoped(file: Option<FileScope>) -> Repo {
+        let repo = Repo::open(PathBuf::from("unused.git"), Some(Path::new("git")), None).unwrap();
+        match file {
+            Some(file) => repo.with_file(file).unwrap(),
+            None => repo,
+        }
+    }
+
+    #[test]
+    fn ref_scopes() {
+        let review = format!("{REVIEW_ARCHIVE_PREFIX}{}", "a".repeat(40));
+        let root = scoped(None);
+        assert_eq!(root.storage_ref("main").unwrap(), "refs/heads/main");
+        assert_eq!(root.storage_ref("refs/remotes/origin/main").unwrap(), "refs/remotes/origin/main");
+        assert_eq!(root.storage_ref(&review).unwrap(), review);
+        assert_eq!(root.head_ref(), "HEAD");
+
+        let file = scoped(Some(FileScope { id: "方案书-3fa2".into(), path: "策划/方案书.docx".into() }));
+        assert_eq!(file.storage_ref("review/老师").unwrap(), "refs/heads/方案书-3fa2/review/老师");
+        assert_eq!(file.storage_ref("refs/remotes/origin/main").unwrap(), "refs/remotes/origin/方案书-3fa2/main");
+        assert_eq!(file.storage_ref(&review).unwrap(), format!("refs/wordgit/files/方案书-3fa2/reviews/{}", "a".repeat(40)));
+        assert_eq!(file.head_ref(), "refs/wordgit/files/方案书-3fa2/HEAD");
+        assert_eq!(file.display_ref("refs/remotes/origin/方案书-3fa2/dev").as_deref(), Some("refs/remotes/origin/dev"));
+        assert_eq!(file.display_ref("refs/heads/其他-0000/main"), None);
+        assert!(file.storage_ref("a b").is_err());
+    }
+
+    #[test]
+    fn file_ids_and_paths() {
+        for path in ["策划/方案 书.docx", "a.b.docx", "CON.docx", "  .docx", "~^:.docx", &format!("{}.docx", "长".repeat(80))] {
+            let id = new_file_id(path);
+            validate_file_id(&id).unwrap();
+            assert!(branch_ref(&format!("{id}/main")).is_ok(), "{id}");
+        }
+        assert!(new_file_id("策划/方案 书.docx").starts_with("方案-书-"));
+        assert!(validate_file_id("x/y-0000").is_err());
+        assert!(validate_file_id("x-00000").is_err());
+        assert!(validate_file_id("x-ABCD").is_err());
+        assert!(validate_project_path("策划/方案书.docx").is_ok());
+        for bad in ["", "/a.docx", "a/../b.docx", "../a.docx", "a\\b.docx", "C:/a.docx", "a/./b.docx", "a.doc", "con.docx", "a /b.docx", "a./b.docx", "a//b.docx"] {
+            assert!(validate_project_path(bad).is_err(), "{bad} should be rejected");
+        }
     }
 
     #[test]

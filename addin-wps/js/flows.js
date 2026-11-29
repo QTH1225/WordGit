@@ -403,13 +403,20 @@
             "建议改用 HTTPS 或 SSH 地址。仅在可信的内网中使用 HTTP。是否仍然继续？", "WordGit · 明文连接", "继续");
     }
 
+    function projectName(root) {
+        var name = String(root || "").replace(/[\\/]+$/, "").replace(/^.*[\\/]/, "");
+        return name || String(root || "");
+    }
+    WG.projectName = projectName;
+
     WG.linkRemote = function () {
         return WG.run("关联仓库", async function () {
             var ctx = await currentStatus(false);
             requireOriginal(ctx.status, "关联远程仓库");
             var remote = ctx.status.remote || {};
-            var options = await WG.dialog("remote", "WordGit · 关联远程仓库", 560, 380, {
-                clone: false, url: remote.url || "", branch: remote.remote_branch || "main"
+            var project = ctx.status.project;
+            var options = await WG.dialog("remote", project ? "WordGit · 关联项目仓库" : "WordGit · 关联远程仓库", 560, 380, {
+                clone: false, url: remote.url || "", branch: remote.remote_branch || "main", project: project ? projectName(project.root) : null
             });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
             var result = await WG.withProgress("关联远程仓库", "正在关联并获取远程历史…", function (operation) {
@@ -420,13 +427,45 @@
     };
 
     WG.cloneRemote = function () {
-        return WG.run("克隆稿件", async function () {
-            var options = await WG.dialog("remote", "WordGit · 克隆远程稿件", 560, 440, { clone: true, branch: "main" });
+        return WG.run("克隆仓库", async function () {
+            var options = await WG.dialog("remote", "WordGit · 克隆远程仓库", 560, 440, { clone: true, branch: "main" });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
-            var result = await WG.withProgress("克隆稿件", "正在下载远程历史…", function (operation) {
-                return WG.call("remote/clone", { url: options.url, branch: options.branch, document: options.document, operation: operation });
+            var result = await WG.withProgress("克隆仓库", "正在下载远程历史…", function (operation) {
+                return WG.call("project/clone", { url: options.url, branch: options.branch, folder: options.folder, operation: operation });
             });
-            await WG.open(result.document, false);
+            var documents = result.documents || [];
+            if (documents.length) await WG.open(documents[0], false);
+            return documents.length > 1 ? result.message + "\n已打开第一份稿件，其余稿件可在「项目」中打开。" : result.message;
+        });
+    };
+
+    // Without a project: make a folder one. In a project: list its documents and run the
+    // actions that cover all of them.
+    WG.project = function () {
+        return WG.run("项目", async function () {
+            var ctx = await currentStatus(false);
+            var original = ctx.status.historyPath || ctx.path;
+            if (!ctx.status.project) {
+                var folder = original.replace(/[\\/][^\\/]*$/, "");
+                var choice = await WG.dialog("project", "WordGit · 设为项目", 560, 330, { mode: "create", folder: folder });
+                if (!choice) return null;
+                var created = await WG.withProgress("设为项目", "正在创建项目并并入已有历史…", function () {
+                    return WG.call("project/create", { folder: choice.folder });
+                });
+                return created.message;
+            }
+            var overview = (await WG.call("project/status", { document: original })).project;
+            var action = await WG.dialog("project", "WordGit · 项目「" + projectName(overview.root) + "」", 640, 460, { mode: "overview", project: overview });
+            if (!action) return null;
+            if (action.action === "open") {
+                await WG.open(action.document, false);
+                return null;
+            }
+            var endpoints = { fetch: "project/fetch", push: "project/push", receive: "project/receive" };
+            var titles = { fetch: "正在获取整个项目…", push: "正在推送整个项目…", receive: "正在获取新稿件…" };
+            var result = await WG.withProgress("项目", titles[action.action], function (operation) {
+                return WG.call(endpoints[action.action], { folder: overview.root, operation: operation });
+            });
             return result.message;
         });
     };

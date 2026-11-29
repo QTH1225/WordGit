@@ -664,6 +664,17 @@
         try { return String(WG.app().Env.GetHomePath()); } catch (e) { return ""; }
     };
 
+    // Native folder chooser (msoFileDialogFolderPicker); null when cancelled or unavailable.
+    WG.pickFolder = function (title, initial) {
+        try {
+            var dialog = WG.app().FileDialog(4);
+            try { dialog.Title = title; } catch (e) { /* optional */ }
+            if (initial) try { dialog.InitialFileName = initial; } catch (e) { /* optional */ }
+            if (dialog.Show() === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
+        } catch (e) { /* fall back to typing the path */ }
+        return null;
+    };
+
     WG.formatDate = function (iso) {
         var date = new Date(iso);
         if (isNaN(date.getTime())) return iso || "";

@@ -248,6 +248,12 @@ pub fn dispatch(ctx: &Context, endpoint: &str, body: Value) -> Result<Value, Str
         "remote/push" => ctx.remote_push(&parse(body)?),
         "remote/pull" => ctx.remote_pull(&parse(body)?),
         "remote/clone" => ctx.remote_clone(&parse(body)?),
+        "project/create" => ctx.project_create(&parse(body)?),
+        "project/status" => ctx.project_status(&parse(body)?),
+        "project/fetch" => ctx.project_fetch(&parse(body)?),
+        "project/push" => ctx.project_push(&parse(body)?),
+        "project/receive" => ctx.project_receive(&parse(body)?),
+        "project/clone" => ctx.project_clone(&parse(body)?),
         other => return Err(format!("未知操作：{other}")),
     };
     result.map_err(|e| e.to_string())

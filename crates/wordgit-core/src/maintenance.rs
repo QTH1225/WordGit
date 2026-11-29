@@ -62,8 +62,9 @@ impl Maintenance {
             if let Ok(entries) = std::fs::read_dir(this.paths.repositories()) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    let stem = path.file_stem().map(|s| s.len()).unwrap_or(0);
-                    if path.extension().and_then(|e| e.to_str()) == Some("git") && stem == 64 {
+                    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let history = stem.len() == 64 || stem.starts_with(crate::project::REPOSITORY_PREFIX);
+                    if path.extension().and_then(|e| e.to_str()) == Some("git") && history {
                         this.schedule(&path);
                     }
                 }

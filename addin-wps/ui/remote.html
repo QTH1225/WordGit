@@ -9,9 +9,9 @@
     <div class="grow">
         <p id="hint" class="hint"></p>
         <div class="field"><label>仓库地址</label><input id="url" type="text" placeholder="https://git.example.com/用户/仓库.git 或 git@gitee.com:用户/仓库.git"></div>
-        <div class="field"><label>远程分支</label><input id="branch" type="text" value="main"></div>
-        <div id="documentField" class="field" style="display:none"><label>保存位置</label>
-            <div class="row"><input id="document" type="text"><button id="browse">选择…</button></div></div>
+        <div class="field"><label id="branchLabel">远程分支</label><input id="branch" type="text" value="main"></div>
+        <div id="folderField" class="field" style="display:none"><label>克隆到文件夹</label>
+            <div class="row"><input id="folder" type="text"><button id="browse">选择…</button></div></div>
         <div id="error" class="error"></div>
     </div>
     <div class="buttons">
@@ -24,19 +24,22 @@
         $("url").value = data.url || "";
         $("branch").value = data.branch || "main";
         if (data.clone) {
-            $("hint").textContent = "从对方已推送的 WordGit 仓库下载历史，并还原为新的本地 DOCX。不会替换同名文档或已有历史。" +
+            $("hint").textContent = "项目仓库会在所选文件夹中还原全部稿件和目录结构；单份稿件的仓库会还原为其中的一份 DOCX。不会覆盖已有文件或历史。" +
                 "HTTPS 首次连接会使用 Git 的凭据管理；SSH 使用已配置的密钥。";
-            $("documentField").style.display = "grid";
+            $("branchLabel").textContent = "远程分支（项目中各稿件有此分支时用它，否则用 main）";
+            $("folderField").style.display = "grid";
             var home = WordGit.homePath();
-            $("document").value = home ? home.replace(/[\\/]$/, "") + (home.indexOf("\\") >= 0 ? "\\" : "/") + "协作稿件.docx" : "";
-            $("ok").textContent = "克隆稿件";
+            $("folder").value = home ? home.replace(/[\\/]$/, "") + (home.indexOf("\\") >= 0 ? "\\" : "/") + "协作项目" : "";
+            $("ok").textContent = "克隆";
         } else {
-            $("hint").textContent = "一份稿件关联一个远程仓库：GitHub、Gitee 或自建的 Gitea / GitLab。首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。";
+            $("hint").textContent = (data.project ? "项目「" + data.project + "」内的所有稿件共用这个远程仓库。" :
+                "一份稿件关联一个远程仓库：GitHub、Gitee 或自建的 Gitea / GitLab。") +
+                "首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。";
             $("ok").textContent = "关联并获取";
         }
         $("browse").onclick = function () {
-            var path = WordGit.pickFile("选择克隆稿件的保存位置", true, $("document").value);
-            if (path) $("document").value = /\.docx$/i.test(path) ? path : path + ".docx";
+            var path = WordGit.pickFolder("选择克隆到的文件夹", $("folder").value);
+            if (path) $("folder").value = path;
         };
         $("ok").onclick = function () {
             var url = $("url").value.trim(), branch = $("branch").value.trim();
@@ -46,8 +49,8 @@
             if (!branch) { $("error").textContent = "请填写远程分支。"; return; }
             var result = { url: url, branch: branch };
             if (data.clone) {
-                result.document = $("document").value.trim();
-                if (!/\.docx$/i.test(result.document)) { $("error").textContent = "请选择一个尚不存在的 .docx 文件名。"; return; }
+                result.folder = $("folder").value.trim();
+                if (!result.folder) { $("error").textContent = "请选择克隆到的文件夹。"; return; }
             }
             WordGit.finishDialog(result);
         };

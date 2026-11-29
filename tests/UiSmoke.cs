@@ -757,7 +757,7 @@ namespace WordGit
                 throw new InvalidOperationException("Storage optimization is exposed as a primary Ribbon button");
             var buttons = ribbon.GetElementsByTagName("button").Cast<System.Xml.XmlElement>().ToArray();
             var callbacks = buttons.Select(button => button.GetAttribute("onAction")).ToArray();
-            if (buttons.Length != 19 || callbacks.Distinct().Count() != 19 || !callbacks.Contains("OnDeleteBranch") ||
+            if (buttons.Length != 20 || callbacks.Distinct().Count() != 20 || !callbacks.Contains("OnDeleteBranch") ||
                 callbacks.Contains("OnMergeReview") ||
                 !buttons.Any(button => button.GetAttribute("id") == "WordGitImportReview" &&
                     button.GetAttribute("label").Replace("\u2060", "").Replace("\u200B", "") == "返稿合并") ||
@@ -765,7 +765,7 @@ namespace WordGit
                 !callbacks.Contains("OnCheckUpdates") || !callbacks.Contains("OnImportReview") ||
                 !buttons.Any(button => button.GetAttribute("onAction") == "OnDataDirectory" &&
                     button.GetAttribute("label") == "数\u2060据\u200B目\u2060录") ||
-                new[] { "OnLinkRemote", "OnCloneRemote", "OnFetchRemote", "OnPullRemote", "OnPushRemote" }.Any(action => !callbacks.Contains(action)) ||
+                new[] { "OnProject", "OnLinkRemote", "OnCloneRemote", "OnFetchRemote", "OnPullRemote", "OnPushRemote" }.Any(action => !callbacks.Contains(action)) ||
                 callbacks.Contains("OnCompressHistory") || ribbon.GetElementsByTagName("menu").Cast<System.Xml.XmlElement>().Any(menu => menu.GetAttribute("id") == "WordGitMaintenance") ||
                 buttons.Any(button => String.IsNullOrEmpty(button.GetAttribute("imageMso")) == String.IsNullOrEmpty(button.GetAttribute("getImage"))) ||
                 callbacks.Any(callback => typeof(IWordGitActions).GetMethod(callback) == null || typeof(Connect).GetMethod(callback) == null))
@@ -791,11 +791,13 @@ namespace WordGit
         private static void VerifyRemoteUi(string output, List<Revision> items)
         {
             foreach (var clone in new[] { false, true })
-            using (var dialog = new RemoteDialog(clone, clone ? null : "https://github.com/owner/paper.git", "main"))
+            using (var dialog = new RemoteDialog(clone, clone ? null : "https://github.com/owner/paper.git", "main", clone ? null : "毕业设计"))
             {
                 Render(dialog, Path.Combine(output, clone ? "remote-clone.png" : "remote-link.png"));
+                if (!clone && !Descendants(dialog).OfType<Label>().Any(label => label.Text.Contains("毕业设计")))
+                    throw new InvalidOperationException("Project link dialog does not name the project");
                 dialog.Url.Text = "https://github.com/owner/paper";
-                dialog.DocumentPath.Text = Path.Combine(output, "远程克隆的新稿件.docx");
+                dialog.Folder.Text = Path.Combine(output, "远程克隆");
                 dialog.Size = dialog.MinimumSize;
                 Render(dialog, Path.Combine(output, clone ? "remote-clone-min.png" : "remote-link-min.png"));
                 var note = Descendants(dialog).OfType<TextBox>().Single(box => box.Multiline);
@@ -803,9 +805,11 @@ namespace WordGit
                     throw new InvalidOperationException("Remote instructions overlap buttons");
                 dialog.Show();
                 ((Button)dialog.AcceptButton).PerformClick();
-                if (dialog.Options == null || dialog.Options.Url != "https://github.com/owner/paper" || dialog.Options.Branch != "main")
+                if (dialog.Options == null || dialog.Options.Url != "https://github.com/owner/paper" || dialog.Options.Branch != "main" ||
+                    (clone && dialog.Options.Folder != Path.Combine(output, "远程克隆")))
                     throw new InvalidOperationException("Remote dialog lost connection options");
             }
+            VerifyProjectDialogs(output);
             var actions = new List<HistoryAction>();
             string lastFilter = null;
             var data = new HistoryPaneData {
@@ -841,6 +845,45 @@ namespace WordGit
                 if (Descendants(pane).OfType<Button>().Any(button =>
                     new[] { "关联", "获取", "拉取", "推送" }.Contains(button.Text) && button.Enabled))
                     throw new InvalidOperationException("Unfinished review can synchronize as the source document");
+            }
+        }
+
+        private static void VerifyProjectDialogs(string output)
+        {
+            using (var dialog = ProjectDialog.ForFolder(output))
+            {
+                dialog.Size = dialog.MinimumSize;
+                Render(dialog, Path.Combine(output, "project-create.png"));
+                VerifyNoOverlap(dialog);
+                dialog.Show();
+                ((Button)dialog.AcceptButton).PerformClick();
+                if (dialog.Action != ProjectAction.Create || dialog.SelectedFolder != Path.GetFullPath(output))
+                    throw new InvalidOperationException("Project creation lost the folder");
+            }
+            var overview = new ProjectOverview { Root = @"C:\稿件\毕业设计", Url = "https://git.example.com/team/thesis.git",
+                Untracked = new[] { "附录/草稿.docx" } };
+            overview.Files.Add(new ProjectOverview.File { Path = "论文.docx", Branch = "main", WorkingState = "clean",
+                Remote = new RemoteState { Url = overview.Url, LocalTip = "a", RemoteTip = "b", Ahead = 1, Behind = 0 } });
+            overview.Files.Add(new ProjectOverview.File { Path = "章节/第一章.docx", Branch = "老师返稿", WorkingState = "changed",
+                Remote = new RemoteState { Url = overview.Url, LocalTip = "a" } });
+            overview.IncomingFiles.Add(new ProjectOverview.Incoming { Id = "答辩-3fa2", Path = "答辩/答辩稿.docx" });
+            using (var dialog = ProjectDialog.ForProject(overview))
+            {
+                Render(dialog, Path.Combine(output, "project-overview.png"));
+                dialog.Size = dialog.MinimumSize;
+                Render(dialog, Path.Combine(output, "project-overview-min.png"));
+                var list = dialog.Documents;
+                if (list.Items.Count != 4 || list.Items[0].SubItems[3].Text != "领先 1 / 落后 0" || list.Items[1].SubItems[3].Text != "尚未推送" ||
+                    list.Items[2].Tag != null || (string)list.Items[3].Tag != @"C:\稿件\毕业设计\附录\草稿.docx")
+                    throw new InvalidOperationException("Project overview lists the wrong documents");
+                var buttons = Descendants(dialog).OfType<Button>().ToDictionary(button => button.Text);
+                if (!buttons["获取全部"].Enabled || !buttons["推送全部"].Enabled || !buttons["获取新稿件"].Enabled || buttons["打开所选"].Enabled)
+                    throw new InvalidOperationException("Project actions are enabled wrongly");
+                dialog.Show();
+                list.Items[1].Selected = true;
+                buttons["打开所选"].PerformClick();
+                if (dialog.Action != ProjectAction.Open || dialog.SelectedDocument != @"C:\稿件\毕业设计\章节\第一章.docx")
+                    throw new InvalidOperationException("Project overview opened the wrong document");
             }
         }
 

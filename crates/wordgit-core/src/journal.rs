@@ -14,6 +14,9 @@ use base64::Engine;
 use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "wordgit-replace.journal";
+/// Project documents each have their own journal: `wordgit-replace-<file id>.journal`.
+const FILE_PREFIX: &str = "wordgit-replace-";
+const FILE_SUFFIX: &str = ".journal";
 const FORMAT: &str = "WORDGIT-REPLACE 1";
 
 #[derive(Clone, Debug)]
@@ -26,7 +29,10 @@ pub struct Entry {
 }
 
 pub fn path_for(repo: &Repo) -> PathBuf {
-    repo.path().join(FILE_NAME)
+    match repo.file() {
+        None => repo.path().join(FILE_NAME),
+        Some(file) => repo.path().join(format!("{FILE_PREFIX}{}{FILE_SUFFIX}", file.id)),
+    }
 }
 
 pub fn write(repo: &Repo, entry: &Entry) -> Result<()> {
@@ -123,21 +129,37 @@ pub fn recover(repo: &Repo) -> Result<Option<String>> {
     Ok(message)
 }
 
-/// Called when the service starts, before documents are worked on, for every repository with a
-/// record.
+/// Called when the service starts, before documents are worked on, for every repository (and
+/// every project document) with a record.
 pub fn recover_all(paths: &AppPaths, executable: Option<&Path>) -> Vec<String> {
     let mut messages = Vec::new();
     let Ok(entries) = std::fs::read_dir(paths.repositories()) else { return messages };
     for entry in entries.flatten() {
         let folder = entry.path();
-        if folder.extension().and_then(|e| e.to_str()) != Some("git") || !folder.join(FILE_NAME).is_file() {
+        if folder.extension().and_then(|e| e.to_str()) != Some("git") {
             continue;
         }
-        let outcome = Repo::open(folder.clone(), executable, None).and_then(|repo| recover(&repo));
-        match outcome {
-            Ok(Some(message)) => messages.push(message),
-            Ok(None) => {}
-            Err(error) => paths.log_error(&format!("working-copy recovery {}: {error}", folder.display())),
+        let Ok(files) = std::fs::read_dir(&folder) else { continue };
+        for file in files.flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let scope = if name == FILE_NAME {
+                None
+            } else if let Some(id) = name.strip_prefix(FILE_PREFIX).and_then(|rest| rest.strip_suffix(FILE_SUFFIX)) {
+                Some(id.to_string())
+            } else {
+                continue;
+            };
+            let outcome = Repo::open(folder.clone(), executable, None)
+                .and_then(|repo| match scope {
+                    None => Ok(repo),
+                    Some(id) => repo.for_file_id(&id),
+                })
+                .and_then(|repo| recover(&repo));
+            match outcome {
+                Ok(Some(message)) => messages.push(message),
+                Ok(None) => {}
+                Err(error) => paths.log_error(&format!("working-copy recovery {} {name}: {error}", folder.display())),
+            }
         }
     }
     messages

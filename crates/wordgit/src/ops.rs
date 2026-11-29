@@ -14,6 +14,7 @@ use wordgit_core::graph;
 use wordgit_core::history::{self, PreparedSnapshot, Repo};
 use wordgit_core::maintenance::Maintenance;
 use wordgit_core::paths::AppPaths;
+use wordgit_core::project::{self, Project, Resolved};
 use wordgit_core::remote::{self, REMOTE_PREFIX};
 use wordgit_core::review::{self, PendingReview};
 use wordgit_core::{docx, journal, Error, Result};
@@ -86,9 +87,30 @@ impl Context {
     }
 
     fn repo_for_history(&self, history_path: &Path) -> Result<Repo> {
+        Ok(self.resolve_history(history_path)?.0)
+    }
+
+    fn commit_hook(&self) -> history::CommitHook {
         let maintenance = Arc::clone(&self.maintenance);
-        let hook: history::CommitHook = Arc::new(move |path: &Path| maintenance.schedule(path));
-        Repo::for_document(history_path, &self.paths.repositories(), self.git.as_deref(), Some(hook))
+        Arc::new(move |path: &Path| maintenance.schedule(path))
+    }
+
+    fn find_project(&self, document: &Path) -> Result<Option<Project>> {
+        Project::find(document, &self.paths.repositories(), self.git.as_deref(), Some(self.commit_hook()))
+    }
+
+    /// The history of a document: its own repository, or its scope in the project repository.
+    fn resolve_history(&self, history_path: &Path) -> Result<(Repo, Option<(Project, Resolved)>)> {
+        match self.find_project(history_path)? {
+            Some(project) => {
+                let resolved = project.resolve(history_path)?;
+                Ok((project.file_repo(resolved.file.clone())?, Some((project, resolved))))
+            }
+            None => Ok((
+                Repo::for_document(history_path, &self.paths.repositories(), self.git.as_deref(), Some(self.commit_hook()))?,
+                None,
+            )),
+        }
     }
 
     fn cancel_flag(&self, operation: Option<&str>) -> Arc<AtomicBool> {
@@ -268,6 +290,36 @@ pub struct CancelRequest {
     pub operation: String,
 }
 
+/// A project addressed by one of its documents or by its folder.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRequest {
+    #[serde(default)]
+    pub document: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Documents to receive (`project/receive`); all incoming documents when absent.
+    #[serde(default)]
+    pub files: Option<Vec<String>>,
+    #[serde(default)]
+    pub operation: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCloneRequest {
+    pub url: String,
+    #[serde(default = "main_branch")]
+    pub branch: String,
+    pub folder: String,
+    #[serde(default)]
+    pub operation: Option<String>,
+}
+
+fn main_branch() -> String {
+    "main".into()
+}
+
 // ---- helpers -------------------------------------------------------------------------------
 
 fn short(id: &str) -> &str {
@@ -276,6 +328,10 @@ fn short(id: &str) -> &str {
 
 fn file_stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "文档".into())
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
 
 /// A saved local `.docx` the service can read.
@@ -307,6 +363,8 @@ struct Opened {
     review: Option<PendingReview>,
     history_path: PathBuf,
     repo: Repo,
+    /// The document's project and its place in it, for a document inside a project folder.
+    project: Option<(Project, Resolved)>,
 }
 
 impl Opened {
@@ -317,6 +375,27 @@ impl Opened {
         }
         Ok(if fsutil::file_checksum(&self.path)? == self.repo.snapshot_checksum(tip)? { "clean" } else { "changed" })
     }
+
+    /// The repository to commit to. A project document is registered with its first commit;
+    /// the caller holds the repository lock.
+    fn commit_repo(&self, lock: &FileLock) -> Result<Repo> {
+        match &self.project {
+            Some((project, resolved)) if !resolved.registered => project.file_repo(project.register(&self.history_path, lock)?),
+            _ => Ok(self.repo.clone()),
+        }
+    }
+
+    fn project_json(&self) -> Value {
+        match &self.project {
+            None => Value::Null,
+            Some((project, resolved)) => json!({
+                "root": project.root(),
+                "path": resolved.file.path,
+                "fileId": resolved.file.id,
+                "registered": resolved.registered,
+            }),
+        }
+    }
 }
 
 impl Context {
@@ -324,8 +403,11 @@ impl Context {
         let path = document_path(document)?;
         let review = PendingReview::load(&self.paths, &path)?;
         let history_path = review::history_path(&self.paths, &path)?;
-        let repo = self.repo_for_history(&history_path)?;
-        Ok(Opened { path, review, history_path, repo })
+        let (repo, project) = self.resolve_history(&history_path)?;
+        if let Some(notice) = project.as_ref().and_then(|(_, resolved)| resolved.notice.clone()) {
+            self.add_notices(vec![notice]);
+        }
+        Ok(Opened { path, review, history_path, repo, project })
     }
 
     /// The original document of an action that must run on the original (not a merge draft).
@@ -390,6 +472,7 @@ impl Context {
             "session": false,
             "historyPath": opened.history_path,
             "repository": opened.repo.path(),
+            "project": opened.project_json(),
             "review": review,
             "branch": view.remote.local_branch,
             "head": head,
@@ -430,7 +513,8 @@ impl Context {
             }
         }
         let id = {
-            let _lock = repo.lock()?;
+            let lock = repo.lock()?;
+            let repo = opened.commit_repo(&lock)?;
             repo.commit_file(&opened.path, &request.message, &request.author, head.as_deref(), Some(&branch), None, None)?
         };
         if let Some(mut review) = opened.review {
@@ -944,7 +1028,11 @@ impl Context {
             opened.repo.configure_remote(&url, &branch, self.allow_local_remotes)?;
             opened.repo.fetch_remote(self.allow_local_remotes, cancel)
         })?;
-        Ok(json!({ "remote": state, "message": format!("仓库已关联。获取不会覆盖当前稿。\n{}", state.caption) }))
+        let linked = match &opened.project {
+            Some((project, _)) => format!("项目「{}」已关联仓库，项目内所有稿件共用它。获取不会覆盖当前稿。", folder_name(project.root())),
+            None => "仓库已关联。获取不会覆盖当前稿。".into(),
+        };
+        Ok(json!({ "remote": state, "message": format!("{linked}\n{}", state.caption) }))
     }
 
     pub fn remote_fetch(&self, request: &RemoteRequest) -> Result<Value> {
@@ -974,7 +1062,7 @@ impl Context {
             return Err(Error::invalid("请先点击「关联仓库」。"));
         }
         let branch = repo.active_branch()?;
-        let head = repo.head()?.ok_or_else(|| Error::invalid("请先提交当前稿，或使用「克隆稿件」。"))?;
+        let head = repo.head()?.ok_or_else(|| Error::invalid("请先提交当前稿，或使用「克隆仓库」。"))?;
         let state = self.with_cancel(request.operation.as_deref(), |cancel| {
             let _lock = repo.lock()?;
             repo.fetch_remote(self.allow_local_remotes, cancel)
@@ -1047,6 +1135,143 @@ impl Context {
         let messages = journal::recover_all(&self.paths, self.git.as_deref());
         self.add_notices(messages);
         self.paths.clean_sessions(1);
+    }
+
+    // ---- projects ----------------------------------------------------------------------------
+
+    /// The project of `request.document` (a merge draft counts as its original) or of the
+    /// folder `request.folder`.
+    fn project_for(&self, request: &ProjectRequest) -> Result<Project> {
+        let probe = match (&request.document, &request.folder) {
+            (Some(document), _) => review::history_path(&self.paths, &document_path(document)?)?,
+            (None, Some(folder)) => fsutil::full_path(Path::new(folder.trim())).join("新文档.docx"),
+            (None, None) => return Err(Error::invalid("请指定文档或项目文件夹。")),
+        };
+        self.find_project(&probe)?
+            .ok_or_else(|| Error::invalid("这份文档不在 WordGit 项目中。可点击「项目」把它所在的文件夹设为项目。"))
+    }
+
+    /// Makes a folder (by default the document's folder) a project, bringing along the
+    /// standalone histories of the documents already in it.
+    pub fn project_create(&self, request: &ProjectRequest) -> Result<Value> {
+        let folder = match (&request.folder, &request.document) {
+            (Some(folder), _) => fsutil::full_path(Path::new(folder.trim())),
+            (None, Some(document)) => document_path(document)?
+                .parent()
+                .map(Path::to_path_buf)
+                .ok_or_else(|| Error::invalid("无效的文档路径。"))?,
+            (None, None) => return Err(Error::invalid("请选择要设为项目的文件夹。")),
+        };
+        if self.paths.is_session_file(&folder.join("新文档.docx")) || fsutil::same_path(&folder, &self.paths.sessions()) {
+            return Err(Error::invalid("这是 WordGit 的临时会话目录，不能设为项目。"));
+        }
+        let project = Project::create(&folder, &self.paths.repositories(), self.git.as_deref(), Some(self.commit_hook()))?;
+        let notices = {
+            let repo = project.repo()?;
+            let lock = repo.lock()?;
+            project.adopt_all(&lock)?
+        };
+        let mut message = format!(
+            "已将「{}」设为 WordGit 项目。其中的稿件共用一个历史仓库和一个远程仓库，各自保留独立的分支与版本。",
+            project.root().display()
+        );
+        for notice in notices {
+            message.push('\n');
+            message.push_str(&notice);
+        }
+        Ok(json!({ "message": message, "project": project.overview()? }))
+    }
+
+    pub fn project_status(&self, request: &ProjectRequest) -> Result<Value> {
+        let project = self.project_for(request)?;
+        Ok(json!({ "project": project.overview()? }))
+    }
+
+    /// One fetch for every document of the project.
+    pub fn project_fetch(&self, request: &ProjectRequest) -> Result<Value> {
+        let project = self.project_for(request)?;
+        let repo = project.repo()?;
+        if repo.remote_url()?.is_none() {
+            return Err(Error::invalid("请先为项目关联远程仓库。"));
+        }
+        self.with_cancel(request.operation.as_deref(), |cancel| {
+            let _lock = repo.lock()?;
+            repo.fetch_remote(self.allow_local_remotes, cancel)
+        })?;
+        let overview = project.overview()?;
+        let behind = overview.files.iter().filter(|f| f.remote.behind > 0).count();
+        let message = format!(
+            "已获取项目的远程历史，本地稿件未变。\n{behind} 份稿件有远程新版本，{} 份是协作者新增的稿件。",
+            overview.incoming.len()
+        );
+        Ok(json!({ "message": message, "project": overview }))
+    }
+
+    /// Pushes every document with new commits in one transfer.
+    pub fn project_push(&self, request: &ProjectRequest) -> Result<Value> {
+        let project = self.project_for(request)?;
+        let (pushed, blocked) = self.with_cancel(request.operation.as_deref(), |cancel| {
+            let _lock = project.repo()?.lock()?;
+            project.push_all(self.allow_local_remotes, cancel)
+        })?;
+        let mut message = if pushed.is_empty() {
+            "没有需要推送的新版本。".to_string()
+        } else {
+            format!("已推送 {} 份稿件：{}。", pushed.len(), pushed.join("、"))
+        };
+        if !blocked.is_empty() {
+            message.push_str(&format!("\n以下稿件在远程有新版本，请先打开该稿件拉取：{}。", blocked.join("、")));
+        }
+        Ok(json!({ "message": message, "pushed": pushed, "blocked": blocked, "project": project.overview()? }))
+    }
+
+    /// Writes documents collaborators added to the project into the folder.
+    pub fn project_receive(&self, request: &ProjectRequest) -> Result<Value> {
+        let project = self.project_for(request)?;
+        let (restored, notices) = {
+            let repo = project.repo()?;
+            let lock = repo.lock()?;
+            project.receive(request.files.as_deref(), &lock)?
+        };
+        let mut message = if restored.is_empty() {
+            "没有可获取的新稿件。".to_string()
+        } else {
+            format!("已获取 {} 份协作者新增的稿件。", restored.len())
+        };
+        for notice in notices {
+            message.push('\n');
+            message.push_str(&notice);
+        }
+        Ok(json!({ "message": message, "documents": restored, "project": project.overview()? }))
+    }
+
+    /// Clones a remote into a folder: a whole project, or a standalone document.
+    pub fn project_clone(&self, request: &ProjectCloneRequest) -> Result<Value> {
+        let folder = fsutil::full_path(Path::new(request.folder.trim()));
+        review::ensure_replaceable(&folder.join("新文档.docx"))?;
+        let cloned = self.with_cancel(request.operation.as_deref(), |cancel| {
+            project::clone_into_folder(
+                &request.url,
+                request.branch.trim(),
+                &folder,
+                &self.paths.repositories(),
+                self.git.as_deref(),
+                self.allow_local_remotes,
+                cancel,
+            )
+        })?;
+        let mut message = match &cloned.project {
+            Some(root) => format!("项目已克隆到：\n{}\n共 {} 份稿件。", root.display(), cloned.documents.len()),
+            None => format!(
+                "远程历史已下载，稿件已还原到：\n{}",
+                cloned.documents.first().map(|d| d.display().to_string()).unwrap_or_default()
+            ),
+        };
+        for notice in &cloned.notices {
+            message.push('\n');
+            message.push_str(notice);
+        }
+        Ok(json!({ "message": message, "project": cloned.project, "documents": cloned.documents }))
     }
 }
 

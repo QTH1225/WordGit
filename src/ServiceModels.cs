@@ -220,6 +220,7 @@ namespace WordGit
         internal List<Revision> History;
         internal PendingReview Review;
         internal RemoteState Remote;
+        internal ProjectInfo Project;
 
         internal static DocumentStatus From(Dictionary<string, object> value)
         {
@@ -237,7 +238,86 @@ namespace WordGit
                 Remote = RemoteState.From(Json.Object(value, "remote")),
                 History = history,
                 WorkingState = Json.String(value, "workingState"),
+                Project = ProjectInfo.From(Json.Object(value, "project")),
             };
+        }
+    }
+
+    // The project a document belongs to (a folder whose documents share one repository).
+    internal sealed class ProjectInfo
+    {
+        internal string Root, Path, FileId;
+        internal bool Registered;
+        internal string Name { get { return ProjectOverview.FolderName(Root); } }
+
+        internal static ProjectInfo From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            return new ProjectInfo
+            {
+                Root = Json.String(value, "root"),
+                Path = Json.String(value, "path"),
+                FileId = Json.String(value, "fileId"),
+                Registered = Json.Bool(value, "registered"),
+            };
+        }
+    }
+
+    // Every document of a project, as listed by project/status, fetch, push and receive.
+    internal sealed class ProjectOverview
+    {
+        internal sealed class File
+        {
+            internal string Path, Branch, WorkingState;
+            internal RemoteState Remote;
+        }
+
+        internal sealed class Incoming
+        {
+            internal string Id, Path;
+            internal bool Blocked;
+        }
+
+        internal string Root, Url;
+        internal List<File> Files = new List<File>();
+        internal List<Incoming> IncomingFiles = new List<Incoming>();
+        internal string[] Untracked = new string[0];
+        internal string Name { get { return FolderName(Root); } }
+
+        internal static string FolderName(string root)
+        {
+            if (String.IsNullOrEmpty(root)) return "";
+            var name = System.IO.Path.GetFileName(root.TrimEnd('\\', '/'));
+            return String.IsNullOrEmpty(name) ? root : name;
+        }
+
+        // The full path of a document listed by its project path.
+        internal string Absolute(string path)
+        {
+            return System.IO.Path.Combine(Root, path.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        }
+
+        internal static ProjectOverview From(Dictionary<string, object> value)
+        {
+            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回项目信息。");
+            var overview = new ProjectOverview { Root = Json.String(value, "root"), Url = Json.String(value, "url"), Untracked = Json.Strings(value, "untracked") };
+            foreach (var item in Json.Array(value, "files"))
+            {
+                var file = item as Dictionary<string, object>;
+                overview.Files.Add(new File
+                {
+                    Path = Json.String(file, "path"),
+                    Branch = Json.String(file, "branch"),
+                    WorkingState = Json.String(file, "workingState"),
+                    Remote = RemoteState.From(Json.Object(file, "remote")),
+                });
+            }
+            foreach (var item in Json.Array(value, "incoming"))
+            {
+                var file = item as Dictionary<string, object>;
+                overview.IncomingFiles.Add(new Incoming { Id = Json.String(file, "id"), Path = Json.String(file, "path"), Blocked = Json.Bool(file, "blocked") });
+            }
+            return overview;
         }
     }
 

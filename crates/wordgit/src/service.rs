@@ -204,6 +204,12 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/remote/push", Context::remote_push);
     route!(api, "/api/v1/remote/pull", Context::remote_pull);
     route!(api, "/api/v1/remote/clone", Context::remote_clone);
+    route!(api, "/api/v1/project/create", Context::project_create);
+    route!(api, "/api/v1/project/status", Context::project_status);
+    route!(api, "/api/v1/project/fetch", Context::project_fetch);
+    route!(api, "/api/v1/project/push", Context::project_push);
+    route!(api, "/api/v1/project/receive", Context::project_receive);
+    route!(api, "/api/v1/project/clone", Context::project_clone);
     api.layer(middleware::from_fn_with_state(state.clone(), guard)).with_state(state)
 }
 

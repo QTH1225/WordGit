@@ -234,6 +234,73 @@ fn commit_branch_switch_round_trip() {
 }
 
 #[test]
+fn project_round_trip() {
+    use serde_json::json;
+    let service = start();
+    let folder = service.home.join("项目");
+    std::fs::create_dir_all(folder.join("章节")).unwrap();
+    let thesis = folder.join("论文.docx");
+    let chapter = folder.join("章节").join("第一章.docx");
+    std::fs::write(&thesis, docx("论文 v1")).unwrap();
+    std::fs::write(&chapter, docx("第一章 v1")).unwrap();
+    let thesis_path = thesis.to_string_lossy().into_owned();
+    let chapter_path = chapter.to_string_lossy().into_owned();
+
+    // A standalone history first; making the folder a project brings it along.
+    let first = api(&service, "commit", json!({ "document": thesis_path, "message": "初稿", "author": "测试" }));
+    let first_id = first.body["commit"].as_str().unwrap().to_string();
+    let created = api(&service, "project/create", json!({ "document": thesis_path }));
+    assert_eq!(created.status, 200, "{:?}", created.body);
+    assert!(created.body["message"].as_str().unwrap().contains("论文.docx"), "{:?}", created.body);
+    assert_eq!(created.body["project"]["files"].as_array().unwrap().len(), 1);
+    assert_eq!(created.body["project"]["untracked"], json!(["章节/第一章.docx"]));
+    assert_eq!(api(&service, "project/create", json!({ "document": thesis_path })).status, 400);
+
+    let status = api(&service, "status", json!({ "document": thesis_path }));
+    assert_eq!(status.body["head"], first_id.as_str());
+    assert_eq!(status.body["project"]["path"], "论文.docx");
+    assert_eq!(status.body["project"]["registered"], true);
+    let status = api(&service, "status", json!({ "document": chapter_path }));
+    assert_eq!(status.body["workingState"], "noCommit");
+    assert_eq!(status.body["project"]["registered"], false);
+
+    // The chapter gets its own history with its first commit.
+    let committed = api(&service, "commit", json!({ "document": chapter_path, "message": "第一章", "author": "测试" }));
+    assert_eq!(committed.status, 200, "{:?}", committed.body);
+    let chapter_first = committed.body["commit"].as_str().unwrap().to_string();
+    std::fs::write(&chapter, docx("第一章 v2")).unwrap();
+    api(&service, "commit", json!({ "document": chapter_path, "message": "第一章修改", "author": "测试" }));
+
+    // Branches and switching stay per document.
+    let branch = api(&service, "branch/create", json!({ "document": chapter_path, "name": "旧版", "revision": chapter_first }));
+    assert_eq!(branch.status, 200, "{:?}", branch.body);
+    let prepared = api(&service, "branch/switch", json!({ "document": chapter_path, "name": "旧版" }));
+    assert_eq!(prepared.status, 200, "{:?}", prepared.body);
+    let applied = api(&service, "plan/apply", json!({ "plan": prepared.body["plan"] }));
+    assert_eq!(applied.status, 200, "{:?}", applied.body);
+    assert_eq!(std::fs::read(&chapter).unwrap(), docx("第一章 v1"));
+    let chapter_status = api(&service, "status", json!({ "document": chapter_path }));
+    assert_eq!(chapter_status.body["branch"], "旧版");
+    assert_eq!(chapter_status.body["branches"], json!(["main", "旧版"]));
+    let thesis_status = api(&service, "status", json!({ "document": thesis_path }));
+    assert_eq!(thesis_status.body["branch"], "main");
+    assert_eq!(thesis_status.body["branches"], json!(["main"]));
+    assert_eq!(thesis_status.body["history"].as_array().unwrap().len(), 1);
+
+    let overview = api(&service, "project/status", json!({ "folder": folder.to_string_lossy() }));
+    assert_eq!(overview.status, 200, "{:?}", overview.body);
+    let files = overview.body["project"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|f| f["workingState"] == "clean"), "{files:?}");
+    let push = api(&service, "project/push", json!({ "document": chapter_path }));
+    assert_eq!(push.status, 400);
+    assert!(push.body["error"].as_str().unwrap().contains("关联"));
+    let outside = service.home.join("单独.docx");
+    std::fs::write(&outside, docx("x")).unwrap();
+    assert_eq!(api(&service, "project/status", json!({ "document": outside.to_string_lossy() })).status, 400);
+}
+
+#[test]
 fn moves_history_without_invalidating_review_sessions() {
     use serde_json::json;
     use std::fs;

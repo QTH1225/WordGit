@@ -6,7 +6,7 @@
 
 use crate::fsutil;
 use crate::git::{Git, NETWORK_IDLE_TIMEOUT, NULL_DEVICE};
-use crate::history::{self, branch_ref, lines, Repo, HEADS};
+use crate::history::{branch_ref, lines, Repo, HEADS};
 use crate::{docx, object_id, Error, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 pub const REMOTE_PREFIX: &str = "refs/remotes/origin/";
-const BACKUP_ROOT: &str = "refs/wordgit/remote-backup/";
+pub(crate) const BACKUP_ROOT: &str = "refs/wordgit/remote-backup/";
 /// A run of timestamped backups protects against remote history rewrites; the cap prevents
 /// unbounded growth.
 const BACKUP_RETENTION: usize = 20;
@@ -182,25 +182,23 @@ impl Repo {
         self.config_value("remote.origin.url")
     }
 
+    /// Links the repository (for a project document: the whole project) to `url`. The current
+    /// document's branch tracks `remote_branch`.
     pub fn configure_remote(&self, url: &str, remote_branch: &str, allow_local: bool) -> Result<()> {
         let url = normalize_remote_url(url, allow_local)?;
-        let reference = branch_ref(remote_branch)?;
+        let reference = self.local_ref(remote_branch)?;
         self.ensure_repository()?;
         self.run(None, None, &["check-ref-format", &reference])?;
         let old = self.remote_url()?;
         if let Some(old) = &old {
             let same = normalize_remote_url(old, allow_local).map(|o| o.eq_ignore_ascii_case(&url)).unwrap_or(false);
             if !same {
-                self.archive_remote_tips()?;
+                let previous = self.tracking_tips()?;
+                self.archive_tips(&previous)?;
                 self.clean_remote_backups()?;
-                let previous = self.remote_branches()?;
                 if !previous.is_empty() {
-                    let mut operations = Vec::new();
-                    for reference in &previous {
-                        if let Some(tip) = self.branch_tip(reference)? {
-                            operations.push(format!("delete {reference} {tip}"));
-                        }
-                    }
+                    let operations: Vec<String> =
+                        previous.iter().map(|(reference, tip)| format!("delete {reference} {tip}")).collect();
                     self.ref_transaction(None, &operations)?;
                 }
                 self.run(None, None, &["config", "--local", "--add", "wordgit.previousRemote", old])?;
@@ -210,27 +208,60 @@ impl Repo {
             self.run(None, None, &["remote", "add", "origin", &url])?;
         }
         self.run(None, None, &["config", "--local", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])?;
-        let branch = self.active_branch()?;
-        self.run(None, None, &["config", "--local", &format!("branch.{branch}.remote"), "origin"])?;
-        self.run(None, None, &["config", "--local", &format!("branch.{branch}.merge"), &reference])?;
+        // A branch tracks the remote branch of the same name unless configured otherwise. Only a
+        // different name is written, so a project document not yet committed leaves no setting.
+        let active = self.active_branch()?;
+        let key = format!("branch.{}.merge", self.upstream_key(&active)?);
+        if active == remote_branch {
+            let unset = self.invoke(None, None, &["config", "--local", "--unset-all", &key])?;
+            if unset.code != 5 {
+                unset.checked()?;
+            }
+        } else {
+            self.run(None, None, &["config", "--local", &key, &reference])?;
+        }
         Ok(())
     }
 
+    /// `branch.<key>.merge` names the upstream of a local branch.
+    fn upstream_key(&self, branch: &str) -> Result<String> {
+        Ok(self.local_ref(branch)?[HEADS.len()..].to_string())
+    }
+
+    /// Every remote-tracking ref of the repository (all project documents) and its tip.
+    pub(crate) fn tracking_tips(&self) -> Result<BTreeMap<String, String>> {
+        let mut tips = BTreeMap::new();
+        if !self.exists() {
+            return Ok(tips);
+        }
+        let head = format!("{REMOTE_PREFIX}HEAD");
+        for line in lines(&self.text(&["for-each-ref", "--format=%(objectname) %(refname)", REMOTE_PREFIX])?) {
+            let (tip, reference) = line.split_once(' ').ok_or_else(|| Error::data("无法读取远程跟踪分支。"))?;
+            if reference != head {
+                tips.insert(reference.to_string(), object_id(tip)?);
+            }
+        }
+        Ok(tips)
+    }
+
+    /// This document's remote-tracking branches, as `refs/remotes/origin/<branch>`.
     pub fn remote_branches(&self) -> Result<Vec<String>> {
         if self.remote_url()?.is_none() {
             return Ok(Vec::new());
         }
-        let head = format!("{REMOTE_PREFIX}HEAD");
-        Ok(lines(&self.text(&["for-each-ref", "--format=%(refname)", REMOTE_PREFIX])?)
-            .into_iter()
-            .filter(|reference| *reference != head)
+        let prefix = self.tracking_prefix();
+        Ok(self
+            .tracking_tips()?
+            .into_keys()
+            .filter_map(|reference| reference.strip_prefix(&prefix).map(|name| format!("{REMOTE_PREFIX}{name}")))
             .collect())
     }
 
     pub fn sync_state(&self) -> Result<RemoteState> {
         let local = self.active_branch()?;
-        let merge = self.config_value(&format!("branch.{local}.merge"))?;
-        let branch = merge.as_deref().and_then(|m| m.strip_prefix(HEADS)).unwrap_or(&local).to_string();
+        let merge = self.config_value(&format!("branch.{}.merge", self.upstream_key(&local)?))?;
+        let heads = self.heads();
+        let branch = merge.as_deref().and_then(|m| m.strip_prefix(&heads)).unwrap_or(&local).to_string();
         let mut state = RemoteState {
             url: self.remote_url()?,
             local_tip: self.branch_tip(&local)?,
@@ -265,16 +296,6 @@ impl Repo {
             }
         }
         Ok(state.finish())
-    }
-
-    fn archive_remote_tips(&self) -> Result<()> {
-        let mut tips = BTreeMap::new();
-        for reference in self.remote_branches()? {
-            if let Some(tip) = self.branch_tip(&reference)? {
-                tips.insert(reference, tip);
-            }
-        }
-        self.archive_tips(&tips)
     }
 
     fn archive_tips(&self, tips: &BTreeMap<String, String>) -> Result<()> {
@@ -337,15 +358,11 @@ impl Repo {
         Ok(())
     }
 
+    /// Fetches every branch of the remote: for a project, all documents in one transfer.
     pub fn fetch_remote(&self, allow_local: bool, cancel: &AtomicBool) -> Result<RemoteState> {
         let url = self.remote_url()?.ok_or_else(|| Error::invalid("请先关联远程仓库。"))?;
         normalize_remote_url(&url, allow_local)?;
-        let mut before = BTreeMap::new();
-        for reference in self.remote_branches()? {
-            if let Some(tip) = self.branch_tip(&reference)? {
-                before.insert(reference, tip);
-            }
-        }
+        let before = self.tracking_tips()?;
         self.network_run(
             allow_local,
             cancel,
@@ -356,10 +373,10 @@ impl Repo {
         )?;
         // Only a forced (non-fast-forward) update can hide commits already fetched; their old
         // tips are kept under refs/wordgit/remote-backup so they stay in the history.
+        let now = self.tracking_tips()?;
         let mut rewritten = BTreeMap::new();
         for (reference, old) in before {
-            let now = self.branch_tip(&reference)?;
-            let kept = match &now {
+            let kept = match now.get(&reference) {
                 Some(now) => *now == old || self.is_ancestor(&old, now)?,
                 None => false,
             };
@@ -379,9 +396,21 @@ impl Repo {
         }
         normalize_remote_url(state.url.as_deref().unwrap_or(""), allow_local)?;
         // A normal push: the server refuses non-fast-forward updates.
-        let refspec = format!("{}:{}", branch_ref(&state.local_branch)?, branch_ref(&state.remote_branch)?);
+        let refspec = format!("{}:{}", self.local_ref(&state.local_branch)?, self.local_ref(&state.remote_branch)?);
         self.network_run(allow_local, cancel, &["push", "--progress", "--porcelain", "origin", &refspec])?;
         self.sync_state()
+    }
+
+    /// Pushes several branches in one transfer (a project's documents). Each update is still a
+    /// normal, non-forced push; refs the server refuses are reported by the error.
+    pub fn push_refspecs(&self, refspecs: &[String], allow_local: bool, cancel: &AtomicBool) -> Result<()> {
+        if refspecs.is_empty() {
+            return Ok(());
+        }
+        normalize_remote_url(&self.remote_url()?.unwrap_or_default(), allow_local)?;
+        let mut args = vec!["push", "--progress", "--porcelain", "origin"];
+        args.extend(refspecs.iter().map(String::as_str));
+        self.network_run(allow_local, cancel, &args)
     }
 
     pub fn fast_forward_remote(&self, branch: &str, old_tip: &str, reference: &str, remote_tip: &str) -> Result<()> {
@@ -399,8 +428,8 @@ impl Repo {
         self.ref_transaction(
             None,
             &[
-                format!("update {} {} {}", branch_ref(branch)?, object_id(remote_tip)?, object_id(old_tip)?),
-                format!("verify {} {}", history::history_reference(reference)?, object_id(remote_tip)?),
+                format!("update {} {} {}", self.local_ref(branch)?, object_id(remote_tip)?, object_id(old_tip)?),
+                format!("verify {} {}", self.storage_ref(reference)?, object_id(remote_tip)?),
             ],
         )
     }
@@ -444,6 +473,70 @@ fn configure_ssh(git: &Git, command: &mut std::process::Command) {
     command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new");
 }
 
+/// A remote fetched into `<storage>/clone-<random>.git`. The folder is removed when this is
+/// dropped, unless it was moved to its final place first.
+pub(crate) struct Download {
+    pub repo: Repo,
+    path: PathBuf,
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if self.path.is_dir() && name.starts_with("clone-") && name.ends_with(".git") {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+impl Download {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Fetches every branch of `url` into a new temporary repository whose HEAD names
+/// `remote_branch`.
+pub(crate) fn download(
+    url: &str,
+    remote_branch: &str,
+    storage: &Path,
+    executable: Option<&Path>,
+    allow_local: bool,
+    cancel: &AtomicBool,
+) -> Result<Download> {
+    let url = normalize_remote_url(url, allow_local)?;
+    let reference = branch_ref(remote_branch)?;
+    std::fs::create_dir_all(storage)?;
+    let path = storage.join(format!("clone-{}.git", crate::random_hex(6)));
+    let download = Download { repo: Repo::open(path.clone(), executable, None)?, path };
+    let repo = &download.repo;
+    repo.ensure_repository()?;
+    repo.run(None, None, &["check-ref-format", &reference])?;
+    repo.run(None, None, &["symbolic-ref", "HEAD", &reference])?;
+    repo.configure_remote(&url, remote_branch, allow_local)?;
+    repo.fetch_remote(allow_local, cancel)?;
+    Ok(download)
+}
+
+/// Writes `revision` to a new temporary file in `folder` and validates it; the caller renames it
+/// into place (or removes it).
+pub(crate) fn stage_document(repo: &Repo, revision: &str, folder: &Path) -> Result<PathBuf> {
+    let staged = folder.join(format!("wordgit-{}.tmp", crate::random_hex(16)));
+    let result = (|| -> Result<()> {
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
+        repo.extract_to(revision, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+        docx::validate_file(&staged)
+    })();
+    if let Err(error) = result {
+        fsutil::try_remove(&staged);
+        return Err(error);
+    }
+    Ok(staged)
+}
+
 /// Downloads a remote WordGit history and restores its document at `document` (which must not
 /// exist). The history only takes its final place once the document has been verified.
 pub fn clone_remote(
@@ -455,57 +548,53 @@ pub fn clone_remote(
     allow_local: bool,
     cancel: &AtomicBool,
 ) -> Result<Repo> {
-    let url = normalize_remote_url(url, allow_local)?;
+    normalize_remote_url(url, allow_local)?;
     let document = fsutil::full_path(document);
+    let destination = check_clone_target(&document, storage, executable)?;
+    let download = download(url, remote_branch, storage, executable, allow_local, cancel)?;
+    finish_document_clone(&download, remote_branch, &document, &destination)?;
+    Ok(destination)
+}
+
+/// The history repository a cloned standalone document will use; neither may exist yet.
+pub(crate) fn check_clone_target(document: &Path, storage: &Path, executable: Option<&Path>) -> Result<Repo> {
     let is_docx = document.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"));
     if !is_docx || document.exists() {
         return Err(Error::invalid("请选择一个尚不存在的本地 .docx 文件名。"));
     }
-    let destination = Repo::for_document(&document, storage, executable, None)?;
+    let destination = Repo::for_document(document, storage, executable, None)?;
     if destination.path().exists() {
         return Err(Error::invalid("该路径已有历史仓库，请选择新的文件名；原历史不会被替换。"));
     }
-    let parent = destination.path().parent().map(Path::to_path_buf).unwrap_or_else(|| storage.to_path_buf());
-    std::fs::create_dir_all(&parent)?;
+    Ok(destination)
+}
+
+/// Turns a download into a standalone document's history plus its restored document.
+pub(crate) fn finish_document_clone(download: &Download, remote_branch: &str, document: &Path, destination: &Repo) -> Result<()> {
+    let repo = &download.repo;
     let folder = document.parent().map(Path::to_path_buf).ok_or_else(|| Error::invalid("无效的文档路径。"))?;
-    let temporary: PathBuf = parent.join(format!("clone-{}.git", crate::random_hex(6)));
-    let staged = folder.join(format!("wordgit-{}.tmp", crate::random_hex(16)));
+    let tip = repo
+        .sync_state()?
+        .remote_tip
+        .ok_or_else(|| Error::invalid("远程没有所选分支，请确认分支名或先由另一位作者推送版本。"))?;
+    let staged = stage_document(repo, &tip, &folder)?;
     let result = (|| -> Result<()> {
-        let repo = Repo::open(temporary.clone(), Some(destination.git().executable()), None)?;
-        repo.ensure_repository()?;
-        let reference = branch_ref(remote_branch)?;
-        repo.run(None, None, &["check-ref-format", &reference])?;
-        repo.run(None, None, &["symbolic-ref", "HEAD", &reference])?;
-        repo.configure_remote(&url, remote_branch, allow_local)?;
-        let state = repo.fetch_remote(allow_local, cancel)?;
-        let tip = state
-            .remote_tip
-            .ok_or_else(|| Error::invalid("远程没有所选分支，请确认分支名或先由另一位作者推送版本。"))?;
-        {
-            let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&staged)?;
-            repo.extract_to(&tip, &mut output)?;
-            output.sync_all()?;
+        repo.ref_transaction(None, &[format!("create {} {tip}", branch_ref(remote_branch)?)])?;
+        if let Some(parent) = destination.path().parent() {
+            std::fs::create_dir_all(parent)?;
         }
-        docx::validate_file(&staged)?;
-        repo.ref_transaction(None, &[format!("create {reference} {tip}")])?;
-        std::fs::rename(&temporary, destination.path())?;
+        std::fs::rename(download.path(), destination.path())?;
         if document.exists() {
             return Err(Error::invalid("请选择一个尚不存在的本地 .docx 文件名。"));
         }
-        std::fs::rename(&staged, &document)?;
-        fsutil::sync_parent(&document);
+        std::fs::rename(&staged, document)?;
+        fsutil::sync_parent(document);
         // Content written by collaborators is treated like a download (Windows: Protected View).
-        mark_from_internet(&document);
+        mark_from_internet(document);
         Ok(())
     })();
     fsutil::try_remove(&staged);
-    if temporary.is_dir() {
-        let name = temporary.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if name.starts_with("clone-") && name.ends_with(".git") {
-            let _ = std::fs::remove_dir_all(&temporary);
-        }
-    }
-    result.map(|_| destination)
+    result
 }
 
 /// Writes the Windows "mark of the web" so Office treats a file like a download.

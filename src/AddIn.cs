@@ -58,6 +58,7 @@ namespace WordGit
         [DispId(19)] void OnPullRemote([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(20)] void OnPushRemote([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(21)] void OnDataDirectory([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(22)] void OnProject([MarshalAs(UnmanagedType.IDispatch)] object control);
     }
 
     [ComVisible(true), Guid("C5707F76-F46F-4A11-800B-18E7D98377D3"), ProgId("WordGit.Connect")]
@@ -228,8 +229,9 @@ namespace WordGit
     <button id=""WordGitCompare"" label=""对&#x2060;比&#x2060;版&#x2060;本"" size=""large"" imageMso=""ReviewCompareMenu"" onAction=""OnCompare"" supertip=""选一版与当前稿对比，或按 Ctrl 选两版对比。"" />
   </group>
   <group id=""WordGitRemote"" label=""远程协作"">
-    <button id=""WordGitLinkRemote"" label=""关&#x2060;联&#x2060;仓&#x2060;库"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnLinkRemote"" supertip=""为当前稿件关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。"" />
-    <button id=""WordGitCloneRemote"" label=""克&#x2060;隆&#x2060;稿&#x2060;件"" size=""large"" imageMso=""FileOpen"" onAction=""OnCloneRemote"" supertip=""从已有 WordGit 仓库下载历史，还原为新的本地稿件。"" />
+    <button id=""WordGitProject"" label=""项&#x2060;目"" size=""large"" imageMso=""FileOpen"" onAction=""OnProject"" supertip=""查看当前稿件所在项目的全部稿件，一次获取或推送整个项目；不在项目中时，可把所在文件夹设为项目。"" />
+    <button id=""WordGitLinkRemote"" label=""关&#x2060;联&#x2060;仓&#x2060;库"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnLinkRemote"" supertip=""为当前稿件（在项目中时为整个项目）关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。"" />
+    <button id=""WordGitCloneRemote"" label=""克&#x2060;隆&#x2060;仓&#x2060;库"" size=""large"" imageMso=""FileOpen"" onAction=""OnCloneRemote"" supertip=""把远程 WordGit 仓库克隆到所选文件夹：项目还原全部稿件和目录结构，单份稿件还原为一个 DOCX。"" />
     <button id=""WordGitFetchRemote"" label=""获&#x2060;取"" size=""large"" imageMso=""Refresh"" onAction=""OnFetchRemote"" supertip=""下载远程提交和分支，不改动当前文档。"" />
     <button id=""WordGitPullRemote"" label=""拉&#x2060;取"" size=""large"" imageMso=""FileOpen"" onAction=""OnPullRemote"" supertip=""获取后更新当前稿；双方有修改时生成 Word 修订合并稿。"" />
     <button id=""WordGitPushRemote"" label=""推&#x2060;送"" size=""large"" imageMso=""FileSave"" onAction=""OnPushRemote"" supertip=""推送当前分支已经提交的版本。服务器拒绝非快进更新时请先拉取。"" />
@@ -299,6 +301,7 @@ namespace WordGit
 
         public void OnLinkRemote(object control) { Guard(LinkRemote); }
         public void OnCloneRemote(object control) { Guard(CloneRemote); }
+        public void OnProject(object control) { Guard(ShowProject); }
         public void OnFetchRemote(object control) { Guard(() => SyncRemote(SyncOperation.Fetch)); }
         public void OnPullRemote(object control) { Guard(() => SyncRemote(SyncOperation.Pull)); }
         public void OnPushRemote(object control) { Guard(() => SyncRemote(SyncOperation.Push)); }
@@ -400,7 +403,8 @@ namespace WordGit
                     Head = status.Head, Branches = status.Branches, InitialHistory = status.History,
                     MergeTargetBranch = review != null && review.IsPendingMerge ? review.Branch : null,
                     Load = name => Revision.List(client.Call("history", ServiceClient.Args("document", path, "branch", name)), "history"),
-                    WorkingState = workingCopy.State, Remote = status.Remote
+                    WorkingState = workingCopy.State, Remote = status.Remote,
+                    ProjectName = status.Project == null ? null : status.Project.Name
                 };
             });
             result.IsSaved = () => (bool)((dynamic)document).Saved;
@@ -925,7 +929,8 @@ namespace WordGit
             EnsureIdle(historyPath);
             var state = status.Remote;
             RemoteOptions options;
-            using (var picker = new RemoteDialog(false, state == null ? null : state.Url, state == null ? null : state.RemoteBranch))
+            using (var picker = new RemoteDialog(false, state == null ? null : state.Url, state == null ? null : state.RemoteBranch,
+                status.Project == null ? null : status.Project.Name))
             {
                 if (picker.ShowDialog(word.Owner) != DialogResult.OK) return;
                 options = picker.Options;
@@ -949,18 +954,68 @@ namespace WordGit
                 options = picker.Options;
             }
             UiThread.EnsureContext();
-            WordDocuments.EnsureReplaceable(options.DocumentPath);
+            WordDocuments.EnsureReplaceable(Path.Combine(options.Folder, "新文档.docx"));
             var operation = NewOperation();
-            RunInBackground(options.DocumentPath, "克隆远程稿件", async token => {
+            RunInBackground(options.Folder, "克隆远程仓库", async token => {
                 OnCancel(token, operation);
-                var result = await Task.Run(() => Kernel.Call("remote/clone", ServiceClient.Args(
-                    "url", options.Url, "branch", options.Branch, "document", options.DocumentPath, "operation", operation)));
-                var document = Json.String(result, "document") ?? options.DocumentPath;
-                word.Open(document, false);
+                var result = await Task.Run(() => Kernel.Call("project/clone", ServiceClient.Args(
+                    "url", options.Url, "branch", options.Branch, "folder", options.Folder, "operation", operation)));
+                var message = Json.String(result, "message") ?? "远程历史已下载。";
+                var documents = Json.Strings(result, "documents");
+                if (documents.Length == 0) return message;
+                word.Open(documents[0], false);
                 try { if (panes != null) ShowPane(application.ActiveWindow); }
-                catch (Exception error) { return (Json.String(result, "message") ?? "远程历史已下载。") + Environment.NewLine + "侧栏未能打开：" + error.Message + Environment.NewLine + "可点击「提交图」重试。"; }
-                return Json.String(result, "message") ?? "远程历史已下载。";
+                catch (Exception error) { return message + Environment.NewLine + "侧栏未能打开：" + error.Message + Environment.NewLine + "可点击「提交图」重试。"; }
+                return documents.Length > 1 ? message + Environment.NewLine + "已打开第一份稿件，其余稿件可在「项目」中打开。" : message;
             }, true);
+        }
+
+        // Without a project: make a folder one. In a project: list its documents and run the
+        // actions that cover all of them.
+        private void ShowProject()
+        {
+            var document = word.Current();
+            var path = WordDocuments.LocalPath(document);
+            var status = Kernel.Status(path);
+            if (status.Session && status.Review == null) throw new InvalidOperationException("这是 WordGit 生成的临时预览或比较稿，不属于任何项目。");
+            var historyPath = HistoryPath(path, status.Review);
+            if (status.Project == null)
+            {
+                string folder;
+                using (var dialog = ProjectDialog.ForFolder(Path.GetDirectoryName(historyPath)))
+                {
+                    if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, word.Owner)) != DialogResult.OK) return;
+                    folder = dialog.SelectedFolder;
+                }
+                EnsureIdle(historyPath);
+                RunInBackground(historyPath, "设为项目", token => Task.Run(() =>
+                    Json.String(Kernel.Call("project/create", ServiceClient.Args("folder", folder)), "message") ?? "已设为项目。"),
+                    false, () => RefreshPane(historyPath), "正在创建项目并并入已有历史……");
+                return;
+            }
+            var overview = ProjectOverview.From(Json.Object(Kernel.Call("project/status", ServiceClient.Args("document", historyPath)), "project"));
+            ProjectAction action;
+            string selected;
+            using (var dialog = ProjectDialog.ForProject(overview))
+            {
+                if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, word.Owner)) != DialogResult.OK) return;
+                action = dialog.Action;
+                selected = dialog.SelectedDocument;
+            }
+            if (action == ProjectAction.Open)
+            {
+                if (selected != null) word.Open(selected, false);
+                return;
+            }
+            var endpoint = action == ProjectAction.Fetch ? "project/fetch" : action == ProjectAction.Push ? "project/push" : "project/receive";
+            var title = action == ProjectAction.Fetch ? "获取整个项目" : action == ProjectAction.Push ? "推送整个项目" : "获取新稿件";
+            EnsureIdle(overview.Root);
+            var operation = NewOperation();
+            RunInBackground(overview.Root, title, async token => {
+                OnCancel(token, operation);
+                var result = await Task.Run(() => Kernel.Call(endpoint, ServiceClient.Args("folder", overview.Root, "operation", operation)));
+                return Json.String(result, "message") ?? "完成。";
+            }, action != ProjectAction.Receive, () => RefreshPane(VisiblePanePath()));
         }
 
         private enum SyncOperation { Fetch, Pull, Push }
@@ -976,7 +1031,7 @@ namespace WordGit
             if (status.Remote == null || status.Remote.Url == null) throw new InvalidOperationException("请先点击「关联仓库」。");
             var branch = status.Branch;
             var head = status.Head;
-            if (operation != SyncOperation.Fetch && head == null) throw new InvalidOperationException("请先提交当前稿，或使用「克隆稿件」。");
+            if (operation != SyncOperation.Fetch && head == null) throw new InvalidOperationException("请先提交当前稿，或使用「克隆仓库」。");
             var title = operation == SyncOperation.Push ? "推送当前分支" : operation == SyncOperation.Pull ? "拉取远程版本" : "获取远程历史";
             var id = NewOperation();
             var client = Kernel;

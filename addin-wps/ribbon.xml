@@ -18,8 +18,9 @@
                     <button id="WordGitCompare" label="对比版本" size="large" getImage="GetImage" onAction="OnAction" supertip="选一版与当前稿对比，或选两版对比。"/>
                 </group>
                 <group id="WordGitRemote" label="远程协作">
-                    <button id="WordGitLinkRemote" label="关联仓库" size="large" getImage="GetImage" onAction="OnAction" supertip="为当前稿件关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。"/>
-                    <button id="WordGitCloneRemote" label="克隆稿件" size="large" getImage="GetImage" onAction="OnAction" supertip="从已有 WordGit 仓库下载历史，还原为新的本地稿件。"/>
+                    <button id="WordGitProject" label="项目" size="large" getImage="GetImage" onAction="OnAction" supertip="查看当前稿件所在项目的全部稿件，一次获取或推送整个项目；不在项目中时，可把所在文件夹设为项目。"/>
+                    <button id="WordGitLinkRemote" label="关联仓库" size="large" getImage="GetImage" onAction="OnAction" supertip="为当前稿件（在项目中时为整个项目）关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。"/>
+                    <button id="WordGitCloneRemote" label="克隆仓库" size="large" getImage="GetImage" onAction="OnAction" supertip="把远程 WordGit 仓库克隆到所选文件夹：项目还原全部稿件和目录结构，单份稿件还原为一个 DOCX。"/>
                     <button id="WordGitFetchRemote" label="获取" size="large" getImage="GetImage" onAction="OnAction" supertip="下载远程提交和分支，不改动当前文档。"/>
                     <button id="WordGitPullRemote" label="拉取" size="large" getImage="GetImage" onAction="OnAction" supertip="获取后更新当前稿；双方有修改时生成修订合并稿。"/>
                     <button id="WordGitPushRemote" label="推送" size="large" getImage="GetImage" onAction="OnAction" supertip="推送当前分支已经提交的版本。"/>

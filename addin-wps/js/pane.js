@@ -192,8 +192,11 @@ window.onerror = function (message, source, line) {
         else if (status.workingState === "clean") working.textContent = "与最新提交一致";
         else working.textContent = "有未提交修改";
         working.title = working.textContent;
-        $("remoteCaption").textContent = remote && remote.linked ? remote.caption : "尚未关联远程仓库";
-        $("remoteCaption").title = remote && remote.url ? remote.url + "\n" + (remote.caption || "") : $("remoteCaption").textContent;
+        var caption = remote && remote.linked ? remote.caption : "尚未关联远程仓库";
+        var project = status && status.project ? "项目「" + WG.projectName(status.project.root) + "」 · " : "";
+        $("remoteCaption").textContent = project + caption;
+        $("remoteCaption").title = (project ? "项目内所有稿件共用这个远程仓库。\n" : "") +
+            (remote && remote.url ? remote.url + "\n" + (remote.caption || "") : caption);
     }
 
     function showBranches(rememberedBranch) {

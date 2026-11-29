@@ -1,9 +1,10 @@
 //! WordGit core.
 //!
-//! A Word/WPS document's history lives in a bare Git repository outside the document's folder.
-//! Each commit stores the DOCX as content-defined chunks (see [`snapshot`]), so successive
-//! versions share unchanged pictures and XML parts. Every Git invocation goes through [`git`],
-//! which isolates the user's configuration and stops whole process trees on timeout.
+//! A Word/WPS document's history lives in a bare Git repository outside the document's folder:
+//! its own, or the repository of its project folder, shared with the other documents there (see
+//! [`project`]). Each commit stores the DOCX as content-defined chunks (see [`snapshot`]), so
+//! successive versions share unchanged pictures and XML parts. Every Git invocation goes through
+//! [`git`], which isolates the user's configuration and stops whole process trees on timeout.
 //!
 //! The on-disk formats are shared with the original Windows C# add-in: repositories written by
 //! either implementation are readable by the other, and committing the same file produces the
@@ -17,6 +18,7 @@ pub mod history;
 pub mod journal;
 pub mod maintenance;
 pub mod paths;
+pub mod project;
 pub mod remote;
 pub mod review;
 pub mod snapshot;
