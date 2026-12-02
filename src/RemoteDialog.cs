@@ -25,27 +25,35 @@ namespace WordGit
         internal RemoteDialog(bool clone, string url = null, string branch = "main", string project = null)
         {
             Text = clone ? "WordGit · 克隆远程仓库" : project != null ? "WordGit · 关联项目仓库" : "WordGit · 关联远程仓库";
-            Font = SystemFonts.MessageBoxFont;
+            Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(620, clone ? 400 : 365);
-            MinimumSize = new Size(560, clone ? 430 : 395);
+            var width = DialogLayout.ScaleWidth(620, Font);
+            ClientSize = new Size(width, clone ? 400 : 340);
+            MinimumSize = new Size(Math.Min(width, DialogLayout.ScaleWidth(560, Font)), clone ? 400 : 340);
             MinimizeBox = false;
             MaximizeBox = false;
             var layout = DialogLayout.Stack(9);
-            for (var row = 0; row < 9; row++) layout.RowStyles.Add(new RowStyle(row == 7 ? SizeType.Percent : SizeType.AutoSize, row == 7 ? 100 : 0));
+            layout.Dock = DockStyle.Top;
+            layout.AutoSize = true;
+            layout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (var row = 0; row < 9; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(layout);
-            layout.Controls.Add(DialogLayout.Label(clone ? "支持 GitHub、Gitee 或自建的 Gitea / GitLab 上的 WordGit 仓库。"
+            var intro = DialogLayout.Label(clone ? "支持 GitHub、Gitee 或自建的 Gitea / GitLab 上的 WordGit 仓库。"
                 : project != null ? "项目「" + project + "」内的所有稿件共用这个远程仓库。"
-                : "一份稿件关联一个远程仓库：GitHub、Gitee 或自建的 Gitea / GitLab。"), 0, 0);
-            layout.Controls.Add(DialogLayout.Label("仓库地址（HTTPS / SSH，例如 https://git.example.com/用户/仓库.git）"), 0, 1);
+                : "一份稿件关联一个远程仓库：GitHub、Gitee 或自建的 Gitea / GitLab。");
+            var urlLabel = DialogLayout.Label("仓库地址（HTTPS / SSH，例如 https://git.example.com/用户/仓库.git）");
+            layout.Controls.Add(intro, 0, 0);
+            layout.Controls.Add(urlLabel, 0, 1);
             Url.Text = url ?? "";
             Url.ReadOnly = false;
             layout.Controls.Add(Url, 0, 2);
-            layout.Controls.Add(DialogLayout.Label(clone ? "远程分支（项目中各稿件有此分支时用它，否则用 main）" : "远程分支"), 0, 3);
+            var branchLabel = DialogLayout.Label(clone ? "远程分支（项目中各稿件有此分支时用它，否则用 main）" : "远程分支");
+            layout.Controls.Add(branchLabel, 0, 3);
             Branch.Text = branch;
             layout.Controls.Add(Branch, 0, 4);
-            var folderRow = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Visible = clone };
+            var folderRow = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, ColumnCount = 2, Visible = clone };
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var choose = DialogLayout.Button("选择文件夹…");
@@ -60,11 +68,13 @@ namespace WordGit
             folderLabel.Visible = clone;
             layout.Controls.Add(folderLabel, 0, 5);
             layout.Controls.Add(folderRow, 0, 6);
-            var note = new TextBox { Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,
-                BackColor = SystemColors.Control, ForeColor = SystemColors.ControlText, Dock = DockStyle.Fill,
-                ScrollBars = ScrollBars.Vertical, MinimumSize = new Size(0, 85), TabStop = false,
+            var note = new Label
+            {
+                Name = "remoteNote", AutoSize = true, ForeColor = SystemColors.ControlText,
+                Margin = new Padding(0, 10, 0, 4),
                 Text = clone ? "项目仓库会在所选文件夹中还原全部稿件和目录结构；单份稿件的仓库会还原为其中的一份 DOCX。不会覆盖已有文件或历史。\r\n\r\n首次 HTTPS 连接可能由 Git for Windows 打开浏览器登录；SSH 需先配置密钥和主机信任。"
-                    : "首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。更换地址时旧远程历史会归档保留。\r\n\r\n首次 HTTPS 连接可能由 Git for Windows 打开浏览器登录。获取不会覆盖当前稿，双方修改通过 Word 修订合并。" };
+                    : "首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。更换地址时旧远程历史会归档保留。\r\n\r\n首次 HTTPS 连接可能由 Git for Windows 打开浏览器登录。获取不会覆盖当前稿，双方修改通过 Word 修订合并。"
+            };
             layout.Controls.Add(note, 0, 7);
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button("取消");
@@ -95,6 +105,13 @@ namespace WordGit
             AcceptButton = accept;
             CancelButton = cancel;
             validate(this, EventArgs.Empty);
+            DialogLayout.FitContentHeight(this, layout, wrapWidth =>
+            {
+                intro.MaximumSize = new Size(wrapWidth, 0);
+                urlLabel.MaximumSize = new Size(wrapWidth, 0);
+                branchLabel.MaximumSize = new Size(wrapWidth, 0);
+                note.MaximumSize = new Size(wrapWidth, 0);
+            });
         }
     }
 }

@@ -14,7 +14,7 @@ namespace WordGit
         internal DataDirectoryDialog(string current, bool canMove)
         {
             Text = "WordGit · 数据目录";
-            Font = SystemFonts.MessageBoxFont;
+            Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(580, 116);
             FormBorderStyle = FormBorderStyle.FixedDialog;

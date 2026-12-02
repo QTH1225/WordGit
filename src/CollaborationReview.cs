@@ -21,7 +21,7 @@ namespace WordGit
             {
                 using (var dialog = new Form { Text = "WordGit · 处理冲突 " + (i + 1) + " / " + selected.Length,
                     ShowInTaskbar = false, MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent,
-                    AutoScaleMode = AutoScaleMode.Font, Font = SystemFonts.MessageBoxFont,
+                    AutoScaleMode = AutoScaleMode.Font, Font = DialogLayout.UiFont,
                     ClientSize = new Size(620, 345), MinimumSize = new Size(510, 305) })
                 {
                     var layout = DialogLayout.Stack(3);

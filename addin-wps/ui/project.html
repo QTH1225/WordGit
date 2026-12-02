@@ -11,8 +11,11 @@
         .item .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .item .state { color: var(--muted); font-size: 12px; grid-column: 1 / span 2; }
         .item.other .path { color: var(--muted); }
+        .item.missing .path { color: #b05c00; }
         .item.disabled { cursor: default; }
         #summary { overflow-wrap: anywhere; }
+        #relink-panel { display: flex; flex-direction: column; gap: 8px; }
+        #relink-list { min-height: 120px; }
     </style>
 </head>
 <body class="dialog">
@@ -29,10 +32,19 @@
     <div id="overview" class="grow" hidden style="flex-direction:column">
         <p id="summary" class="hint"></p>
         <div id="documents" class="list grow" role="listbox" aria-label="项目稿件"></div>
-        <p class="hint" style="margin:8px 0 0">首次提交后，新稿件自动纳入项目。获取与推送一次覆盖全部稿件；拉取与合并在各稿件中进行。</p>
+        <p class="hint" style="margin:8px 0 0">首次提交后，新稿件自动纳入项目。若稿件改名且修改后显示「文件不在原位置」，可选中它点击「关联新路径…」接续历史。</p>
+    </div>
+    <div id="relink-panel" class="grow" hidden>
+        <p id="relink-hint" class="hint"></p>
+        <div id="relink-list" class="list grow" role="listbox" aria-label="可选新稿件"></div>
+        <div id="relink-error" class="error"></div>
     </div>
     <div class="buttons">
         <button id="cancel">关闭</button>
+        <button id="relink-back" hidden>返回</button>
+        <button id="relink-browse" hidden>浏览其他 .docx…</button>
+        <button id="relink-ok" class="primary" hidden disabled>确认关联</button>
+        <button id="relink" hidden disabled>关联新路径…</button>
         <button id="open" hidden disabled>打开所选</button>
         <button id="receive" hidden>获取新稿件</button>
         <button id="push" hidden>推送全部</button>
@@ -79,17 +91,29 @@
         } else {
             var project = data.project || {};
             var linked = !!project.url;
-            $("overview").hidden = false;
-            $("overview").style.display = "flex";
-            ["open", "receive", "push", "fetch"].forEach(function (id) { $(id).hidden = false; });
+            var overviewButtons = ["relink", "open", "receive", "push", "fetch"];
+            var relinkButtons = ["relink-back", "relink-browse", "relink-ok"];
+            function showOverviewMode() {
+                $("relink-panel").hidden = true;
+                $("relink-panel").style.display = "none";
+                $("overview").hidden = false;
+                $("overview").style.display = "flex";
+                overviewButtons.forEach(function (id) { $(id).hidden = false; });
+                relinkButtons.forEach(function (id) { $(id).hidden = true; });
+                $("cancel").hidden = false;
+            }
+            showOverviewMode();
             $("summary").textContent = "项目文件夹：" + project.root + "\n远程仓库：" +
                 (linked ? project.url : "尚未关联（在任一稿件中点击「关联仓库」，项目内所有稿件共用）");
             $("summary").style.whiteSpace = "pre-wrap";
             var selected = null;
+            var selectedMissing = null;
             var list = $("documents");
-            function add(path, branch, state, target, other) {
+            function add(path, branch, state, target, options) {
+                options = options || {};
                 var item = document.createElement("div");
-                item.className = "item" + (other ? " other" : "") + (target ? "" : " disabled");
+                var selectable = !!(target || options.missing);
+                item.className = "item" + (options.other ? " other" : "") + (options.missing ? " missing" : "") + (selectable ? "" : " disabled");
                 item.setAttribute("role", "option");
                 item.title = path;
                 item.innerHTML = '<span class="path"></span><span class="tag branch"></span><span class="state"></span>';
@@ -97,29 +121,88 @@
                 item.children[1].textContent = branch || "";
                 item.children[1].hidden = !branch;
                 item.children[2].textContent = state;
-                if (target) {
+                if (selectable) {
                     item.onclick = function () {
                         Array.prototype.forEach.call(list.children, function (c) { c.classList.remove("selected"); });
                         item.classList.add("selected");
-                        selected = target;
-                        $("open").disabled = false;
+                        selected = target || null;
+                        selectedMissing = options.missing || null;
+                        $("open").disabled = !selected;
+                        $("relink").disabled = !(selectedMissing && selectedMissing.id);
                     };
-                    item.ondblclick = function () { finish({ action: "open", document: target }); };
+                    if (target) item.ondblclick = function () { finish({ action: "open", document: target }); };
                 }
                 list.appendChild(item);
             }
             (project.files || []).forEach(function (file) {
                 var state = workingText(file.workingState);
                 var remote = linked ? remoteText(file.remote) : "";
+                var missing = file.workingState === "missing" ? file : null;
                 add(file.path, file.branch, remote ? state + " · " + remote : state,
-                    file.workingState === "missing" ? null : absolute(project.root, file.path), false);
+                    missing ? null : absolute(project.root, file.path), { missing: missing });
             });
             (project.incoming || []).forEach(function (file) {
-                add(file.path, "", file.blocked ? "协作者新增 · 同名文件已存在" : "协作者新增 · 尚未获取", null, true);
+                add(file.path, "", file.blocked ? "协作者新增 · 同名文件已存在" : "协作者新增 · 尚未获取", null, { other: true });
             });
             (project.untracked || []).forEach(function (path) {
-                add(path, "", "尚未提交", absolute(project.root, path), true);
+                add(path, "", "尚未提交", absolute(project.root, path), { other: true });
             });
+
+            var relinkTarget = null;
+            function openRelinkPicker(missing) {
+                var untracked = project.untracked || [];
+                if (!untracked.length) {
+                    var picked = WordGit.pickFile("选择改名或移动后的新稿件", false, project.root, "*.docx");
+                    if (picked) finish({ action: "relink", id: missing.id, target: picked });
+                    return;
+                }
+                $("overview").hidden = true;
+                $("overview").style.display = "none";
+                $("relink-panel").hidden = false;
+                $("relink-panel").style.display = "flex";
+                overviewButtons.forEach(function (id) { $(id).hidden = true; });
+                relinkButtons.forEach(function (id) { $(id).hidden = false; });
+                $("cancel").hidden = true;
+                $("relink-error").textContent = "";
+                $("relink-hint").textContent = "为「" + missing.path + "」选择改名或移动后的新文档，以接续原有分支和提交历史：";
+                var rlist = $("relink-list");
+                rlist.textContent = "";
+                relinkTarget = null;
+                $("relink-ok").disabled = true;
+                untracked.forEach(function (rel, idx) {
+                    var row = document.createElement("div");
+                    row.className = "item";
+                    row.setAttribute("role", "option");
+                    row.title = rel;
+                    var label = document.createElement("span");
+                    label.className = "path";
+                    label.textContent = rel;
+                    row.appendChild(label);
+                    var abs = absolute(project.root, rel);
+                    row.onclick = function () {
+                        Array.prototype.forEach.call(rlist.children, function (c) { c.classList.remove("selected"); });
+                        row.classList.add("selected");
+                        relinkTarget = abs;
+                        $("relink-ok").disabled = false;
+                    };
+                    row.ondblclick = function () { finish({ action: "relink", id: missing.id, target: abs }); };
+                    rlist.appendChild(row);
+                    if (idx === 0) row.click();
+                });
+            }
+            $("relink-back").onclick = showOverviewMode;
+            $("relink-browse").onclick = function () {
+                if (!selectedMissing) return;
+                var picked = WordGit.pickFile("选择改名或移动后的新稿件", false, project.root, "*.docx");
+                if (picked) finish({ action: "relink", id: selectedMissing.id, target: picked });
+            };
+            $("relink-ok").onclick = function () {
+                if (selectedMissing && relinkTarget) finish({ action: "relink", id: selectedMissing.id, target: relinkTarget });
+            };
+            $("relink").onclick = function () {
+                if (selectedMissing && selectedMissing.id) openRelinkPicker(selectedMissing);
+            };
+
             $("fetch").disabled = $("push").disabled = !linked;
             $("receive").disabled = !(project.incoming || []).some(function (f) { return !f.blocked; });
             $("open").onclick = function () { if (selected) finish({ action: "open", document: selected }); };

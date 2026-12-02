@@ -54,7 +54,7 @@ namespace WordGit
             {
                 Text = "WordGit", StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
                 MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = true, ClientSize = new Size(420, 130),
-                Font = SystemFonts.MessageBoxFont, TopMost = true
+                Font = DialogLayout.UiFont, TopMost = true
             })
             using (var timer = new System.Windows.Forms.Timer { Interval = 200 })
             {

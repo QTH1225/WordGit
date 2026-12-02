@@ -190,6 +190,7 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/version/preview", Context::preview);
     route!(api, "/api/v1/version/export", Context::export);
     route!(api, "/api/v1/version/compare", Context::compare_files);
+    route!(api, "/api/v1/version/diff-summary", Context::diff_summary);
     route!(api, "/api/v1/version/restore", Context::restore_prepare);
     route!(api, "/api/v1/merge/collaboration", Context::collaboration_plan);
     route!(api, "/api/v1/merge/branch", Context::merge_branch_plan);
@@ -204,8 +205,11 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/remote/push", Context::remote_push);
     route!(api, "/api/v1/remote/pull", Context::remote_pull);
     route!(api, "/api/v1/remote/clone", Context::remote_clone);
+    route!(api, "/api/v1/workspace/list", Context::workspace_list);
+    route!(api, "/api/v1/workspace/open", Context::workspace_open);
     route!(api, "/api/v1/project/create", Context::project_create);
     route!(api, "/api/v1/project/status", Context::project_status);
+    route!(api, "/api/v1/project/relink", Context::project_relink);
     route!(api, "/api/v1/project/fetch", Context::project_fetch);
     route!(api, "/api/v1/project/push", Context::project_push);
     route!(api, "/api/v1/project/receive", Context::project_receive);

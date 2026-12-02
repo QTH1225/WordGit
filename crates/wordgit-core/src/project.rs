@@ -100,6 +100,26 @@ pub struct ClonedDocuments {
     pub notices: Vec<String>,
 }
 
+/// Lightweight project metadata attached to `workspace/list` responses.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceProjectInfo {
+    pub root: PathBuf,
+    pub id: String,
+    pub url: Option<String>,
+    pub missing_count: usize,
+}
+
+/// Lightweight per-file git status attached to `.docx` rows in `workspace/list`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFileStatus {
+    /// `clean`, `changed`, `noCommit`, or `untracked`.
+    pub git_state: String,
+    pub ahead: usize,
+    pub behind: usize,
+}
+
 fn read_marker(path: &Path) -> Result<String> {
     let text = std::fs::read_to_string(path)?;
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
@@ -239,20 +259,35 @@ impl Project {
     /// Follows a moved or renamed project folder, and refuses a copy of a project that is still
     /// in use: two folders must not share one history.
     fn check_location(&self) -> Result<()> {
-        let Some(mut state) = self.read_state()? else { return Ok(()) };
+        let Some(state) = self.read_state()? else { return Ok(()) };
         if fsutil::same_path(&state.root, &self.root) {
             return Ok(());
         }
-        let original = state.root.join(MARKER);
+        self.reject_copy(&state.root)?;
+        // Updating the recorded root needs the project lock so it cannot overwrite concurrent
+        // registrations or move adoptions. If busy, the next unlocked access updates it.
+        let repo = self.repo()?;
+        if let Some(_lock) = repo.try_lock()? {
+            let Some(mut fresh) = self.read_state()? else { return Ok(()) };
+            if !fsutil::same_path(&fresh.root, &self.root) {
+                self.reject_copy(&fresh.root)?;
+                fresh.root = self.root.clone();
+                self.write_state(&fresh)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn reject_copy(&self, recorded_root: &Path) -> Result<()> {
+        let original = recorded_root.join(MARKER);
         if original.is_file() && read_marker(&original).ok().as_deref() == Some(self.id.as_str()) {
             return Err(Error::invalid(format!(
                 "「{}」是项目文件夹「{}」的副本，两者不能共用同一份历史。若要把副本作为新项目，请删除其中的 {MARKER} 文件后重新设为项目。",
                 self.root.display(),
-                state.root.display()
+                recorded_root.display()
             )));
         }
-        state.root = self.root.clone();
-        self.write_state(&state)
+        Ok(())
     }
 
     /// `document`'s path inside the project, `/`-separated.
@@ -574,6 +609,100 @@ impl Project {
         }
         repo.push_refspecs(&refspecs, allow_local, cancel)?;
         Ok((pushed, blocked))
+    }
+
+    /// Lightweight project summary and per-file git status for `.docx` files directly inside one folder.
+    /// Caps per-file inspection so huge directories stay responsive.
+    pub fn workspace_folder_status(
+        &self,
+        documents: &[PathBuf],
+    ) -> Result<(WorkspaceProjectInfo, BTreeMap<PathBuf, WorkspaceFileStatus>)> {
+        let state = self.state()?;
+        let repo = self.repo()?;
+        let missing_count = state.files.iter().filter(|f| !self.absolute(&f.path).is_file()).count();
+        let info = WorkspaceProjectInfo {
+            root: self.root.clone(),
+            id: self.id.clone(),
+            url: repo.remote_url()?,
+            missing_count,
+        };
+        let mut statuses = BTreeMap::new();
+        const STATUS_CAP: usize = 80;
+        for document in documents.iter().take(STATUS_CAP) {
+            let Ok(relative) = self.relative_path(document) else { continue };
+            let Some(file) = find_path(&state.files, &relative) else {
+                statuses.insert(
+                    document.clone(),
+                    WorkspaceFileStatus { git_state: "untracked".into(), ahead: 0, behind: 0 },
+                );
+                continue;
+            };
+            let Ok(scoped) = self.file_repo(file.clone()) else { continue };
+            let Ok(sync) = scoped.sync_state() else { continue };
+            let git_state = match &sync.local_tip {
+                None => "noCommit",
+                Some(head) => match (fsutil::file_checksum(document), scoped.snapshot_checksum(head)) {
+                    (Ok(actual), Ok(expected)) if actual == expected => "clean",
+                    (Ok(_), Ok(_)) => "changed",
+                    _ => continue,
+                },
+            };
+            statuses.insert(
+                document.clone(),
+                WorkspaceFileStatus { git_state: git_state.into(), ahead: sync.ahead, behind: sync.behind },
+            );
+        }
+        Ok((info, statuses))
+    }
+
+    /// Reassociates a missing registered document (`id`) with an existing untracked `.docx`
+    /// (`target`) in this project so its branch and commit history continue after rename + edit.
+    /// The caller holds the project lock.
+    pub fn relink(&self, id: &str, target: &Path, _lock: &FileLock) -> Result<(FileScope, String)> {
+        let target = fsutil::full_path(target);
+        if !target.is_file() {
+            return Err(Error::invalid("找不到要关联的新稿件文件。"));
+        }
+        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if !is_document_name(&name) {
+            return Err(Error::invalid("只能将历史记录关联到项目内的 .docx 稿件。"));
+        }
+        let new_path = self.relative_path(&target)?;
+        let mut ancestor = target.parent();
+        while let Some(current) = ancestor {
+            if fsutil::same_path(current, &self.root) {
+                break;
+            }
+            if current.join(MARKER).is_file() {
+                return Err(Error::invalid("所选稿件位于子项目中，不能关联到当前项目的历史。"));
+            }
+            ancestor = current.parent();
+        }
+        let mut state = self.state()?;
+        let Some(index) = state.files.iter().position(|file| file.id == id) else {
+            return Err(Error::invalid("找不到要接续历史的旧稿件记录。"));
+        };
+        if self.absolute(&state.files[index].path).exists() {
+            return Err(Error::invalid(format!(
+                "原稿件「{}」仍在原位置，无需重新关联。",
+                state.files[index].path
+            )));
+        }
+        if find_path(&state.files, &new_path).is_some() {
+            return Err(Error::invalid(format!("「{new_path}」已有自己的版本历史，不能直接覆盖关联。")));
+        }
+        let legacy = Repo::for_document(&target, &self.storage, self.executable.as_deref(), None)?;
+        if legacy.exists() && !legacy.branches(None)?.is_empty() {
+            return Err(Error::invalid(format!(
+                "「{new_path}」已有独立的单稿件版本历史，无法直接覆盖。请先确认是否需要保留其原历史。"
+            )));
+        }
+        let old_path = std::mem::replace(&mut state.files[index].path, new_path.clone());
+        self.write_state(&state)?;
+        let notice = format!(
+            "已将「{new_path}」关联到原稿件「{old_path}」的版本历史。打开该稿件即可查看原有提交，并可继续提交本次修改。"
+        );
+        Ok((state.files[index].clone(), notice))
     }
 }
 

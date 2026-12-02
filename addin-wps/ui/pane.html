@@ -9,14 +9,44 @@
     <script src="../js/flows.js"></script>
 </head>
 <body class="pane">
-    <main id="paneContent" class="pane-content">
-        <section class="pane-review" aria-label="批注与修订">
-            <div class="pane-header">
-                <span id="reviewTitle">批注与修订</span>
-                <select id="filter" aria-label="筛选批注与修订">
-                    <option value="all">全部</option><option value="comment">批注</option><option value="revision">修订</option>
-                </select>
+    <header class="pane-top">
+        <div class="pane-header">
+            <strong id="branch" class="pane-ellipsis">当前分支 —</strong>
+            <button id="refresh" title="刷新分支、审阅项和提交记录。">刷新</button>
+        </div>
+        <div class="pane-meta">
+            <span id="file" class="pane-filename pane-ellipsis muted"></span>
+            <span id="state" class="pane-state pane-ellipsis" role="status">正在读取…</span>
+        </div>
+        <div class="pane-primary-actions">
+            <button id="commit" class="pane-primary" disabled>提交版本</button>
+            <button id="compareLatest" disabled title="对比当前稿和当前分支的最新提交。">对比最新提交</button>
+            <button id="importReview" disabled title="选择送审版本和返稿，生成修订合并稿。">返稿合并</button>
+        </div>
+        <div class="pane-remote">
+            <div class="pane-remote-head">
+                <div id="remoteCaption" class="pane-ellipsis muted">尚未关联远程仓库</div>
+                <button id="link" disabled title="关联或更改远程仓库地址。">关联</button>
             </div>
+            <div id="remoteSyncRow" class="pane-grid remote-buttons" hidden>
+                <button id="fetch" disabled title="下载远程历史，不覆盖当前稿。">获取</button>
+                <button id="pull" disabled title="拉取新版本；双方有修改时生成修订合并稿。">拉取</button>
+                <button id="push" disabled title="推送当前分支的已提交版本。">推送</button>
+            </div>
+        </div>
+    </header>
+
+    <div id="reviewToggleBar" class="pane-review-bar" role="button" tabindex="0" aria-expanded="false" title="点击展开或收起批注与修订列表。">
+        <span id="reviewChevron" class="pane-chevron" aria-hidden="true">▸</span>
+        <span id="reviewTitle" class="pane-ellipsis">批注与修订</span>
+        <span id="reviewExpandHint" class="pane-expand-hint">展开</span>
+        <select id="filter" aria-label="筛选批注与修订" hidden>
+            <option value="all">全部</option><option value="comment">批注</option><option value="revision">修订</option>
+        </select>
+    </div>
+
+    <main id="paneContent" class="pane-content review-collapsed">
+        <section id="reviewBody" class="pane-review" aria-label="批注与修订">
             <div id="items" class="items" role="listbox" aria-label="批注与修订列表"><div class="empty">正在读取批注与修订…</div></div>
             <div class="review-actions">
                 <button id="accept" disabled title="接受选中的修订，并定位下一条。">接受</button>
@@ -25,43 +55,35 @@
             </div>
         </section>
         <div id="splitter" class="pane-splitter" role="separator" aria-label="调整批注与提交图的高度"
-            aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="38" tabindex="0"></div>
+            aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42" tabindex="0"></div>
         <section class="pane-versions" aria-label="Git 提交记录">
             <div class="pane-history">
-                <div class="pane-header">
-                    <strong id="branch" class="pane-ellipsis">当前分支 —</strong>
-                    <button id="refresh">刷新</button>
-                </div>
-                <div id="file" class="pane-filename pane-ellipsis muted"></div>
-                <div class="pane-grid working-row">
-                    <span id="state" class="pane-ellipsis" role="status">正在读取…</span>
-                    <button id="compareLatest" disabled title="对比当前稿和当前分支的最新提交。">对比最新提交</button>
-                </div>
-                <fieldset class="pane-remote">
-                    <legend>远程协作</legend>
-                    <div id="remoteCaption" class="pane-ellipsis muted">尚未关联远程仓库</div>
-                    <div class="pane-grid remote-buttons">
-                        <button id="link" disabled>关联</button>
-                        <button id="fetch" disabled>获取</button>
-                        <button id="pull" disabled>拉取</button>
-                        <button id="push" disabled>推送</button>
-                    </div>
-                </fieldset>
-                <select id="branchFilter" aria-label="筛选分支" disabled><option value="">全部分支</option></select>
-                <div class="pane-grid version-buttons">
-                    <button id="commit" disabled>提交<wbr>版本</button>
-                    <button id="importReview" disabled>返稿<wbr>合并</button>
-                    <button id="preview" disabled title="双击提交也可只读打开。">预览</button>
-                    <button id="compare" disabled title="按 Ctrl 可选择两个历史版本。">对比当前稿</button>
+                <div class="pane-commits-header">
+                    <strong class="pane-ellipsis">提交记录</strong>
+                    <select id="branchFilter" aria-label="筛选分支" disabled><option value="">全部分支</option></select>
                 </div>
                 <div id="graph" class="graph" role="listbox" aria-label="Git 提交记录" aria-multiselectable="true">
                     <div class="empty">正在读取提交记录…</div>
                 </div>
-                <div id="historyStatus" class="pane-hint muted" role="status"></div>
+                <div class="pane-grid selection-buttons">
+                    <button id="preview" disabled title="双击提交也可只读打开。">预览</button>
+                    <button id="compare" disabled title="按 Ctrl 可选择两个历史版本；右键提交有更多操作。">对比当前稿</button>
+                </div>
+                <div id="historyStatus" class="pane-hint muted" role="status" hidden></div>
             </div>
         </section>
     </main>
-    <footer class="pane-footer"><button type="button" class="pane-link" id="about" title="查看版本、作者和项目链接。">WordGit <span id="version"></span> · QTH1225</button></footer>
+
+    <div id="commitMenu" class="pane-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-action="preview">预览此版本</button>
+        <button type="button" role="menuitem" data-action="compare" id="menuCompare">对比当前稿</button>
+        <button type="button" role="menuitem" data-action="summary">查看变更摘要</button>
+        <div class="pane-menu-sep" role="separator"></div>
+        <button type="button" role="menuitem" data-action="export">另存旧版…</button>
+        <button type="button" role="menuitem" data-action="restore">恢复到此版本…</button>
+        <button type="button" role="menuitem" data-action="createBranch">从此处新建分支…</button>
+    </div>
+
     <script src="../js/pane.js"></script>
 </body>
 </html>

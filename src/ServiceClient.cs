@@ -100,6 +100,177 @@ namespace WordGit
             return Json.String(Call("status", Args("document", document, "workingOnly", true)), "workingState");
         }
 
+        internal ServiceInfo Info()
+        {
+            return ServiceInfo.From(Call("info", Args()));
+        }
+
+        // Best-effort probe used by diagnostics; never starts or blocks waiting for a stopped service.
+        internal static ServiceInfo TryReadRunningInfo(out string errorMessage)
+        {
+            errorMessage = null;
+            try
+            {
+                var running = FromServiceFile();
+                if (running == null) { errorMessage = "本地服务未运行"; return null; }
+                return ServiceInfo.From(running.CallOnce("info", Json.Send(Args())));
+            }
+            catch (Exception error)
+            {
+                errorMessage = error.Message;
+                return null;
+            }
+        }
+
+        internal string[] TakeNotices()
+        {
+            return Json.Strings(Call("notices", Args()), "notices");
+        }
+
+        internal List<Revision> History(string document, string branch)
+        {
+            return Revision.List(Call("history", Args("document", document, "branch", branch)), "history");
+        }
+
+        internal CommitResult Commit(string document, string message, string author, string expectedHead, string expectedBranch = null)
+        {
+            var body = Args("document", document, "message", message, "author", author, "expectedHead", expectedHead);
+            if (!String.IsNullOrEmpty(expectedBranch)) body["expectedBranch"] = expectedBranch;
+            return CommitResult.From(Call("commit", body));
+        }
+
+        internal DiffSummary DiffSummary(string document, string revision = null, string currentSnapshot = null)
+        {
+            var body = Args("document", document);
+            if (!String.IsNullOrEmpty(revision)) body["revision"] = revision;
+            if (!String.IsNullOrEmpty(currentSnapshot)) body["currentSnapshot"] = currentSnapshot;
+            return WordGit.DiffSummary.From(Call("version/diff-summary", body));
+        }
+
+        internal string PreviewVersion(string document, string revision, string author)
+        {
+            return Json.String(Call("version/preview", Args("document", document, "revision", revision, "author", author)), "file");
+        }
+
+        internal ExportResult ExportVersion(string document, string revision, string author)
+        {
+            return ExportResult.From(Call("version/export", Args("document", document, "revision", revision, "author", author)));
+        }
+
+        internal ComparePlan ComparePlan(string document, string basis, string other, string author)
+        {
+            var body = other == null
+                ? Args("document", document, "revision", basis, "currentInMemory", true, "author", author)
+                : Args("document", document, "revision", basis, "other", other, "author", author);
+            return WordGit.ComparePlan.From(Call("version/compare", body));
+        }
+
+        internal ReplacementPlan RestoreVersion(string document, string revision, string author)
+        {
+            return ReplacementPlan.From(Call("version/restore", Args("document", document, "revision", revision, "author", author)));
+        }
+
+        internal string CreateBranch(string document, string name, string revision, string author)
+        {
+            return Json.String(Call("branch/create", Args("document", document, "name", name, "revision", revision, "author", author)), "message");
+        }
+
+        internal string[] DeletableBranches(string document)
+        {
+            return Json.Strings(Call("branch/deletable", Args("document", document)), "branches");
+        }
+
+        internal string DeleteBranch(string document, string name, string author)
+        {
+            return Json.String(Call("branch/delete", Args("document", document, "name", name, "author", author)), "message");
+        }
+
+        internal ReplacementPlan SwitchBranch(string document, string name, string message, string author)
+        {
+            var body = message == null
+                ? Args("document", document, "name", name, "author", author)
+                : Args("document", document, "name", name, "message", message, "author", author);
+            return ReplacementPlan.From(Call("branch/switch", body));
+        }
+
+        internal MergePlan MergeContext(string document, string source, string basis = null)
+        {
+            var body = basis == null
+                ? Args("document", document, "source", source)
+                : Args("document", document, "source", source, "basis", basis);
+            return MergePlan.From(Call("merge/context", body));
+        }
+
+        internal MergePlan MergeVersions(string document, string basis, string other, string author)
+        {
+            return MergePlan.From(Call("merge/versions", Args("document", document, "revision", basis, "other", other, "author", author)));
+        }
+
+        internal void RegisterMerge(string draft, PendingReview review)
+        {
+            var payload = new Dictionary<string, object>
+            {
+                { "original", review.Original }, { "head", review.Head }, { "branch", review.Branch },
+                { "sourceBranch", review.SourceBranch }, { "sourceTip", review.SourceTip },
+                { "applyToOriginal", review.ApplyToOriginal }, { "recordOnlyMerge", review.RecordOnlyMerge },
+            };
+            Call("merge/register", Args("draft", draft, "review", payload));
+        }
+
+        internal ReplacementPlan FinishMerge(string draft, string message, string author)
+        {
+            return ReplacementPlan.From(Call("merge/finish", Args("draft", draft, "message", message, "author", author)));
+        }
+
+        internal ImportReviewResult ImportReview(string document, string file, string basis, string branch, string reviewer,
+            string expectedHead, string expectedBranch)
+        {
+            var body = Args("document", document, "file", file, "basis", basis, "branch", branch, "reviewer", reviewer,
+                "archiveOnly", true, "expectedHead", expectedHead, "expectedBranch", expectedBranch);
+            return ImportReviewResult.From(Call("review/import", body));
+        }
+
+        internal string LinkRemote(string document, string url, string branch, string operation)
+        {
+            return Json.String(Call("remote/link", Args("document", document, "url", url, "branch", branch, "operation", operation)), "message");
+        }
+
+        internal PullResult SyncRemote(string kind, string document, string operation)
+        {
+            return PullResult.From(Call(kind, Args("document", document, "operation", operation)));
+        }
+
+        internal CloneResult CloneProject(string url, string branch, string folder, string operation)
+        {
+            return CloneResult.From(Call("project/clone", Args("url", url, "branch", branch, "folder", folder, "operation", operation)));
+        }
+
+        internal ProjectOverview ProjectStatus(string document, string folder)
+        {
+            var body = !String.IsNullOrEmpty(document) ? Args("document", document) : Args("folder", folder);
+            return ProjectOverview.From(Json.Object(Call("project/status", body), "project"));
+        }
+
+        internal string ProjectCreate(string folder)
+        {
+            return Json.String(Call("project/create", Args("folder", folder)), "message");
+        }
+
+        internal string ProjectRelink(string folder, string id, string target)
+        {
+            return Json.String(Call("project/relink", Args("folder", folder, "id", id, "target", target)), "message");
+        }
+
+        internal string ProjectSync(string endpoint, string folder, string operation)
+        {
+            return Json.String(Call(endpoint, Args("folder", folder, "operation", operation)), "message");
+        }
+
+        internal DataDirectoryResult ChangeDataDirectory(string directory)
+        {
+            return DataDirectoryResult.From(Call("settings/data-directory", Args("directory", directory)));
+        }
+
         // Swaps in the file the kernel prepared and publishes the matching ref change in one step.
         internal string ApplyPlan(string plan)
         {

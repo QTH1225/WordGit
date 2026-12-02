@@ -29,58 +29,58 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 - **多人协作**：一份稿件关联一个远程仓库。双方都有修改时，可以在合并稿里确认后再提交。
 - **项目**：把文件夹设为项目后，其中多个目录下的多份稿件共用一个仓库和一个远程仓库，各自保留独立的分支与版本，可一次获取或推送整个项目。
 
-> [!CAUTION]
+> [!WARNING]
 > 您是自己文档项目的**唯一负责人**。<br>因此对于文档的重要修改以及关键项目节点，您应该**提前备份**，避免插件问题造成的损失或者数据丢失。<br>开发者不对因软件 Bug、意外崩溃、系统环境异常或用户误操作导致的文档损坏、内容丢失或历史记录破坏承担任何责任。
 
 ## 界面展示
 
-<table width="100%">
+<table>
   <tr>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>批&#8288;注&#8288;与&#8288;修&#8288;订</strong><br>
       查看批注和修订，按类型筛选，点击记录跳转到正文。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/review-pane.png"><img src="docs/assets/review-pane.png" alt="WordGit 批注与修订" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/review-pane.png"><img src="docs/assets/review-pane.png" alt="WordGit 批注与修订" width="240"></a>
     </td>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>提&#8288;交&#8288;图&#8288;与&#8288;远&#8288;程&#8288;协&#8288;作</strong><br>
       查看分支、提交记录和同步状态，可预览旧版或对比当前稿。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/commit-graph.png"><img src="docs/assets/commit-graph.png" alt="WordGit 提交图与远程协作" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/commit-graph.png"><img src="docs/assets/commit-graph.png" alt="WordGit 提交图与远程协作" width="240"></a>
     </td>
   </tr>
   <tr>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>提&#8288;交&#8288;版&#8288;本</strong><br>
       填写提交标题和可选说明，保存当前稿的一个版本。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/commit-dialog.png"><img src="docs/assets/commit-dialog.png" alt="WordGit 提交版本" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/commit-dialog.png"><img src="docs/assets/commit-dialog.png" alt="WordGit 提交版本" width="240"></a>
     </td>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>新&#8288;建&#8288;分&#8288;支</strong><br>
       从提交图选择起始版本，再创建分支。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/create-branch-dialog.png"><img src="docs/assets/create-branch-dialog.png" alt="WordGit 新建分支" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/create-branch-dialog.png"><img src="docs/assets/create-branch-dialog.png" alt="WordGit 新建分支" width="240"></a>
     </td>
   </tr>
   <tr>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>返&#8288;稿&#8288;合&#8288;并</strong><br>
       选定返稿文件和送审版本，生成修订合并稿。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/review-merge-dialog.png"><img src="docs/assets/review-merge-dialog.png" alt="WordGit 返稿合并" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/review-merge-dialog.png"><img src="docs/assets/review-merge-dialog.png" alt="WordGit 返稿合并" width="240"></a>
     </td>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>关&#8288;联&#8288;远&#8288;程&#8288;仓&#8288;库</strong><br>
       填写仓库地址和远程分支，连接 GitHub、Gitee 或自建 Git 服务器上的协作仓库。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/link-repository-dialog.png"><img src="docs/assets/link-repository-dialog.png" alt="WordGit 关联远程仓库" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/link-repository-dialog.png"><img src="docs/assets/link-repository-dialog.png" alt="WordGit 关联远程仓库" width="240"></a>
     </td>
   </tr>
 </table>
@@ -91,18 +91,17 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 
 | 平台 | 安装包 | 安装入口 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | `WordGit-0.14.0-Setup.exe` 或 `WordGit-0.14.0-windows.zip` | 图形安装程序或 [WPS 独立安装](docs/WPS.md#安装windows) |
-| Linux x86_64 | `WordGit-0.14.0-linux-x86_64.tar.gz` | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
-| macOS 12+（Apple Silicon / Intel） | `WordGit-0.14.0-macos-universal.tar.gz` | 适用于 WPS 文字。解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装说明](docs/MACOS.md) |
+| Windows 10 / 11 x64 | `WordGit-0.13.0-Setup.exe` 或 `WordGit-0.13.0-windows.zip` | 图形安装程序或 [WPS 独立安装](docs/WPS.md#安装windows) |
+| Linux x86_64 | `WordGit-0.13.0-linux-x86_64.tar.gz` | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
 
 ### Windows 安装要求
 
 | 环境 | 要求 |
 | --- | --- |
 | 系统 | Windows 10 / 11 x64 |
-| 编&#8288;辑&#8288;器 | 图形安装程序要求安装桌面版 Microsoft Word，可同时部署 WPS 文字加载项。仅使用 WPS 时见 [WPS 独立安装](docs/WPS.md#安装windows) |
+| 编辑器 | 图形安装程序要求安装桌面版 Microsoft Word，可同时部署 WPS 文字加载项。仅使用 WPS 时见 [WPS 独立安装](docs/WPS.md#安装windows) |
 | Git | [Git for Windows 2.51+](https://git-scm.com/install/windows) |
-| 运&#8288;行&#8288;时 | [.NET Framework 4.8+](https://dotnet.microsoft.com/download/dotnet-framework/net48) |
+| 运行时 | [.NET Framework 4.8+](https://dotnet.microsoft.com/download/dotnet-framework/net48) |
 
 版本历史、分支、返稿合并和远程同步由随安装包部署的 Rust 内核 `wordgit.exe` 完成。安装后会启动内核，内核退出后可由 Word 自动拉起。Windows 内核已静态链接 VC++ 运行库，安装包无需另外安装 VC++ 运行库或 Rust 工具链。
 
@@ -112,7 +111,7 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 4. 阅读 [插件使用免责声明](docs/INSTALL-DISCLAIMER.md)。同意后勾选 **我同意**，点击 **继续安装**。
 5. 重新打开 Word，进入顶部 **WordGit** 选项卡。选项卡缺失时可按文档排查。 [加载项排查](#没有看到-wordgit-选项卡时)
 
-ZIP 包的用法相同。完整解压 `WordGit-0.14.0-windows.zip`，运行其中的 `WordGit.Setup.exe`。也可以双击 `Install.cmd` 安装或用 `Check.cmd` 检查环境。
+ZIP 包的用法相同。完整解压 `WordGit-0.13.0-windows.zip`，运行其中的 `WordGit.Setup.exe`。也可以双击 `Install.cmd` 安装或用 `Check.cmd` 检查环境。
 
 安装作用于当前 Windows 用户。升级时直接运行新版安装程序，已有提交、分支和审阅稿继续保留。卸载可从 Windows“已安装的应用”或安装程序进入，历史数据也会保留。
 
@@ -210,15 +209,10 @@ WordGit/
 │  ├─ package.ps1        打包 Windows EXE 和 ZIP
 │  ├─ install.ps1        安装、升级和卸载
 │  ├─ Install.cmd、Check.cmd、Uninstall.cmd
-│  ├─ dev.ps1、dev.sh    在 Linux 开发容器中检查、测试和打包（与 CI 相同）
 │  └─ Linux 打包、发布说明生成和 GitHub 发布脚本
-├─ toolchains/         Node.js 和 Python 版本配置
-├─ docker/
-│  ├─ dev/              Linux 开发容器
-│  └─ wps-linux/        Linux WPS 文字端到端测试环境
 ├─ bin/                 编译与测试输出（生成）
 ├─ dist/                发布包（生成）
-├─ Cargo.toml、Cargo.lock、rust-toolchain.toml
+├─ Cargo.toml、Cargo.lock
 ├─ README.md
 └─ LICENSE
 ```

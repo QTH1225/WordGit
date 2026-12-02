@@ -33,6 +33,197 @@
         return String(error.message || error.description || error);
     };
 
+    WG.errorHint = function (message) {
+        var text = String(message || "");
+        if (/正由另一进程使用|另一个进程|sharing violation|无法替换|被占用|拒绝访问/i.test(text)) {
+            return "请确认没有其他窗口或同步软件（如 OneDrive）占用此文档，稍等 2 秒后重试。";
+        }
+        if (/云文档|:\/\/|OneDrive|SharePoint/i.test(text)) {
+            return "请先将云端文档「另存为」到本地文件夹，再使用 WordGit。";
+        }
+        if (/没有连接到 WordGit 服务|无法连接 WordGit/.test(text)) {
+            return "请重启 WPS 或重新运行安装程序；也可在「关于 WordGit」中复制诊断信息。";
+        }
+        if (/找不到 Git|git\.exe|Git 未安装/i.test(text)) {
+            return "请确认系统已安装 Git，或重新运行 WordGit 安装程序。";
+        }
+        if (/超时|timeout|timed out/i.test(text)) {
+            return "操作耗时较长，请稍后重试；如为远程同步，请检查网络与代理设置。";
+        }
+        if (/SSL|TLS|证书|代理|proxy|无法连接远程|Failed to fetch/i.test(text)) {
+            return "请检查网络连接、代理设置以及远程访问凭据。";
+        }
+        return "";
+    };
+
+    WG.formatError = function (error) {
+        var text = WG.errorText(error);
+        var hint = WG.errorHint(text);
+        return hint ? text + "\n\n排查建议：" + hint : text;
+    };
+
+    WG.scrubSecrets = function (text) {
+        var out = String(text == null ? "" : text);
+        var home = WG.homePath ? WG.homePath() : "";
+        if (home && home.length > 2) {
+            out = out.split(home).join("~");
+        }
+        out = out.replace(/(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}/gi, "$1[REDACTED]");
+        out = out.replace(/(x-wordgit-token\s*[:=]\s*)[^\s,;"']+/gi, "$1[REDACTED]");
+        out = out.replace(/\b(sk-[A-Za-z0-9_\-]{12,}|gh[pou]_[A-Za-z0-9]{12,}|glpat-[A-Za-z0-9_\-]{12,})\b/g, "[REDACTED]");
+        out = out.replace(/(https?:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, "$1[REDACTED]:[REDACTED]@");
+        return out;
+    };
+
+    WG.buildDiagnosticReport = function (info, error) {
+        var ai = WG.aiSettings();
+        var lines = [
+            "=== WordGit 诊断信息 (WPS) ===",
+            "时间：" + new Date().toISOString(),
+            "插件版本：" + (global.WORDGIT_VERSION || "unknown"),
+            "平台：" + ((global.navigator && global.navigator.platform) || "unknown"),
+            "本地服务：" + (info ? "已连接 v" + info.version + " (" + info.os + "/" + info.arch + ")" : "未连接（" + WG.scrubSecrets(error || "") + "）"),
+            "数据目录：" + (info ? WG.scrubSecrets(info.dataDirectory || info.home || "") : "未知"),
+            "AI 摘要：" + (WG.isAiConfigured(ai) ? "已配置（模型：" + ai.model + "）" : "未配置（本地规则摘要）")
+        ];
+        try {
+            var paneError = WG.app().PluginStorage.getItem("wordgit.pane.error");
+            if (paneError) lines.push("最近侧栏错误：" + WG.scrubSecrets(paneError));
+        } catch (e) { /* ignore */ }
+        return lines.join("\n");
+    };
+
+    // ---- AI commit message assistant ----------------------------------------------------------
+
+    var AI_STORAGE_KEY = "wordgit.ai.settings";
+
+    WG.aiPresets = [
+        { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+        { name: "通义千问 (Qwen)", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+        { name: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
+        { name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+        { name: "Ollama（本地离线）", baseUrl: "http://localhost:11434/v1", model: "qwen2.5:7b" },
+        { name: "自定义 OpenAI 兼容接口", baseUrl: "", model: "" }
+    ];
+
+    WG.isLocalAiUrl = function (url) {
+        return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(String(url || "").trim());
+    };
+
+    WG.aiSettings = function () {
+        var fallback = { baseUrl: "", model: "", apiKey: "", style: "detailed" };
+        try {
+            var raw = WG.app().PluginStorage.getItem(AI_STORAGE_KEY);
+            if (!raw) return fallback;
+            var parsed = JSON.parse(raw);
+            return {
+                baseUrl: String(parsed.baseUrl || "").trim(),
+                model: String(parsed.model || "").trim(),
+                apiKey: String(parsed.apiKey || "").trim(),
+                style: parsed.style === "concise" ? "concise" : "detailed"
+            };
+        } catch (e) { return fallback; }
+    };
+
+    WG.saveAiSettings = function (cfg) {
+        var clean = {
+            baseUrl: String((cfg && cfg.baseUrl) || "").trim(),
+            model: String((cfg && cfg.model) || "").trim(),
+            apiKey: String((cfg && cfg.apiKey) || "").trim(),
+            style: cfg && cfg.style === "concise" ? "concise" : "detailed"
+        };
+        WG.app().PluginStorage.setItem(AI_STORAGE_KEY, JSON.stringify(clean));
+        return clean;
+    };
+
+    WG.clearAiSettings = function () {
+        try { WG.app().PluginStorage.removeItem(AI_STORAGE_KEY); } catch (e) { /* ignore */ }
+    };
+
+    WG.isAiConfigured = function (cfg) {
+        cfg = cfg || WG.aiSettings();
+        if (!cfg.baseUrl || !cfg.model) return false;
+        return WG.isLocalAiUrl(cfg.baseUrl) || !!cfg.apiKey;
+    };
+
+    function parseAiCommitText(raw, concise) {
+        var cleaned = String(raw || "").replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+        var lines = cleaned.split("\n").filter(function (line) { return !/^\s*```[A-Za-z0-9_-]*\s*$/.test(line); });
+        var first = -1;
+        for (var i = 0; i < lines.length; i++) {
+            if (lines[i].trim()) { first = i; break; }
+        }
+        if (first < 0) throw new Error("AI 返回的提交说明为空。");
+        var subject = lines[first].trim()
+            .replace(/^(?:提交标题|标题|Subject|Commit\s*Message)\s*[:：]\s*/i, "")
+            .replace(/^#+\s*/, "")
+            .replace(/^["“](.+)["”]$/, "$1")
+            .trim()
+            .substring(0, 120);
+        var detail = concise ? "" : lines.slice(first + 1).join("\n").trim();
+        return { subject: subject, detail: detail };
+    }
+
+    WG.generateCommitMessage = async function (documentPath, snapshotPath, documentName, cachedDiff) {
+        var diff = cachedDiff || await WG.call("version/diff-summary", {
+            document: documentPath,
+            currentSnapshot: snapshotPath || null
+        });
+        if (diff.unchanged) {
+            return { diff: diff, subject: "", detail: "", note: "当前文档与最新提交一致，没有可摘要的改动。" };
+        }
+        var initialCommit = !diff.hasHead;
+        var cfg = WG.aiSettings();
+        if (!WG.isAiConfigured(cfg)) {
+            return {
+                diff: diff,
+                subject: initialCommit ? "文档初始化" : (diff.suggestedSubject || ""),
+                detail: diff.suggestedBody || "",
+                note: "已按本地改动生成；点击「AI 设置」可接入大模型。"
+            };
+        }
+        var base = cfg.baseUrl.replace(/\/+$/, "");
+        var endpoint = /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
+        var concise = !initialCommit && cfg.style === "concise";
+        var systemPrompt = initialCommit
+            ? "你是 Word 文档版本管理助手。当前为文档的首次提交。第一行提交标题固定写「文档初始化」；空一行后，用 2-4 条以「- 」开头的简短中文要点，结合提供的目录结构与正文节选概括现有文档的主题与核心内容。不要编造未出现的内容。"
+            : (concise
+                ? "你是 Word 文档版本管理助手。请根据提供的文档改动摘要，只输出一行简洁准确的中文提交标题（不超过 30 字，不要加引号、句号或前缀），不要编造未出现的修改。"
+                : "你是 Word 文档版本管理助手。请根据提供的文档改动摘要，生成简洁准确的中文提交说明。第一行为提交标题（不超过 30 字，不要加引号或前缀）；若有实质内容变化，空一行后用 2-4 条「- 」开头的简短要点说明核心改动。不要编造未出现的修改。");
+        var userPrompt = (documentName ? "文档：" + documentName + "\n" : "") + (diff.diffText || "");
+        var headers = { "Content-Type": "application/json" };
+        if (cfg.apiKey) headers["Authorization"] = "Bearer " + cfg.apiKey;
+        var response = await fetch(endpoint, {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify({
+                model: cfg.model,
+                temperature: 0.2,
+                max_tokens: concise ? 80 : 320,
+                messages: [
+                    { role: "system", content: systemPrompt },
+                    { role: "user", content: userPrompt }
+                ]
+            })
+        });
+        var data = {};
+        try { data = await response.json(); } catch (e) { data = {}; }
+        if (!response.ok) {
+            var errMsg = (data && data.error && data.error.message) || data.error || ("HTTP " + response.status);
+            throw new Error("AI 接口错误：" + errMsg);
+        }
+        var content = data && data.choices && data.choices[0] &&
+            ((data.choices[0].message && data.choices[0].message.content) || data.choices[0].text);
+        if (!content) throw new Error("AI 接口未返回有效文本。");
+        var parsed = parseAiCommitText(content, concise);
+        if (initialCommit) {
+            if (!parsed.detail && parsed.subject && parsed.subject !== "文档初始化") parsed.detail = "- " + parsed.subject;
+            parsed.subject = "文档初始化";
+            if (!parsed.detail) parsed.detail = diff.suggestedBody || "";
+        }
+        return { diff: diff, subject: parsed.subject, detail: parsed.detail, note: "已由 " + cfg.model + " 生成，可编辑后提交。" };
+    };
+
     WG.settle = function (ms) {
         return new Promise(function (resolve) { setTimeout(resolve, ms || 0); });
     };
@@ -639,21 +830,22 @@
     };
 
     WG.ask = function (title, options) {
-        return WG.dialog("ask", title, 500, options && options.multiline ? 360 : 250, options || {});
+        var height = options && options.diffDocument ? 450 : (options && options.multiline ? 360 : 250);
+        return WG.dialog("ask", title, 540, height, options || {});
     };
 
     WG.shortId = function (id) { return id ? String(id).substring(0, 8) : ""; };
 
     // Native file chooser through the WPS object model (a web <input type=file> hides the path).
     // Returns the chosen path, or null when cancelled or unavailable.
-    WG.pickFile = function (title, save, initial) {
+    WG.pickFile = function (title, save, initial, extensions) {
         try {
             var dialog = WG.app().FileDialog(save ? 2 : 3); // msoFileDialogSaveAs / msoFileDialogFilePicker
             try { dialog.Title = title; } catch (e) { /* optional */ }
             try { dialog.AllowMultiSelect = false; } catch (e) { /* optional */ }
             if (initial) try { dialog.InitialFileName = initial; } catch (e) { /* optional */ }
             if (!save) {
-                try { dialog.Filters.Clear(); dialog.Filters.Add("Word 文档", "*.docx"); } catch (e) { /* optional */ }
+                try { dialog.Filters.Clear(); dialog.Filters.Add(extensions ? "文档与图片" : "Word 文档", extensions || "*.docx"); } catch (e) { /* optional */ }
             }
             if (dialog.Show() === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
         } catch (e) { /* fall back to typing the path */ }

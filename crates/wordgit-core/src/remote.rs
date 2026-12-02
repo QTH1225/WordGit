@@ -84,7 +84,7 @@ pub fn normalize_remote_url(url: &str, allow_local: bool) -> Result<String> {
 fn parse_remote(url: &str) -> Option<String> {
     let lower = url.to_ascii_lowercase();
     let scheme = ["https://", "http://", "ssh://"].into_iter().find(|s| lower.starts_with(s));
-    let (scheme, user, host, port, path) = match scheme {
+    let (scheme, user, raw_host, port, path) = match scheme {
         Some(scheme) => {
             let rest = &url[scheme.len()..];
             let (authority, path) = rest.split_once('/')?;
@@ -97,21 +97,38 @@ fn parse_remote(url: &str) -> Option<String> {
             if (scheme == "ssh://") != user.is_some() {
                 return None;
             }
-            let (host, port) = match host_port.split_once(':') {
-                Some((host, port)) => (host, Some(port)),
-                None => (host_port, None),
+            let (host, port) = if let Some(after_open) = host_port.strip_prefix('[') {
+                let (addr, after_close) = after_open.split_once(']')?;
+                let port = if after_close.is_empty() {
+                    None
+                } else {
+                    Some(after_close.strip_prefix(':')?)
+                };
+                (format!("[{addr}]"), port)
+            } else {
+                match host_port.split_once(':') {
+                    Some((host, port)) => (host.to_string(), Some(port)),
+                    None => (host_port.to_string(), None),
+                }
             };
             (scheme, user, host, port, path)
         }
         None => {
-            // scp-like `user@host:path`.
+            // scp-like `user@host:path` or `user@[ipv6]:path`.
             let (user, rest) = url.split_once('@')?;
-            let (host, path) = rest.split_once(':')?;
+            let (host, path) = if let Some(after_open) = rest.strip_prefix('[') {
+                let (addr, after_close) = after_open.split_once("]:")?;
+                (format!("[{addr}]"), after_close)
+            } else {
+                let (host, path) = rest.split_once(':')?;
+                (host.to_string(), path)
+            };
             ("", Some(user), host, None, path)
         }
     };
-    let host = host.to_ascii_lowercase();
-    if !valid_host(&host) || user.is_some_and(|u| !valid_segment(u)) {
+    let host = canonical_host(&raw_host)?;
+    let is_ipv6 = host.starts_with('[');
+    if user.is_some_and(|u| !valid_segment(u)) {
         return None;
     }
     let port = match port {
@@ -138,10 +155,20 @@ fn parse_remote(url: &str) -> Option<String> {
     let port = port.map(|p| format!(":{p}")).unwrap_or_default();
     Some(match (scheme, user) {
         ("https://" | "http://", _) => format!("{scheme}{host}{port}/{path}.git"),
-        (_, Some(user)) if port.is_empty() => format!("{user}@{host}:{path}.git"),
+        (_, Some(user)) if port.is_empty() && !is_ipv6 => format!("{user}@{host}:{path}.git"),
         (_, Some(user)) => format!("ssh://{user}@{host}{port}/{path}.git"),
         (_, None) => return None,
     })
+}
+
+/// Validates and canonicalizes a DNS name, IPv4 address, or bracketed IPv6 literal (`[::1]`).
+fn canonical_host(raw: &str) -> Option<String> {
+    if let Some(inner) = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let addr = inner.parse::<std::net::Ipv6Addr>().ok()?;
+        return Some(format!("[{addr}]"));
+    }
+    let host = raw.to_ascii_lowercase();
+    valid_host(&host).then_some(host)
 }
 
 /// A DNS name or IPv4 address: dot-separated labels of letters, digits and inner hyphens.
@@ -638,6 +665,12 @@ mod tests {
         assert_eq!(ok("ssh://git@git.example.com/zuo/paper.git"), "git@git.example.com:zuo/paper.git");
         assert_eq!(ok("ssh://git@git.example.com:2222/zuo/paper.git"), "ssh://git@git.example.com:2222/zuo/paper.git");
         assert_eq!(ok("git@server:paper.git"), "git@server:paper.git");
+        // IPv6 literals (RFC 4291 / 5952) for self-hosted Git servers.
+        assert_eq!(ok("https://[::1]/a/b"), "https://[::1]/a/b.git");
+        assert_eq!(ok("http://[FD00:0000::1]:3000/zuo/paper"), "http://[fd00::1]:3000/zuo/paper.git");
+        assert_eq!(ok("ssh://git@[2001:db8::1]/team/paper.git"), "ssh://git@[2001:db8::1]/team/paper.git");
+        assert_eq!(ok("ssh://git@[::1]:2222/team/paper"), "ssh://git@[::1]:2222/team/paper.git");
+        assert_eq!(ok("git@[::1]:zuo/paper"), "ssh://git@[::1]/zuo/paper.git");
         for bad in [
             "https://user@git.example.com/a/b",
             "https://user:pw@git.example.com/a/b",
@@ -653,7 +686,11 @@ mod tests {
             "https://git.example.com:/a/b",
             "https://-oProxyCommand=x/a/b",
             "https://git..example.com/a/b",
-            "https://[::1]/a/b",
+            "https://[::1/a/b",
+            "https://[not-ipv6]/a/b",
+            "https://[::1]extra/a/b",
+            "https://[::1]:0/a/b",
+            "https://[fe80::1%25eth0]/a/b",
             "ssh://git.example.com/a/b",
             "ssh://-oProxyCommand=x@host/a/b",
             "git@-oProxyCommand=x:a/b",

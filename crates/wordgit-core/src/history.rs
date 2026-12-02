@@ -408,6 +408,16 @@ impl Repo {
         ))
     }
 
+    /// First parent of `revision`, or `None` for a root commit.
+    pub fn first_parent(&self, revision: &str) -> Result<Option<String>> {
+        let revision = object_id(revision)?;
+        let result = self.invoke(None, None, &["rev-parse", "--verify", "-q", &format!("{revision}^1")])?;
+        if result.code == 1 {
+            return Ok(None);
+        }
+        Ok(Some(object_id(&result.text()?)?))
+    }
+
     /// A revision's own tree serves as the prepared snapshot when the working copy is replaced
     /// by exactly that revision, so publishing a restore needs no second pass over the file.
     pub fn prepared_from_revision(&self, revision: &str) -> Result<PreparedSnapshot> {

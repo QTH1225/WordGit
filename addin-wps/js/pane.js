@@ -11,9 +11,8 @@ window.onerror = function (message, source, line) {
     var documentViews = new Map();
     var loading = false, reloadQueued = false, graphGeneration = 0, graphLoading = false;
     var resolving = false, reviewReady = false, remaining = 0, reviewSignature = "", reviewTicks = 0;
+    var reviewUserExpanded = null, reviewExpanded = false;
     var observedSave = null, lastChange = "", graphError = "";
-
-    $("version").textContent = window.WORDGIT_VERSION || "";
 
     function currentDocument() {
         try {
@@ -32,10 +31,46 @@ window.onerror = function (message, source, line) {
         return !!(review && (review.source_branch || review.apply_to_original || review.record_only_merge));
     }
 
+    function setReviewExpanded(expanded) {
+        reviewExpanded = !!expanded;
+        $("paneContent").classList.toggle("review-collapsed", !reviewExpanded);
+        $("reviewToggleBar").setAttribute("aria-expanded", String(reviewExpanded));
+        $("reviewChevron").textContent = reviewExpanded ? "▾" : "▸";
+        $("reviewExpandHint").hidden = reviewExpanded;
+        $("filter").hidden = !reviewExpanded;
+        var emphasize = reviewExpanded || items.length > 0 || remaining > 0 || pendingMerge();
+        $("reviewToggleBar").classList.toggle("emphasized", emphasize);
+    }
+
+    function updateReviewExpansion() {
+        var hasItems = items.length > 0 || remaining > 0;
+        var hasFeedback = !!$("reviewStatus").textContent;
+        var shouldExpand = reviewUserExpanded !== null ? reviewUserExpanded : (pendingMerge() || hasItems || hasFeedback);
+        setReviewExpanded(shouldExpand);
+    }
+
+    function toggleReviewExpanded() {
+        reviewUserExpanded = !reviewExpanded;
+        setReviewExpanded(reviewUserExpanded);
+    }
+
+    $("reviewToggleBar").onclick = function (event) {
+        if (event.target.closest("#filter")) return;
+        toggleReviewExpanded();
+    };
+    $("reviewToggleBar").onkeydown = function (event) {
+        if (event.target.closest("#filter")) return;
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            toggleReviewExpanded();
+        }
+    };
+
     function updateButtons(view, ids) {
         var ready = status && !status.session && view.key === currentKey && !loading;
         var merging = pendingMerge(), current = selectedItem;
         var remote = ready && status.remote;
+        var linked = !!(remote && remote.linked);
         var original = ready && !status.review;
         var reviewAction = view.doc && view.key === currentKey && !loading && !view.readOnly &&
             reviewReady && !resolving && current && !current.comment;
@@ -48,14 +83,21 @@ window.onerror = function (message, source, line) {
         $("compareLatest").disabled = !ready || !status.head;
         $("importReview").disabled = !original || view.readOnly || !status.head;
         $("link").disabled = !original;
-        $("fetch").disabled = !original || !remote || !remote.linked;
+        $("remoteSyncRow").hidden = !linked;
+        $("fetch").disabled = !original || !linked;
         $("pull").disabled = $("push").disabled = $("fetch").disabled || !status.head;
         $("branchFilter").disabled = !ready || !status.branches.length;
         $("preview").disabled = !ready || graphLoading || ids.length !== 1;
         $("compare").disabled = !ready || graphLoading || !ids.length;
         $("compare").textContent = ids.length === 2 ? "对比两版" : "对比当前稿";
-        $("historyStatus").textContent = graphError || (loading || graphLoading ? "正在读取提交记录…" :
-            ids.length === 2 ? "已选中两版，可以对比。" : ids.length === 1 ? "双击预览，" + (WG.modKey || "Ctrl") + " 可选两版对比。" : "");
+        var hint = $("historyStatus");
+        var hintText = graphError || (loading || graphLoading ? "正在读取提交记录…" :
+            visibleHistory.length === 0 ? "" :
+            ids.length === 2 ? "已选中两版，可以对比。" :
+            visibleHistory.length + " 条提交 · 双击预览 · 右键更多");
+        hint.textContent = hintText;
+        hint.classList.toggle("error", !!graphError);
+        hint.hidden = !hintText;
     }
 
     function itemKey(item) {
@@ -90,6 +132,7 @@ window.onerror = function (message, source, line) {
             }).join("");
             list.scrollTop = position;
         }
+        updateReviewExpansion();
         updateButtons(view);
     }
 
@@ -181,20 +224,25 @@ window.onerror = function (message, source, line) {
         $("file").textContent = location.replace(/^.*[\\/]/, "");
         $("file").title = location;
         var working = $("state");
+        var stateClass = "";
         if (!view.doc) working.textContent = "未打开文档";
-        else if (view.error) working.textContent = view.error;
+        else if (view.error) { working.textContent = view.error; stateClass = "state-error"; }
         else if (status && status.session) working.textContent = "临时预览或比较稿";
         else if (loading) working.textContent = "正在检查修改…";
-        else if (!status) working.textContent = "无法读取文档状态";
-        else if (!view.saved) working.textContent = "有未保存修改";
-        else if (pendingMerge()) working.textContent = "合并审阅稿";
+        else if (!status) { working.textContent = "无法读取文档状态"; stateClass = "state-error"; }
+        else if (!view.saved) { working.textContent = "有未保存修改"; stateClass = "state-dirty"; }
+        else if (pendingMerge()) { working.textContent = "合并审阅稿"; stateClass = "state-dirty"; }
         else if (status.workingState === "noCommit") working.textContent = "尚无提交";
-        else if (status.workingState === "clean") working.textContent = "与最新提交一致";
-        else working.textContent = "有未提交修改";
+        else if (status.workingState === "clean") { working.textContent = "与最新提交一致"; stateClass = "state-clean"; }
+        else { working.textContent = "有未提交修改"; stateClass = "state-dirty"; }
+        working.className = "pane-state pane-ellipsis" + (stateClass ? " " + stateClass : "");
         working.title = working.textContent;
-        var caption = remote && remote.linked ? remote.caption : "尚未关联远程仓库";
+
+        var linked = !!(remote && remote.linked);
+        var caption = linked ? remote.caption : "尚未关联远程仓库";
         var project = status && status.project ? "项目「" + WG.projectName(status.project.root) + "」 · " : "";
         $("remoteCaption").textContent = project + caption;
+        $("remoteCaption").classList.toggle("linked", linked);
         $("remoteCaption").title = (project ? "项目内所有稿件共用这个远程仓库。\n" : "") +
             (remote && remote.url ? remote.url + "\n" + (remote.caption || "") : caption);
     }
@@ -222,7 +270,7 @@ window.onerror = function (message, source, line) {
         } catch (error) {
             if (generation === graphGeneration) {
                 graphError = WG.errorText(error);
-                renderGraph([], [], [], "无法读取提交记录");
+                renderGraph([], [], [], "未能加载提交记录");
             }
         } finally {
             if (generation === graphGeneration) {
@@ -246,7 +294,9 @@ window.onerror = function (message, source, line) {
         graphLoading = false;
         reviewReady = false;
         reviewTicks = 0;
+        reviewUserExpanded = null;
         $("reviewStatus").textContent = "";
+        setReviewExpanded(false);
         showBranches();
         renderGraph([], [], [], view.path ? "正在读取提交记录…" : "保存文档后即可提交版本。");
     }
@@ -257,7 +307,7 @@ window.onerror = function (message, source, line) {
         var view = currentDocument();
         var remembered = view.key !== currentKey && documentViews.get(view.key);
         switchDocument(view);
-        var keep = remembered ? remembered.ids : graphView.selected();
+        var keep = remembered ? remembered.ids : (graphView ? graphView.selected() : []);
         showStatus(view);
         updateButtons(view);
         try {
@@ -277,7 +327,7 @@ window.onerror = function (message, source, line) {
             status = null;
             showBranches();
             graphError = WG.errorText(error);
-            renderGraph([], [], [], "无法读取提交记录");
+            renderGraph([], [], [], "未能加载提交记录");
             loadItems(view);
         } finally {
             loading = false;
@@ -300,6 +350,64 @@ window.onerror = function (message, source, line) {
         });
     }
 
+    function compareSelected() {
+        var ids = graphView ? graphView.selected() : [];
+        if (!ids.length) return;
+        var order = visibleHistory.map(function (r) { return r.id; });
+        ids.sort(function (a, b) { return order.indexOf(b) - order.indexOf(a); });
+        run(function () { return WG.compareVersions(ids[0], ids[1] || null); });
+    }
+
+    // ---- Commit context menu ----
+    var menu = $("commitMenu");
+    function hideMenu() { menu.hidden = true; }
+    document.addEventListener("click", hideMenu);
+    document.addEventListener("keydown", function (event) { if (event.key === "Escape") hideMenu(); });
+    window.addEventListener("blur", hideMenu);
+
+    $("graph").addEventListener("contextmenu", function (event) {
+        var node = event.target.closest(".commit");
+        if (!node || !graphView || loading || graphLoading || !status || status.session) return;
+        event.preventDefault();
+        var revision = visibleHistory[+node.dataset.index];
+        if (!revision) return;
+        var ids = graphView.selected();
+        if (ids.indexOf(revision.id) < 0 && graphView.selectId) {
+            graphView.selectId(revision.id);
+            ids = graphView.selected();
+        }
+        var view = currentDocument();
+        var original = !status.review && !view.readOnly;
+        var single = ids.length === 1;
+        menu.querySelector('[data-action="preview"]').disabled = !single;
+        var compareBtn = $("menuCompare");
+        compareBtn.textContent = ids.length === 2 ? "对比两版" : "对比当前稿";
+        compareBtn.disabled = !ids.length;
+        menu.querySelector('[data-action="summary"]').disabled = !single;
+        menu.querySelector('[data-action="export"]').disabled = !single;
+        menu.querySelector('[data-action="restore"]').disabled = !single || !original;
+        menu.querySelector('[data-action="createBranch"]').disabled = !single || !!status.review;
+        menu.hidden = false;
+        var x = Math.min(event.clientX, Math.max(4, window.innerWidth - menu.offsetWidth - 6));
+        var y = Math.min(event.clientY, Math.max(4, window.innerHeight - menu.offsetHeight - 6));
+        menu.style.left = x + "px";
+        menu.style.top = y + "px";
+    });
+
+    menu.addEventListener("click", function (event) {
+        var button = event.target.closest("button[data-action]");
+        if (!button || button.disabled) return;
+        var action = button.dataset.action;
+        var ids = graphView ? graphView.selected() : [];
+        hideMenu();
+        if (action === "preview" && ids.length === 1) run(function () { return WG.preview(ids[0]); });
+        else if (action === "compare") compareSelected();
+        else if (action === "summary" && ids.length === 1) run(function () { return WG.diffSummary(ids[0]); });
+        else if (action === "export" && ids.length === 1) run(function () { return WG.exportVersion(ids[0]); });
+        else if (action === "restore" && ids.length === 1) run(function () { return WG.restoreVersion(ids[0]); }, true);
+        else if (action === "createBranch" && ids.length === 1) run(function () { return WG.createBranch(ids[0]); }, true);
+    });
+
     $("branchFilter").onchange = function () {
         var view = currentDocument();
         if (status && !status.session && view.key === currentKey) fetchGraph(view, graphView ? graphView.selected() : []);
@@ -316,20 +424,14 @@ window.onerror = function (message, source, line) {
         var ids = graphView.selected();
         if (ids.length === 1) run(function () { return WG.preview(ids[0]); });
     };
-    $("compare").onclick = function () {
-        var ids = graphView.selected();
-        if (!ids.length) return;
-        var order = visibleHistory.map(function (r) { return r.id; });
-        ids.sort(function (a, b) { return order.indexOf(b) - order.indexOf(a); });
-        run(function () { return WG.compareVersions(ids[0], ids[1] || null); });
-    };
-    $("about").onclick = function () { WG.about(); };
+    $("compare").onclick = compareSelected;
 
     var splitter = $("splitter"), split = $("paneContent");
     function resizeReview(height) {
         var total = split.clientHeight;
-        var available = Math.max(106, total - 235);
-        var size = Math.min(available, Math.max(106, height));
+        if (total <= 0) return;
+        var available = Math.max(78, total - 140);
+        var size = Math.min(available, Math.max(78, height));
         split.style.setProperty("--review-height", size + "px");
         splitter.setAttribute("aria-valuenow", String(Math.round(size / total * 100)));
     }
@@ -340,7 +442,7 @@ window.onerror = function (message, source, line) {
     splitter.onkeydown = function (event) {
         if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
         event.preventDefault();
-        resizeReview($("items").closest(".pane-review").offsetHeight + (event.key === "ArrowDown" ? 16 : -16));
+        resizeReview($("reviewBody").offsetHeight + (event.key === "ArrowDown" ? 16 : -16));
     };
 
     try {

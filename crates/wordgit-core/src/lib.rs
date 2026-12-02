@@ -10,6 +10,7 @@
 //! either implementation are readable by the other, and committing the same file produces the
 //! same snapshot tree.
 
+pub mod diff;
 pub mod docx;
 pub mod fsutil;
 pub mod git;

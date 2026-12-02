@@ -8,6 +8,8 @@ namespace WordGit
     // A single opaque surface covers child HWNDs until the complete pane is ready.
     internal sealed class PaneLoadingFrame : Control
     {
+        private PaneTheme theme = PaneTheme.Current();
+
         internal Func<int> ReviewHeight;
         internal Func<int> FooterHeight;
         // Set the first time the surface actually reaches the screen.
@@ -17,7 +19,8 @@ namespace WordGit
         internal PaneLoadingFrame()
         {
             Dock = DockStyle.Fill;
-            BackColor = SystemColors.Control;
+            BackColor = theme.Canvas;
+            ForeColor = theme.Ink;
             TabStop = false;
             AccessibleName = "WordGit 正在加载";
             AccessibleDescription = "正在读取批注、修订和提交记录。";
@@ -25,9 +28,18 @@ namespace WordGit
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
         }
 
+        internal void ApplyTheme(PaneTheme next)
+        {
+            if (next == null) return;
+            theme = next;
+            BackColor = theme.Canvas;
+            ForeColor = theme.Ink;
+            Invalidate();
+        }
+
         protected override void OnPaintBackground(PaintEventArgs args)
         {
-            args.Graphics.Clear(BackColor);
+            args.Graphics.Clear(theme.Canvas);
         }
 
         protected override void OnPaint(PaintEventArgs args)
@@ -40,51 +52,76 @@ namespace WordGit
                 if (firstPaint != null) firstPaint();
             }
             var graphics = args.Graphics;
-            graphics.Clear(BackColor);
+            graphics.Clear(theme.Canvas);
             if (ClientSize.Width < 40 || ClientSize.Height < 120) return;
             var padding = Math.Max(10, Font.Height / 2);
             var width = Math.Max(1, ClientSize.Width - 2 * padding);
-            var footer = FooterHeight == null ? 24 : FooterHeight();
-            var split = ReviewHeight == null ? ClientSize.Height * 3 / 8 : ReviewHeight();
-            split = Math.Max(110, Math.Min(split, ClientSize.Height - footer - 170));
-            using (var border = new Pen(SystemColors.ControlDark))
-            using (var bar = new SolidBrush(SystemColors.ControlLight))
-            using (var surface = new SolidBrush(SystemColors.Window))
+            var footer = FooterHeight == null ? 0 : FooterHeight();
+            using (var border = new Pen(theme.Border))
+            using (var bar = new SolidBrush(theme.Placeholder))
+            using (var strip = new SolidBrush(theme.StripBg))
+            using (var surface = new SolidBrush(theme.Surface))
+            using (var card = new SolidBrush(theme.CardBg))
             using (var heading = new Font(Font, FontStyle.Bold))
             {
-                TextRenderer.DrawText(graphics, "批注与修订", heading,
-                    new Rectangle(padding, padding, width, Font.Height + 6), ForeColor,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-                var reviews = new Rectangle(padding, padding + Font.Height + 14,
-                    width, Math.Max(36, split - Font.Height - padding - 52));
-                graphics.FillRectangle(surface, reviews);
-                graphics.DrawRectangle(border, reviews);
-                DrawMessage(graphics, reviews, "正在加载批注与修订…");
-                var buttonTop = reviews.Bottom + 8;
-                graphics.FillRectangle(bar, padding, buttonTop, Math.Min(70, width / 3), 24);
-                graphics.FillRectangle(bar, padding + Math.Min(70, width / 3) + 8,
-                    buttonTop, Math.Min(70, width / 3), 24);
+                var y = padding;
+                // Top document header skeleton
+                graphics.FillRectangle(bar, padding, y + 4, Math.Max(60, width * 2 / 5), 14);
+                graphics.FillRectangle(bar, padding + width - Math.Min(56, width / 4), y, Math.Min(56, width / 4), 24);
+                y += 30;
+                graphics.FillRectangle(bar, padding, y, Math.Max(50, width * 3 / 5), 11);
+                y += 20;
 
-                var lower = split + 12;
-                TextRenderer.DrawText(graphics, "提交记录", heading,
-                    new Rectangle(padding, lower, width, Font.Height + 6), ForeColor,
+                // Primary action buttons skeleton
+                var gap = 6;
+                var buttonWidth = Math.Max(20, (width - 2 * gap) / 3);
+                for (var i = 0; i < 3; i++)
+                    graphics.FillRectangle(bar, padding + i * (buttonWidth + gap), y, buttonWidth, 28);
+                y += 36;
+
+                // Compact remote bar skeleton
+                var remoteRect = new Rectangle(padding, y, width, 30);
+                graphics.FillRectangle(card, remoteRect);
+                graphics.DrawRectangle(border, remoteRect);
+                graphics.FillRectangle(bar, padding + 8, y + 9, Math.Max(40, width / 2), 11);
+                y += 38;
+
+                // Review toggle strip skeleton
+                var reviewStrip = new Rectangle(0, y, ClientSize.Width, 28);
+                graphics.FillRectangle(strip, reviewStrip);
+                graphics.DrawLine(border, 0, y, ClientSize.Width, y);
+                graphics.DrawLine(border, 0, reviewStrip.Bottom, ClientSize.Width, reviewStrip.Bottom);
+                TextRenderer.DrawText(graphics, "▸ 批注与修订", Font,
+                    new Rectangle(padding, y, width, 28), theme.MutedInk,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-                var lineTop = lower + Font.Height + 16;
-                graphics.FillRectangle(bar, padding, lineTop, Math.Max(40, width * 2 / 3), 10);
-                graphics.FillRectangle(bar, padding, lineTop + 20, Math.Max(30, width / 2), 10);
-                var historyTop = lineTop + 44;
-                var history = new Rectangle(padding, historyTop, width,
-                    Math.Max(30, ClientSize.Height - footer - padding - historyTop));
+                y = reviewStrip.Bottom + 8;
+
+                // Commit graph skeleton
+                TextRenderer.DrawText(graphics, "提交记录", heading,
+                    new Rectangle(padding, y, width, Font.Height + 6), theme.Ink,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                y += Font.Height + 12;
+                var actionsHeight = 36;
+                var historyHeight = Math.Max(44, ClientSize.Height - footer - padding - actionsHeight - y);
+                var history = new Rectangle(padding, y, width, historyHeight);
                 graphics.FillRectangle(surface, history);
                 graphics.DrawRectangle(border, history);
                 DrawMessage(graphics, history, "正在加载分支和提交记录…");
+
+                var actionTop = history.Bottom + 8;
+                if (actionTop + 26 <= ClientSize.Height - footer)
+                {
+                    var half = Math.Max(20, (width - gap) / 2);
+                    graphics.FillRectangle(bar, padding, actionTop, half, 26);
+                    graphics.FillRectangle(bar, padding + half + gap, actionTop, width - half - gap, 26);
+                }
             }
         }
 
         private void DrawMessage(Graphics graphics, Rectangle bounds, string text)
         {
             bounds.Inflate(-8, -4);
-            TextRenderer.DrawText(graphics, text, Font, bounds, SystemColors.GrayText,
+            TextRenderer.DrawText(graphics, text, Font, bounds, theme.MutedInk,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
         }
     }

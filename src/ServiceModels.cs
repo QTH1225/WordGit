@@ -268,7 +268,7 @@ namespace WordGit
     {
         internal sealed class File
         {
-            internal string Path, Branch, WorkingState;
+            internal string Id, Path, Branch, WorkingState;
             internal RemoteState Remote;
         }
 
@@ -306,6 +306,7 @@ namespace WordGit
                 var file = item as Dictionary<string, object>;
                 overview.Files.Add(new File
                 {
+                    Id = Json.String(file, "id"),
                     Path = Json.String(file, "path"),
                     Branch = Json.String(file, "branch"),
                     WorkingState = Json.String(file, "workingState"),
@@ -387,6 +388,148 @@ namespace WordGit
                 Session = Json.String(value, "session"),
                 Original = Json.String(value, "original"),
                 Revised = Json.String(value, "revised"),
+            };
+        }
+    }
+
+    internal sealed class ServiceInfo
+    {
+        public string Version, Os, Arch, Home, DataDirectory, Sessions;
+
+        internal static ServiceInfo From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            return new ServiceInfo
+            {
+                Version = Json.String(value, "version"),
+                Os = Json.String(value, "os"),
+                Arch = Json.String(value, "arch"),
+                Home = Json.String(value, "home"),
+                DataDirectory = Json.String(value, "dataDirectory"),
+                Sessions = Json.String(value, "sessions"),
+            };
+        }
+    }
+
+    internal sealed class CommitResult
+    {
+        public string Commit, Message, Branch;
+
+        internal static CommitResult From(Dictionary<string, object> value)
+        {
+            return new CommitResult
+            {
+                Commit = Json.String(value, "commit"),
+                Message = Json.String(value, "message"),
+                Branch = Json.String(value, "branch"),
+            };
+        }
+    }
+
+    internal sealed class ExportResult
+    {
+        public string File, Message;
+
+        internal static ExportResult From(Dictionary<string, object> value)
+        {
+            return new ExportResult
+            {
+                File = Json.String(value, "file"),
+                Message = Json.String(value, "message"),
+            };
+        }
+    }
+
+    internal sealed class PullResult
+    {
+        public string Action, Message, Source, Plan, Document;
+
+        internal static PullResult From(Dictionary<string, object> value)
+        {
+            return new PullResult
+            {
+                Action = Json.String(value, "action") ?? "none",
+                Message = Json.String(value, "message"),
+                Source = Json.String(value, "source"),
+                Plan = Json.String(value, "plan"),
+                Document = Json.String(value, "document"),
+            };
+        }
+    }
+
+    internal sealed class CloneResult
+    {
+        public string Message;
+        public string[] Documents;
+
+        internal static CloneResult From(Dictionary<string, object> value)
+        {
+            return new CloneResult
+            {
+                Message = Json.String(value, "message"),
+                Documents = Json.Strings(value, "documents"),
+            };
+        }
+    }
+
+    internal sealed class ImportReviewResult
+    {
+        public string Message, Source;
+
+        internal static ImportReviewResult From(Dictionary<string, object> value)
+        {
+            return new ImportReviewResult
+            {
+                Message = Json.String(value, "message"),
+                Source = Json.String(value, "source"),
+            };
+        }
+    }
+
+    internal sealed class DataDirectoryResult
+    {
+        public string Message, DataDirectory;
+
+        internal static DataDirectoryResult From(Dictionary<string, object> value)
+        {
+            return new DataDirectoryResult
+            {
+                Message = Json.String(value, "message"),
+                DataDirectory = Json.String(value, "dataDirectory"),
+            };
+        }
+    }
+
+    internal sealed class DiffSummary
+    {
+        public bool HasHead, Unchanged, FormatOnly;
+        public int AddedParagraphs, RemovedParagraphs, ModifiedParagraphs;
+        public int MediaAdded, MediaRemoved, MediaModified;
+        public int TablesDelta, CommentsDelta, EquationsDelta;
+        public string[] ChangedSections;
+        public string DiffText, SuggestedSubject, SuggestedBody;
+
+        internal static DiffSummary From(Dictionary<string, object> value)
+        {
+            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回变更摘要。");
+            return new DiffSummary
+            {
+                HasHead = Json.Bool(value, "hasHead"),
+                Unchanged = Json.Bool(value, "unchanged"),
+                FormatOnly = Json.Bool(value, "formatOnly"),
+                AddedParagraphs = Json.Int(value, "addedParagraphs"),
+                RemovedParagraphs = Json.Int(value, "removedParagraphs"),
+                ModifiedParagraphs = Json.Int(value, "modifiedParagraphs"),
+                MediaAdded = Json.Int(value, "mediaAdded"),
+                MediaRemoved = Json.Int(value, "mediaRemoved"),
+                MediaModified = Json.Int(value, "mediaModified"),
+                TablesDelta = Json.Int(value, "tablesDelta"),
+                CommentsDelta = Json.Int(value, "commentsDelta"),
+                EquationsDelta = Json.Int(value, "equationsDelta"),
+                ChangedSections = Json.Strings(value, "changedSections"),
+                DiffText = Json.String(value, "diffText") ?? "",
+                SuggestedSubject = Json.String(value, "suggestedSubject") ?? "",
+                SuggestedBody = Json.String(value, "suggestedBody") ?? "",
             };
         }
     }

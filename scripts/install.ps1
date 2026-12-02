@@ -15,6 +15,8 @@ $WordGitConnectClsid = '{C5707F76-F46F-4A11-800B-18E7D98377D3}'
 $WordGitPaneClsid = '{F55EC3C1-B725-4ED8-9CA6-ED51D07C3361}'
 $WordGitConnectProgId = 'WordGit.Connect'
 $WordGitPaneProgId = 'WordGit.HistoryPane'
+$WordGitWorkspaceClsid = '{0A5CA3F1-133A-4E74-9498-50CD373364BE}'
+$WordGitWorkspaceProgId = 'WordGit.WorkspacePane'
 $WordGitStartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Get-WordGitRegistryViews {
@@ -127,8 +129,11 @@ function Register-WordGitClass($Base, [string]$ClassId, [string]$ProgId, [string
 function Register-WordGitPlugin($Base, [string]$Assembly, [string]$Version, [string]$CodeBase) {
     Register-WordGitClass $Base $WordGitConnectClsid $WordGitConnectProgId $Assembly $Version $CodeBase 'Both'
     Register-WordGitClass $Base $WordGitPaneClsid $WordGitPaneProgId $Assembly $Version $CodeBase 'Apartment'
-    $control = $Base.CreateSubKey("Software\Classes\CLSID\$WordGitPaneClsid\Control")
-    $control.Dispose()
+    Register-WordGitClass $Base $WordGitWorkspaceClsid $WordGitWorkspaceProgId $Assembly $Version $CodeBase 'Apartment'
+    foreach ($classId in @($WordGitPaneClsid, $WordGitWorkspaceClsid)) {
+        $control = $Base.CreateSubKey("Software\Classes\CLSID\$classId\Control")
+        $control.Dispose()
+    }
     $addin = "Software\Microsoft\Office\Word\Addins\$WordGitConnectProgId"
     Set-WordGitRegistryValue $Base $addin 'FriendlyName' 'WordGit'
     Set-WordGitRegistryValue $Base $addin 'Description' 'Word 本地 Git 版本管理'
@@ -155,6 +160,8 @@ function Remove-WordGitRegistration($Base) {
         "Software\Classes\$WordGitConnectProgId",
         "Software\Classes\CLSID\$WordGitPaneClsid",
         "Software\Classes\$WordGitPaneProgId",
+        "Software\Classes\CLSID\$WordGitWorkspaceClsid",
+        "Software\Classes\$WordGitWorkspaceProgId",
         'Software\Microsoft\Windows\CurrentVersion\Uninstall\WordGit'
     )) { $Base.DeleteSubKeyTree($path, $false) }
     try {

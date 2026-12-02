@@ -19,7 +19,7 @@
             if (message) await WG.notify(message, "WordGit · " + title);
         } catch (error) {
             WG.touch();
-            await WG.notify(WG.errorText(error), "WordGit · " + title);
+            await WG.notify(WG.formatError(error), "WordGit · " + title);
         } finally {
             busy = null;
         }
@@ -86,14 +86,43 @@
             var target = ctx.status.historyPath.replace(/^.*[\\/]/, "");
             var finishing = review && review.record_only_merge;
             if (finishing && ctx.doc.Revisions.Count > 0) throw new Error("合并稿仍有待处理的修订，请先逐条接受或拒绝。");
-            var answer = await WG.ask((finishing ? "完成合并到「" : "提交到「") + target + "」 · " + ctx.status.branch, {
-                label: "提交标题", detailLabel: "详细内容（可选）", value: finishing ? "合并审阅稿" : "", multiline: true, ok: finishing ? "完成合并" : "提交"
-            });
+            var snapshot = null;
+            if (!ctx.doc.Saved) {
+                try {
+                    var info = await WG.call("info", {});
+                    if (info && info.sessions) {
+                        var candidate = String(info.sessions).replace(/[\\/]+$/, "") + "/diff-" + WG.newOperationId() + ".xml";
+                        WG.writeComparisonSnapshot(ctx.doc, candidate);
+                        snapshot = candidate;
+                    }
+                } catch (e) { snapshot = null; }
+            }
+            var answer;
+            try {
+                answer = await WG.ask((finishing ? "完成合并到「" : "提交到「") + target + "」 · " + ctx.status.branch, {
+                    label: "提交标题", detailLabel: "详细内容（可选）", value: finishing ? "合并审阅稿" : "", multiline: true,
+                    ok: finishing ? "完成合并" : "提交", diffDocument: ctx.path, diffSnapshot: snapshot, documentName: target
+                });
+            } finally {
+                if (snapshot) WG.removeComparisonSnapshot(snapshot);
+            }
             if (!answer) return null;
             WG.saveDocument(ctx.doc);
             var message = answer.detail ? answer.value + "\n\n" + answer.detail : answer.value;
             var result = await WG.call("commit", { document: ctx.path, message: message, author: WG.userName(), expectedHead: ctx.status.head });
             return result.message;
+        });
+    };
+
+    WG.diffSummary = function (revision) {
+        return WG.run("变更摘要", async function () {
+            var ctx = await currentStatus(false);
+            requireHead(ctx.status);
+            var summary = await WG.call("version/diff-summary", { document: ctx.path, revision: revision || null });
+            var lines = [];
+            if (summary.suggestedSubject) lines.push("摘要标题：" + summary.suggestedSubject);
+            if (summary.diffText) lines.push(summary.diffText);
+            return lines.join("\n\n") || "没有检测到内容改动。";
         });
     };
 
@@ -114,13 +143,16 @@
         });
     };
 
-    WG.exportVersion = function () {
+    WG.exportVersion = function (revision) {
         return WG.run("另存旧版", async function () {
             var ctx = await currentStatus(false);
             requireHead(ctx.status);
-            var picked = await pickRevision(ctx.status, "另存旧版", "选择要另存为新文档的版本。新文档保存在原稿所在文件夹。", { action: "另存" });
-            if (!picked) return null;
-            var result = await WG.call("version/export", { document: ctx.path, revision: picked.revision });
+            if (!revision) {
+                var picked = await pickRevision(ctx.status, "另存旧版", "选择要另存为新文档的版本。新文档保存在原稿所在文件夹。", { action: "另存" });
+                if (!picked) return null;
+                revision = picked.revision;
+            }
+            var result = await WG.call("version/export", { document: ctx.path, revision: revision });
             await WG.open(result.file, false);
             return result.message;
         });
@@ -415,7 +447,7 @@
             requireOriginal(ctx.status, "关联远程仓库");
             var remote = ctx.status.remote || {};
             var project = ctx.status.project;
-            var options = await WG.dialog("remote", project ? "WordGit · 关联项目仓库" : "WordGit · 关联远程仓库", 560, 380, {
+            var options = await WG.dialog("remote", project ? "WordGit · 关联项目仓库" : "WordGit · 关联远程仓库", 580, 440, {
                 clone: false, url: remote.url || "", branch: remote.remote_branch || "main", project: project ? projectName(project.root) : null
             });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
@@ -428,45 +460,68 @@
 
     WG.cloneRemote = function () {
         return WG.run("克隆仓库", async function () {
-            var options = await WG.dialog("remote", "WordGit · 克隆远程仓库", 560, 440, { clone: true, branch: "main" });
+            var options = await WG.dialog("remote", "WordGit · 克隆远程仓库", 580, 500, { clone: true, branch: "main" });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
             var result = await WG.withProgress("克隆仓库", "正在下载远程历史…", function (operation) {
                 return WG.call("project/clone", { url: options.url, branch: options.branch, folder: options.folder, operation: operation });
             });
             var documents = result.documents || [];
             if (documents.length) await WG.open(documents[0], false);
-            return documents.length > 1 ? result.message + "\n已打开第一份稿件，其余稿件可在「项目」中打开。" : result.message;
+            return documents.length > 1 ? result.message + "\n已打开第一份稿件，其余稿件可在「项目概览」中打开。" : result.message;
         });
     };
+
+    async function handleProjectOverview(overview) {
+        var action = await WG.dialog("project", "WordGit · 项目「" + projectName(overview.root) + "」", 700, 480, { mode: "overview", project: overview });
+        if (!action) return null;
+        if (action.action === "open") {
+            var existing = WG.findDocument(action.document);
+            if (existing) existing.Activate();
+            else await WG.open(action.document, false);
+            return null;
+        }
+        if (action.action === "relink") {
+            var relinked = await WG.call("project/relink", { folder: overview.root, id: action.id, target: action.target });
+            return relinked.message;
+        }
+        var endpoints = { fetch: "project/fetch", push: "project/push", receive: "project/receive" };
+        var titles = { fetch: "正在获取整个项目…", push: "正在推送整个项目…", receive: "正在获取新稿件…" };
+        var result = await WG.withProgress("项目概览", titles[action.action], function (operation) {
+            return WG.call(endpoints[action.action], { folder: overview.root, operation: operation });
+        });
+        return result.message;
+    }
+
+    async function createProjectInFolder(folder) {
+        var choice = await WG.dialog("project", "WordGit · 设为项目", 580, 380, { mode: "create", folder: folder });
+        if (!choice) return null;
+        var created = await WG.withProgress("设为项目", "正在创建项目并并入已有历史…", function () {
+            return WG.call("project/create", { folder: choice.folder });
+        });
+        return created.message;
+    }
 
     // Without a project: make a folder one. In a project: list its documents and run the
     // actions that cover all of them.
     WG.project = function () {
-        return WG.run("项目", async function () {
+        return WG.run("项目概览", async function () {
             var ctx = await currentStatus(false);
             var original = ctx.status.historyPath || ctx.path;
             if (!ctx.status.project) {
                 var folder = original.replace(/[\\/][^\\/]*$/, "");
-                var choice = await WG.dialog("project", "WordGit · 设为项目", 560, 330, { mode: "create", folder: folder });
-                if (!choice) return null;
-                var created = await WG.withProgress("设为项目", "正在创建项目并并入已有历史…", function () {
-                    return WG.call("project/create", { folder: choice.folder });
-                });
-                return created.message;
+                return createProjectInFolder(folder);
             }
             var overview = (await WG.call("project/status", { document: original })).project;
-            var action = await WG.dialog("project", "WordGit · 项目「" + projectName(overview.root) + "」", 640, 460, { mode: "overview", project: overview });
-            if (!action) return null;
-            if (action.action === "open") {
-                await WG.open(action.document, false);
-                return null;
-            }
-            var endpoints = { fetch: "project/fetch", push: "project/push", receive: "project/receive" };
-            var titles = { fetch: "正在获取整个项目…", push: "正在推送整个项目…", receive: "正在获取新稿件…" };
-            var result = await WG.withProgress("项目", titles[action.action], function (operation) {
-                return WG.call(endpoints[action.action], { folder: overview.root, operation: operation });
-            });
-            return result.message;
+            return handleProjectOverview(overview);
+        });
+    };
+
+    WG.projectForFolder = function (folder, isProject) {
+        return WG.run(isProject ? "项目概览" : "设为项目", async function () {
+            if (!folder) return null;
+            if (!isProject) return createProjectInFolder(folder);
+            var overview = (await WG.call("project/status", { folder: folder })).project;
+            return handleProjectOverview(overview);
         });
     };
 
@@ -499,13 +554,27 @@
 
     // ---- pane -------------------------------------------------------------------------------------
 
+    WG.showWorkspacePane = function () {
+        var app = WG.app();
+        var id = app.PluginStorage.getItem("wordgit.workspace");
+        var pane = null;
+        try { pane = id ? app.GetTaskPane(id) : null; } catch (e) { /* closed pane */ }
+        if (!pane) {
+            pane = app.CreateTaskPane(WG.baseUrl() + "ui/workspace.html", "项目管理");
+            app.PluginStorage.setItem("wordgit.workspace", pane.ID);
+            try { pane.DockPosition = 0; } catch (e) { /* host default */ }
+            try { pane.Width = 340; } catch (e) { /* host default */ }
+        }
+        pane.Visible = true;
+    };
+
     WG.showPane = function () {
         var app = WG.app();
         var id = app.PluginStorage.getItem("wordgit.pane");
         var pane = null;
         try { pane = id ? app.GetTaskPane(id) : null; } catch (e) { pane = null; }
         if (!pane) {
-            pane = app.CreateTaskPane(WG.baseUrl() + "ui/pane.html", "WordGit · 批注、修订与提交");
+            pane = app.CreateTaskPane(WG.baseUrl() + "ui/pane.html", "提交与审阅");
             app.PluginStorage.setItem("wordgit.pane", pane.ID);
             try { pane.DockPosition = 2; } catch (e) { /* right */ }
             try { pane.Width = 420; } catch (e) { /* keep the host default */ }
@@ -518,7 +587,9 @@
         return WG.run("关于", async function () {
             var info = null, error = null;
             try { info = await WG.call("info", {}); } catch (e) { error = WG.errorText(e); }
-            await WG.dialog("about", "WordGit", 460, 340, { info: info, error: error });
+            var report = WG.buildDiagnosticReport(info, error);
+            var choice = await WG.dialog("about", "WordGit", 480, 360, { info: info, error: error, diagnostics: report });
+            if (choice === "updates") return WG.showUpdates();
             return null;
         });
     };

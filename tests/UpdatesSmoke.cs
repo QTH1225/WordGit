@@ -32,7 +32,8 @@ namespace WordGit
                     return result.State == UpdateState.Unavailable ? 1 : 0;
                 }
                 Run().GetAwaiter().GetResult();
-                Console.WriteLine("PASS: stable and Beta ordering, trusted download, malformed/draft releases, HTTP failures, cancellation and request destination.");
+                VerifyAiAndDiagnostics().GetAwaiter().GetResult();
+                Console.WriteLine("PASS: stable and Beta ordering, trusted download, malformed/draft releases, HTTP failures, cancellation, AI commit assistant, and diagnostics.");
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
@@ -99,6 +100,105 @@ namespace WordGit
                 try { await UpdateChecker.CheckAsync(current, false, client, cancellation.Token); }
                 catch (OperationCanceledException) { cancelled = true; }
                 Require(cancelled, "Closing update window does not cancel the request");
+            }
+        }
+
+        private static async Task VerifyAiAndDiagnostics()
+        {
+            // DPAPI secret round-trip
+            var secret = "sk-test-secret-key-1234567890";
+            var cipher = AiCommitSettings.ProtectSecret(secret);
+            Require(!String.IsNullOrEmpty(cipher) && cipher != secret, "DPAPI did not encrypt the API key");
+            Require(AiCommitSettings.UnprotectSecret(cipher) == secret, "DPAPI round-trip failed");
+            Require(AiCommitSettings.CheckLocalEndpoint("http://localhost:11434/v1") &&
+                AiCommitSettings.CheckLocalEndpoint("http://127.0.0.1:1234/v1") &&
+                !AiCommitSettings.CheckLocalEndpoint("https://api.deepseek.com/v1"), "Local endpoint detection failed");
+
+            Require(CommitAssistant.ResolveChatEndpoint("https://api.deepseek.com/v1/") == "https://api.deepseek.com/v1/chat/completions",
+                "Base URL endpoint resolution failed");
+            Require(CommitAssistant.ResolveChatEndpoint("https://api.openai.com/v1/chat/completions") == "https://api.openai.com/v1/chat/completions",
+                "Full chat/completions URL was double-appended");
+
+            // Reasoning tag, markdown fence & prefix stripping
+            var parsed = CommitAssistant.ParseSuggestion(
+                "<think>分析改动...</think>\n```markdown\n标题：「更新实验方法与结果」\n\n- 补充试件参数\n- 新增图 3 对比曲线\n```", false);
+            Require(parsed.Subject == "「更新实验方法与结果」" && parsed.Body.Contains("- 补充试件参数"),
+                "AI suggestion parser failed to clean reasoning tags or fences");
+            var concise = CommitAssistant.ParseSuggestion("提交标题：\"优化结论表述\"\n\n- 额外行", true);
+            Require(concise.Subject == "优化结论表述" && concise.Body == "", "Concise mode kept extra body lines");
+
+            // DiffSummary deserialization
+            var diffJson = Json.Parse("{\"hasHead\":true,\"unchanged\":false,\"formatOnly\":false,\"addedParagraphs\":2,\"removedParagraphs\":1,\"modifiedParagraphs\":1,\"mediaAdded\":1,\"changedSections\":[\"2 实验方法\"],\"diffText\":\"+ 新增段\",\"suggestedSubject\":\"更新「2 实验方法」\",\"suggestedBody\":\"- 变更概览：修改 1 段，新增 2 段\"}");
+            var diff = DiffSummary.From(diffJson);
+            Require(diff.HasHead && diff.AddedParagraphs == 2 && diff.ChangedSections.Length == 1 && diff.ChangedSections[0] == "2 实验方法",
+                "DiffSummary JSON parsing failed");
+
+            // Offline local rule-based fallback when AI is unconfigured
+            var local = await CommitAssistant.GenerateAsync(diff, "论文.docx", new AiCommitSettings(), null, CancellationToken.None);
+            Require(!local.UsedAi && local.Subject == "更新「2 实验方法」" && local.Body.Contains("变更概览"),
+                "Offline fallback did not use local diff summary");
+
+            // Stubbed OpenAI-compatible HTTP call (remote with Bearer key + local Ollama without key)
+            var aiHandler = new StubAiHandler();
+            using (var http = new HttpClient(aiHandler))
+            {
+                var remoteCfg = new AiCommitSettings { BaseUrl = "https://api.deepseek.com/v1", Model = "deepseek-chat", ApiKey = secret, Style = "detailed" };
+                var aiResult = await CommitAssistant.GenerateAsync(diff, "论文.docx", remoteCfg, http, CancellationToken.None);
+                Require(aiResult.UsedAi && aiResult.Subject == "更新实验方法并补充配图" && aiResult.Body.Contains("- 完善实验步骤") &&
+                    aiHandler.SawBearer && aiHandler.LastEndpoint == "https://api.deepseek.com/v1/chat/completions",
+                    "Remote OpenAI-compatible request/response failed");
+
+                var ollamaCfg = new AiCommitSettings { BaseUrl = "http://localhost:11434/v1", Model = "qwen2.5:7b", ApiKey = "", Style = "concise" };
+                var ollamaResult = await CommitAssistant.GenerateAsync(diff, "论文.docx", ollamaCfg, http, CancellationToken.None);
+                Require(ollamaResult.UsedAi && !aiHandler.SawBearer && ollamaResult.Body == "",
+                    "Local Ollama call unexpectedly sent an Authorization header or kept body in concise mode");
+
+                // Initial commit must always title as "文档初始化" and keep document summary in Body.
+                var initialDiff = new DiffSummary { HasHead = false, DiffText = "[首次提交 / 初始版本]\n正文节选：\n实验方案初稿", SuggestedSubject = "文档初始化", SuggestedBody = "- 内容概要：实验方案初稿" };
+                var initialLocal = await CommitAssistant.GenerateAsync(initialDiff, "论文.docx", new AiCommitSettings(), null, CancellationToken.None);
+                Require(initialLocal.Subject == "文档初始化" && initialLocal.Body.Contains("实验方案初稿"),
+                    "Initial offline commit did not use 文档初始化 and document summary");
+                var initialAi = await CommitAssistant.GenerateAsync(initialDiff, "论文.docx", ollamaCfg, http, CancellationToken.None);
+                Require(initialAi.Subject == "文档初始化" && initialAi.Body.Contains("- 完善实验步骤"),
+                    "Initial AI commit did not enforce 文档初始化 title with content summary");
+
+                aiHandler.ReturnError = true;
+                var failedMessage = "";
+                try { await CommitAssistant.GenerateAsync(diff, "论文.docx", remoteCfg, http, CancellationToken.None); }
+                catch (InvalidOperationException error) { failedMessage = error.Message; }
+                Require(failedMessage.Contains("Invalid API key"), "API error message was not extracted");
+            }
+
+            // Diagnostics secret scrubbing & actionable hints
+            var rawLog = "Authorization: Bearer abcdef1234567890 x-wordgit-token: tok999999 key=sk-1234567890abcdef https://alice:pass123@example.com/repo.git";
+            var scrubbed = Diagnostics.ScrubSecrets(rawLog);
+            Require(!scrubbed.Contains("abcdef1234567890") && !scrubbed.Contains("tok999999") &&
+                !scrubbed.Contains("sk-1234567890abcdef") && !scrubbed.Contains("pass123"),
+                "Diagnostics secret scrubber leaked a sensitive token: " + scrubbed);
+            var hintText = Diagnostics.FormatUserError(new InvalidOperationException("文件正由另一进程使用，无法替换。"));
+            Require(hintText.Contains("排查建议") && hintText.Contains("OneDrive"), "Actionable file-lock hint missing");
+        }
+
+        private sealed class StubAiHandler : HttpMessageHandler
+        {
+            internal bool SawBearer;
+            internal string LastEndpoint;
+            internal bool ReturnError;
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                LastEndpoint = request.RequestUri.AbsoluteUri;
+                SawBearer = request.Headers.Authorization != null && request.Headers.Authorization.Scheme == "Bearer";
+                if (ReturnError)
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    {
+                        Content = new StringContent("{\"error\":{\"message\":\"Invalid API key\"}}")
+                    });
+                }
+                var payload = "{\"choices\":[{\"message\":{\"content\":\"更新实验方法并补充配图\\n\\n- 完善实验步骤\\n- 新增实验结果图\"}}]}";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) });
             }
         }
 

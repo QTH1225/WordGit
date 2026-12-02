@@ -59,6 +59,8 @@ namespace WordGit
         [DispId(20)] void OnPushRemote([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(21)] void OnDataDirectory([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(22)] void OnProject([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(23)] void OnWorkspace([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(24)] bool OnWordGitTabShown([MarshalAs(UnmanagedType.IDispatch)] object control);
     }
 
     [ComVisible(true), Guid("C5707F76-F46F-4A11-800B-18E7D98377D3"), ProgId("WordGit.Connect")]
@@ -68,11 +70,8 @@ namespace WordGit
         private dynamic application;
         private WordDocuments word;
         private TaskPanes panes;
-        private RibbonUpdateTrigger ribbonUpdateTrigger;
-        private System.Windows.Forms.Timer updateTimer;
-        private CancellationTokenSource updateRequest;
-        private UpdateResult pendingUpdate;
-        private bool updateStarted;
+        private WorkspaceController workspace;
+        private UpdateCoordinator updates;
         private readonly OperationTracker operations = new OperationTracker();
         private readonly List<string> startupNotices = new List<string>();
 
@@ -82,13 +81,16 @@ namespace WordGit
 
         public void OnConnection(object app, int mode, object instance, ref Array custom)
         {
+            try { Application.SetCompatibleTextRenderingDefault(false); }
+            catch (InvalidOperationException) { }
             UiThread.EnsureContext();
             application = app;
             word = new WordDocuments(app);
-            updateStarted = false;
             AppPaths.CleanSessions(1);
             StartKernel();
-            if (!word.IsWpsHost) ribbonUpdateTrigger = new RibbonUpdateTrigger(RequestUpdateReminder);
+            updates = new UpdateCoordinator(() => word != null && !word.IsWpsHost, () => operations.Count != 0, () => word.Owner);
+            workspace = new WorkspaceController(app, word, () => panes, operations, action => Guard(action), ShowPane, ShowProjectForFolder);
+            workspace.Attach();
         }
 
         // Started in the background so Word's start-up is not delayed. The kernel finishes any
@@ -99,7 +101,7 @@ namespace WordGit
             {
                 try
                 {
-                    var notices = Json.Strings(Kernel.Call("notices", ServiceClient.Args()), "notices");
+                    var notices = Kernel.TakeNotices();
                     if (notices.Length == 0) return;
                     lock (startupNotices) startupNotices.AddRange(notices);
                 }
@@ -107,69 +109,12 @@ namespace WordGit
             });
         }
 
-        private void RequestUpdateReminder()
-        {
-            if (updateStarted || word == null || word.IsWpsHost) return;
-            updateStarted = true;
-            updateTimer = new System.Windows.Forms.Timer { Interval = 600 };
-            updateTimer.Tick += CheckUpdateReminder;
-            updateTimer.Start();
-        }
-
-        private async void CheckUpdateReminder(object sender, EventArgs args)
-        {
-            if (ribbonUpdateTrigger != null) { ribbonUpdateTrigger.Dispose(); ribbonUpdateTrigger = null; }
-            if (word == null || operations.Count != 0 || Application.OpenForms.Cast<Form>().Any(form => form.Modal)) return;
-            UiThread.EnsureContext();
-            if (pendingUpdate != null)
-            {
-                try
-                {
-                    var owner = word.Owner;
-                    if (owner == null) return;
-                    var ready = pendingUpdate;
-                    StopUpdateReminder();
-                    UpdateDialog.ShowResult(owner, ready, false);
-                }
-                catch (COMException) { } // The editor may be switching document windows.
-                catch (Exception error) { AppPaths.LogError("show update reminder: " + error); }
-                return;
-            }
-            updateTimer.Stop();
-            var source = new CancellationTokenSource();
-            updateRequest = source;
-            try
-            {
-                var result = await UpdateChecker.CheckAsync(AppInfo.DisplayVersion, UpdatePreferences.IncludeBeta, source.Token);
-                if (!source.IsCancellationRequested && updateTimer != null && result.State == UpdateState.Available)
-                {
-                    pendingUpdate = result;
-                    updateTimer.Start();
-                }
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception error) { AppPaths.LogError("update reminder: " + error); }
-            finally
-            {
-                if (updateRequest == source) updateRequest = null;
-                source.Dispose();
-                if (pendingUpdate == null) StopUpdateReminder();
-            }
-        }
-
-        private void StopUpdateReminder()
-        {
-            updateStarted = true;
-            pendingUpdate = null;
-            if (ribbonUpdateTrigger != null) { ribbonUpdateTrigger.Dispose(); ribbonUpdateTrigger = null; }
-            if (updateTimer != null) { updateTimer.Dispose(); updateTimer = null; }
-            if (updateRequest != null) updateRequest.Cancel();
-        }
         public void CTPFactoryAvailable(ICTPFactory factory) { panes = new TaskPanes(factory); }
 
         public void OnDisconnection(int mode, ref Array custom)
         {
-            StopUpdateReminder();
+            if (updates != null) { updates.Dispose(); updates = null; }
+            if (workspace != null) { workspace.Detach(); workspace = null; }
             if (panes != null) panes.Dispose();
             panes = null;
             if (application != null) WordDocuments.Release((object)application);
@@ -184,7 +129,8 @@ namespace WordGit
         public void OnBeginShutdown(ref Array custom)
         {
             UiThread.EnsureContext();
-            StopUpdateReminder();
+            if (updates != null) updates.Stop();
+            if (workspace != null) workspace.Stop();
             try { operations.WaitForCompletion(); }
             catch (Exception error) { AppPaths.LogError("shutdown wait: " + error); }
         }
@@ -209,45 +155,13 @@ namespace WordGit
 
         internal static string RibbonMarkup(bool nativeIcons)
         {
-            // Keep 2-3 character captions together. For longer captions, allow a line break only after the first pair.
-            // WORD JOINER protects each line; ZERO WIDTH SPACE marks the intended break.
-            var markup = @"<customUI xmlns=""http://schemas.microsoft.com/office/2006/01/customui"">
-<ribbon><tabs><tab id=""WordGitTab"" label=""WordGit"">
-  <group id=""WordGitVersions"" label=""本地提交"">
-    <button id=""WordGitCommit"" label=""提&#x2060;交&#x200B;版&#x2060;本"" size=""large"" imageMso=""FileSave"" onAction=""OnCommit"" supertip=""保存当前文档并创建本地 Git 提交。"" />
-    <button id=""WordGitHistory"" label=""提&#x2060;交&#x2060;图"" size=""large"" imageMso=""ViewOutlineView"" onAction=""OnHistory"" supertip=""在 Word 右侧查看分支和提交记录，预览或对比历史版本。"" />
-    <button id=""WordGitPreview"" label=""预&#x2060;览&#x200B;版&#x2060;本"" size=""large"" imageMso=""FilePrintPreview"" onAction=""OnPreview"" supertip=""选一个历史版本，在 Word 中只读打开。"" />
-  </group>
-  <group id=""WordGitBranches"" label=""分支"">
-    <button id=""WordGitCreateBranch"" label=""新&#x2060;建&#x200B;分&#x2060;支"" size=""large"" imageMso=""FileNew"" onAction=""OnCreateBranch"" supertip=""选择起始版本并输入新分支名称。"" />
-    <button id=""WordGitSwitchBranch"" label=""切&#x2060;换&#x200B;分&#x2060;支"" size=""large"" imageMso=""WindowSwitchWindowsMenuWord"" onAction=""OnSwitchBranch"" supertip=""选择要切换到的本地分支。"" />
-    <button id=""WordGitMergeBranch"" label=""合&#x2060;并&#x2060;分&#x2060;支"" size=""large"" imageMso=""ReviewAcceptChange"" onAction=""OnMergeBranch"" supertip=""将所选分支合入当前分支，先在 Word 中审阅修订。"" />
-    <button id=""WordGitDeleteBranch"" label=""删&#x2060;除&#x2060;分&#x2060;支"" size=""large"" imageMso=""ReviewRejectChange"" onAction=""OnDeleteBranch"" supertip=""删除已经合入当前分支的其他本地分支。"" />
-  </group>
-  <group id=""WordGitReview"" label=""比较与审阅"">
-    <button id=""WordGitImportReview"" label=""返&#x2060;稿&#x2060;合&#x2060;并"" size=""large"" imageMso=""FileOpen"" onAction=""OnImportReview"" supertip=""选择送审版本和返稿文件，生成 Word 修订合并稿，可选择将原始返稿保存为独立分支。"" />
-    <button id=""WordGitCompare"" label=""对&#x2060;比&#x2060;版&#x2060;本"" size=""large"" imageMso=""ReviewCompareMenu"" onAction=""OnCompare"" supertip=""选一版与当前稿对比，或按 Ctrl 选两版对比。"" />
-  </group>
-  <group id=""WordGitRemote"" label=""远程协作"">
-    <button id=""WordGitProject"" label=""项&#x2060;目"" size=""large"" imageMso=""FileOpen"" onAction=""OnProject"" supertip=""查看当前稿件所在项目的全部稿件，一次获取或推送整个项目；不在项目中时，可把所在文件夹设为项目。"" />
-    <button id=""WordGitLinkRemote"" label=""关&#x2060;联&#x2060;仓&#x2060;库"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnLinkRemote"" supertip=""为当前稿件（在项目中时为整个项目）关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。"" />
-    <button id=""WordGitCloneRemote"" label=""克&#x2060;隆&#x2060;仓&#x2060;库"" size=""large"" imageMso=""FileOpen"" onAction=""OnCloneRemote"" supertip=""把远程 WordGit 仓库克隆到所选文件夹：项目还原全部稿件和目录结构，单份稿件还原为一个 DOCX。"" />
-    <button id=""WordGitFetchRemote"" label=""获&#x2060;取"" size=""large"" imageMso=""Refresh"" onAction=""OnFetchRemote"" supertip=""下载远程提交和分支，不改动当前文档。"" />
-    <button id=""WordGitPullRemote"" label=""拉&#x2060;取"" size=""large"" imageMso=""FileOpen"" onAction=""OnPullRemote"" supertip=""获取后更新当前稿；双方有修改时生成 Word 修订合并稿。"" />
-    <button id=""WordGitPushRemote"" label=""推&#x2060;送"" size=""large"" imageMso=""FileSave"" onAction=""OnPushRemote"" supertip=""推送当前分支已经提交的版本。服务器拒绝非快进更新时请先拉取。"" />
-  </group>
-  <group id=""WordGitRetrieve"" label=""取回版本"">
-    <button id=""WordGitExport"" label=""另&#x2060;存&#x200B;旧&#x2060;版"" size=""large"" imageMso=""FileSaveAs"" onAction=""OnExport"" supertip=""将所选版本另存为新的 Word 文档。"" />
-    <button id=""WordGitRestore"" label=""恢&#x2060;复&#x2060;旧&#x2060;版"" size=""large"" imageMso=""Undo"" onAction=""OnRestore"" supertip=""将历史版本恢复为当前稿，并记录一次新提交。"" />
-  </group>
-  <group id=""WordGitInformation"" label=""关于与更新"">
-    <button id=""WordGitDataDirectory"" label=""数&#x2060;据&#x200B;目&#x2060;录"" size=""large"" imageMso=""FileOpen"" onAction=""OnDataDirectory"" supertip=""查看或更改提交历史的存放目录。"" />
-    <button id=""WordGitAbout"" label=""WordGit {WordGitVersion}"" size=""large"" imageMso=""FileProperties"" onAction=""OnAbout"" supertip=""查看版本、作者、项目主页和反馈链接。"" />
-    <button id=""WordGitCheckUpdates"" label=""检&#x2060;查&#x2060;更&#x2060;新"" size=""large"" imageMso=""Refresh"" onAction=""OnCheckUpdates"" supertip=""检查 WordGit 版本并查看更新日志。"" />
-  </group>
-</tab></tabs></ribbon></customUI>"
-                .Replace("{WordGitVersion}", AppInfo.DisplayVersion);
-            return nativeIcons ? markup : RibbonIcons.ForWps(markup);
+            return RibbonDefinition.Markup(nativeIcons);
+        }
+
+        public bool OnWordGitTabShown(object control)
+        {
+            if (updates != null) updates.Request();
+            return true;
         }
 
         public void OnCommit(object control) { Guard(CommitCurrent, true); }
@@ -258,6 +172,7 @@ namespace WordGit
             {
                 word.Current();
                 ShowPane(application.ActiveWindow);
+                if (workspace != null) workspace.CaptureHistoryWidth();
             });
         }
         public void OnPreview(object control) { OpenHistory(HistoryAction.Preview); }
@@ -273,14 +188,15 @@ namespace WordGit
         public void OnAbout(object control) { Guard(() => AboutDialog.ShowWindow(word.Owner, false)); }
         public void OnCheckUpdates(object control)
         {
-            StopUpdateReminder();
+            if (updates != null) updates.Stop();
             Guard(() => AboutDialog.ShowWindow(word.Owner, true));
         }
         public void OnDataDirectory(object control) { Guard(ShowDataDirectory); }
 
         private void ShowDataDirectory()
         {
-            var current = Json.String(Kernel.Call("info", ServiceClient.Args()), "dataDirectory");
+            var info = Kernel.Info();
+            var current = info == null ? null : info.DataDirectory;
             if (String.IsNullOrEmpty(current)) throw new InvalidOperationException("请更新 WordGit 内核后再查看数据目录。");
             string target;
             using (var dialog = new DataDirectoryDialog(current, operations.Count == 0))
@@ -292,8 +208,8 @@ namespace WordGit
             RunInBackground(current, "迁移数据目录",
                 token => Task.Run(() =>
                 {
-                    var result = Kernel.Call("settings/data-directory", ServiceClient.Args("directory", target));
-                    return Json.String(result, "message") + Environment.NewLine + Json.String(result, "dataDirectory");
+                    var result = Kernel.ChangeDataDirectory(target);
+                    return result.Message + Environment.NewLine + result.DataDirectory;
                 }), false, () => RefreshPane(VisiblePanePath()), "正在复制并校验提交历史……");
         }
 
@@ -302,6 +218,7 @@ namespace WordGit
         public void OnLinkRemote(object control) { Guard(LinkRemote); }
         public void OnCloneRemote(object control) { Guard(CloneRemote); }
         public void OnProject(object control) { Guard(ShowProject); }
+        public void OnWorkspace(object control) { Guard(() => { if (workspace != null) workspace.ShowDefault(); }); }
         public void OnFetchRemote(object control) { Guard(() => SyncRemote(SyncOperation.Fetch)); }
         public void OnPullRemote(object control) { Guard(() => SyncRemote(SyncOperation.Pull)); }
         public void OnPushRemote(object control) { Guard(() => SyncRemote(SyncOperation.Push)); }
@@ -313,10 +230,23 @@ namespace WordGit
             Guard(() => { while (ManageHistory(command) && !command.HasValue) { } }, changesHistory);
         }
 
-        private void ShowPane(object window)
+        private void ShowPane(object window, int? width = null)
         {
             var handle = (int)((dynamic)window).Hwnd;
-            panes.Show(window, WordDocuments.LocalPath(DocumentForWindow(handle)), async () =>
+            object paneDocument = ((dynamic)window).Document;
+            string panePath;
+            try
+            {
+                try { panePath = WordDocuments.LocalPath(paneDocument); }
+                catch (InvalidOperationException)
+                {
+                    if (!width.HasValue) throw;
+                    // Keep the shared pane open and let it explain why this document has no history.
+                    panePath = (string)((dynamic)paneDocument).FullName;
+                }
+            }
+            finally { WordDocuments.Release(paneDocument); }
+            panes.Show(window, panePath, async () =>
             {
                 var data = await LoadPaneAsync(DocumentForWindow(handle));
                 if (!String.Equals(WordDocuments.LocalPath(DocumentForWindow(handle)), data.DocumentPath, StringComparison.OrdinalIgnoreCase))
@@ -369,8 +299,38 @@ namespace WordGit
                         CompareVersions(document, path, head, null);
                     }
                     else if (action == HistoryAction.Compare) CompareVersions(document, path, revision, other);
+                    else if (action == HistoryAction.DiffSummary) ShowDiffSummary(path, revision);
+                    else if (action == HistoryAction.Export)
+                    {
+                        using (Busy())
+                        {
+                            var exported = Kernel.ExportVersion(path, revision, Author);
+                            if (exported.File != null) word.Open(exported.File, false);
+                            Notice(exported.Message ?? "已另存为新的 Word 文档。");
+                        }
+                    }
+                    else if (action == HistoryAction.Restore)
+                    {
+                        if (Kernel.Status(path).Review != null)
+                            throw new InvalidOperationException("请在原文档中执行此操作。");
+                        word.ActivateIfNeeded(document);
+                        EnsureIdle(path);
+                        RestoreVersion(document, path, revision);
+                    }
+                    else if (action == HistoryAction.CreateBranch)
+                    {
+                        if (Kernel.Status(path).Review != null)
+                            throw new InvalidOperationException("请在原文档中执行此操作。");
+                        word.ActivateIfNeeded(document);
+                        EnsureIdle(path);
+                        var name = Dialogs.Ask(word.Owner, "从 " + revision.Substring(0, 8) + " 新建分支", "", true);
+                        if (name == null) return;
+                        using (Busy())
+                            Notice(Kernel.CreateBranch(path, name, revision, Author));
+                        RefreshPane(path);
+                    }
                     else using (Busy()) PreviewVersion(document, path, revision);
-                }, action == HistoryAction.Commit));
+                }, action == HistoryAction.Commit), width);
         }
 
         private object DocumentForWindow(int handle)
@@ -402,7 +362,7 @@ namespace WordGit
                     DocumentPath = path, HistoryPath = HistoryPath(path, review), Branch = status.Branch,
                     Head = status.Head, Branches = status.Branches, InitialHistory = status.History,
                     MergeTargetBranch = review != null && review.IsPendingMerge ? review.Branch : null,
-                    Load = name => Revision.List(client.Call("history", ServiceClient.Args("document", path, "branch", name)), "history"),
+                    Load = name => client.History(path, name),
                     WorkingState = workingCopy.State, Remote = status.Remote,
                     ProjectName = status.Project == null ? null : status.Project.Name
                 };
@@ -429,18 +389,23 @@ namespace WordGit
 
         private void PreviewVersion(object document, string path, string revision)
         {
-            var file = Json.String(Kernel.Call("version/preview", ServiceClient.Args(
-                "document", path, "revision", revision, "author", Author)), "file");
+            var file = Kernel.PreviewVersion(path, revision, Author);
             if (file == null) throw new InvalidOperationException("没能准备这个版本，请稍后重试。");
             word.Open(file, true);
         }
 
+        private void ShowDiffSummary(string path, string revision)
+        {
+            DiffSummary summary;
+            using (Busy()) summary = Kernel.DiffSummary(path, revision);
+            var label = Path.GetFileName(path) + " · 提交 " + revision.Substring(0, Math.Min(8, revision.Length));
+            using (var dialog = new DiffSummaryDialog(label, summary))
+                dialog.ShowDialog(DialogPlacement.Prepare(dialog, word.Owner));
+        }
+
         private void CompareVersions(object document, string path, string basis, string other)
         {
-            Dictionary<string, object> request;
-            if (other == null) request = ServiceClient.Args("document", path, "revision", basis, "currentInMemory", true, "author", Author);
-            else request = ServiceClient.Args("document", path, "revision", basis, "other", other, "author", Author);
-            var plan = ComparePlan.From(Kernel.Call("version/compare", request));
+            var plan = Kernel.ComparePlan(path, basis, other, Author);
 
             if (word.IsWpsHost)
             {
@@ -549,22 +514,60 @@ namespace WordGit
                 return;
             }
             var target = Path.GetFileName(historyPath);
-            var message = Dialogs.Ask(word.Owner, (finishingMerge ? "完成合并到「" : "提交到「") + target + "」 · " + branch,
+            var message = AskCommitMessage(document, path,
+                (finishingMerge ? "完成合并到「" : "提交到「") + target + "」 · " + branch,
                 finishingMerge ? "合并审阅稿" : "");
             if (message == null) return;
             WordDocuments.SaveDocument(document);
             var author = Author;
             RunInBackground(historyPath, "提交版本 · " + target, async token =>
             {
-                var result = await Task.Run(() => client.Call("commit", ServiceClient.Args(
-                    "document", path, "message", message, "author", author, "expectedHead", head)));
-                var id = Json.String(result, "commit");
+                var result = await Task.Run(() => client.Commit(path, message, author, head));
+                var id = result.Commit;
                 return id == null ? "文件内容与最新提交一致。" : "已提交 " + id.Substring(0, 8) +
                     "。提交时保存的版本已入库，之后的编辑可继续提交。";
             }, false, () => {
                 if (finishingMerge) RefreshMergePanes(historyPath, path);
                 else RefreshPane(path);
             });
+        }
+
+        private string AskCommitMessage(object document, string path, string title, string initial)
+        {
+            string snapshot = null;
+            if (document != null)
+            {
+                try
+                {
+                    if (!(bool)((dynamic)document).Saved)
+                    {
+                        var folder = Directory.CreateDirectory(
+                            Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
+                        snapshot = WordDocuments.CaptureComparisonSource(document, folder);
+                    }
+                }
+                catch (Exception error)
+                {
+                    AppPaths.LogError("capture diff snapshot: " + error.Message);
+                    snapshot = null;
+                }
+            }
+            var docName = Path.GetFileName(path);
+            var client = Kernel;
+            DiffSummary cached = null;
+            try
+            {
+                return Dialogs.Ask(word.Owner, title, initial, false, async token =>
+                {
+                    if (cached == null)
+                        cached = await Task.Run(() => client.DiffSummary(path, null, snapshot), token);
+                    return await CommitAssistant.GenerateAsync(cached, docName, token);
+                });
+            }
+            finally
+            {
+                if (snapshot != null) DiscardReviewOutput(snapshot);
+            }
         }
 
         private bool ManageHistory(HistoryAction? command)
@@ -613,7 +616,7 @@ namespace WordGit
             else
             {
                 using (var dialog = new HistoryDialog(filename, status.History, review == null, activeTip, branch, branches,
-                    name => Revision.List(client.Call("history", ServiceClient.Args("document", activePath, "branch", name)), "history"), command))
+                    name => client.History(activePath, name), command))
                 {
                     if (dialog.ShowDialog(word.Owner) != DialogResult.OK) return false;
                     action = dialog.Action;
@@ -634,8 +637,7 @@ namespace WordGit
                     var name = Dialogs.Ask(word.Owner, "从 " + basis.Id.Substring(0, 8) + " 新建分支", "", true);
                     if (name == null) return true;
                     using (Busy())
-                        Notice(Json.String(client.Call("branch/create", ServiceClient.Args(
-                            "document", activePath, "name", name, "revision", basis.Id, "author", Author)), "message"));
+                        Notice(client.CreateBranch(activePath, name, basis.Id, Author));
                     return true;
                 case HistoryAction.SwitchBranch:
                     SwitchBranch(document, activePath, branch, activeTip, selectedBranch);
@@ -651,17 +653,18 @@ namespace WordGit
                 case HistoryAction.Preview:
                     using (Busy()) PreviewVersion(document, activePath, basis.Id);
                     break;
+                case HistoryAction.DiffSummary:
+                    ShowDiffSummary(activePath, basis.Id);
+                    break;
                 case HistoryAction.Compare:
                     CompareVersions(document, activePath, basis.Id, other == null ? null : other.Id);
                     break;
                 case HistoryAction.Export:
                     using (Busy())
                     {
-                        var exported = client.Call("version/export", ServiceClient.Args(
-                            "document", activePath, "revision", basis.Id, "author", Author));
-                        var file = Json.String(exported, "file");
-                        if (file != null) word.Open(file, false);
-                        Notice(Json.String(exported, "message") ?? "已另存为新的 Word 文档。");
+                        var exported = client.ExportVersion(activePath, basis.Id, Author);
+                        if (exported.File != null) word.Open(exported.File, false);
+                        Notice(exported.Message ?? "已另存为新的 Word 文档。");
                     }
                     break;
                 case HistoryAction.Restore:
@@ -669,8 +672,7 @@ namespace WordGit
                     break;
                 case HistoryAction.Merge:
                     word.EnsureTrackedMergeSupported();
-                    var versions = MergePlan.From(client.Call("merge/versions", ServiceClient.Args(
-                        "document", activePath, "revision", basis.Id, "other", other.Id, "author", Author)));
+                    var versions = client.MergeVersions(activePath, basis.Id, other.Id, Author);
                     RunInBackground(historyPath, "合并两个历史版本", async token =>
                     {
                         await OpenBackgroundReview(versions.Draft, worker => worker.BuildVersionReviewFile(
@@ -684,8 +686,7 @@ namespace WordGit
 
         private static string[] DeletableBranches(ServiceClient client, string path, string current)
         {
-            var result = client.Call("branch/deletable", ServiceClient.Args("document", path));
-            return Json.Strings(result, "branches");
+            return client.DeletableBranches(path);
         }
 
         private void DeleteBranch(ServiceClient client, string path, string current, string target)
@@ -700,8 +701,7 @@ namespace WordGit
                 break;
             }
             using (Busy())
-                Notice(Json.String(client.Call("branch/delete", ServiceClient.Args(
-                    "document", path, "name", target, "author", Author)), "message"));
+                Notice(client.DeleteBranch(path, target, Author));
         }
 
         private void RestoreVersion(object document, string path, string revision)
@@ -714,12 +714,10 @@ namespace WordGit
             var client = Kernel;
             RunInBackground(path, "恢复旧版 " + revision.Substring(0, 8), async token =>
             {
-                var prepared = await Task.Run(() => client.Call("version/restore", ServiceClient.Args(
-                    "document", path, "revision", revision, "author", author)));
-                if (Json.Bool(prepared, "unchanged")) return Json.String(prepared, "message") ?? "当前稿已经与所选旧版一致。";
-                var plan = Json.String(prepared, "plan");
-                if (plan == null) throw new InvalidOperationException("没能准备这个版本，请稍后重试。");
-                return word.ApplyReplacement(Json.String(prepared, "document") ?? path, plan, true);
+                var prepared = await Task.Run(() => client.RestoreVersion(path, revision, author));
+                if (prepared.Unchanged) return prepared.Message ?? "当前稿已经与所选旧版一致。";
+                if (prepared.Id == null) throw new InvalidOperationException("没能准备这个版本，请稍后重试。");
+                return word.ApplyReplacement(prepared.Document ?? path, prepared.Id, true);
             }, false, () => RefreshPane(path), ReplacingStatus);
         }
 
@@ -734,7 +732,7 @@ namespace WordGit
                 var answer = MessageBox.Show(word.Owner, "当前稿有未提交的修改。是否先提交到「" + from + "」再切换？",
                     "WordGit", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer != DialogResult.Yes) return;
-                message = Dialogs.Ask(word.Owner, "切换前提交到「" + from + "」", "切换前保存当前稿");
+                message = AskCommitMessage(document, path, "切换前提交到「" + from + "」", "切换前保存当前稿");
                 if (message == null) return;
                 WordDocuments.SaveDocument(document);
             }
@@ -742,13 +740,9 @@ namespace WordGit
             var client = Kernel;
             RunInBackground(path, "切换到「" + target + "」", async token =>
             {
-                Dictionary<string, object> request;
-                if (message == null) request = ServiceClient.Args("document", path, "name", target, "author", author);
-                else request = ServiceClient.Args("document", path, "name", target, "message", message, "author", author);
-                var prepared = await Task.Run(() => client.Call("branch/switch", request));
-                var plan = Json.String(prepared, "plan");
-                if (plan == null) throw new InvalidOperationException("没能准备目标分支，请稍后重试。");
-                return word.ApplyReplacement(Json.String(prepared, "document") ?? path, plan, true);
+                var prepared = await Task.Run(() => client.SwitchBranch(path, target, message, author));
+                if (prepared.Id == null) throw new InvalidOperationException("没能准备目标分支，请稍后重试。");
+                return word.ApplyReplacement(prepared.Document ?? path, prepared.Id, true);
             }, false, () => RefreshPane(path), ReplacingStatus);
         }
 
@@ -768,10 +762,7 @@ namespace WordGit
             CheckMergeTarget(path);
             word.EnsureTrackedMergeSupported();
             var client = Kernel;
-            Dictionary<string, object> request;
-            if (submitted == null) request = ServiceClient.Args("document", path, "source", source);
-            else request = ServiceClient.Args("document", path, "source", source, "basis", submitted);
-            var plan = MergePlan.From(await Task.Run(() => client.Call("merge/context", request)));
+            var plan = await Task.Run(() => client.MergeContext(path, source, submitted));
             if (plan.UpToDate) return plan.Message ?? "来源分支的提交已包含在当前分支。";
             if (plan.Draft == null) throw new InvalidOperationException("没能准备合并稿，请稍后重试。");
             if (!plan.BasisIsTarget && plan.SubmittedBase == null && plan.Review != null &&
@@ -816,8 +807,7 @@ namespace WordGit
             {
                 await QuietWord.Run(wordExe, build);
                 if (validate != null) validate();
-                if (review != null) await Task.Run(() => ServiceClient.Connect().Call("merge/register", ServiceClient.Args(
-                    "draft", resultPath, "review", ReviewPayload(review))));
+                if (review != null) await Task.Run(() => ServiceClient.Connect().RegisterMerge(resultPath, review));
                 var draft = word.Open(resultPath, false);
                 opened = true;
                 if (review != null && showPane) ShowMergePane(draft);
@@ -826,16 +816,6 @@ namespace WordGit
             {
                 if (!opened) DiscardReviewOutput(resultPath);
             }
-        }
-
-        private static Dictionary<string, object> ReviewPayload(PendingReview review)
-        {
-            return new Dictionary<string, object>
-            {
-                { "original", review.Original }, { "head", review.Head }, { "branch", review.Branch },
-                { "sourceBranch", review.SourceBranch }, { "sourceTip", review.SourceTip },
-                { "applyToOriginal", review.ApplyToOriginal }, { "recordOnlyMerge", review.RecordOnlyMerge },
-            };
         }
 
         private static void DiscardReviewOutput(string path)
@@ -881,7 +861,7 @@ namespace WordGit
                 WordDocuments.EnsureReplaceable(path);
                 if (!(bool)((dynamic)document).Saved || Kernel.Status(path).WorkingState == "changed")
                 {
-                    message = Dialogs.Ask(word.Owner, "提交当前稿并继续返稿合并", "");
+                    message = AskCommitMessage(document, path, "提交当前稿并继续返稿合并", "");
                     if (message == null) return;
                     if (!String.Equals(WordDocuments.LocalPath(document), path, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("当前稿路径已变化，请重新选择返稿。");
@@ -896,19 +876,16 @@ namespace WordGit
                 var expected = tip;
                 if (message != null)
                 {
-                    var committed = await Task.Run(() => client.Call("commit", ServiceClient.Args(
-                        "document", path, "message", message, "author", author, "expectedHead", tip, "expectedBranch", branch)));
-                    expected = Json.String(committed, "commit") ?? tip;
+                    var committed = await Task.Run(() => client.Commit(path, message, author, tip, branch));
+                    expected = committed.Commit ?? tip;
                 }
-                var request = ServiceClient.Args("document", path, "file", options.FilePath, "basis", basis.Id,
-                    "branch", options.Branch, "reviewer", options.Reviewer, "archiveOnly", true,
-                    "expectedHead", expected, "expectedBranch", branch);
-                var imported = await Task.Run(() => client.Call("review/import", request));
-                var saved = Json.String(imported, "message") ?? "已归档原始返稿。";
+                var imported = await Task.Run(() => client.ImportReview(path, options.FilePath, basis.Id,
+                    options.Branch, options.Reviewer, expected, branch));
+                var saved = imported.Message ?? "已归档原始返稿。";
                 if (!options.CreateMergeDraft) return saved + " 可在提交图中预览或对比返稿。";
                 try
                 {
-                    return saved + " " + await GenerateBranchMerge(document, path, Json.String(imported, "source"), basis.Id);
+                    return saved + " " + await GenerateBranchMerge(document, path, imported.Source, basis.Id);
                 }
                 catch (Exception error)
                 {
@@ -939,9 +916,7 @@ namespace WordGit
             var operation = NewOperation();
             RunInBackground(historyPath, "关联远程仓库", async token => {
                 OnCancel(token, operation);
-                var result = await Task.Run(() => Kernel.Call("remote/link", ServiceClient.Args(
-                    "document", path, "url", options.Url, "branch", options.Branch, "operation", operation)));
-                return Json.String(result, "message") ?? "仓库已关联。";
+                return await Task.Run(() => Kernel.LinkRemote(path, options.Url, options.Branch, operation)) ?? "仓库已关联。";
             }, true, () => RefreshPane(historyPath));
         }
 
@@ -958,22 +933,35 @@ namespace WordGit
             var operation = NewOperation();
             RunInBackground(options.Folder, "克隆远程仓库", async token => {
                 OnCancel(token, operation);
-                var result = await Task.Run(() => Kernel.Call("project/clone", ServiceClient.Args(
-                    "url", options.Url, "branch", options.Branch, "folder", options.Folder, "operation", operation)));
-                var message = Json.String(result, "message") ?? "远程历史已下载。";
-                var documents = Json.Strings(result, "documents");
+                var result = await Task.Run(() => Kernel.CloneProject(options.Url, options.Branch, options.Folder, operation));
+                var message = result.Message ?? "远程历史已下载。";
+                var documents = result.Documents ?? new string[0];
                 if (documents.Length == 0) return message;
-                word.Open(documents[0], false);
+                OpenDocumentInHost(documents[0]);
                 try { if (panes != null) ShowPane(application.ActiveWindow); }
                 catch (Exception error) { return message + Environment.NewLine + "侧栏未能打开：" + error.Message + Environment.NewLine + "可点击「提交图」重试。"; }
-                return documents.Length > 1 ? message + Environment.NewLine + "已打开第一份稿件，其余稿件可在「项目」中打开。" : message;
+                return documents.Length > 1 ? message + Environment.NewLine + "已打开第一份稿件，其余稿件可在「项目概览」中打开。" : message;
             }, true);
+        }
+
+        private void OpenDocumentInHost(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return;
+            if (workspace != null) workspace.OpenDocumentInHost(path);
+            else word.Open(path, false);
         }
 
         // Without a project: make a folder one. In a project: list its documents and run the
         // actions that cover all of them.
         private void ShowProject()
         {
+            var currentFolder = workspace == null ? null : workspace.CurrentFolder;
+            if (application.Documents.Count == 0 && !String.IsNullOrEmpty(currentFolder))
+            {
+                var hasMarker = File.Exists(Path.Combine(currentFolder, ".wordgit"));
+                ShowProjectForFolder(currentFolder, hasMarker);
+                return;
+            }
             var document = word.Current();
             var path = WordDocuments.LocalPath(document);
             var status = Kernel.Status(path);
@@ -981,30 +969,62 @@ namespace WordGit
             var historyPath = HistoryPath(path, status.Review);
             if (status.Project == null)
             {
-                string folder;
-                using (var dialog = ProjectDialog.ForFolder(Path.GetDirectoryName(historyPath)))
-                {
-                    if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, word.Owner)) != DialogResult.OK) return;
-                    folder = dialog.SelectedFolder;
-                }
-                EnsureIdle(historyPath);
-                RunInBackground(historyPath, "设为项目", token => Task.Run(() =>
-                    Json.String(Kernel.Call("project/create", ServiceClient.Args("folder", folder)), "message") ?? "已设为项目。"),
-                    false, () => RefreshPane(historyPath), "正在创建项目并并入已有历史……");
+                CreateProjectDialog(Path.GetDirectoryName(historyPath), historyPath);
                 return;
             }
-            var overview = ProjectOverview.From(Json.Object(Kernel.Call("project/status", ServiceClient.Args("document", historyPath)), "project"));
+            HandleProjectOverview(Kernel.ProjectStatus(historyPath, null));
+        }
+
+        private void ShowProjectForFolder(string folder, bool isProject)
+        {
+            if (String.IsNullOrWhiteSpace(folder)) return;
+            if (!isProject)
+            {
+                CreateProjectDialog(folder, folder);
+                return;
+            }
+            HandleProjectOverview(Kernel.ProjectStatus(null, folder));
+        }
+
+        private void CreateProjectDialog(string initialFolder, string operationKey)
+        {
+            string folder;
+            using (var dialog = ProjectDialog.ForFolder(initialFolder))
+            {
+                if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, word.Owner)) != DialogResult.OK) return;
+                folder = dialog.SelectedFolder;
+            }
+            EnsureIdle(operationKey);
+            RunInBackground(operationKey, "设为项目", token => Task.Run(() =>
+                Kernel.ProjectCreate(folder) ?? "已设为项目。"),
+                false, () => RefreshPane(VisiblePanePath()), "正在创建项目并并入已有历史……");
+        }
+
+        private void HandleProjectOverview(ProjectOverview overview)
+        {
             ProjectAction action;
             string selected;
+            string fileId;
+            string relinkTarget;
             using (var dialog = ProjectDialog.ForProject(overview))
             {
                 if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, word.Owner)) != DialogResult.OK) return;
                 action = dialog.Action;
                 selected = dialog.SelectedDocument;
+                fileId = dialog.SelectedFileId;
+                relinkTarget = dialog.RelinkTarget;
             }
             if (action == ProjectAction.Open)
             {
-                if (selected != null) word.Open(selected, false);
+                OpenDocumentInHost(selected);
+                return;
+            }
+            if (action == ProjectAction.Relink)
+            {
+                EnsureIdle(overview.Root);
+                var message = Kernel.ProjectRelink(overview.Root, fileId, relinkTarget);
+                RefreshPane(VisiblePanePath());
+                Notice(message ?? "已关联新路径。");
                 return;
             }
             var endpoint = action == ProjectAction.Fetch ? "project/fetch" : action == ProjectAction.Push ? "project/push" : "project/receive";
@@ -1013,8 +1033,7 @@ namespace WordGit
             var operation = NewOperation();
             RunInBackground(overview.Root, title, async token => {
                 OnCancel(token, operation);
-                var result = await Task.Run(() => Kernel.Call(endpoint, ServiceClient.Args("folder", overview.Root, "operation", operation)));
-                return Json.String(result, "message") ?? "完成。";
+                return await Task.Run(() => Kernel.ProjectSync(endpoint, overview.Root, operation)) ?? "完成。";
             }, action != ProjectAction.Receive, () => RefreshPane(VisiblePanePath()));
         }
 
@@ -1038,18 +1057,17 @@ namespace WordGit
             RunInBackground(historyPath, title, async token => {
                 OnCancel(token, id);
                 var kind = operation == SyncOperation.Push ? "remote/push" : operation == SyncOperation.Pull ? "remote/pull" : "remote/fetch";
-                var result = await Task.Run(() => client.Call(kind, ServiceClient.Args("document", path, "operation", id)));
+                var result = await Task.Run(() => client.SyncRemote(kind, path, id));
                 RefreshPane(path);
                 if (operation == SyncOperation.Push || operation == SyncOperation.Fetch)
-                    return Json.String(result, "message") ?? "已获取远程历史。";
-                var action = Json.String(result, "action") ?? "none";
-                if (action == "none") return Json.String(result, "message") ?? "当前没有需要拉取的新版本。";
-                if (action == "commitFirst") return Json.String(result, "message") ?? "请先提交当前稿，再点击「拉取」。";
+                    return result.Message ?? "已获取远程历史。";
+                var action = result.Action ?? "none";
+                if (action == "none") return result.Message ?? "当前没有需要拉取的新版本。";
+                if (action == "commitFirst") return result.Message ?? "请先提交当前稿，再点击「拉取」。";
                 if (action == "merge")
-                    return await GenerateBranchMerge(document, path, Json.String(result, "source"), null);
-                var plan = Json.String(result, "plan");
-                if (plan == null) return Json.String(result, "message") ?? "远程历史已获取。";
-                return word.ApplyReplacement(Json.String(result, "document") ?? path, plan, true);
+                    return await GenerateBranchMerge(document, path, result.Source, null);
+                if (result.Plan == null) return result.Message ?? "远程历史已获取。";
+                return word.ApplyReplacement(result.Document ?? path, result.Plan, true);
             }, true);
         }
 
@@ -1071,11 +1089,9 @@ namespace WordGit
             var client = Kernel;
             RunInBackground(original, "合并提交 · " + Path.GetFileName(original), async token =>
             {
-                var prepared = await Task.Run(() => client.Call("merge/finish", ServiceClient.Args(
-                    "draft", path, "message", message, "author", author)));
-                var plan = Json.String(prepared, "plan");
-                if (plan == null) throw new InvalidOperationException("没能准备合并结果，请稍后重试。");
-                return word.ApplyReplacement(Json.String(prepared, "document") ?? original, plan, true);
+                var prepared = await Task.Run(() => client.FinishMerge(path, message, author));
+                if (prepared.Id == null) throw new InvalidOperationException("没能准备合并结果，请稍后重试。");
+                return word.ApplyReplacement(prepared.Document ?? original, prepared.Id, true);
             }, false, () => RefreshMergePanes(original, path));
         }
 
@@ -1085,7 +1101,7 @@ namespace WordGit
         {
             if (word == null) return;
             UiThread.EnsureContext();
-            RequestUpdateReminder();
+            if (updates != null) updates.Request();
             ShowStartupNotices();
             string visiblePath = null;
             try
@@ -1096,8 +1112,9 @@ namespace WordGit
             catch (Exception error)
             {
                 AppPaths.LogError(error.ToString());
-                try { MessageBox.Show(word.Owner, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-                catch (Exception) { MessageBox.Show(error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                var message = Diagnostics.FormatUserError(error);
+                try { MessageBox.Show(word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                catch (Exception) { MessageBox.Show(message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             }
             finally
             {
@@ -1133,6 +1150,7 @@ namespace WordGit
             if (panes == null || application == null) return;
             try
             {
+                if (workspace != null) workspace.RefreshTreeInPlace();
                 if (application.Windows.Count == 0) return;
                 object window = application.ActiveWindow;
                 if (panes.Refresh(window) || previousPath == null) return;

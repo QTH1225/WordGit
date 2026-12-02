@@ -27,16 +27,18 @@ namespace WordGit
         private readonly string originalPath;
         private readonly Button merge = DialogLayout.Button("生成合并稿");
         private readonly Button saveOnly = DialogLayout.Button("仅保存为分支");
+        private readonly List<Label> fieldLabels = new List<Label>();
 
         internal ImportReviewDialog(string originalPath, List<Revision> revisions, string currentBranch, string[] branches, bool supportsTrackedMerge = true)
         {
             this.originalPath = Path.GetFullPath(originalPath);
             Text = supportsTrackedMerge ? "WordGit · 返稿合并" : "WordGit · 保存返稿";
-            Font = SystemFonts.MessageBoxFont;
+            Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(660, 478);
-            MinimumSize = new Size(550, 455);
+            var width = DialogLayout.ScaleWidth(660, Font);
+            ClientSize = new Size(width, 460);
+            MinimumSize = new Size(Math.Min(width, DialogLayout.ScaleWidth(550, Font)), 420);
             MinimizeBox = false;
             MaximizeBox = false;
             var outer = DialogLayout.Stack(3);
@@ -84,20 +86,13 @@ namespace WordGit
             var note = DialogLayout.Label(supportsTrackedMerge ? "原始返稿保留在提交图中。当前稿需要提交时，会使用这里选好的返稿和送审版本继续。"
                 : "当前 WPS 文字支持将原始返稿保存为分支，可在提交图中预览或对比。自动生成修订合并稿暂不可用。");
             layout.Controls.Add(note, 0, 6);
-            var historical = new LinkLabel { Text = "合并两个历史版本…", AutoSize = true, Margin = new Padding(0, 2, 0, 0),
+            var historical = new LinkLabel { Text = "合并两个历史版本…", AutoSize = true, Margin = new Padding(0, 4, 0, 0),
                 Enabled = revisions.Count >= 2 };
             historical.Click += (sender, args) => {
                 ChooseHistoricalMerge = true;
                 DialogResult = DialogResult.OK;
             };
             if (supportsTrackedMerge) outer.Controls.Add(historical, 0, 1);
-            Action wrap = () => {
-                var width = Math.Max(120, scroll.ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
-                note.MaximumSize = new Size(width, 0);
-                SaveOriginal.MaximumSize = new Size(width, 0);
-            };
-            scroll.SizeChanged += (sender, args) => wrap();
-            wrap();
             var buttons = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
@@ -140,15 +135,60 @@ namespace WordGit
             outer.Controls.Add(buttons, 0, 2);
             AcceptButton = supportsTrackedMerge ? merge : saveOnly;
             CancelButton = cancel;
+
+            var fitting = false;
+            Action syncLayout = () =>
+            {
+                if (fitting || IsDisposed) return;
+                fitting = true;
+                try
+                {
+                    var captionWidth = Math.Max(78, TextRenderer.MeasureText("返稿来源", Font).Width + 14);
+                    foreach (var caption in fieldLabels)
+                        caption.MinimumSize = new Size(captionWidth, 0);
+                    var wrapWidth = Math.Max(140, Math.Max(scroll.ClientSize.Width, ClientSize.Width - outer.Padding.Horizontal) - 8);
+                    note.MaximumSize = new Size(wrapWidth, 0);
+                    SaveOriginal.MaximumSize = new Size(wrapWidth, 0);
+                    layout.PerformLayout();
+                    outer.PerformLayout();
+                    var formHeight = Math.Max(layout.Height, layout.GetPreferredSize(new Size(wrapWidth, 0)).Height);
+                    var extraHeight = (supportsTrackedMerge ? historical.PreferredHeight + historical.Margin.Vertical : 0) +
+                        Math.Max(buttons.Height, buttons.GetPreferredSize(new Size(wrapWidth, 0)).Height) + buttons.Margin.Vertical;
+                    var desiredClientHeight = outer.Padding.Vertical + formHeight + extraHeight + 10;
+                    var chromeHeight = Math.Max(0, Height - ClientSize.Height);
+                    var workHeight = Screen.FromControl(this).WorkingArea.Height;
+                    var maxClientHeight = Math.Max(300, workHeight * 4 / 5 - chromeHeight);
+                    var targetClientHeight = Math.Min(maxClientHeight, desiredClientHeight);
+                    if (ClientSize.Height < targetClientHeight)
+                        ClientSize = new Size(ClientSize.Width, targetClientHeight);
+                    var minOuter = Math.Min(workHeight * 4 / 5, targetClientHeight + chromeHeight);
+                    if (MinimumSize.Height < minOuter)
+                        MinimumSize = new Size(MinimumSize.Width, minOuter);
+                }
+                finally { fitting = false; }
+            };
+            scroll.SizeChanged += (sender, args) =>
+            {
+                if (fitting || IsDisposed) return;
+                var wrapWidth = Math.Max(120, scroll.ClientSize.Width - (scroll.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 4));
+                note.MaximumSize = new Size(wrapWidth, 0);
+                SaveOriginal.MaximumSize = new Size(wrapWidth, 0);
+            };
+            FontChanged += (sender, args) => syncLayout();
+            Shown += (sender, args) => syncLayout();
             validate(this, EventArgs.Empty);
+            syncLayout();
         }
 
         private TableLayoutPanel Field(string label, Control value)
         {
-            var row = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 7, 0, 7) };
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 85));
+            var row = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 6, 0, 6) };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            row.Controls.Add(DialogLayout.Label(label), 0, 0);
+            var caption = DialogLayout.Label(label);
+            caption.Margin = new Padding(0, 4, 10, 4);
+            fieldLabels.Add(caption);
+            row.Controls.Add(caption, 0, 0);
             row.Controls.Add(value, 1, 0);
             return row;
         }

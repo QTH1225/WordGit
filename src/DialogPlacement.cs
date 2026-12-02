@@ -49,6 +49,7 @@ namespace WordGit
 
         internal static IWin32Window Prepare(Form dialog, IWin32Window owner)
         {
+            DialogLayout.UseCrispText(dialog);
             owner = RootOwner(owner);
             dialog.StartPosition = FormStartPosition.Manual;
             Center(dialog, owner);

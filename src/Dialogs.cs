@@ -7,10 +7,43 @@ using System.Windows.Forms;
 
 namespace WordGit
 {
-    internal enum HistoryAction { Compare, Export, Restore, Merge, Preview, CreateBranch, SwitchBranch, MergeBranch, DeleteBranch, CompareLatest, Commit, ImportReview, LinkRemote, FetchRemote, PullRemote, PushRemote }
+    internal enum HistoryAction { Compare, Export, Restore, Merge, Preview, DiffSummary, CreateBranch, SwitchBranch, MergeBranch, DeleteBranch, CompareLatest, Commit, ImportReview, LinkRemote, FetchRemote, PullRemote, PushRemote }
 
     internal static class DialogLayout
     {
+        private static readonly Font CachedUiFont = CreateUiFont();
+
+        // Matches Office Ribbon's crisp Windows UI typeface while honoring system font sizing.
+        internal static Font UiFont { get { return CachedUiFont; } }
+
+        private static Font CreateUiFont()
+        {
+            var fallback = SystemFonts.MessageBoxFont;
+            var size = fallback == null ? 9f : fallback.SizeInPoints;
+            try
+            {
+                var preferred = new Font("Microsoft YaHei UI", size, FontStyle.Regular, GraphicsUnit.Point);
+                if (String.Equals(preferred.Name, "Microsoft YaHei UI", StringComparison.OrdinalIgnoreCase))
+                    return preferred;
+                preferred.Dispose();
+            }
+            catch (ArgumentException) { }
+            return fallback ?? Control.DefaultFont;
+        }
+
+        // WinForms inside a native COM host (WINWORD.EXE) defaults to legacy GDI+ text rendering
+        // (UseCompatibleTextRendering = true), which renders Microsoft YaHei UI thin and blurry.
+        // Switching controls to native GDI TextRenderer enables crisp ClearType subpixel rendering.
+        internal static void UseCrispText(Control root)
+        {
+            if (root == null) return;
+            var label = root as Label;
+            if (label != null) label.UseCompatibleTextRendering = false;
+            var button = root as ButtonBase;
+            if (button != null) button.UseCompatibleTextRendering = false;
+            foreach (Control child in root.Controls) UseCrispText(child);
+        }
+
         public static TableLayoutPanel Stack(int rows)
         {
             return new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = rows, Padding = new Padding(14) };
@@ -18,12 +51,12 @@ namespace WordGit
 
         public static Label Label(string text)
         {
-            return new Label { Text = text, AutoSize = true, Margin = new Padding(0, 4, 0, 7) };
+            return new Label { Text = text, AutoSize = true, UseCompatibleTextRendering = false, Margin = new Padding(0, 4, 0, 7) };
         }
 
         public static Button Button(string label)
         {
-            return new Button { Text = label, AutoSize = true, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(0, 0, 8, 4) };
+            return new Button { Text = label, AutoSize = true, UseCompatibleTextRendering = false, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(0, 0, 8, 4) };
         }
 
         public static FlowLayoutPanel Buttons(bool rightAligned)
@@ -31,6 +64,57 @@ namespace WordGit
             return new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill,
                 WrapContents = false, Margin = new Padding(0, 10, 0, 0),
                 FlowDirection = rightAligned ? FlowDirection.RightToLeft : FlowDirection.LeftToRight };
+        }
+
+        public static int ScaleWidth(int baseWidth, Font font)
+        {
+            var ratio = font == null ? 1.0 : Math.Max(1.0, font.Height / 15.0);
+            var factor = 1.0 + (ratio - 1.0) * 0.55;
+            var scaled = (int)Math.Round(baseWidth * factor);
+            var limit = Math.Max(baseWidth, Screen.PrimaryScreen.WorkingArea.Width * 3 / 4);
+            return Math.Min(limit, Math.Max(baseWidth, scaled));
+        }
+
+        public static void FitContentHeight(Form dialog, Control layout, Action<int> updateWrapWidth, bool updateMinimum = true)
+        {
+            var syncing = false;
+            Action sync = () =>
+            {
+                if (syncing || dialog.IsDisposed || layout.IsDisposed) return;
+                syncing = true;
+                try
+                {
+                    var wrapWidth = Math.Max(180, dialog.ClientSize.Width - layout.Padding.Horizontal - 4);
+                    if (updateWrapWidth != null) updateWrapWidth(wrapWidth);
+                    layout.PerformLayout();
+                    var preferred = layout.GetPreferredSize(new Size(dialog.ClientSize.Width, 0)).Height;
+                    var contentHeight = Math.Max(layout.Height, preferred);
+                    var chromeHeight = Math.Max(0, dialog.Height - dialog.ClientSize.Height);
+                    var workHeight = Screen.FromControl(dialog).WorkingArea.Height;
+                    var maxClientHeight = Math.Max(200, workHeight * 4 / 5 - chromeHeight);
+                    var targetClientHeight = Math.Min(maxClientHeight, contentHeight);
+                    if (targetClientHeight > 0 && dialog.ClientSize.Height != targetClientHeight)
+                        dialog.ClientSize = new Size(dialog.ClientSize.Width, targetClientHeight);
+                    if (updateMinimum)
+                    {
+                        var minHeight = Math.Min(workHeight * 4 / 5, targetClientHeight + chromeHeight);
+                        if (dialog.MinimumSize.Height != minHeight)
+                            dialog.MinimumSize = new Size(dialog.MinimumSize.Width, minHeight);
+                    }
+                }
+                finally { syncing = false; }
+            };
+            dialog.ClientSizeChanged += (sender, args) =>
+            {
+                if (syncing || dialog.IsDisposed || layout.IsDisposed) return;
+                var wrapWidth = Math.Max(180, dialog.ClientSize.Width - layout.Padding.Horizontal - 4);
+                if (updateWrapWidth != null) updateWrapWidth(wrapWidth);
+                if (layout.Height > dialog.ClientSize.Height) sync();
+            };
+            layout.SizeChanged += (sender, args) => sync();
+            dialog.FontChanged += (sender, args) => sync();
+            dialog.Shown += (sender, args) => sync();
+            sync();
         }
     }
 
@@ -62,7 +146,7 @@ namespace WordGit
             this.loadBranch = loadBranch;
             Text = "WordGit · 提交图";
             StartPosition = FormStartPosition.CenterParent;
-            Font = SystemFonts.MessageBoxFont;
+            Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(940, 575);
             MinimumSize = new Size(790, 470);
@@ -281,15 +365,16 @@ namespace WordGit
             var caption = delete ? "删除分支" : (merge ? "合并分支" : "切换分支");
             var dialog = new Form { Text = "WordGit · " + caption, StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.Sizable, MaximizeBox = false, MinimizeBox = false,
-                ClientSize = new Size(510, 245), MinimumSize = new Size(440, 275),
-                Font = SystemFonts.MessageBoxFont, AutoScaleMode = AutoScaleMode.Font };
-            var layout = DialogLayout.Stack(6);
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                Font = DialogLayout.UiFont, AutoScaleMode = AutoScaleMode.Font };
+            var width = DialogLayout.ScaleWidth(510, dialog.Font);
+            dialog.ClientSize = new Size(width, 240);
+            dialog.MinimumSize = new Size(Math.Min(width, DialogLayout.ScaleWidth(440, dialog.Font)), 240);
+            var layout = DialogLayout.Stack(5);
+            layout.Dock = DockStyle.Top;
+            layout.AutoSize = true;
+            layout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (var row = 0; row < 5; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             dialog.Controls.Add(layout);
             var heading = DialogLayout.Label(name + "   ·   当前分支：" + current);
             heading.AutoEllipsis = true;
@@ -303,10 +388,10 @@ namespace WordGit
             field.Items.AddRange(branches);
             field.SelectedIndex = 0;
             layout.Controls.Add(field, 0, 2);
-            var hint = delete ? "删除分支后，已合入的提交仍保留。"
+            var hint = DialogLayout.Label(delete ? "删除分支后，已合入的提交仍保留。"
                 : (merge ? "将所选分支合入当前分支。\n请先在 Word 中审阅修订稿。"
-                    : "切换前会检查当前稿。\n如有未提交的修改，可先提交。");
-            layout.Controls.Add(DialogLayout.Label(hint), 0, 3);
+                    : "切换前会检查当前稿。\n如有未提交的修改，可先提交。"));
+            layout.Controls.Add(hint, 0, 3);
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
@@ -314,10 +399,15 @@ namespace WordGit
             accept.DialogResult = DialogResult.OK;
             actions.Controls.Add(cancel);
             actions.Controls.Add(accept);
-            layout.Controls.Add(actions, 0, 5);
+            layout.Controls.Add(actions, 0, 4);
             dialog.CancelButton = cancel;
             dialog.AcceptButton = accept;
             dialog.ActiveControl = field;
+            DialogLayout.FitContentHeight(dialog, layout, wrapWidth =>
+            {
+                heading.Height = dialog.Font.Height + 10;
+                hint.MaximumSize = new Size(wrapWidth, 0);
+            });
             return dialog;
         }
 
@@ -328,19 +418,32 @@ namespace WordGit
                 return dialog.ShowDialog(owner) == DialogResult.OK ? (string)field.SelectedItem : null;
         }
 
-        internal static Form CommitForm(string title, string initial, out TextBox subject, out TextBox details, bool branchName = false)
+        internal static Form CommitForm(string title, string initial, out TextBox subject, out TextBox details,
+            bool branchName = false, Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null)
         {
             var dialog = new Form { Text = branchName ? "WordGit · 新建分支" : "WordGit · 提交版本",
                 StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.Sizable,
                 MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, KeyPreview = true,
-                Font = SystemFonts.MessageBoxFont, AutoScaleMode = AutoScaleMode.Font,
-                ClientSize = branchName ? new Size(570, 230) : new Size(680, 450),
-                MinimumSize = branchName ? new Size(440, 260) : new Size(540, 380) };
+                Font = DialogLayout.UiFont, AutoScaleMode = AutoScaleMode.Font };
+            var width = DialogLayout.ScaleWidth(branchName ? 570 : 680, dialog.Font);
+            dialog.ClientSize = branchName ? new Size(width, 220) : new Size(width, DialogLayout.ScaleWidth(450, dialog.Font));
+            dialog.MinimumSize = branchName
+                ? new Size(Math.Min(width, DialogLayout.ScaleWidth(440, dialog.Font)), 220)
+                : new Size(Math.Min(width, DialogLayout.ScaleWidth(540, dialog.Font)), DialogLayout.ScaleWidth(380, dialog.Font));
             var layout = DialogLayout.Stack(branchName ? 5 : 7);
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (var row = 0; row < layout.RowCount; row++)
-                layout.RowStyles.Add(new RowStyle(row == (branchName ? 2 : 4) ? SizeType.Percent : SizeType.AutoSize,
-                    row == (branchName ? 2 : 4) ? 100 : 0));
+            if (branchName)
+            {
+                layout.Dock = DockStyle.Top;
+                layout.AutoSize = true;
+                layout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                for (var row = 0; row < layout.RowCount; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            }
+            else
+            {
+                for (var row = 0; row < layout.RowCount; row++)
+                    layout.RowStyles.Add(new RowStyle(row == 4 ? SizeType.Percent : SizeType.AutoSize, row == 4 ? 100 : 0));
+            }
             dialog.Controls.Add(layout);
             var heading = DialogLayout.Label(title);
             heading.AutoEllipsis = true;
@@ -349,7 +452,50 @@ namespace WordGit
             heading.Height = dialog.Font.Height + 8;
             layout.Controls.Add(heading, 0, 0);
             var caption = branchName ? "分支名称" : "提交标题";
-            layout.Controls.Add(DialogLayout.Label(caption), 0, 1);
+            Button generateButton = null;
+            Button aiSettingsButton = null;
+            if (!branchName && generate != null)
+            {
+                var subjectRow = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 2, 0, 4)
+                };
+                subjectRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                subjectRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                var captionLabel = DialogLayout.Label(caption);
+                captionLabel.Anchor = AnchorStyles.Left;
+                captionLabel.Margin = new Padding(0, 4, 8, 4);
+                subjectRow.Controls.Add(captionLabel, 0, 0);
+
+                var assistBar = new FlowLayoutPanel
+                {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false,
+                    FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0), Anchor = AnchorStyles.Right
+                };
+                generateButton = new Button
+                {
+                    Name = "generateCommitMessage",
+                    Text = AiCommitSettings.Load().IsConfigured ? "AI 生成" : "自动摘要",
+                    AutoSize = true, Padding = new Padding(6, 2, 6, 2), Margin = new Padding(0, 0, 6, 0),
+                    AccessibleName = "根据文档改动生成提交说明"
+                };
+                aiSettingsButton = new Button
+                {
+                    Name = "aiSettings",
+                    Text = "AI 设置…",
+                    AutoSize = true, Padding = new Padding(6, 2, 6, 2), Margin = new Padding(0),
+                    AccessibleName = "配置 AI 提交摘要接口"
+                };
+                assistBar.Controls.Add(generateButton);
+                assistBar.Controls.Add(aiSettingsButton);
+                subjectRow.Controls.Add(assistBar, 1, 0);
+                layout.Controls.Add(subjectRow, 0, 1);
+            }
+            else
+            {
+                layout.Controls.Add(DialogLayout.Label(caption), 0, 1);
+            }
             var message = (initial ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
             var newline = branchName ? -1 : message.IndexOf('\n');
             var input = new TextBox { Text = newline < 0 ? message : message.Substring(0, newline),
@@ -367,8 +513,11 @@ namespace WordGit
                     if (args.KeyCode == Keys.Enter && !args.Control) { args.SuppressKeyPress = true; body.Focus(); }
                 };
             }
-            layout.Controls.Add(DialogLayout.Label(branchName ? "例如 review/导师意见。新建后可用「切换分支」打开。"
-                : "标题必填，详细内容可选。Ctrl + Enter 提交，Esc 取消。"), 0, branchName ? 3 : 5);
+            var defaultTip = branchName ? "例如 review/导师意见。新建后可用「切换分支」打开。"
+                : "标题必填，详细内容可选。Ctrl + Enter 提交，Esc 取消。";
+            var tip = DialogLayout.Label(defaultTip);
+            tip.Name = "commitTip";
+            layout.Controls.Add(tip, 0, branchName ? 3 : 5);
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
@@ -383,18 +532,99 @@ namespace WordGit
                 if (args.Control && args.KeyCode == Keys.Enter && commit.Enabled)
                 { args.SuppressKeyPress = true; dialog.DialogResult = DialogResult.OK; }
             };
+            if (!branchName && generate != null && generateButton != null && aiSettingsButton != null)
+            {
+                var cancellation = new System.Threading.CancellationTokenSource();
+                var generating = false;
+                dialog.FormClosed += (sender, args) => { cancellation.Cancel(); cancellation.Dispose(); };
+                aiSettingsButton.Click += (sender, args) =>
+                {
+                    using (var settingsDialog = new AiSettingsDialog(AiCommitSettings.Load()))
+                    {
+                        if (settingsDialog.ShowDialog(dialog) != DialogResult.OK) return;
+                        if (settingsDialog.Cleared) AiCommitSettings.Clear();
+                        else settingsDialog.Settings.Save();
+                        generateButton.Text = AiCommitSettings.Load().IsConfigured ? "AI 生成" : "自动摘要";
+                        tip.Text = AiCommitSettings.Load().IsConfigured
+                            ? "已保存 AI 配置，点击「AI 生成」即可自动总结改动。"
+                            : "已清除 AI 配置，将使用本地改动摘要。";
+                    }
+                };
+                generateButton.Click += async (sender, args) =>
+                {
+                    if (generating || dialog.IsDisposed) return;
+                    generating = true;
+                    var previousLabel = generateButton.Text;
+                    generateButton.Enabled = false;
+                    aiSettingsButton.Enabled = false;
+                    generateButton.Text = "生成中…";
+                    tip.Text = "正在分析与上次提交的改动…";
+                    try
+                    {
+                        var suggestion = await generate(cancellation.Token);
+                        if (dialog.IsDisposed || suggestion == null) return;
+                        if (!String.IsNullOrWhiteSpace(suggestion.Subject))
+                        {
+                            input.Text = suggestion.Subject;
+                            body.Text = (suggestion.Body ?? "").Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+                            input.Focus();
+                            input.SelectAll();
+                        }
+                        tip.Text = String.IsNullOrWhiteSpace(suggestion.StatusNote) ? defaultTip : suggestion.StatusNote;
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception error)
+                    {
+                        AppPaths.LogError("commit suggestion: " + error);
+                        if (!dialog.IsDisposed) tip.Text = "生成失败：" + error.Message;
+                    }
+                    finally
+                    {
+                        generating = false;
+                        if (!dialog.IsDisposed)
+                        {
+                            generateButton.Text = AiCommitSettings.Load().IsConfigured ? "AI 生成" : previousLabel == "生成中…" ? "自动摘要" : previousLabel;
+                            generateButton.Enabled = true;
+                            aiSettingsButton.Enabled = true;
+                        }
+                    }
+                };
+            }
             dialog.CancelButton = cancel;
-            if (branchName) dialog.AcceptButton = commit;
+            if (branchName)
+            {
+                dialog.AcceptButton = commit;
+                DialogLayout.FitContentHeight(dialog, layout, wrapWidth =>
+                {
+                    heading.Height = dialog.Font.Height + 8;
+                    tip.MaximumSize = new Size(wrapWidth, 0);
+                });
+            }
+            else
+            {
+                Action syncWrap = () =>
+                {
+                    if (dialog.IsDisposed || layout.IsDisposed) return;
+                    var wrapWidth = Math.Max(200, dialog.ClientSize.Width - layout.Padding.Horizontal - 4);
+                    heading.Height = dialog.Font.Height + 8;
+                    tip.MaximumSize = new Size(wrapWidth, 0);
+                };
+                dialog.ClientSizeChanged += (sender, args) => syncWrap();
+                dialog.FontChanged += (sender, args) => syncWrap();
+                syncWrap();
+            }
             dialog.ActiveControl = input;
+            DialogLayout.UseCrispText(dialog);
             subject = input;
             details = body;
             return dialog;
         }
 
-        public static string Ask(IWin32Window owner, string title, string initial, bool branchName = false)
+        public static string Ask(IWin32Window owner, string title, string initial, bool branchName = false,
+            Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null)
         {
             TextBox subject, details;
-            using (var dialog = CommitForm(title, initial, out subject, out details, branchName))
+            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate))
             {
                 owner = DialogPlacement.Prepare(dialog, owner);
                 if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
@@ -428,9 +658,10 @@ namespace WordGit
             {
                 Text = "WordGit · " + title,
                 StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
-                ControlBox = false, ShowInTaskbar = false, ClientSize = new Size(460, 195),
-                Font = SystemFonts.MessageBoxFont, AutoScaleMode = AutoScaleMode.Font
+                ControlBox = false, ShowInTaskbar = false,
+                Font = DialogLayout.UiFont, AutoScaleMode = AutoScaleMode.Font
             };
+            dialog.ClientSize = new Size(DialogLayout.ScaleWidth(480, dialog.Font), DialogLayout.ScaleWidth(235, dialog.Font));
             var cancellation = new System.Threading.CancellationTokenSource();
             var layout = DialogLayout.Stack(3);
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -476,7 +707,7 @@ namespace WordGit
                 catch (Exception error)
                 {
                     AppPaths.LogError(title + ": " + error);
-                    if (!dialog.IsDisposed) status.Text = "操作未完成。" + Environment.NewLine + error.Message;
+                    if (!dialog.IsDisposed) status.Text = "操作未完成。" + Environment.NewLine + Diagnostics.FormatUserError(error);
                 }
                 finally
                 {

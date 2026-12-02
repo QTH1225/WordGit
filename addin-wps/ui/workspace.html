@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WordGit 项目管理</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body { margin: 0; height: 100vh; overflow: hidden; background: #f5f7fa; color: #172333; }
+main { display: grid; grid-template-rows: minmax(0, 2fr) minmax(0, 1fr) auto; height: 100%; padding: 10px; gap: 9px; box-sizing: border-box; }
+section { min-height: 0; display: flex; flex-direction: column; background: white; border: 1px solid #dce2eb; border-radius: 7px; overflow: hidden; }
+header { padding: 7px 8px; display: flex; gap: 5px; align-items: center; border-bottom: 1px solid #e3e8f0; flex-wrap: wrap; }
+header strong { flex: 1 1 auto; }
+header button { margin: 0; padding: 4px 7px; }
+#path-bar { display: flex; align-items: center; gap: 4px; padding: 5px 8px 3px; font-size: 12px; }
+#path-bar .path-label { color: #53657a; flex: 0 0 auto; }
+#root-path { flex: 1 1 auto; min-width: 0; border: 1px solid #d7dfe9; border-radius: 4px; padding: 3px 6px; font-size: 12px; color: #2e3d4f; background: #fbfcfe; box-sizing: border-box; }
+#path-bar button { margin: 0; padding: 2px 6px; font-size: 12px; flex: 0 0 auto; }
+#project-bar { display: flex; align-items: center; gap: 6px; padding: 3px 8px 6px; border-bottom: 1px solid #eef2f7; font-size: 12px; }
+#project-bar[hidden] { display: none; }
+#project-status { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #53657a; }
+#project-status.linked { color: #2563c2; }
+#project-status.warn { color: #b05c00; }
+#project-action { margin: 0; padding: 2px 8px; font-size: 12px; flex: 0 0 auto; }
+#tree, #external { overflow: auto; min-height: 0; padding: 4px 6px; }
+.folder-head { display: flex; align-items: center; min-width: 0; }
+.folder-caret { flex: 0 0 18px; width: 18px; height: 24px; padding: 0; margin: 0; border: 0; border-radius: 3px; background: transparent; color: #5f6f82; font-size: 11px; line-height: 1; cursor: pointer; }
+.folder-caret:hover, .folder-caret:focus-visible { background: #e5ebf3; color: #172333; }
+.folder-head .row { flex: 1 1 auto; min-width: 0; }
+.folder-children { padding-left: 14px; }
+.folder-children[hidden] { display: none; }
+.ctx-menu { position: fixed; z-index: 100; min-width: 136px; background: #fff; border: 1px solid #c6d0df; border-radius: 4px; box-shadow: 0 4px 14px rgba(15, 23, 42, .14); padding: 4px; display: flex; flex-direction: column; }
+.ctx-menu[hidden] { display: none; }
+.ctx-menu button { height: 27px; width: 100%; margin: 0; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; text-align: left; color: #172333; cursor: pointer; }
+.ctx-menu button:hover { background: #eaf1ff; }
+.ctx-sep { height: 1px; background: #e6ebf2; margin: 3px 4px; }
+.row { width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 4px; border: 0; background: transparent; text-align: left; color: inherit; cursor: pointer; }
+.row:hover, .row:focus-visible { background: #eaf1ff; }
+.row.parent-row { color: #5f6f82; }
+.row.untracked .name { color: #738091; }
+.row.changed .name { color: #b05c00; }
+.git-badge { flex: 0 0 auto; margin-left: auto; font-size: 11px; color: #5d6d7f; white-space: nowrap; }
+.git-badge.changed { color: #b05c00; font-weight: 600; }
+.git-badge.untracked { color: #8b99ab; }
+.tree-note { padding: 5px 6px; color: #738091; font-size: 12px; }
+.tab { display: flex; align-items: stretch; border-radius: 3px; }
+.tab .row { flex: 1 1 auto; min-width: 0; }
+.tab.current { background: #e1edfe; box-shadow: inset 3px 0 #2563c2; }
+.tab.current .row:hover { background: transparent; }
+.tab.history-tab { color: #6c7a8c; }
+.tab-divider { display: flex; align-items: center; gap: 6px; margin: 6px 2px 3px; padding-top: 5px; border-top: 1px solid #dce2eb; color: #6e7e92; font-size: 11px; }
+.tab-divider span { flex: 1 1 auto; }
+.tab-clear { border: 0; background: transparent; color: #5d6d7f; font-size: 11px; padding: 1px 4px; margin: 0; cursor: pointer; border-radius: 3px; }
+.tab-clear:hover { background: #e5ebf3; color: #172333; }
+.tab-close { flex: 0 0 26px; margin: 0; padding: 0; border: 0; border-radius: 3px; background: transparent; color: #4b5e76; font: 16px/1 system-ui, sans-serif; cursor: pointer; }
+.tab-close:hover, .tab-close:focus-visible { background: #e5ebf3; color: #172333; }
+.tab.history-tab .tab-close { color: #8c9aab; opacity: 0.7; }
+.tab.history-tab:hover .tab-close, .tab.history-tab .tab-close:focus-visible { opacity: 1; color: #172333; }
+.name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history { position: relative; margin: 0 2px 0 auto; flex: 0 0 12px; height: 12px; border: 1.4px solid #8795a8; box-sizing: border-box; border-radius: 50%; }
+.history::before, .history::after { content: ""; position: absolute; left: 4px; top: 4px; width: 1px; height: 4px; background: #8795a8; transform-origin: top center; }
+.history::before { transform: rotate(180deg); }
+.history::after { transform: rotate(-55deg); height: 3px; }
+.icon { display: inline-flex; width: 16px; height: 16px; margin-right: 0; vertical-align: text-bottom; flex: 0 0 16px; align-items: center; justify-content: center; clip-path: polygon(12% 6%, 62% 6%, 88% 31%, 88% 94%, 12% 94%); background: #5d6d7f; color: white; font: bold 9px system-ui, sans-serif; }
+.icon.folder { margin-right: 5px; background: #ae6d11; clip-path: polygon(6% 19%, 38% 19%, 50% 31%, 94% 31%, 94% 88%, 6% 88%); }
+.icon.word { background: #2267c1; }
+.icon.sheet { background: #117548; }
+.icon.slides { background: #b74c1f; }
+.icon.pdf { background: #bc3139; font-size: 5.5px; }
+.icon.image { background: #734ab0; }
+#status { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
+@media (prefers-color-scheme: dark) {
+    body { color-scheme: dark; background: #262626; color: #ececec; }
+    section { background: #1e1e1e; border-color: #444444; }
+    header { border-bottom-color: #383838; }
+    header button, #path-bar button, #project-action { background: #363636; border-color: #525252; color: #ececec; }
+    header button:hover:not(:disabled), #path-bar button:hover:not(:disabled), #project-action:hover:not(:disabled) { background: #444444; border-color: #646464; color: #ececec; }
+    #path-bar .path-label, #project-status, .row.parent-row, .row.untracked .name, .git-badge, .git-badge.untracked, .tree-note, .tab.history-tab, .tab-divider, .tab-clear, .folder-caret { color: #a4aab2; }
+    #root-path { background: #262626; border-color: #444444; color: #ececec; }
+    #project-bar { border-bottom-color: #343434; }
+    #project-status.linked { color: #64a2f8; }
+    #project-status.warn, .row.changed .name, .git-badge.changed { color: #f0b04c; }
+    .row:hover, .row:focus-visible, .folder-caret:hover, .folder-caret:focus-visible, .tab-clear:hover, .tab-close:hover { background: #2c415e; color: #ececec; }
+    .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
+    .tab-divider { border-top-color: #3a3a3a; }
+    .tab-close { color: #b8c0cc; }
+    .ctx-menu { background: #2d2d2d; border-color: #444444; box-shadow: 0 4px 16px rgba(0, 0, 0, .45); }
+    .ctx-menu button { color: #ececec; }
+    .ctx-menu button:hover { background: #2c415e; }
+    .ctx-sep { background: #404040; }
+}
+</style>
+<script src="../js/core.js"></script>
+<script src="../js/flows.js"></script>
+</head>
+<body>
+<main>
+<section aria-label="项目文件">
+  <header><strong>项目文件</strong><button id="choose" type="button">打开文件夹</button><button id="refresh" type="button">刷新</button></header>
+  <div id="path-bar"><span class="path-label">当前文件夹</span><input id="root-path" type="text" readonly aria-label="当前文件夹路径" placeholder="尚未选择文件夹"><button id="copy-path" type="button" title="复制当前文件夹路径">复制</button></div>
+  <div id="project-bar" hidden><span id="project-status"></span><button id="project-action" type="button"></button></div>
+  <div id="tree"></div>
+</section>
+<section aria-label="文档标签">
+  <header><strong>文档标签</strong><button id="add" type="button">打开文件…</button></header>
+  <div id="external"></div>
+</section>
+<p id="status" role="status" hidden></p>
+</main>
+<div id="tree-menu" class="ctx-menu" role="menu" hidden></div>
+<script>
+(function () {
+    "use strict";
+    var WG = window.WordGit;
+    var MAX_HISTORY = 20;
+    var root = "";
+    var currentProject = null;
+    var pendingToggle = null;
+    var openOrder = [];
+    var history = [];
+    var shown = "";
+    var lastTouch = "";
+    var app = WG.app();
+    var folderKey = "wordgit.workspaceFolder";
+    var historyKey = "wordgit.workspaceHistory";
+    var legacyHistoryKey = "wordgit.workspaceFiles";
+    var wordTypes = ["docx", "doc", "docm", "rtf", "odt"];
+    var refTypes = ["xlsx", "xls", "pptx", "ppt", "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "md", "csv"];
+    function at(id) { return document.getElementById(id); }
+    function leaf(path) { return path.split(/[\\/]/).pop(); }
+    function extension(path) {
+        var name = leaf(path);
+        var dot = name.lastIndexOf(".");
+        return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+    }
+    function note(message) {
+        at("status").hidden = !message;
+        at("status").textContent = message || "";
+    }
+    function isLocal(path) { return path.indexOf("://") < 0 && /^(?:[a-z]:[\\/]|[\\/])/i.test(path); }
+    function canReopen(path) { return isLocal(path) || /^https:\/\//i.test(path); }
+    function saveHistory() {
+        history = history.slice(0, MAX_HISTORY);
+        try { app.PluginStorage.setItem(historyKey, JSON.stringify(history)); } catch (e) { /* ignore */ }
+    }
+    function removeFrom(list, path) {
+        var before = list.length;
+        for (var i = list.length - 1; i >= 0; i--) {
+            if (WG.samePath(list[i], path)) list.splice(i, 1);
+        }
+        return list.length !== before;
+    }
+    function pushHistory(path) {
+        if (!canReopen(path)) return false;
+        removeFrom(history, path);
+        history.unshift(path);
+        if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
+        saveHistory();
+        return true;
+    }
+    async function open(path) {
+        note("");
+        try {
+            var type = extension(path);
+            var existing = WG.findDocument(path);
+            if (existing) existing.Activate();
+            else if (wordTypes.indexOf(type) >= 0 || /^https:\/\//i.test(path)) {
+                await WG.open(path, false);
+            } else if (refTypes.indexOf(type) >= 0) {
+                await WG.call("workspace/open", { path: path });
+            } else throw new Error("不支持在项目管理中打开这种文件。");
+        } catch (error) { note(WG.errorText(error)); return false; }
+        return true;
+    }
+    function fileIcon(path, folder) {
+        var icons = {
+            docx: ["word", "W"], doc: ["word", "W"], docm: ["word", "W"], rtf: ["word", "W"], odt: ["word", "W"],
+            xlsx: ["sheet", "X"], xls: ["sheet", "X"], pptx: ["slides", "P"], ppt: ["slides", "P"], pdf: ["pdf", "PDF"],
+            png: ["image", "▴"], jpg: ["image", "▴"], jpeg: ["image", "▴"], gif: ["image", "▴"], webp: ["image", "▴"], bmp: ["image", "▴"]
+        };
+        var spec = folder ? ["folder", ""] : icons[extension(path)] || ["file", "≡"];
+        var icon = document.createElement("span");
+        icon.className = "icon " + spec[0];
+        icon.textContent = spec[1];
+        icon.setAttribute("aria-hidden", "true");
+        return icon;
+    }
+    function updateProjectBar(project) {
+        currentProject = project || null;
+        var bar = at("project-bar");
+        if (!root || !currentProject) { bar.hidden = true; return; }
+        bar.hidden = false;
+        var label = at("project-status");
+        var action = at("project-action");
+        var text = "WordGit 项目 · " + (currentProject.url ? "已关联远程" : "仅本地");
+        if (currentProject.missingCount > 0) text += " · " + currentProject.missingCount + " 份待关联";
+        label.textContent = text;
+        label.className = currentProject.missingCount > 0 ? "warn" : "linked";
+        label.title = "项目目录：" + currentProject.root + (currentProject.url ? "\n远程：" + currentProject.url : "");
+        action.textContent = "项目概览";
+    }
+    function fileRow(name, path, current, isHistory, entry) {
+        var row = document.createElement("button");
+        row.type = "button";
+        row.className = "row";
+        var tooltip = path;
+        if (current) row.setAttribute("aria-current", "true");
+        var label = document.createElement("span");
+        label.className = "name";
+        label.textContent = name;
+        row.appendChild(fileIcon(path, false));
+        row.appendChild(label);
+        if (entry && entry.gitState) {
+            var parts = [];
+            var badgeClass = "git-badge";
+            if (entry.gitState === "changed") {
+                row.classList.add("changed");
+                badgeClass += " changed";
+                parts.push("●");
+                tooltip += "\n状态：有未提交修改";
+            } else if (entry.gitState === "untracked") {
+                row.classList.add("untracked");
+                badgeClass += " untracked";
+                parts.push("未提交");
+                tooltip += "\n状态：尚未纳入版本";
+            } else if (entry.gitState === "noCommit") {
+                row.classList.add("untracked");
+                badgeClass += " untracked";
+                parts.push("尚无提交");
+            } else if (entry.gitState === "clean") {
+                tooltip += "\n状态：与最新提交一致";
+            }
+            if (entry.ahead > 0) { parts.push("↑" + entry.ahead); tooltip += "\n领先远程 " + entry.ahead + " 个版本"; }
+            if (entry.behind > 0) { parts.push("↓" + entry.behind); tooltip += "\n落后远程 " + entry.behind + " 个版本"; }
+            if (parts.length) {
+                var gitBadge = document.createElement("span");
+                gitBadge.className = badgeClass;
+                gitBadge.textContent = parts.join(" ");
+                row.appendChild(gitBadge);
+            }
+        }
+        row.title = tooltip;
+        if (isHistory) {
+            var badge = document.createElement("span");
+            badge.className = "history";
+            badge.title = "历史文件 · 点击重新打开";
+            badge.setAttribute("aria-hidden", "true");
+            row.setAttribute("aria-label", name + "，历史文件，点击重新打开");
+            row.appendChild(badge);
+        }
+        row.addEventListener("click", async function () { if (await open(path)) refreshExternal(); });
+        return row;
+    }
+    function workspaceTab(file) {
+        var container = document.createElement("div");
+        container.className = "tab" + (file.active ? " current" : "") + (file.history ? " history-tab" : "");
+        var name = leaf(file.path);
+        container.appendChild(fileRow(name, file.path, file.active, file.history, null));
+        if (file.open) {
+            var close = document.createElement("button");
+            close.type = "button";
+            close.className = "tab-close";
+            close.textContent = "×";
+            close.title = "关闭 " + name;
+            close.setAttribute("aria-label", close.title);
+            close.addEventListener("click", function () {
+                note("");
+                try {
+                    var doc = WG.findDocument(file.path);
+                    if (doc) doc.Close(-2); // wdPromptToSaveChanges
+                } catch (error) {
+                    var code = Number(error && (error.number || error.code));
+                    if (code !== 4198 && (code >>> 0) !== 0x800a1066) note(WG.errorText(error));
+                }
+                refreshExternal();
+            });
+            container.appendChild(close);
+        } else if (file.history) {
+            var remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "tab-close";
+            remove.textContent = "×";
+            remove.title = "从历史移除 " + name;
+            remove.setAttribute("aria-label", remove.title);
+            remove.addEventListener("click", function () {
+                if (removeFrom(history, file.path)) saveHistory();
+                shown = "";
+                refreshExternal();
+            });
+            container.appendChild(remove);
+        }
+        return container;
+    }
+    function cancelPendingToggle() {
+        if (pendingToggle) { clearTimeout(pendingToggle); pendingToggle = null; }
+    }
+    function hideTreeMenu() {
+        var menu = at("tree-menu");
+        if (menu) menu.hidden = true;
+    }
+    document.addEventListener("click", hideTreeMenu);
+    document.addEventListener("keydown", function (event) { if (event.key === "Escape") hideTreeMenu(); });
+    window.addEventListener("blur", hideTreeMenu);
+    async function copyPathText(path, notice) {
+        if (!path) return;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(path);
+            } else {
+                var box = document.createElement("textarea");
+                box.value = path;
+                box.style.position = "fixed";
+                box.style.opacity = "0";
+                document.body.appendChild(box);
+                box.select();
+                document.execCommand("copy");
+                box.remove();
+            }
+            note(notice);
+        } catch (error) { note("复制失败：" + WG.errorText(error)); }
+    }
+    function showTreeMenu(event, actions) {
+        event.preventDefault();
+        cancelPendingToggle();
+        var menu = at("tree-menu");
+        menu.textContent = "";
+        actions.forEach(function (item) {
+            if (item === "-") {
+                var sep = document.createElement("div");
+                sep.className = "ctx-sep";
+                menu.appendChild(sep);
+                return;
+            }
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.setAttribute("role", "menuitem");
+            btn.textContent = item.label;
+            btn.addEventListener("click", function () { hideTreeMenu(); item.run(); });
+            menu.appendChild(btn);
+        });
+        menu.hidden = false;
+        var x = Math.min(event.clientX, Math.max(4, window.innerWidth - menu.offsetWidth - 6));
+        var y = Math.min(event.clientY, Math.max(4, window.innerHeight - menu.offsetHeight - 6));
+        menu.style.left = x + "px";
+        menu.style.top = y + "px";
+    }
+    async function list(path, destination, isRoot) {
+        destination.textContent = "正在加载…";
+        try {
+            var result = await WG.call("workspace/list", { folder: path });
+            if (isRoot) updateProjectBar(result.project);
+            destination.textContent = "";
+            if (isRoot) {
+                var parent = parentFolder(path);
+                if (parent) {
+                    var upRow = document.createElement("button");
+                    upRow.type = "button";
+                    upRow.className = "row parent-row";
+                    upRow.title = "双击返回上级文件夹：" + parent;
+                    upRow.appendChild(fileIcon(parent, true));
+                    var upLabel = document.createElement("span");
+                    upLabel.className = "name";
+                    upLabel.textContent = "..（上级目录）";
+                    upRow.appendChild(upLabel);
+                    upRow.addEventListener("dblclick", function () { note(""); setFolder(parent); });
+                    upRow.addEventListener("keydown", function (event) {
+                        if (event.key === "Enter") { event.preventDefault(); note(""); setFolder(parent); }
+                    });
+                    upRow.addEventListener("contextmenu", function (event) {
+                        showTreeMenu(event, [{ label: "返回上级文件夹", run: function () { note(""); setFolder(parent); } }]);
+                    });
+                    destination.appendChild(upRow);
+                }
+            }
+            (result.entries || []).forEach(function (entry) {
+                if (!entry.directory) {
+                    destination.appendChild(fileRow(entry.name, entry.path, false, false, entry));
+                    return;
+                }
+                var wrapper = document.createElement("div");
+                wrapper.className = "folder-item";
+                var head = document.createElement("div");
+                head.className = "folder-head";
+                var caret = document.createElement("button");
+                caret.type = "button";
+                caret.className = "folder-caret";
+                caret.textContent = "▸";
+                caret.title = "展开或收起";
+                caret.setAttribute("aria-expanded", "false");
+                var row = document.createElement("button");
+                row.type = "button";
+                row.className = "row folder-row";
+                row.title = entry.path + "\n单击展开，双击进入";
+                row.appendChild(fileIcon(entry.path, true));
+                var nameSpan = document.createElement("span");
+                nameSpan.className = "name";
+                nameSpan.textContent = entry.name;
+                row.appendChild(nameSpan);
+                var children = document.createElement("div");
+                children.className = "folder-children";
+                children.hidden = true;
+                var expanded = false;
+                var loaded = false;
+                function toggleFolder() {
+                    expanded = !expanded;
+                    caret.textContent = expanded ? "▾" : "▸";
+                    caret.setAttribute("aria-expanded", String(expanded));
+                    children.hidden = !expanded;
+                    if (expanded && !loaded) {
+                        loaded = true;
+                        list(entry.path, children, false).then(function (ok) { if (!ok) loaded = false; });
+                    }
+                }
+                caret.addEventListener("click", function (event) {
+                    event.stopPropagation();
+                    cancelPendingToggle();
+                    toggleFolder();
+                });
+                row.addEventListener("click", function () {
+                    cancelPendingToggle();
+                    pendingToggle = setTimeout(function () {
+                        pendingToggle = null;
+                        toggleFolder();
+                    }, 210);
+                });
+                row.addEventListener("dblclick", function () {
+                    cancelPendingToggle();
+                    note("");
+                    setFolder(entry.path);
+                });
+                row.addEventListener("keydown", function (event) {
+                    if (event.key === "Enter") { event.preventDefault(); cancelPendingToggle(); note(""); setFolder(entry.path); }
+                    else if (event.key === "ArrowRight" && !expanded) { event.preventDefault(); toggleFolder(); }
+                    else if (event.key === "ArrowLeft" && expanded) { event.preventDefault(); toggleFolder(); }
+                });
+                head.addEventListener("contextmenu", function (event) {
+                    showTreeMenu(event, [
+                        { label: "进入此文件夹", run: function () { note(""); setFolder(entry.path); } },
+                        { label: expanded ? "收起文件夹" : "展开文件夹", run: toggleFolder },
+                        "-",
+                        { label: "复制路径", run: function () { copyPathText(entry.path, "已复制文件夹路径。"); } }
+                    ]);
+                });
+                head.appendChild(caret);
+                head.appendChild(row);
+                wrapper.appendChild(head);
+                wrapper.appendChild(children);
+                destination.appendChild(wrapper);
+            });
+            if (result.truncated) {
+                var info = document.createElement("div");
+                info.className = "tree-note";
+                info.textContent = "仅显示前 " + (result.limit || 500) + " 项（其余已省略）";
+                destination.appendChild(info);
+            }
+            return true;
+        } catch (error) { destination.textContent = WG.errorText(error); return false; }
+    }
+    function parentFolder(path) {
+        if (!path) return "";
+        var trimmed = String(path).replace(/[\\/]+$/, "");
+        if (!trimmed || /^[a-z]:$/i.test(trimmed)) return "";
+        var sep = trimmed.indexOf("\\") >= 0 ? "\\" : "/";
+        var idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+        if (idx < 0) return "";
+        if (idx === 0) return "/";
+        var parent = trimmed.slice(0, idx);
+        return /^[a-z]:$/i.test(parent) ? parent + sep : parent;
+    }
+    function setFolder(path) {
+        cancelPendingToggle();
+        hideTreeMenu();
+        root = path;
+        if (root) app.PluginStorage.setItem(folderKey, root);
+        at("root-path").value = root || "";
+        at("root-path").title = root || "点击「打开文件夹」选择目录";
+        at("refresh").disabled = !root;
+        at("copy-path").disabled = !root;
+        updateProjectBar(null);
+        if (root) {
+            // A new container keeps a slow previous folder from repainting the current folder.
+            var current = at("tree");
+            var destination = document.createElement("div");
+            destination.id = "tree";
+            current.replaceWith(destination);
+            list(root, destination, true);
+        }
+        refreshExternal();
+    }
+    function refreshExternal() {
+        var openFiles = [];
+        var current = "";
+        try {
+            var docs = app.Documents;
+            for (var i = 1; i <= docs.Count; ++i) {
+                var path = String(docs.Item(i).FullName || "");
+                if (path) openFiles.push(path);
+            }
+            var active = app.ActiveDocument;
+            current = String(active && active.FullName || "");
+        } catch (e) { return; /* retry during the next stable editor state */ }
+        var historyChanged = false;
+        for (var j = openOrder.length - 1; j >= 0; j--) {
+            var previous = openOrder[j];
+            if (!openFiles.some(function (file) { return WG.samePath(file, previous); })) {
+                openOrder.splice(j, 1);
+                if (canReopen(previous)) {
+                    removeFrom(history, previous);
+                    history.unshift(previous);
+                    historyChanged = true;
+                }
+            }
+        }
+        openFiles.forEach(function (path) {
+            if (!openOrder.some(function (existing) { return WG.samePath(existing, path); })) openOrder.push(path);
+            if (removeFrom(history, path)) historyChanged = true;
+        });
+        if (history.length > MAX_HISTORY) {
+            history.length = MAX_HISTORY;
+            historyChanged = true;
+        }
+        if (historyChanged) saveHistory();
+
+        var openTabs = openOrder.map(function (path) {
+            return { path: path, open: true, history: false, active: WG.samePath(path, current) };
+        });
+        var historyTabs = history.filter(function (path) {
+            return canReopen(path) && !openFiles.some(function (file) { return WG.samePath(file, path); });
+        }).map(function (path) {
+            return { path: path, open: false, history: true, active: false };
+        });
+        var signature = JSON.stringify({ open: openTabs, history: historyTabs });
+        if (signature === shown) return;
+        var target = at("external");
+        var scroll = target.scrollTop;
+        shown = signature;
+        target.textContent = (openTabs.length || historyTabs.length) ? "" : "暂无打开的文档";
+        openTabs.forEach(function (file) { target.appendChild(workspaceTab(file)); });
+        if (historyTabs.length) {
+            var divider = document.createElement("div");
+            divider.className = "tab-divider";
+            var heading = document.createElement("span");
+            heading.textContent = "最近关闭";
+            var clear = document.createElement("button");
+            clear.type = "button";
+            clear.className = "tab-clear";
+            clear.textContent = "清空";
+            clear.title = "清空最近关闭历史";
+            clear.addEventListener("click", function () {
+                history = [];
+                saveHistory();
+                shown = "";
+                refreshExternal();
+            });
+            divider.appendChild(heading);
+            divider.appendChild(clear);
+            target.appendChild(divider);
+            historyTabs.forEach(function (file) { target.appendChild(workspaceTab(file)); });
+        }
+        target.scrollTop = scroll;
+    }
+    at("choose").addEventListener("click", function () {
+        var path = WG.pickFolder("选择项目文件夹", root);
+        if (path) { note(""); setFolder(path); }
+    });
+    at("copy-path").addEventListener("click", async function () {
+        if (!root) return;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(root);
+            } else {
+                var input = at("root-path");
+                input.focus();
+                input.select();
+                document.execCommand("copy");
+            }
+            note("已复制当前文件夹路径。");
+        } catch (error) { note("复制失败：" + WG.errorText(error)); }
+    });
+    at("refresh").addEventListener("click", function () { setFolder(root); });
+    at("project-action").addEventListener("click", async function () {
+        if (!root) return;
+        var folder = currentProject ? currentProject.root : root;
+        await WG.projectForFolder(folder, !!currentProject);
+        setFolder(root);
+    });
+    at("add").addEventListener("click", async function () {
+        var path = WG.pickFile("打开文档", false, "", "*." + wordTypes.join(";*."));
+        if (path && await open(path)) refreshExternal();
+    });
+    try {
+        root = app.PluginStorage.getItem(folderKey) || "";
+        if (!root) {
+            var doc = app.ActiveDocument;
+            var path = String(doc && doc.FullName || "");
+            if (isLocal(path)) root = path.slice(0, path.length - leaf(path).length);
+        }
+    } catch (e) { /* no document open */ }
+    try {
+        var raw = app.PluginStorage.getItem(historyKey) || app.PluginStorage.getItem(legacyHistoryKey) || "[]";
+        var saved = JSON.parse(raw);
+        if (Array.isArray(saved)) {
+            saved.forEach(function (path) {
+                if (typeof path === "string" && canReopen(path) && wordTypes.indexOf(extension(path)) >= 0 &&
+                    !history.some(function (existing) { return WG.samePath(existing, path); })) {
+                    history.push(path);
+                }
+            });
+            if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
+        }
+    } catch (e) { /* no earlier tabs */ }
+    try { lastTouch = app.PluginStorage.getItem("wordgit.changed") || ""; } catch (e) { /* ignore */ }
+    setFolder(root);
+    ["DocumentOpen", "WindowActivate", "DocumentAfterClose"].forEach(function (event) {
+        try { app.ApiEvent.AddApiEventListener(event, function () {
+            setTimeout(refreshExternal, 150);
+        }); } catch (e) { /* fallback timer below */ }
+    });
+    setInterval(function () {
+        refreshExternal();
+        try {
+            var touch = app.PluginStorage.getItem("wordgit.changed") || "";
+            if (touch && touch !== lastTouch) {
+                lastTouch = touch;
+                if (root) setFolder(root);
+            }
+        } catch (e) { /* ignore */ }
+    }, 1000);
+})();
+</script>
+</body>
+</html>

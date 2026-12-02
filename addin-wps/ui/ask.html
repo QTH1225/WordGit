@@ -7,12 +7,49 @@
 </head>
 <body class="dialog">
     <div class="grow">
-        <label id="label" class="hint"></label>
+        <div class="ai-bar">
+            <label id="label" class="hint" style="margin:0"></label>
+            <div id="aiActions" class="ai-actions" style="display:none">
+                <button id="aiGenerate" type="button" class="small">自动摘要</button>
+                <button id="aiToggle" type="button" class="small">AI 设置</button>
+            </div>
+        </div>
         <input id="value" type="text">
+        <div id="aiPanel" class="ai-panel" style="display:none">
+            <div class="field">
+                <label>服务预设</label>
+                <select id="aiPreset"></select>
+            </div>
+            <div class="field">
+                <label>接口地址</label>
+                <input id="aiBaseUrl" type="text" placeholder="https://api.deepseek.com/v1">
+            </div>
+            <div class="field">
+                <label>模型名称</label>
+                <input id="aiModel" type="text" placeholder="deepseek-chat">
+            </div>
+            <div class="field">
+                <label>API Key</label>
+                <input id="aiKey" type="password" placeholder="本地 Ollama 可留空">
+            </div>
+            <div class="field">
+                <label>生成风格</label>
+                <select id="aiStyle">
+                    <option value="detailed">标题 + 简短要点（推荐）</option>
+                    <option value="concise">仅简洁标题</option>
+                </select>
+            </div>
+            <div class="row end" style="margin-top:8px">
+                <button id="aiClear" type="button" class="small">清除配置</button>
+                <button id="aiSave" type="button" class="small primary">保存设置</button>
+            </div>
+            <div class="ai-note">仅在点击生成时发送精简变动文本；使用本地 Ollama 可完全离线。</div>
+        </div>
         <div id="detailBox" style="display:none; margin-top:10px">
             <label id="detailLabel" class="hint"></label>
             <textarea id="detail"></textarea>
         </div>
+        <div id="aiStatus" class="ai-note"></div>
         <div id="error" class="error"></div>
     </div>
     <div class="buttons">
@@ -22,6 +59,7 @@
     <script>
         var data = WordGit.dialogData();
         var value = document.getElementById("value"), detail = document.getElementById("detail");
+        var aiStatus = document.getElementById("aiStatus"), errorBox = document.getElementById("error");
         document.getElementById("label").textContent = data.label || "";
         value.value = data.value || "";
         if (data.multiline) {
@@ -29,9 +67,99 @@
             document.getElementById("detailLabel").textContent = data.detailLabel || "详细内容";
         }
         if (data.ok) document.getElementById("ok").textContent = data.ok;
+
+        var cachedDiff = null;
+        if (data.diffDocument) {
+            var aiActions = document.getElementById("aiActions");
+            var aiGenerate = document.getElementById("aiGenerate");
+            var aiToggle = document.getElementById("aiToggle");
+            var aiPanel = document.getElementById("aiPanel");
+            var aiPreset = document.getElementById("aiPreset");
+            var aiBaseUrl = document.getElementById("aiBaseUrl");
+            var aiModel = document.getElementById("aiModel");
+            var aiKey = document.getElementById("aiKey");
+            var aiStyle = document.getElementById("aiStyle");
+            aiActions.style.display = "flex";
+
+            WordGit.aiPresets.forEach(function (preset, index) {
+                var opt = document.createElement("option");
+                opt.value = String(index);
+                opt.textContent = preset.name;
+                aiPreset.appendChild(opt);
+            });
+
+            function refreshAiUi() {
+                var cfg = WordGit.aiSettings();
+                aiGenerate.textContent = WordGit.isAiConfigured(cfg) ? "AI 生成" : "自动摘要";
+                aiBaseUrl.value = cfg.baseUrl;
+                aiModel.value = cfg.model;
+                aiKey.value = cfg.apiKey;
+                aiStyle.value = cfg.style;
+                var matched = WordGit.aiPresets.findIndex(function (p) {
+                    return p.baseUrl && p.baseUrl.toLowerCase() === cfg.baseUrl.replace(/\/+$/, "").toLowerCase();
+                });
+                aiPreset.value = String(matched >= 0 ? matched : (cfg.baseUrl ? WordGit.aiPresets.length - 1 : 0));
+            }
+            refreshAiUi();
+
+            aiPreset.onchange = function () {
+                var preset = WordGit.aiPresets[Number(aiPreset.value)];
+                if (preset && preset.baseUrl) {
+                    aiBaseUrl.value = preset.baseUrl;
+                    aiModel.value = preset.model;
+                }
+            };
+            aiToggle.onclick = function () {
+                aiPanel.style.display = aiPanel.style.display === "none" ? "block" : "none";
+            };
+            document.getElementById("aiSave").onclick = function () {
+                var url = aiBaseUrl.value.trim(), model = aiModel.value.trim(), key = aiKey.value.trim();
+                if (!/^https?:\/\//i.test(url)) { errorBox.textContent = "请输入 http:// 或 https:// 开头的接口地址。"; return; }
+                if (!model) { errorBox.textContent = "请填写模型名称。"; return; }
+                if (!WordGit.isLocalAiUrl(url) && !key) { errorBox.textContent = "远程接口需要填写 API Key；本机 Ollama 可留空。"; return; }
+                errorBox.textContent = "";
+                WordGit.saveAiSettings({ baseUrl: url, model: model, apiKey: key, style: aiStyle.value });
+                aiPanel.style.display = "none";
+                refreshAiUi();
+                aiStatus.textContent = "已保存 AI 配置，点击「AI 生成」即可自动总结改动。";
+            };
+            document.getElementById("aiClear").onclick = function () {
+                WordGit.clearAiSettings();
+                errorBox.textContent = "";
+                aiPanel.style.display = "none";
+                refreshAiUi();
+                aiStatus.textContent = "已清除 AI 配置，将使用本地改动摘要。";
+            };
+            aiGenerate.onclick = async function () {
+                errorBox.textContent = "";
+                aiGenerate.disabled = true;
+                aiToggle.disabled = true;
+                aiGenerate.textContent = "生成中…";
+                aiStatus.textContent = "正在分析与上次提交的改动…";
+                try {
+                    var result = await WordGit.generateCommitMessage(data.diffDocument, data.diffSnapshot, data.documentName, cachedDiff);
+                    cachedDiff = result.diff;
+                    if (result.subject) {
+                        value.value = result.subject;
+                        if (data.multiline) detail.value = result.detail || "";
+                        value.focus();
+                        value.select();
+                    }
+                    aiStatus.textContent = result.note || "";
+                } catch (err) {
+                    errorBox.textContent = WordGit.formatError(err);
+                    aiStatus.textContent = "";
+                } finally {
+                    aiGenerate.disabled = false;
+                    aiToggle.disabled = false;
+                    refreshAiUi();
+                }
+            };
+        }
+
         function submit() {
             var text = value.value.trim();
-            if (!text) { document.getElementById("error").textContent = "请填写" + (data.label || "内容") + "。"; value.focus(); return; }
+            if (!text) { errorBox.textContent = "请填写" + (data.label || "内容") + "。"; value.focus(); return; }
             WordGit.finishDialog(data.multiline ? { value: text, detail: detail.value.trim() } : { value: text });
         }
         document.getElementById("ok").onclick = submit;

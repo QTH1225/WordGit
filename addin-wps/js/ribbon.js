@@ -13,6 +13,7 @@
         WordGitDeleteBranch: function () { return WG.deleteBranch(); },
         WordGitImportReview: function () { return WG.importReview(); },
         WordGitCompare: function () { return WG.compareVersions(); },
+        WordGitWorkspace: function () { WG.showWorkspacePane(); },
         WordGitProject: function () { return WG.project(); },
         WordGitLinkRemote: function () { return WG.linkRemote(); },
         WordGitCloneRemote: function () { return WG.cloneRemote(); },
@@ -30,7 +31,7 @@
         WordGitCommit: "commit", WordGitHistory: "graph", WordGitPreview: "preview",
         WordGitCreateBranch: "branch-new", WordGitSwitchBranch: "branch-switch", WordGitMergeBranch: "merge",
         WordGitDeleteBranch: "branch-delete", WordGitImportReview: "review", WordGitCompare: "compare",
-        WordGitProject: "project", WordGitLinkRemote: "link", WordGitCloneRemote: "clone", WordGitFetchRemote: "fetch",
+        WordGitWorkspace: "project", WordGitProject: "project", WordGitLinkRemote: "link", WordGitCloneRemote: "clone", WordGitFetchRemote: "fetch",
         WordGitPullRemote: "pull", WordGitPushRemote: "push", WordGitExport: "export", WordGitRestore: "restore",
         WordGitAbout: "about", WordGitUpdates: "fetch", WordGitDataDirectory: "preview"
     };

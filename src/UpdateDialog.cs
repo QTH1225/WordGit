@@ -73,7 +73,7 @@ namespace WordGit
             var ignore = ignoreRelease ?? UpdatePreferences.Ignore;
             Version = result.Version;
             Text = "WordGit · 发现新版本";
-            Font = SystemFonts.MessageBoxFont;
+            Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             ShowInTaskbar = false;
             MinimizeBox = MaximizeBox = false;

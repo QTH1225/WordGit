@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace WordGit
 {
@@ -36,39 +37,64 @@ namespace WordGit
     {
         internal const string ProgId = "WordGit.HistoryPane";
 
+        private enum StatusTone { Muted, Clean, Dirty, Error }
+
+        private PaneTheme theme = PaneTheme.Current();
+        private StatusTone workingTone = StatusTone.Muted;
+        private bool statusIsError;
+        private bool remoteLinked;
+
         private readonly Label branch = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly Label filename = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, ForeColor = SystemColors.GrayText };
-        private readonly Label status = DialogLayout.Label("");
-        private readonly ComboBox filter = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "筛选分支" };
-        private readonly Label working = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly Button compareLatest = DialogLayout.Button("对比最新提交");
+        private readonly Label filename = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly Label working = new Label { AutoSize = true, TextAlign = ContentAlignment.MiddleRight };
+        private readonly Label status = new Label { AutoSize = true, Margin = new Padding(0, 5, 0, 0), Visible = false };
+        private readonly Label commitsHeading = new Label { Text = "提交记录", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly ThemedComboBox filter = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 126, AccessibleName = "筛选分支" };
+        private readonly Button compareLatest = new Button { Text = "对比最新提交" };
         private readonly Timer workingTimer = new Timer { Interval = 1200 };
         private readonly Timer reloadFallback = new Timer { Interval = 700 };
         private bool reloadPending;
         private int reloadPendingGeneration;
-        private readonly Button commit = DialogLayout.Button("提交版本");
-        private readonly Button importReview = DialogLayout.Button("返稿合并");
-        private readonly Label remoteStatus = new Label { AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, AccessibleName = "远程同步状态" };
-        private readonly Button linkRemote = DialogLayout.Button("关联");
-        private readonly Button fetchRemote = DialogLayout.Button("获取");
-        private readonly Button pullRemote = DialogLayout.Button("拉取");
-        private readonly Button pushRemote = DialogLayout.Button("推送");
-        private readonly Button preview = DialogLayout.Button("预览");
-        private readonly Button compare = DialogLayout.Button("对比当前稿");
+        private readonly Button commit = new Button { Text = "提交版本" };
+        private readonly Button importReview = new Button { Text = "返稿合并" };
+        private readonly Label remoteStatus = new Label { AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "远程同步状态" };
+        private readonly Button linkRemote = new Button { Text = "关联" };
+        private readonly Button fetchRemote = new Button { Text = "获取" };
+        private readonly Button pullRemote = new Button { Text = "拉取" };
+        private readonly Button pushRemote = new Button { Text = "推送" };
+        private readonly TableLayoutPanel topPanel;
+        private readonly TableLayoutPanel remoteCard;
+        private readonly TableLayoutPanel remoteHeaderRow;
+        private readonly TableLayoutPanel remoteSyncRow;
+        private readonly TableLayoutPanel reviewToggleBar;
+        private readonly TableLayoutPanel commentLayout;
+        private readonly Panel commentsFrame;
+        private readonly Panel graphFrame;
+        private readonly Button preview = new Button { Text = "预览" };
+        private readonly Button compare = new Button { Text = "对比当前稿" };
         private readonly ToolTip hints = new ToolTip();
-        private readonly Label commentsTitle = DialogLayout.Label("批注与修订");
-        private readonly Button acceptRevision = DialogLayout.Button("接受");
-        private readonly Button rejectRevision = DialogLayout.Button("拒绝");
-        private readonly Label reviewStatus = DialogLayout.Label("");
+        private readonly Panel reviewChevron = new Panel { Width = 14, Height = 20, Margin = new Padding(0, 0, 3, 0), Cursor = Cursors.Hand };
+        private readonly Label commentsTitle = new Label { Text = "批注与修订", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand };
+        private readonly Label reviewExpandHint = new Label { Text = "展开", AutoSize = true, TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand };
+        private readonly Button refresh = new Button { Text = "刷新" };
+        private readonly Button acceptRevision = new Button { Text = "接受" };
+        private readonly Button rejectRevision = new Button { Text = "拒绝" };
+        private readonly Label reviewStatus = new Label { AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private bool resolvingRevision;
         private bool reviewItemsCurrent;
         private int remainingRevisions;
-        private readonly ComboBox reviewFilter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 78, AccessibleName = "筛选批注与修订" };
+        private bool? reviewUserExpanded;
+        private bool reviewExpanded;
+        private bool adjustingSplitter;
+        private bool splitterDragging;
+        private bool reviewSplitterUserSet;
+        private int lastReviewHeight;
+        private readonly ThemedComboBox reviewFilter = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed,
+            Width = 72, AccessibleName = "筛选批注与修订", Visible = false };
         private readonly ListBox comments = new ListBox
         {
             Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false,
-            AccessibleName = "批注与修订列表"
+            BorderStyle = BorderStyle.None, AccessibleName = "批注与修订列表"
         };
         private List<DocumentReviewItem> commentItems = new List<DocumentReviewItem>();
         private List<DocumentReviewItem> allReviewItems = new List<DocumentReviewItem>();
@@ -78,16 +104,23 @@ namespace WordGit
         // list (which repaginates in Word) only when it changed or every ~30 s as a fallback.
         private const int SignatureTicks = 4, ForcedReviewTicks = 25;
         private string lastReviewError;
+        private readonly SplitContainer bodySplit = new SplitContainer
+        {
+            Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, TabStop = false,
+            SplitterWidth = 5, Panel1Collapsed = true
+        };
+        private readonly TableLayoutPanel commitLayout;
+        private readonly ContextMenuStrip commitMenu = new ContextMenuStrip();
         private readonly DataGridView graph = new DataGridView
         {
-            Dock = DockStyle.Fill, BackgroundColor = SystemColors.Window, BorderStyle = BorderStyle.FixedSingle,
+            Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
             CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, ColumnHeadersVisible = false,
             RowHeadersVisible = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
             AllowUserToResizeRows = false, ReadOnly = true, VirtualMode = true, MultiSelect = true,
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect, AccessibleName = "Git 提交记录",
-            Margin = new Padding(0, 8, 0, 0)
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect, AccessibleName = "Git 提交记录"
         };
 
+        private Font boldFont;
         private Func<HistoryPaneData> load;
         private Func<Task<HistoryPaneData>> loadAsync;
         private int reloadGeneration, graphGeneration;
@@ -102,6 +135,7 @@ namespace WordGit
         private List<Revision> revisions = new List<Revision>();
         private List<GraphRow> rows = new List<GraphRow>();
         private bool updating;
+        private readonly UserPreferenceChangedEventHandler themePreferenceHandler;
 
         internal string DocumentPath { get { return data == null ? null : data.DocumentPath; } }
 
@@ -109,43 +143,192 @@ namespace WordGit
         {
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Font = SystemFonts.MessageBoxFont;
-            BackColor = SystemColors.Control;
-            ForeColor = SystemColors.ControlText;
+            Font = DialogLayout.UiFont;
+            boldFont = new Font(Font, FontStyle.Bold);
             AutoScaleMode = AutoScaleMode.Font;
             Size = new Size(420, 640);
+
             Controls.Add(content);
-            var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
-                Size = Size, SplitterDistance = 240, SplitterWidth = 6, Panel1MinSize = 120, Panel2MinSize = 280 };
-            content.Controls.Add(split);
-            var information = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Padding = new Padding(10, 4, 4, 4) };
-            var about = new LinkLabel { Text = "WordGit " + AppInfo.DisplayVersion + " · " + AppInfo.Author,
-                AutoSize = true, AccessibleName = "WordGit 版本与作者", Margin = new Padding(0, 0, 14, 2) };
-            var updates = new LinkLabel { Text = "检查更新", AutoSize = true,
-                AccessibleName = "检查 WordGit 更新", Margin = new Padding(0, 0, 0, 2) };
-            about.LinkClicked += (sender, args) => AboutDialog.ShowWindow(DialogPlacement.OwnerFor(this), false);
-            updates.LinkClicked += (sender, args) => AboutDialog.ShowWindow(DialogPlacement.OwnerFor(this), true);
-            hints.SetToolTip(about, "查看版本、作者和项目链接。");
-            hints.SetToolTip(updates, "查询 GitHub 正式发布版本。");
-            information.Controls.Add(about);
-            information.Controls.Add(updates);
-            content.Controls.Add(information);
-            var commentLayout = DialogLayout.Stack(3);
-            commentLayout.Padding = new Padding(10, 8, 10, 2);
-            commentLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            commentLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            commentLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var reviewHeader = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 0, 0, 4) };
-            reviewHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            reviewHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            reviewHeader.Controls.Add(commentsTitle, 0, 0);
+
+            // ---- Top block: document header, primary actions, compact remote card ----
+            topPanel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1, RowCount = 4, Padding = new Padding(10, 8, 10, 8),
+                Margin = new Padding(0)
+            };
+            topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var header = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0)
+            };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            branch.Font = boldFont;
+            branch.Height = Font.Height + 10;
+            branch.Margin = new Padding(0, 0, 6, 0);
+            StyleCompactButton(refresh);
+            refresh.Margin = new Padding(0);
+            refresh.Click += (sender, args) => Reload();
+            header.Controls.Add(branch, 0, 0);
+            header.Controls.Add(refresh, 1, 0);
+            topPanel.Controls.Add(header, 0, 0);
+
+            var metaRow = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 3, 0, 0)
+            };
+            metaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            metaRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            filename.Height = Font.Height + 4;
+            filename.Margin = new Padding(0);
+            working.MinimumSize = new Size(0, Font.Height + 4);
+            working.Margin = new Padding(8, 0, 0, 0);
+            metaRow.Controls.Add(filename, 0, 0);
+            metaRow.Controls.Add(working, 1, 0);
+            topPanel.Controls.Add(metaRow, 0, 1);
+
+            var primaryActions = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 7, 0, 0)
+            };
+            primaryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
+            primaryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 41));
+            primaryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29));
+            primaryActions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            StylePaneButton(commit, true);
+            StylePaneButton(compareLatest, false);
+            StylePaneButton(importReview, false);
+            commit.Margin = new Padding(0, 0, 6, 0);
+            compareLatest.Margin = new Padding(0, 0, 6, 0);
+            importReview.Margin = new Padding(0);
+            commit.Enabled = false;
+            compareLatest.Enabled = false;
+            importReview.Enabled = false;
+            commit.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.Commit, null, null);
+            compareLatest.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.CompareLatest, null, null);
+            importReview.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.ImportReview, null, null);
+            primaryActions.Controls.Add(commit, 0, 0);
+            primaryActions.Controls.Add(compareLatest, 1, 0);
+            primaryActions.Controls.Add(importReview, 2, 0);
+            topPanel.Controls.Add(primaryActions, 0, 2);
+
+            // Compact conditional remote card: 1 row when unlinked, 2 rows when linked.
+            remoteCard = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+                Padding = new Padding(8, 5, 8, 5), Margin = new Padding(0, 7, 0, 0)
+            };
+            remoteCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            remoteCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            remoteCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            remoteCard.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(theme.Border))
+                    args.Graphics.DrawRectangle(pen, 0, 0, remoteCard.Width - 1, remoteCard.Height - 1);
+            };
+            remoteHeaderRow = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0)
+            };
+            remoteHeaderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            remoteHeaderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            remoteStatus.Height = Font.Height + 10;
+            remoteStatus.Margin = new Padding(0, 0, 6, 0);
+            StyleCompactButton(linkRemote);
+            linkRemote.Margin = new Padding(0);
+            linkRemote.Enabled = false;
+            linkRemote.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.LinkRemote, null, null);
+            remoteHeaderRow.Controls.Add(remoteStatus, 0, 0);
+            remoteHeaderRow.Controls.Add(linkRemote, 1, 0);
+            remoteCard.Controls.Add(remoteHeaderRow, 0, 0);
+
+            var syncButtons = new[] { fetchRemote, pullRemote, pushRemote };
+            var syncActions = new[] { HistoryAction.FetchRemote, HistoryAction.PullRemote, HistoryAction.PushRemote };
+            for (var i = 0; i < syncButtons.Length; i++)
+            {
+                var action = syncActions[i];
+                syncButtons[i].Enabled = false;
+                syncButtons[i].Click += (sender, args) => openVersion(DocumentPath, action, null, null);
+            }
+            remoteSyncRow = ButtonGrid(3, syncButtons);
+            remoteSyncRow.Margin = new Padding(0, 5, 0, 0);
+            remoteSyncRow.Visible = false;
+            remoteCard.Controls.Add(remoteSyncRow, 0, 1);
+            topPanel.Controls.Add(remoteCard, 0, 3);
+
+            // ---- Collapsible review header bar ----
+            reviewToggleBar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 4, RowCount = 1,
+                Padding = new Padding(10, 4, 10, 4), Margin = new Padding(0), Cursor = Cursors.Hand
+            };
+            reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            reviewToggleBar.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(theme.Border))
+                {
+                    args.Graphics.DrawLine(pen, 0, 0, reviewToggleBar.Width, 0);
+                    args.Graphics.DrawLine(pen, 0, reviewToggleBar.Height - 1, reviewToggleBar.Width, reviewToggleBar.Height - 1);
+                }
+            };
+            reviewChevron.Height = Font.Height + 6;
+            reviewChevron.Paint += PaintReviewChevron;
+            commentsTitle.Height = Font.Height + 6;
+            commentsTitle.Margin = new Padding(0, 0, 4, 0);
+            reviewExpandHint.MinimumSize = new Size(0, Font.Height + 6);
+            reviewExpandHint.Margin = new Padding(4, 0, 0, 0);
             reviewFilter.Items.AddRange(new object[] { "全部", "批注", "修订" });
             reviewFilter.SelectedIndex = 0;
+            reviewFilter.Margin = new Padding(4, 0, 0, 0);
+            reviewFilter.DrawItem += (sender, args) => PaintComboItem(reviewFilter, args);
             reviewFilter.SelectedIndexChanged += (sender, args) => { if (!updating) FilterReviewItems(); };
-            reviewHeader.Controls.Add(reviewFilter, 1, 0);
-            commentLayout.Controls.Add(reviewHeader, 0, 0);
+            EventHandler toggleReview = (sender, args) => ToggleReviewExpanded();
+            reviewToggleBar.Click += toggleReview;
+            reviewChevron.Click += toggleReview;
+            commentsTitle.Click += toggleReview;
+            reviewExpandHint.Click += toggleReview;
+            reviewToggleBar.Controls.Add(reviewChevron, 0, 0);
+            reviewToggleBar.Controls.Add(commentsTitle, 1, 0);
+            reviewToggleBar.Controls.Add(reviewExpandHint, 2, 0);
+            reviewToggleBar.Controls.Add(reviewFilter, 3, 0);
+
+            // ---- Split body: Panel1 = collapsible review items, Panel2 = commit graph ----
+            bodySplit.Size = new Size(Size.Width, 420);
+            bodySplit.Resize += (sender, args) => AdjustSplitter();
+            bodySplit.MouseDown += (sender, args) => { splitterDragging = true; };
+            bodySplit.MouseUp += (sender, args) => { splitterDragging = false; };
+            bodySplit.SplitterMoved += (sender, args) =>
+            {
+                if (splitterDragging && !adjustingSplitter && !bodySplit.Panel1Collapsed && bodySplit.Height > 0)
+                {
+                    lastReviewHeight = bodySplit.SplitterDistance;
+                    reviewSplitterUserSet = true;
+                }
+            };
+
+            commentLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+                Padding = new Padding(10, 6, 10, 4)
+            };
+            commentLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            commentLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            commentLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             comments.ItemHeight = 3 * Font.Height + 12;
             comments.DrawItem += PaintComment;
             comments.SelectedIndexChanged += (sender, args) =>
@@ -160,111 +343,68 @@ namespace WordGit
                 var text = index < 0 || index >= commentItems.Count ? "" : commentItems[index].Caption + Environment.NewLine + commentItems[index].Text;
                 if (hints.GetToolTip(comments) != text) hints.SetToolTip(comments, text);
             };
-            commentLayout.Controls.Add(comments, 0, 1);
-            var reviewActions = DialogLayout.Buttons(false);
-            reviewActions.WrapContents = true;
+            commentsFrame = BorderFrame(comments, new Padding(0));
+            commentLayout.Controls.Add(commentsFrame, 0, 0);
+
+            var reviewActions = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 5, 0, 0)
+            };
+            reviewActions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            reviewActions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            reviewActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            StyleCompactButton(acceptRevision);
+            StyleCompactButton(rejectRevision);
+            acceptRevision.Margin = new Padding(0, 0, 6, 0);
+            rejectRevision.Margin = new Padding(0, 0, 6, 0);
             acceptRevision.Enabled = false;
             rejectRevision.Enabled = false;
             acceptRevision.Click += (sender, args) => ResolveSelectedRevision(true);
             rejectRevision.Click += (sender, args) => ResolveSelectedRevision(false);
-            reviewActions.Controls.Add(acceptRevision);
-            reviewActions.Controls.Add(rejectRevision);
-            reviewActions.Controls.Add(reviewStatus);
-            commentLayout.Controls.Add(reviewActions, 0, 2);
-            hints.SetToolTip(acceptRevision, "接受选中的修订，并定位下一条。");
-            hints.SetToolTip(rejectRevision, "拒绝选中的修订，并定位下一条。");
-            split.Panel1.Controls.Add(commentLayout);
-            var layout = DialogLayout.Stack(8);
-            layout.Padding = new Padding(10);
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.Margin = new Padding(0);
-            layout.MinimumSize = new Size(0, 450);
-            split.Panel2.AutoScroll = true;
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            split.Panel2.Controls.Add(layout);
+            reviewStatus.Height = Font.Height + 10;
+            reviewStatus.Margin = new Padding(0);
+            reviewActions.Controls.Add(acceptRevision, 0, 0);
+            reviewActions.Controls.Add(rejectRevision, 1, 0);
+            reviewActions.Controls.Add(reviewStatus, 2, 0);
+            commentLayout.Controls.Add(reviewActions, 0, 1);
+            bodySplit.Panel1.Controls.Add(commentLayout);
 
-            var header = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            branch.Font = new Font(Font, FontStyle.Bold);
-            branch.Height = Font.Height + 16;
-            branch.Margin = new Padding(0, 0, 6, 0);
-            var refresh = DialogLayout.Button("刷新");
-            StylePaneButton(refresh);
-            refresh.Width = 64;
-            refresh.Margin = new Padding(0);
-            refresh.Click += (sender, args) => Reload();
-            header.Controls.Add(branch, 0, 0);
-            header.Controls.Add(refresh, 1, 0);
-            layout.Controls.Add(header, 0, 0);
-            filename.Height = Font.Height + 6;
-            filename.Margin = new Padding(0, 4, 0, 8);
-            filename.TextAlign = ContentAlignment.MiddleLeft;
-            layout.Controls.Add(filename, 0, 1);
-
-            var workingRow = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 0, 0, 6) };
-            workingRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            workingRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            working.Height = Font.Height + 16;
-            StylePaneButton(compareLatest);
-            working.Margin = new Padding(0, 0, 6, 0);
-            compareLatest.Margin = new Padding(0);
-            compareLatest.Enabled = false;
-            compareLatest.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.CompareLatest, null, null);
-            workingRow.Controls.Add(working, 0, 0);
-            workingRow.Controls.Add(compareLatest, 1, 0);
-            layout.Controls.Add(workingRow, 0, 2);
-            hints.SetToolTip(compareLatest, "用 Word 对比当前稿和当前分支的最新提交。");
-            workingTimer.Tick += (sender, args) =>
+            // ---- Commit history area (Panel2) ----
+            commitLayout = new TableLayoutPanel
             {
-                if (!Visible || resolvingRevision || loading) return;
-                UpdateWorkingState();
-                PollReviewItems();
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+                Padding = new Padding(10, 7, 10, 8)
             };
-            var remoteFrame = new GroupBox { Text = "远程协作", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 8), Padding = new Padding(8, 6, 8, 8) };
-            var remotePanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Top, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
-            remotePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            remotePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            remotePanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            remoteStatus.Height = Font.Height + 8;
-            remoteStatus.TextAlign = ContentAlignment.MiddleLeft;
-            remoteStatus.Margin = new Padding(0, 0, 0, 6);
-            remotePanel.Controls.Add(remoteStatus, 0, 0);
-            var syncControls = new[] { linkRemote, fetchRemote, pullRemote, pushRemote };
-            var syncButtons = ButtonGrid(4, syncControls);
-            var syncActions = new[] { HistoryAction.LinkRemote, HistoryAction.FetchRemote, HistoryAction.PullRemote, HistoryAction.PushRemote };
-            for (var i = 0; i < syncControls.Length; i++)
+            commitLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            commitLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var commitsHeader = new TableLayoutPanel
             {
-                var action = syncActions[i];
-                syncControls[i].Enabled = false;
-                syncControls[i].Click += (sender, args) => openVersion(DocumentPath, action, null, null);
-            }
-            remotePanel.Controls.Add(syncButtons, 0, 1);
-            remoteFrame.Controls.Add(remotePanel);
-            layout.Controls.Add(remoteFrame, 0, 3);
-            hints.SetToolTip(fetchRemote, "下载远程历史，不覆盖当前稿。");
-            hints.SetToolTip(pullRemote, "拉取新版本；双方有修改时生成 Word 修订合并稿。");
-            hints.SetToolTip(pushRemote, "推送当前分支的已提交版本。");
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0)
+            };
+            commitsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            commitsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            commitsHeading.Font = boldFont;
+            commitsHeading.Height = Font.Height + 8;
+            commitsHeading.Margin = new Padding(0, 0, 6, 0);
             filter.FormattingEnabled = true;
-            filter.Format += (sender, args) => {
+            filter.Format += (sender, args) =>
+            {
                 var reference = args.ListItem as string;
                 if (reference != null && reference.StartsWith(ReferenceText.RemotePrefix, StringComparison.Ordinal))
                     args.Value = "远程 " + ReferenceText.Label(reference);
             };
             filter.Margin = new Padding(0);
+            filter.DrawItem += (sender, args) => PaintComboItem(filter, args);
             filter.SelectedIndexChanged += (sender, args) => { if (!updating && data != null) LoadGraph(null); };
-            layout.Controls.Add(filter, 0, 4);
+            commitsHeader.Controls.Add(commitsHeading, 0, 0);
+            commitsHeader.Controls.Add(filter, 1, 0);
+            commitLayout.Controls.Add(commitsHeader, 0, 0);
 
             graph.RowTemplate.Height = 3 * Font.Height + 21;
             graph.Columns.Add(new DataGridViewTextBoxColumn { Width = 42, MinimumWidth = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
@@ -285,32 +425,217 @@ namespace WordGit
                     Environment.NewLine + revision.Message;
             };
             graph.CellPainting += PaintRow;
+            graph.Paint += PaintEmptyGraph;
             graph.SelectionChanged += (sender, args) => { if (!updating) ShowSelection(); };
             graph.CellDoubleClick += (sender, args) => { if (args.RowIndex >= 0 && preview.Enabled) OpenSelected(false); };
-            layout.Controls.Add(graph, 0, 6);
+            graph.CellMouseDown += HandleGraphRightClick;
+            BuildCommitContextMenu();
+            graph.ContextMenuStrip = commitMenu;
+            graphFrame = BorderFrame(graph, new Padding(0, 6, 0, 0));
+            commitLayout.Controls.Add(graphFrame, 0, 1);
 
-            status.MaximumSize = new Size(StatusWidth(), 0);
-            layout.Resize += (sender, args) => FitStatusWidth();
-            layout.Controls.Add(status, 0, 7);
-            var actions = ButtonGrid(2, commit, importReview, preview, compare);
-            actions.Margin = new Padding(0, 8, 0, 0);
+            var selectionActions = ButtonGrid(2, preview, compare);
+            selectionActions.Margin = new Padding(0, 6, 0, 0);
             preview.Click += (sender, args) => OpenSelected(false);
             compare.Click += (sender, args) => OpenSelected(true);
-            commit.Enabled = false;
-            commit.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.Commit, null, null);
-            importReview.Enabled = false;
-            importReview.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.ImportReview, null, null);
-            layout.Controls.Add(actions, 0, 5);
+            commitLayout.Controls.Add(selectionActions, 0, 2);
+
+            status.MaximumSize = new Size(StatusWidth(), 0);
+            commitLayout.Resize += (sender, args) => FitStatusWidth();
+            commitLayout.Controls.Add(status, 0, 3);
+            bodySplit.Panel2.Controls.Add(commitLayout);
+
+            // Docking order: Fill first, then bottom-to-top Top docks.
+            content.Controls.Add(bodySplit);
+            content.Controls.Add(reviewToggleBar);
+            content.Controls.Add(topPanel);
+
+            workingTimer.Tick += (sender, args) =>
+            {
+                if (!Visible || resolvingRevision || loading) return;
+                RefreshTheme();
+                UpdateWorkingState();
+                PollReviewItems();
+            };
+            VisibleChanged += (sender, args) => { if (Visible) RefreshTheme(); };
+            themePreferenceHandler = (sender, args) =>
+            {
+                if (IsDisposed || Disposing || !IsHandleCreated) return;
+                try { BeginInvoke(new Action(RefreshTheme)); }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+            };
+            SystemEvents.UserPreferenceChanged += themePreferenceHandler;
+
+            hints.SetToolTip(refresh, "刷新分支、审阅项和提交记录。");
             hints.SetToolTip(commit, "保存当前文档，并提交到当前分支。");
+            hints.SetToolTip(compareLatest, "用 Word 对比当前稿和当前分支的最新提交。");
             hints.SetToolTip(importReview, "选择送审版本和返稿，生成修订合并稿，可选择保留原始返稿分支。");
+            hints.SetToolTip(linkRemote, "关联或更改远程仓库地址。");
+            hints.SetToolTip(fetchRemote, "下载远程历史，不覆盖当前稿。");
+            hints.SetToolTip(pullRemote, "拉取新版本；双方有修改时生成 Word 修订合并稿。");
+            hints.SetToolTip(pushRemote, "推送当前分支的已提交版本。");
+            hints.SetToolTip(acceptRevision, "接受选中的修订，并定位下一条。");
+            hints.SetToolTip(rejectRevision, "拒绝选中的修订，并定位下一条。");
             hints.SetToolTip(preview, "双击提交也可在 Word 中只读打开。");
-            hints.SetToolTip(compare, "按 Ctrl 可选择两个历史版本。");
-            loadingFrame.ReviewHeight = () => split.Panel1.Height;
-            loadingFrame.FooterHeight = () => information.Height;
+            hints.SetToolTip(compare, "按 Ctrl 可选择两个历史版本；右键提交有更多操作。");
+            hints.SetToolTip(reviewToggleBar, "点击展开或收起批注与修订列表。");
+
+            loadingFrame.ReviewHeight = () => 0;
+            loadingFrame.FooterHeight = () => 0;
             Controls.Add(loadingFrame);
             loadingFrame.BringToFront();
+            ApplyTheme(theme);
+            DialogLayout.UseCrispText(this);
+            ApplyFontMetrics();
             ShowSelection();
             reloadFallback.Tick += (sender, args) => StartQueuedReload(reloadPendingGeneration);
+        }
+
+        internal void RefreshTheme()
+        {
+            var next = PaneTheme.Current();
+            if (!ReferenceEquals(next, theme)) ApplyTheme(next);
+        }
+
+        private void ApplyTheme(PaneTheme next)
+        {
+            theme = next;
+            BackColor = theme.Canvas;
+            ForeColor = theme.Ink;
+            content.BackColor = theme.Canvas;
+            content.ForeColor = theme.Ink;
+            topPanel.BackColor = theme.Canvas;
+            branch.ForeColor = theme.Ink;
+            filename.ForeColor = theme.MutedInk;
+            working.ForeColor = ColorForTone(workingTone);
+            remoteCard.BackColor = theme.CardBg;
+            remoteHeaderRow.BackColor = theme.CardBg;
+            remoteSyncRow.BackColor = theme.CardBg;
+            remoteStatus.ForeColor = remoteLinked ? theme.Ink : theme.MutedInk;
+            reviewToggleBar.BackColor = theme.StripBg;
+            reviewChevron.BackColor = theme.StripBg;
+            reviewExpandHint.ForeColor = theme.MutedInk;
+            var emphasize = reviewExpanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+                (data != null && data.MergeTargetBranch != null);
+            commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
+            bodySplit.BackColor = theme.Splitter;
+            bodySplit.Panel1.BackColor = theme.Canvas;
+            bodySplit.Panel2.BackColor = theme.Canvas;
+            commentLayout.BackColor = theme.Canvas;
+            commitLayout.BackColor = theme.Canvas;
+            commentsFrame.BackColor = theme.Border;
+            graphFrame.BackColor = theme.Border;
+            comments.BackColor = theme.Surface;
+            comments.ForeColor = theme.Ink;
+            reviewStatus.ForeColor = theme.MutedInk;
+            commitsHeading.ForeColor = theme.Ink;
+            status.ForeColor = statusIsError ? theme.ErrorInk : theme.MutedInk;
+
+            filter.ApplyTheme(theme);
+            reviewFilter.ApplyTheme(theme);
+
+            graph.BackgroundColor = theme.Surface;
+            graph.GridColor = theme.GridLine;
+            graph.DefaultCellStyle.BackColor = theme.Surface;
+            graph.DefaultCellStyle.ForeColor = theme.Ink;
+            graph.DefaultCellStyle.SelectionBackColor = theme.SelectionStrongBg;
+            graph.DefaultCellStyle.SelectionForeColor = theme.SelectionStrongFg;
+
+            PaneTheme.ApplyButtonColors(commit, theme, true);
+            foreach (var button in new[] { refresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare })
+                PaneTheme.ApplyButtonColors(button, theme, false);
+
+            PaneTheme.ApplyMenuTheme(commitMenu, theme);
+            loadingFrame.ApplyTheme(theme);
+            ApplyControlScrollbars();
+            Invalidate(true);
+        }
+
+        private void ApplyControlScrollbars()
+        {
+            PaneTheme.ApplyScrollbarTheme(comments, theme.IsDark);
+            PaneTheme.ApplyScrollbarTheme(graph, theme.IsDark);
+            PaneTheme.ApplyScrollbarTheme(filter, theme.IsDark);
+            PaneTheme.ApplyScrollbarTheme(reviewFilter, theme.IsDark);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyControlScrollbars();
+        }
+
+        private Color ColorForTone(StatusTone tone)
+        {
+            switch (tone)
+            {
+                case StatusTone.Clean: return theme.CleanInk;
+                case StatusTone.Dirty: return theme.DirtyInk;
+                case StatusTone.Error: return theme.ErrorInk;
+                default: return theme.MutedInk;
+            }
+        }
+
+        private void PaintComboItem(ComboBox box, DrawItemEventArgs args)
+        {
+            var selected = (args.State & DrawItemState.Selected) != 0 && (args.State & DrawItemState.ComboBoxEdit) == 0;
+            var bg = !box.Enabled ? theme.BtnDisabledBg : (selected ? theme.SelectionStrongBg : theme.Surface);
+            var fg = !box.Enabled ? theme.BtnDisabledFg : (selected ? theme.SelectionStrongFg : theme.Ink);
+            using (var brush = new SolidBrush(bg))
+                args.Graphics.FillRectangle(brush, args.Bounds);
+            if (args.Index >= 0 && args.Index < box.Items.Count)
+            {
+                var text = box.GetItemText(box.Items[args.Index]);
+                var textBounds = new Rectangle(args.Bounds.X + 3, args.Bounds.Y, Math.Max(0, args.Bounds.Width - 6), args.Bounds.Height);
+                TextRenderer.DrawText(args.Graphics, text, box.Font, textBounds, fg,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void OnFontChanged(EventArgs args)
+        {
+            base.OnFontChanged(args);
+            if (boldFont != null)
+            {
+                var previous = boldFont;
+                boldFont = new Font(Font, FontStyle.Bold);
+                branch.Font = boldFont;
+                commitsHeading.Font = boldFont;
+                previous.Dispose();
+                ApplyFontMetrics();
+            }
+        }
+
+        private void ApplyFontMetrics()
+        {
+            var compactHeight = Font.Height + 10;
+            var primaryHeight = Font.Height + 13;
+            branch.Height = compactHeight;
+            filename.Height = Font.Height + 4;
+            working.MinimumSize = new Size(0, Font.Height + 4);
+            remoteStatus.Height = compactHeight;
+            reviewChevron.Width = Math.Max(14, Font.Height);
+            reviewChevron.Height = Font.Height + 6;
+            commentsTitle.Height = Font.Height + 6;
+            reviewExpandHint.MinimumSize = new Size(0, Font.Height + 6);
+            reviewStatus.Height = compactHeight;
+            commitsHeading.Height = Font.Height + 8;
+            reviewFilter.ItemHeight = Font.Height + 4;
+            filter.ItemHeight = Font.Height + 4;
+            reviewFilter.Width = Math.Max(72, TextRenderer.MeasureText("全部", Font).Width + Font.Height * 3);
+            filter.Width = Math.Max(126, TextRenderer.MeasureText("全部分支", Font).Width + Font.Height * 4);
+            comments.ItemHeight = 3 * Font.Height + 12;
+            var rowHeight = 3 * Font.Height + 21;
+            graph.RowTemplate.Height = rowHeight;
+            foreach (DataGridViewRow row in graph.Rows) row.Height = rowHeight;
+            foreach (var button in new[] { refresh, linkRemote, acceptRevision, rejectRevision })
+                button.MinimumSize = new Size(0, compactHeight);
+            foreach (var button in new[] { commit, compareLatest, importReview, fetchRemote, pullRemote, pushRemote, preview, compare })
+            {
+                button.MinimumSize = new Size(0, primaryHeight);
+                button.Height = primaryHeight;
+            }
         }
 
         protected override CreateParams CreateParams
@@ -324,8 +649,156 @@ namespace WordGit
             }
         }
 
+        private void BuildCommitContextMenu()
+        {
+            var previewItem = new ToolStripMenuItem("预览此版本");
+            previewItem.Click += (sender, args) => OpenSelected(false);
+            var compareItem = new ToolStripMenuItem("对比当前稿");
+            compareItem.Click += (sender, args) => OpenSelected(true);
+            var summaryItem = new ToolStripMenuItem("查看变更摘要");
+            summaryItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.DiffSummary);
+            var exportItem = new ToolStripMenuItem("另存旧版…");
+            exportItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.Export);
+            var restoreItem = new ToolStripMenuItem("恢复到此版本…");
+            restoreItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.Restore);
+            var branchItem = new ToolStripMenuItem("从此处新建分支…");
+            branchItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.CreateBranch);
+
+            commitMenu.Items.AddRange(new ToolStripItem[]
+            {
+                previewItem, compareItem, summaryItem, new ToolStripSeparator(), exportItem, restoreItem, branchItem
+            });
+            commitMenu.Opening += (sender, args) =>
+            {
+                var selected = Selected();
+                var count = selected.Length;
+                if (loading || graphLoading || count == 0 || data == null)
+                {
+                    args.Cancel = true;
+                    return;
+                }
+                var original = String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
+                previewItem.Enabled = count == 1;
+                compareItem.Text = count == 2 ? "对比所选版本" : "对比当前稿";
+                compareItem.Enabled = count == 1 || count == 2;
+                summaryItem.Enabled = count == 1;
+                exportItem.Enabled = count == 1;
+                restoreItem.Enabled = count == 1 && original;
+                branchItem.Enabled = count == 1 && original;
+            };
+        }
+
+        private void HandleGraphRightClick(object sender, DataGridViewCellMouseEventArgs args)
+        {
+            if (args.Button != MouseButtons.Right || args.RowIndex < 0 || args.RowIndex >= revisions.Count) return;
+            if (!graph.Rows[args.RowIndex].Selected)
+            {
+                graph.ClearSelection();
+                graph.CurrentCell = graph.Rows[args.RowIndex].Cells[1];
+                graph.Rows[args.RowIndex].Selected = true;
+            }
+        }
+
+        private void RunSingleRevisionAction(HistoryAction action)
+        {
+            var selected = Selected();
+            if (selected.Length != 1 || openVersion == null) return;
+            openVersion(DocumentPath, action, selected[0].Id, null);
+        }
+
+        private void ToggleReviewExpanded()
+        {
+            reviewUserExpanded = !reviewExpanded;
+            SetReviewExpanded(!reviewExpanded);
+        }
+
+        private void UpdateReviewExpansion()
+        {
+            var merging = data != null && data.MergeTargetBranch != null;
+            var hasItems = allReviewItems.Count > 0 || remainingRevisions > 0;
+            var hasFeedback = !String.IsNullOrEmpty(reviewStatus.Text);
+            var shouldExpand = reviewUserExpanded.HasValue
+                ? reviewUserExpanded.Value
+                : (merging || hasItems || hasFeedback);
+            SetReviewExpanded(shouldExpand);
+        }
+
+        private Panel BorderFrame(Control inner, Padding margin)
+        {
+            var frame = new Panel
+            {
+                Dock = DockStyle.Fill, BackColor = theme.Border, Padding = new Padding(1), Margin = margin
+            };
+            frame.Controls.Add(inner);
+            return frame;
+        }
+
+        private void PaintReviewChevron(object sender, PaintEventArgs args)
+        {
+            args.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var cx = reviewChevron.Width / 2f;
+            var cy = reviewChevron.Height / 2f;
+            var r = Math.Max(3.5f, Font.Height * 0.22f);
+            var emphasize = reviewExpanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+                (data != null && data.MergeTargetBranch != null);
+            using (var brush = new SolidBrush(emphasize ? theme.Ink : theme.MutedInk))
+            {
+                PointF[] points = reviewExpanded
+                    ? new[] { new PointF(cx - r, cy - r * 0.5f), new PointF(cx + r, cy - r * 0.5f), new PointF(cx, cy + r * 0.75f) }
+                    : new[] { new PointF(cx - r * 0.5f, cy - r), new PointF(cx + r * 0.75f, cy), new PointF(cx - r * 0.5f, cy + r) };
+                args.Graphics.FillPolygon(brush, points);
+            }
+        }
+
+        private void SetReviewExpanded(bool expanded)
+        {
+            reviewExpanded = expanded;
+            reviewFilter.Visible = expanded;
+            reviewExpandHint.Visible = !expanded;
+            var emphasize = expanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+                (data != null && data.MergeTargetBranch != null);
+            commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
+            reviewChevron.Invalidate();
+            if (bodySplit.Panel1Collapsed == expanded)
+            {
+                bodySplit.Panel1Collapsed = !expanded;
+                if (expanded) AdjustSplitter();
+            }
+        }
+
+        private void AdjustSplitter()
+        {
+            if (bodySplit.Panel1Collapsed || !bodySplit.Visible) return;
+            var total = bodySplit.Height;
+            var min1 = 76;
+            var min2 = 160;
+            if (total <= bodySplit.SplitterWidth + 40) return;
+            if (total < min1 + min2 + bodySplit.SplitterWidth)
+            {
+                min1 = Math.Max(24, (total - bodySplit.SplitterWidth) * 34 / 100);
+                min2 = Math.Max(24, total - bodySplit.SplitterWidth - min1);
+            }
+            adjustingSplitter = true;
+            try
+            {
+                bodySplit.Panel1MinSize = 0;
+                bodySplit.Panel2MinSize = 0;
+                var desired = reviewSplitterUserSet && lastReviewHeight > 0
+                    ? lastReviewHeight
+                    : Math.Max(min1, (int)(total * 0.42));
+                var clamped = Math.Max(min1, Math.Min(total - min2 - bodySplit.SplitterWidth, desired));
+                bodySplit.SplitterDistance = clamped;
+                bodySplit.Panel1MinSize = min1;
+                bodySplit.Panel2MinSize = min2;
+            }
+            catch (InvalidOperationException) { }
+            catch (ArgumentOutOfRangeException) { }
+            finally { adjustingSplitter = false; }
+        }
+
         internal void PrepareForShow(string path = null)
         {
+            RefreshTheme();
             requestedPath = path;
             showQueued = path != null;
             ++reloadGeneration;
@@ -403,6 +876,7 @@ namespace WordGit
         private void ShowLoadingFrame()
         {
             content.Enabled = false;
+            loadingFrame.ApplyTheme(theme);
             loadingFrame.Visible = true;
             loadingFrame.BringToFront();
             loadingFrame.Invalidate();
@@ -417,13 +891,28 @@ namespace WordGit
                 loadingFrame.Visible = false;
             }
             finally { ResumeLayout(true); }
+            FitStatusWidth();
+            AdjustSplitter();
+            ApplyControlScrollbars();
             Invalidate(true);
             Update();
         }
 
-        private void StylePaneButton(Button button)
+        private void StyleCompactButton(Button button)
         {
-            var height = Font.Height + 16;
+            var height = Font.Height + 10;
+            button.AutoSize = true;
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.MinimumSize = new Size(0, height);
+            button.Padding = new Padding(8, 0, 8, 0);
+            button.TextAlign = ContentAlignment.MiddleCenter;
+            button.AutoEllipsis = false;
+            PaneTheme.ConfigureButton(button, false, () => theme);
+        }
+
+        private void StylePaneButton(Button button, bool primary)
+        {
+            var height = Font.Height + 13;
             button.AutoSize = false;
             button.MinimumSize = new Size(0, height);
             button.Size = new Size(1, height);
@@ -431,21 +920,24 @@ namespace WordGit
             button.Padding = new Padding(3, 0, 3, 0);
             button.TextAlign = ContentAlignment.MiddleCenter;
             button.AutoEllipsis = true;
-            button.UseVisualStyleBackColor = true;
+            PaneTheme.ConfigureButton(button, primary, () => theme);
         }
 
         private TableLayoutPanel ButtonGrid(int columns, params Button[] buttons)
         {
             var rows = (buttons.Length + columns - 1) / columns;
-            var grid = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill, ColumnCount = columns, RowCount = rows, Margin = new Padding(0) };
+            var grid = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = columns, RowCount = rows, Margin = new Padding(0)
+            };
             for (var column = 0; column < columns; column++)
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / columns));
             for (var row = 0; row < rows; row++)
                 grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             for (var i = 0; i < buttons.Length; i++)
             {
-                StylePaneButton(buttons[i]);
+                StylePaneButton(buttons[i], false);
                 buttons[i].Margin = new Padding(0, 0, i % columns == columns - 1 ? 0 : 6,
                     i / columns == rows - 1 ? 0 : 6);
                 grid.Controls.Add(buttons[i], i % columns, i / columns);
@@ -462,7 +954,6 @@ namespace WordGit
             this.openVersion = openVersion;
             workingTimer.Start();
         }
-
 
         internal void BindAsync(Func<Task<HistoryPaneData>> load, Action<string, HistoryAction, string, string> openVersion)
         {
@@ -523,6 +1014,7 @@ namespace WordGit
         {
             UiThread.EnsureContext();
             if (IsDisposed || Disposing || (load == null && loadAsync == null)) return;
+            RefreshTheme();
             showQueued = false;
             var generation = ++reloadGeneration;
             ++graphGeneration;
@@ -541,7 +1033,7 @@ namespace WordGit
             preview.Enabled = compare.Enabled = false;
             reviewItemsCurrent = false;
             UpdateReviewActions();
-            status.Text = "正在读取提交记录…";
+            UpdateStatusText("正在读取提交记录…", false);
             try
             {
                 var next = loadAsync == null ? load() : await loadAsync();
@@ -552,6 +1044,8 @@ namespace WordGit
                 {
                     previousFilter = null;
                     previousSelection = new Revision[0];
+                    reviewUserExpanded = null;
+                    reviewStatus.Text = "";
                 }
                 updating = true;
                 try
@@ -580,7 +1074,7 @@ namespace WordGit
                 filename.Text = "";
                 ShowGraph(new List<Revision>(), new string[0]);
                 graphError = error.Message;
-                status.Text = error.Message;
+                UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
             }
             finally
@@ -602,12 +1096,15 @@ namespace WordGit
             importReview.Enabled = data != null && data.Head != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
             compareLatest.Enabled = data != null && data.Head != null;
             var original = data != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
+            remoteLinked = data != null && data.Remote != null && data.Remote.Linked;
             var remoteCaption = data == null || data.Remote == null ? "尚未关联远程仓库" : data.Remote.Caption;
             remoteStatus.Text = data != null && data.ProjectName != null ? "项目「" + data.ProjectName + "」 · " + remoteCaption : remoteCaption;
+            remoteStatus.ForeColor = remoteLinked ? theme.Ink : theme.MutedInk;
             hints.SetToolTip(remoteStatus, data == null || data.Remote == null ? "" : (data.ProjectName != null ? "项目内所有稿件共用这个远程仓库。" + Environment.NewLine : "") +
                 (data.Remote.Url ?? "") + Environment.NewLine + "同步数量以最近一次获取为准。");
+            remoteSyncRow.Visible = remoteLinked;
             linkRemote.Enabled = original;
-            var canFetchRemote = original && data.Remote != null && data.Remote.Linked;
+            var canFetchRemote = original && remoteLinked;
             var canPushOrPull = canFetchRemote && data.Head != null;
             fetchRemote.Enabled = canFetchRemote;
             pullRemote.Enabled = pushRemote.Enabled = canPushOrPull;
@@ -615,7 +1112,7 @@ namespace WordGit
             // Reveal the graph as soon as it is ready: the review list needs a slow Word pass,
             // so it must not hold the whole pane on the loading surface.
             if (CurrentLoad(generation)) FinishPresentation();
-            if (loadAsync != null) working.Text = "正在检查修改…";
+            if (loadAsync != null) SetWorkingState("正在检查修改…", StatusTone.Muted);
             commentsTitle.Text = "正在读取批注与修订…";
             try
             {
@@ -628,7 +1125,7 @@ namespace WordGit
                 AppPaths.LogError("history pane lists: " + error);
                 comments.Enabled = reviewFilter.Enabled = false;
                 commentsTitle.Text = "批注与修订 · 稍后重试";
-                status.Text = error.Message;
+                UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
             }
         }
@@ -665,6 +1162,7 @@ namespace WordGit
                     allReviewItems = entries;
                     FilterReviewItems();
                 }
+                UpdateReviewExpansion();
                 UpdateReviewActions();
                 return true;
             }
@@ -756,6 +1254,8 @@ namespace WordGit
                 finally { updating = false; }
                 reviewStatus.Text = next == null ? (remainingRevisions == 0 ? "修订已全部处理。" : "请在 Word 的「审阅」中处理剩余修订。")
                     : accept ? "已接受，定位下一条。" : "已拒绝，定位下一条。";
+                hints.SetToolTip(reviewStatus, reviewStatus.Text);
+                UpdateReviewExpansion();
                 UpdateWorkingState();
             }
             finally
@@ -769,22 +1269,34 @@ namespace WordGit
         private void PaintComment(object sender, DrawItemEventArgs args)
         {
             if (args.Index < 0 || args.Index >= commentItems.Count) return;
-            args.DrawBackground();
             var entry = commentItems[args.Index];
             var selected = (args.State & DrawItemState.Selected) != 0;
-            var accent = entry.IsComment ? Color.SteelBlue :
-                entry.RevisionType == 1 || entry.RevisionType == 15 || entry.RevisionType == 16 ? Color.SeaGreen :
-                entry.RevisionType == 2 || entry.RevisionType == 14 || entry.RevisionType == 17 ? Color.Firebrick : Color.DarkViolet;
+            using (var background = new SolidBrush(selected ? theme.SelectionStrongBg : theme.Surface))
+                args.Graphics.FillRectangle(background, args.Bounds);
+            var accent = entry.IsComment ? theme.CommentAccent :
+                entry.RevisionType == 1 || entry.RevisionType == 15 || entry.RevisionType == 16 ? theme.InsertAccent :
+                entry.RevisionType == 2 || entry.RevisionType == 14 || entry.RevisionType == 17 ? theme.DeleteAccent : theme.FormatAccent;
             using (var stripe = new SolidBrush(accent))
                 args.Graphics.FillRectangle(stripe, args.Bounds.X, args.Bounds.Y + 3, 3, args.Bounds.Height - 6);
-            var color = selected ? SystemColors.HighlightText : SystemColors.WindowText;
+            var color = selected ? theme.SelectionStrongFg : theme.Ink;
             var title = new Rectangle(args.Bounds.X + 8, args.Bounds.Y + 4, args.Bounds.Width - 16, Font.Height + 2);
             TextRenderer.DrawText(args.Graphics, entry.Caption, Font, title,
                 selected ? color : accent, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             var body = new Rectangle(title.X, title.Bottom + 2, title.Width, 2 * Font.Height + 4);
             TextRenderer.DrawText(args.Graphics, entry.Text.Replace("\r", " ").Replace("\n", " "), Font, body, color,
                 TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            if (!selected)
+                using (var sep = new Pen(theme.GridLine))
+                    args.Graphics.DrawLine(sep, args.Bounds.Left, args.Bounds.Bottom - 1, args.Bounds.Right, args.Bounds.Bottom - 1);
             args.DrawFocusRectangle();
+        }
+
+        private void SetWorkingState(string text, StatusTone tone)
+        {
+            workingTone = tone;
+            working.Text = text;
+            working.ForeColor = ColorForTone(tone);
+            hints.SetToolTip(working, text);
         }
 
         internal async void UpdateWorkingState()
@@ -794,6 +1306,7 @@ namespace WordGit
             var request = data;
             var generation = reloadGeneration;
             var text = "";
+            var tone = StatusTone.Muted;
             workingQuery = true;
             try
             {
@@ -806,28 +1319,29 @@ namespace WordGit
                     if (request.IsSaved != null && !request.IsSaved()) state = WorkingCopyState.Unsaved;
                     switch (state)
                     {
-                        case WorkingCopyState.NoCommit: text = "尚无提交"; break;
-                        case WorkingCopyState.Unsaved: text = "有未保存修改"; break;
-                        case WorkingCopyState.Changed: text = "有未提交修改"; break;
-                        case WorkingCopyState.Clean: text = "与最新提交一致"; break;
+                        case WorkingCopyState.NoCommit: text = "尚无提交"; tone = StatusTone.Muted; break;
+                        case WorkingCopyState.Unsaved: text = "有未保存修改"; tone = StatusTone.Dirty; break;
+                        case WorkingCopyState.Changed: text = "有未提交修改"; tone = StatusTone.Dirty; break;
+                        case WorkingCopyState.Clean: text = "与最新提交一致"; tone = StatusTone.Clean; break;
                     }
                 }
             }
             catch (COMException) { return; }
             catch (InvalidComObjectException) { return; }
-            catch (IOException) { text = "暂无法读取修改状态"; }
-            catch (UnauthorizedAccessException) { text = "暂无法读取修改状态"; }
-            catch (InvalidOperationException) { text = "暂无法读取修改状态"; }
+            catch (IOException) { text = "暂无法读取修改状态"; tone = StatusTone.Error; }
+            catch (UnauthorizedAccessException) { text = "暂无法读取修改状态"; tone = StatusTone.Error; }
+            catch (InvalidOperationException) { text = "暂无法读取修改状态"; tone = StatusTone.Error; }
             catch (Exception error)
             {
                 // async void: anything that escapes would surface in Word's message loop.
                 AppPaths.LogError("working state: " + error);
                 text = "暂无法读取修改状态";
+                tone = StatusTone.Error;
             }
             finally { workingQuery = false; }
-            if (!CurrentLoad(generation) || data != request || working.Text == text) return;
-            working.Text = text;
-            hints.SetToolTip(working, text);
+            if (!CurrentLoad(generation) || data != request) return;
+            if (working.Text == text && workingTone == tone) return;
+            SetWorkingState(text, tone);
         }
 
         private void LoadGraph(string[] keep)
@@ -846,7 +1360,8 @@ namespace WordGit
             graphLoading = true;
             graph.Enabled = false;
             preview.Enabled = compare.Enabled = false;
-            status.Text = "正在读取提交记录…";
+            UpdateStatusText("正在读取提交记录…", false);
+            graph.Invalidate();
             try
             {
                 var entries = loadAsync == null ? request.Load(selectedBranch) :
@@ -861,7 +1376,7 @@ namespace WordGit
                 AppPaths.LogError("history graph: " + error);
                 ShowGraph(new List<Revision>(), new string[0]);
                 graphError = error.Message;
-                status.Text = error.Message;
+                UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
             }
             finally
@@ -903,7 +1418,21 @@ namespace WordGit
                 }
             }
             finally { updating = false; }
+            graph.Invalidate();
             ShowSelection();
+        }
+
+        private void PaintEmptyGraph(object sender, PaintEventArgs args)
+        {
+            if (revisions.Count > 0) return;
+            var text = graphError != null ? "未能加载提交记录" :
+                ((loading || graphLoading) ? "正在读取提交记录…" : "提交版本后，历史会显示在这里。");
+            var bounds = graph.ClientRectangle;
+            bounds.Inflate(-16, -12);
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+            TextRenderer.DrawText(args.Graphics, text, Font, bounds,
+                graphError != null ? theme.ErrorInk : theme.MutedInk,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
 
         private void PaintRow(object sender, DataGridViewCellPaintingEventArgs args)
@@ -911,7 +1440,7 @@ namespace WordGit
             if (args.RowIndex < 0 || args.RowIndex >= rows.Count) return;
             if (args.ColumnIndex == 0)
             {
-                CommitGraph.Paint(args, rows[args.RowIndex], 14);
+                CommitGraph.Paint(args, rows[args.RowIndex], 14, theme.IsDark);
                 return;
             }
             args.PaintBackground(args.ClipBounds, true);
@@ -926,9 +1455,9 @@ namespace WordGit
             {
                 args.Graphics.SetClip(args.ClipBounds, System.Drawing.Drawing2D.CombineMode.Intersect);
                 TextRenderer.DrawText(args.Graphics, Title(revision), Font, new Rectangle(area.X + 3, top, area.Width - 8, height),
-                    selected ? SystemColors.HighlightText : SystemColors.WindowText, flags | TextFormatFlags.PreserveGraphicsClipping);
+                    selected ? theme.SelectionStrongFg : theme.Ink, flags | TextFormatFlags.PreserveGraphicsClipping);
                 TextRenderer.DrawText(args.Graphics, Metadata(revision), Font, new Rectangle(area.X + 3, top + height, area.Width - 8, height),
-                    selected ? SystemColors.HighlightText : SystemColors.GrayText, flags | TextFormatFlags.PreserveGraphicsClipping);
+                    selected ? theme.SelectionStrongFg : theme.MutedInk, flags | TextFormatFlags.PreserveGraphicsClipping);
                 PaintReferences(args.Graphics, revision.References,
                     new Rectangle(area.X + 3, top + 2 * height + 2, area.Width - 8, height + 2), selected);
             }
@@ -946,10 +1475,11 @@ namespace WordGit
                 if (remaining < 30) break;
                 var width = Math.Min(remaining, TextRenderer.MeasureText(name, Font).Width + 34);
                 var box = new Rectangle(x, area.Top, width - 3, area.Height - 1);
-                var color = selected ? SystemColors.HighlightText : Color.SlateGray;
-                using (var fill = new SolidBrush(selected ? SystemColors.Highlight : Color.AliceBlue))
+                var color = selected ? theme.SelectionStrongFg : theme.RefTagFg;
+                var borderColor = selected ? theme.SelectionStrongFg : theme.RefTagBorder;
+                using (var fill = new SolidBrush(selected ? theme.SelectionStrongBg : theme.RefTagBg))
                     graphics.FillRectangle(fill, box);
-                using (var pen = new Pen(color))
+                using (var pen = new Pen(borderColor))
                 {
                     graphics.DrawRectangle(pen, box);
                     var unit = box.Height / 16f;
@@ -983,15 +1513,27 @@ namespace WordGit
                 .Where(row => row.Index >= 0 && row.Index < revisions.Count).Select(row => revisions[row.Index]).ToArray();
         }
 
+        private void UpdateStatusText(string text, bool isError)
+        {
+            statusIsError = isError;
+            status.Text = text ?? "";
+            status.ForeColor = isError ? theme.ErrorInk : theme.MutedInk;
+            status.Visible = !String.IsNullOrEmpty(status.Text);
+            FitStatusWidth();
+        }
+
         private void ShowSelection()
         {
             var count = Selected().Length;
             preview.Enabled = !loading && !graphLoading && count == 1;
             compare.Enabled = !loading && !graphLoading && (count == 1 || count == 2);
             compare.Text = count == 2 ? "对比所选版本" : "对比当前稿";
-            status.Text = graphError ?? ((loading || graphLoading) ? "正在读取提交记录…" :
-                (revisions.Count == 0 ? "提交版本后，历史会显示在这里。"
-                : (count > 2 ? "对比时请选择一条或两条提交。" : revisions.Count + " 条提交  ·  双击预览")));
+            if (graphError != null) UpdateStatusText(graphError, true);
+            else if (loading || graphLoading) UpdateStatusText("正在读取提交记录…", false);
+            else if (revisions.Count == 0) UpdateStatusText("", false);
+            else if (count > 2) UpdateStatusText("对比时请选择一条或两条提交。", false);
+            else UpdateStatusText(revisions.Count + " 条提交 · 双击预览 · 右键更多", false);
+            graph.Invalidate();
         }
 
         // 状态行最多占满所在栏宽：短句（如空历史提示）一行放下，长错误消息才换行。
@@ -1021,11 +1563,14 @@ namespace WordGit
         {
             if (disposing)
             {
+                SystemEvents.UserPreferenceChanged -= themePreferenceHandler;
                 ++reloadGeneration;
                 ++graphGeneration;
                 workingTimer.Dispose();
+                reloadFallback.Dispose();
                 hints.Dispose();
-                branch.Font.Dispose();
+                commitMenu.Dispose();
+                boldFont.Dispose();
             }
             base.Dispose(disposing);
         }

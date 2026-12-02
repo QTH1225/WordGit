@@ -23,9 +23,106 @@ namespace WordGit
 
     internal sealed class TaskPanes : IDisposable
     {
+        private const int DockLeft = 0;
         private const int DockRight = 2;
+        private const int DockUnrestricted = 0;
+        private const int DockLocked = 1;
         private readonly ICTPFactory factory;
         private readonly Dictionary<int, Pane> panes = new Dictionary<int, Pane>();
+        private readonly Dictionary<int, object> workspaces = new Dictionary<int, object>();
+
+        internal int ShowWorkspace(object window, int previous, Action<WorkspacePane> bind)
+        {
+            Prune();
+            var handle = (int)((dynamic)window).Hwnd;
+            object workspace;
+            if (!workspaces.TryGetValue(handle, out workspace))
+            {
+                workspace = factory.CreateCTP(WorkspacePane.ProgId, "项目管理", window);
+                try
+                {
+                    dynamic native = workspace;
+                    native.Visible = false;
+                    PinDock(workspace, DockLeft);
+                    native.Width = 340;
+                    workspaces.Add(handle, workspace);
+                }
+                catch
+                {
+                    Delete(workspace);
+                    WordDocuments.Release(workspace);
+                    throw;
+                }
+            }
+            dynamic target = workspace;
+            object source;
+            if (previous != handle && workspaces.TryGetValue(previous, out source))
+            {
+                var width = (int)((dynamic)source).Width;
+                if ((int)target.Width != width) target.Width = width;
+            }
+            bind((WorkspacePane)target.ContentControl);
+            ShowDocked(workspace, DockLeft);
+            return handle;
+        }
+
+        internal void RestoreDocking(int handle)
+        {
+            object workspace;
+            if (workspaces.TryGetValue(handle, out workspace)) PinDock(workspace, DockLeft);
+            Pane pane;
+            if (panes.TryGetValue(handle, out pane)) PinDock((object)pane.Native, DockRight);
+        }
+
+        private static void ShowDocked(object pane, int position)
+        {
+            dynamic native = pane;
+            if (!(bool)native.Visible) native.Visible = true;
+            // Word can restore a saved pane position when the pane becomes visible.
+            PinDock(pane, position);
+        }
+
+        private static void PinDock(object pane, int position)
+        {
+            dynamic native = pane;
+            if ((int)native.DockPosition != position)
+            {
+                native.DockPositionRestrict = DockUnrestricted;
+                native.DockPosition = position;
+            }
+            if ((int)native.DockPositionRestrict != DockLocked)
+                native.DockPositionRestrict = DockLocked;
+        }
+
+        internal void RefreshWorkspaceTabs(int handle)
+        {
+            Prune();
+            object workspace;
+            if (IsWindow(new IntPtr(handle)) && workspaces.TryGetValue(handle, out workspace))
+                ((WorkspacePane)((dynamic)workspace).ContentControl).RefreshExternal();
+        }
+
+        internal void RefreshWorkspaceTree(int handle)
+        {
+            Prune();
+            object workspace;
+            if (IsWindow(new IntPtr(handle)) && workspaces.TryGetValue(handle, out workspace))
+                ((WorkspacePane)((dynamic)workspace).ContentControl).ReloadTreeInPlace();
+        }
+
+        internal bool WorkspaceVisible(int handle)
+        {
+            // Closing a document can destroy its pane before the next window is activated.
+            if (!IsWindow(new IntPtr(handle))) return true;
+            object workspace;
+            return workspaces.TryGetValue(handle, out workspace) && (bool)((dynamic)workspace).Visible;
+        }
+
+        internal void HideWorkspaces()
+        {
+            Prune();
+            foreach (var workspace in workspaces.Values) ((dynamic)workspace).Visible = false;
+        }
 
         private sealed class Pane
         {
@@ -36,22 +133,23 @@ namespace WordGit
 
         public TaskPanes(ICTPFactory factory) { this.factory = factory; }
 
-        public void Show(object window, string documentPath, Func<Task<HistoryPaneData>> load, Action<string, HistoryAction, string, string> openVersion)
+        public void Show(object window, string documentPath, Func<Task<HistoryPaneData>> load,
+            Action<string, HistoryAction, string, string> openVersion, int? width = null)
         {
             Prune();
             var handle = (int)((dynamic)window).Hwnd;
             Pane pane;
             if (!panes.TryGetValue(handle, out pane))
             {
-                dynamic native = factory.CreateCTP(HistoryPane.ProgId, "WordGit · 批注、修订与提交", window);
+                dynamic native = factory.CreateCTP(HistoryPane.ProgId, "提交与审阅", window);
                 try
                 {
                     // Keep the host from exposing an unpainted pane while the control is built.
                     try { native.Visible = false; }
                     catch (COMException) { }
                     var control = (HistoryPane)native.ContentControl;
-                    native.DockPosition = DockRight;
-                    native.Width = 420;
+                    PinDock((object)native, DockRight);
+                    native.Width = width ?? 420;
                     pane = new Pane { Native = native, Control = control };
                     control.BindAsync(load, openVersion);
                     panes.Add(handle, pane);
@@ -62,19 +160,33 @@ namespace WordGit
                     throw;
                 }
             }
+            if (width.HasValue && (int)pane.Native.Width != width.Value) pane.Native.Width = width.Value;
             if (!pane.NeedsRefresh && pane.Control.CanReuse(documentPath))
             {
-                if (!(bool)pane.Native.Visible) pane.Native.Visible = true;
+                ShowDocked((object)pane.Native, DockRight);
                 return;
             }
             pane.NeedsRefresh = false;
             pane.Control.PrepareForShow(documentPath);
-            if (!(bool)pane.Native.Visible) pane.Native.Visible = true;
+            ShowDocked((object)pane.Native, DockRight);
             // Paint the single loading surface before posting the background-load callback.
             pane.Control.Refresh();
             pane.Control.Update();
             // Return to Word's message loop so the docked pane can paint before loading.
             pane.Control.QueueReload();
+        }
+
+        internal int? VisibleHistoryWidth(int handle)
+        {
+            Pane pane;
+            if (!panes.TryGetValue(handle, out pane) || pane.Control.IsDisposed || !IsWindow(new IntPtr(handle))) return null;
+            return (bool)pane.Native.Visible ? (int?)pane.Native.Width : null;
+        }
+
+        internal void HideHistory(int handle)
+        {
+            Pane pane;
+            if (panes.TryGetValue(handle, out pane) && (bool)pane.Native.Visible) pane.Native.Visible = false;
         }
 
         public string VisiblePath(object window)
@@ -113,10 +225,23 @@ namespace WordGit
         {
             foreach (var pane in panes.Values) Delete(pane.Native);
             panes.Clear();
+            foreach (var workspace in workspaces.Values)
+            {
+                Delete(workspace);
+                WordDocuments.Release(workspace);
+            }
+            workspaces.Clear();
         }
 
         private void Prune()
         {
+            foreach (var handle in workspaces.Keys.Where(handle => !IsWindow(new IntPtr(handle))).ToArray())
+            {
+                var workspace = workspaces[handle];
+                workspaces.Remove(handle);
+                Delete(workspace);
+                WordDocuments.Release(workspace);
+            }
             foreach (var handle in panes.Where(entry => entry.Value.Control.IsDisposed || !IsWindow(new IntPtr(entry.Key))).Select(entry => entry.Key).ToArray())
             {
                 var pane = panes[handle];

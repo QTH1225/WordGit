@@ -357,3 +357,55 @@ fn a_standalone_remote_clones_into_a_folder_as_one_document() {
     assert_eq!(std::fs::read(&cloned.documents[0]).unwrap(), std::fs::read(&document).unwrap());
     assert!(!folder.join(MARKER).exists());
 }
+
+#[test]
+fn relink_continues_history_after_rename_and_edit() {
+    let sandbox = Sandbox::new("relink");
+    let storage = sandbox.storage("a");
+    let folder = sandbox.folder("论文项目");
+    let original = folder.join("初稿.docx");
+    let renamed = folder.join("章节").join("终稿.docx");
+    write(&original, "第一章原始文本");
+    let project = Project::create(&folder, &storage, None, None).unwrap();
+    let first = commit(&project, &original, "第一次提交");
+
+    // Rename AND edit the file so checksum-based auto-adopt cannot match it.
+    std::fs::remove_file(&original).unwrap();
+    write(&renamed, "第一章修改后的新文本");
+
+    let before = project.overview().unwrap();
+    assert_eq!(before.files.len(), 1);
+    assert_eq!(before.files[0].working_state, "missing");
+    assert_eq!(before.untracked, vec!["章节/终稿.docx"]);
+    let missing_id = before.files[0].id.clone();
+
+    let (info, statuses) = project.workspace_folder_status(&[renamed.clone()]).unwrap();
+    assert_eq!(info.missing_count, 1);
+    assert_eq!(statuses.get(&renamed).unwrap().git_state, "untracked");
+
+    // Relink missing id to renamed+edited file.
+    {
+        let repo = project.repo().unwrap();
+        let lock = repo.lock().unwrap();
+        let (relinked, notice) = project.relink(&missing_id, &renamed, &lock).unwrap();
+        assert_eq!(relinked.id, missing_id);
+        assert_eq!(relinked.path, "章节/终稿.docx");
+        assert!(notice.contains("章节/终稿.docx"));
+    }
+
+    let after = project.overview().unwrap();
+    assert_eq!(after.files.len(), 1);
+    assert_eq!(after.files[0].path, "章节/终稿.docx");
+    assert_eq!(after.files[0].working_state, "changed");
+    assert!(after.untracked.is_empty());
+
+    let (info_after, statuses_after) = project.workspace_folder_status(&[renamed.clone()]).unwrap();
+    assert_eq!(info_after.missing_count, 0);
+    assert_eq!(statuses_after.get(&renamed).unwrap().git_state, "changed");
+
+    let second = commit(&project, &renamed, "改名后提交");
+    assert_ne!(first, second);
+    let history = open(&project, &renamed).history(None).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1].id, first);
+}

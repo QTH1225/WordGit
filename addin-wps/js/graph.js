@@ -97,6 +97,14 @@
         if (!selected.length && options.preselect) selected = [options.preselect];
         if (!selected.length && options.selectFirst) selected = [history[0].id];
         if (selected.length) paint();
-        return { selected: function () { return selected.slice(); } };
+        return {
+            selected: function () { return selected.slice(); },
+            selectId: function (id) {
+                if (history.some(function (revision) { return revision.id === id; })) {
+                    selected = [id];
+                    paint();
+                }
+            }
+        };
     };
 })(window);

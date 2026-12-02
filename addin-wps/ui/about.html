@@ -13,8 +13,13 @@
         <p id="service" class="message"></p>
         <p>作者：QTH1225 · GPL-3.0-only</p>
         <p class="muted">项目主页：https://github.com/QTH1225/WordGit</p>
+        <p id="diagStatus" class="ai-note"></p>
     </div>
-    <div class="buttons"><button id="ok" class="primary">关闭</button></div>
+    <div class="buttons">
+        <button id="copyDiag" style="margin-right:auto">复制诊断信息</button>
+        <button id="updates">检查更新</button>
+        <button id="ok" class="primary">关闭</button>
+    </div>
     <script>
         var data = WordGit.dialogData();
         document.getElementById("version").textContent = window.WORDGIT_VERSION || "";
@@ -25,6 +30,26 @@
             service.className = "error";
             service.textContent = "本地服务：未连接。" + (data.error || "");
         }
+        document.getElementById("copyDiag").onclick = async function () {
+            var report = data.diagnostics || WordGit.buildDiagnosticReport(data.info, data.error);
+            var statusEl = document.getElementById("diagStatus");
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(report);
+                } else {
+                    var area = document.createElement("textarea");
+                    area.value = report;
+                    document.body.appendChild(area);
+                    area.select();
+                    document.execCommand("copy");
+                    document.body.removeChild(area);
+                }
+                statusEl.textContent = "已复制脱敏诊断信息到剪贴板，可直接粘贴到问题反馈中。";
+            } catch (e) {
+                statusEl.textContent = "复制失败：" + WordGit.errorText(e);
+            }
+        };
+        document.getElementById("updates").onclick = function () { WordGit.finishDialog("updates"); };
         document.getElementById("ok").onclick = function () { WordGit.finishDialog(true); };
     </script>
 </body>

@@ -17,7 +17,7 @@ use wordgit_core::paths::AppPaths;
 use wordgit_core::project::{self, Project, Resolved};
 use wordgit_core::remote::{self, REMOTE_PREFIX};
 use wordgit_core::review::{self, PendingReview};
-use wordgit_core::{docx, journal, Error, Result};
+use wordgit_core::{diff, docx, journal, object_id, Error, Result};
 
 const PLAN_LIFETIME: Duration = Duration::from_secs(600);
 
@@ -177,6 +177,18 @@ pub struct RevisionRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DiffSummaryRequest {
+    pub document: String,
+    /// When set, summarizes `revision` against its first parent; otherwise `HEAD` vs current draft.
+    #[serde(default)]
+    pub revision: Option<String>,
+    /// Optional unsaved snapshot path inside WordGit's sessions folder.
+    #[serde(default)]
+    pub current_snapshot: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BranchRequest {
     pub document: String,
     pub name: String,
@@ -314,6 +326,27 @@ pub struct ProjectCloneRequest {
     pub folder: String,
     #[serde(default)]
     pub operation: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct WorkspaceRequest {
+    pub folder: PathBuf,
+}
+
+#[derive(Deserialize)]
+pub struct WorkspaceOpenRequest {
+    pub path: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRelinkRequest {
+    #[serde(default)]
+    pub document: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    pub id: String,
+    pub target: String,
 }
 
 fn main_branch() -> String {
@@ -605,6 +638,65 @@ impl Context {
             }
         };
         Ok(json!({ "session": folder, "original": left, "revised": right }))
+    }
+
+    /// Semantic diff summary and local commit message suggestion for either the working draft
+    /// (against `HEAD`) or a specific historical revision (against its first parent).
+    pub fn diff_summary(&self, request: &DiffSummaryRequest) -> Result<Value> {
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let opened = self.open(&request.document)?;
+        if let Some(revision) = request.revision.as_deref().filter(|r| !r.trim().is_empty()) {
+            let revision = object_id(revision.trim())?;
+            let temp = TempDir(self.paths.new_session()?);
+            let right = temp.0.join("revised.docx");
+            history::extract_to_file(&opened.repo, &revision, &right)?;
+            let parent = opened.repo.first_parent(&revision)?;
+            let left = match parent.as_deref() {
+                Some(base) => {
+                    let file = temp.0.join("base.docx");
+                    history::extract_to_file(&opened.repo, base, &file)?;
+                    Some(file)
+                }
+                None => None,
+            };
+            let summary = diff::diff_files(left.as_deref(), &right, false)?;
+            return serde_json::to_value(summary).map_err(|_| Error::data("无法序列化变更摘要。"));
+        }
+
+        let snapshot = match request.current_snapshot.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(raw) => {
+                let full = fsutil::full_path(Path::new(raw));
+                if !self.paths.is_session_file(&full) || !full.is_file() {
+                    return Err(Error::invalid("无效的临时文档快照路径。"));
+                }
+                Some(full)
+            }
+            None => None,
+        };
+        let revised_path = snapshot.as_deref().unwrap_or(&opened.path);
+        let head = opened.repo.head()?;
+        let summary = match head.as_deref() {
+            None => diff::diff_files(None, revised_path, false)?,
+            Some(tip) => {
+                let identical = snapshot.is_none()
+                    && fsutil::file_checksum(revised_path)? == opened.repo.snapshot_checksum(tip)?;
+                if identical {
+                    diff::DiffSummary::unchanged_from_head()
+                } else {
+                    let temp = TempDir(self.paths.new_session()?);
+                    let left = temp.0.join("head.docx");
+                    history::extract_to_file(&opened.repo, tip, &left)?;
+                    diff::diff_files(Some(&left), revised_path, false)?
+                }
+            }
+        };
+        serde_json::to_value(summary).map_err(|_| Error::data("无法序列化变更摘要。"))
     }
 
     /// Prepares switching the working copy to another branch.
@@ -1137,6 +1229,103 @@ impl Context {
         self.paths.clean_sessions(1);
     }
 
+    /// Reads one directory at a time for the project browser, including non-DOCX files.
+    /// Caps entries so huge folders do not stall the editor, and attaches lightweight project
+    /// metadata and per-`.docx` git status when browsing inside a WordGit project.
+    pub fn workspace_list(&self, request: &WorkspaceRequest) -> Result<Value> {
+        const DISPLAY_LIMIT: usize = 500;
+        const SCAN_LIMIT: usize = 4000;
+        if !request.folder.is_absolute() {
+            return Err(Error::invalid("请选择本地项目文件夹。"));
+        }
+        let mut entries = Vec::new();
+        let mut hit_scan_limit = false;
+        for entry in std::fs::read_dir(&request.folder)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name.starts_with("~$") || (!kind.is_dir() && !kind.is_file()) {
+                continue;
+            }
+            if entries.len() >= SCAN_LIMIT {
+                hit_scan_limit = true;
+                break;
+            }
+            entries.push((!kind.is_dir(), name, entry.path()));
+        }
+        entries.sort_by_cached_key(|(file, name, _)| (*file, name.to_lowercase(), name.clone()));
+        let total = entries.len();
+        let truncated = hit_scan_limit || total > DISPLAY_LIMIT;
+        if entries.len() > DISPLAY_LIMIT {
+            entries.truncate(DISPLAY_LIMIT);
+        }
+        let docx_paths: Vec<PathBuf> = entries
+            .iter()
+            .filter(|(file, name, _)| *file && name.to_ascii_lowercase().ends_with(".docx"))
+            .map(|(_, _, path)| path.clone())
+            .collect();
+        let project_probe = fsutil::full_path(&request.folder).join("新文档.docx");
+        let (project_info, file_statuses) = match self.find_project(&project_probe) {
+            Ok(Some(project)) => match project.workspace_folder_status(&docx_paths) {
+                Ok((info, statuses)) => (Some(info), statuses),
+                Err(_) => (None, std::collections::BTreeMap::new()),
+            },
+            _ => (None, std::collections::BTreeMap::new()),
+        };
+        let items: Vec<Value> = entries
+            .into_iter()
+            .map(|(file, name, path)| {
+                let mut item = json!({
+                    "name": name,
+                    "path": path,
+                    "directory": !file,
+                });
+                if file {
+                    if let Some(status) = file_statuses.get(&path) {
+                        if let Some(obj) = item.as_object_mut() {
+                            obj.insert("gitState".into(), json!(status.git_state));
+                            obj.insert("ahead".into(), json!(status.ahead));
+                            obj.insert("behind".into(), json!(status.behind));
+                        }
+                    }
+                }
+                item
+            })
+            .collect();
+        Ok(json!({
+            "entries": items,
+            "truncated": truncated,
+            "limit": DISPLAY_LIMIT,
+            "total": total,
+            "project": project_info,
+        }))
+    }
+
+    /// Opens a supported reference file (PDF, spreadsheet, presentation, image, plain text)
+    /// using the OS default application so WPS add-ins do not rely on `OAAssist.ShellExecute`.
+    pub fn workspace_open(&self, request: &WorkspaceOpenRequest) -> Result<Value> {
+        const ALLOWED: &[&str] = &[
+            "xlsx", "xls", "pptx", "ppt", "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "md", "csv",
+        ];
+        if !request.path.is_absolute() {
+            return Err(Error::invalid("只能打开本地参考文件。"));
+        }
+        let path = fsutil::full_path(&request.path);
+        if !path.is_file() {
+            return Err(Error::invalid("找不到要打开的文件。"));
+        }
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !ALLOWED.contains(&extension.as_str()) {
+            return Err(Error::invalid("不支持在项目管理中打开这种文件。"));
+        }
+        open_with_os(&path)?;
+        Ok(json!({ "ok": true }))
+    }
+
     // ---- projects ----------------------------------------------------------------------------
 
     /// The project of `request.document` (a merge draft counts as its original) or of the
@@ -1148,7 +1337,7 @@ impl Context {
             (None, None) => return Err(Error::invalid("请指定文档或项目文件夹。")),
         };
         self.find_project(&probe)?
-            .ok_or_else(|| Error::invalid("这份文档不在 WordGit 项目中。可点击「项目」把它所在的文件夹设为项目。"))
+            .ok_or_else(|| Error::invalid("这份文档不在 WordGit 项目中。可点击「项目概览」把它所在的文件夹设为项目。"))
     }
 
     /// Makes a folder (by default the document's folder) a project, bringing along the
@@ -1185,6 +1374,27 @@ impl Context {
     pub fn project_status(&self, request: &ProjectRequest) -> Result<Value> {
         let project = self.project_for(request)?;
         Ok(json!({ "project": project.overview()? }))
+    }
+
+    /// Reassociates a missing project document record with a renamed/edited `.docx` in the project.
+    pub fn project_relink(&self, request: &ProjectRelinkRequest) -> Result<Value> {
+        let project = self.project_for(&ProjectRequest {
+            document: request.document.clone(),
+            folder: request.folder.clone(),
+            files: None,
+            operation: None,
+        })?;
+        let target = document_path(&request.target)?;
+        let (file, message) = {
+            let repo = project.repo()?;
+            let lock = repo.lock()?;
+            project.relink(request.id.trim(), &target, &lock)?
+        };
+        Ok(json!({
+            "message": message,
+            "file": { "id": file.id, "path": file.path },
+            "project": project.overview()?,
+        }))
     }
 
     /// One fetch for every document of the project.
@@ -1275,14 +1485,195 @@ impl Context {
     }
 }
 
+#[cfg(windows)]
+fn open_with_os(path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show_cmd: i32,
+        ) -> isize;
+    }
+    let verb: Vec<u16> = std::ffi::OsStr::new("open").encode_wide().chain(std::iter::once(0)).collect();
+    let file: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: NUL-terminated UTF-16 buffers outlive the call; null pointers are documented optional parameters.
+    let code = unsafe { ShellExecuteW(0, verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+    if code <= 32 {
+        return Err(Error::invalid(format!("系统无法打开文件「{}」（错误码 {code}）。", path.display())));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn open_with_os(path: &Path) -> Result<()> {
+    std::process::Command::new("open")
+        .arg("--")
+        .arg(path)
+        .spawn()
+        .map_err(|error| Error::invalid(format!("无法打开文件：{error}")))?;
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_with_os(path: &Path) -> Result<()> {
+    std::process::Command::new("xdg-open")
+        .arg(path)
+        .spawn()
+        .map_err(|error| Error::invalid(format!("无法打开文件：{error}")))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_context(name: &str) -> (PathBuf, Arc<Context>) {
+        let root = std::env::temp_dir().join(format!("wordgit-ops-{name}-{}", wordgit_core::random_hex(4)));
+        std::fs::create_dir_all(&root).unwrap();
+        let paths = AppPaths::new(root.join("home"));
+        let maintenance = Maintenance::new(paths.clone(), None, Duration::from_secs(60));
+        (root, Context::new(paths, None, maintenance))
+    }
 
     #[test]
     fn document_paths_are_validated() {
         assert!(document_path("").is_err());
         assert!(document_path("https://x/y.docx").is_err());
         assert!(document_path("/tmp/a.doc").is_err());
+    }
+
+    #[test]
+    fn workspace_list_truncates_large_directories() {
+        let (root, ctx) = test_context("trunc");
+        let dir = root.join("many");
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..520 {
+            std::fs::write(dir.join(format!("file-{i:04}.txt")), b"x").unwrap();
+        }
+        let result = ctx.workspace_list(&WorkspaceRequest { folder: dir }).unwrap();
+        assert_eq!(result["entries"].as_array().unwrap().len(), 500);
+        assert_eq!(result["truncated"], json!(true));
+        assert_eq!(result["limit"], json!(500));
+        assert_eq!(result["total"], json!(520));
+        assert!(result["project"].is_null());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_open_rejects_disallowed_extensions() {
+        let (root, ctx) = test_context("open");
+        let exe = root.join("danger.exe");
+        std::fs::write(&exe, b"mz").unwrap();
+        assert!(ctx.workspace_open(&WorkspaceOpenRequest { path: exe }).is_err());
+        assert!(ctx.workspace_open(&WorkspaceOpenRequest { path: root.join("missing.pdf") }).is_err());
+        assert!(ctx.workspace_open(&WorkspaceOpenRequest { path: PathBuf::from("relative.pdf") }).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn make_test_docx(body: &str) -> Vec<u8> {
+        let mut zip = docx::ZipWriter::new(Vec::new());
+        for (name, bytes) in [
+            ("[Content_Types].xml", b"<Types/>".to_vec()),
+            ("_rels/.rels", b"<Relationships/>".to_vec()),
+            ("word/document.xml", format!("<w:document><w:body>{body}</w:body></w:document>").into_bytes()),
+        ] {
+            let mut entry = zip.start_entry(name).unwrap();
+            zip.write_entry(&mut entry, &bytes).unwrap();
+            zip.end_entry(entry).unwrap();
+        }
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn diff_summary_covers_initial_working_history_and_snapshot_boundary() {
+        let (root, ctx) = test_context("diff");
+        let doc = root.join("paper.docx");
+        let doc_str = doc.to_string_lossy().into_owned();
+        std::fs::write(
+            &doc,
+            make_test_docx(
+                r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>引言</w:t></w:r></w:p><w:p><w:r><w:t>第一版内容。</w:t></w:r></w:p>"#,
+            ),
+        )
+        .unwrap();
+
+        // 1. Initial commit (no HEAD yet)
+        let initial = ctx
+            .diff_summary(&DiffSummaryRequest { document: doc_str.clone(), revision: None, current_snapshot: None })
+            .unwrap();
+        assert_eq!(initial["hasHead"], json!(false));
+        assert_eq!(initial["suggestedSubject"], json!("文档初始化"));
+        assert!(initial["suggestedBody"].as_str().unwrap().contains("引言"));
+        assert!(initial["suggestedBody"].as_str().unwrap().contains("第一版内容"));
+
+        // Commit v1
+        let c1 = ctx
+            .commit(&CommitRequest {
+                document: doc_str.clone(),
+                message: "初稿".into(),
+                author: "Tester".into(),
+                expected_head: None,
+                expected_branch: None,
+            })
+            .unwrap();
+        let rev1 = c1["commit"].as_str().unwrap().to_string();
+
+        // 2. Unchanged working copy fast path
+        let clean = ctx
+            .diff_summary(&DiffSummaryRequest { document: doc_str.clone(), revision: None, current_snapshot: None })
+            .unwrap();
+        assert_eq!(clean["unchanged"], json!(true));
+
+        // 3. Modified working copy
+        std::fs::write(
+            &doc,
+            make_test_docx(
+                r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>引言</w:t></w:r></w:p><w:p><w:r><w:t>修订后的内容。</w:t></w:r></w:p><w:p><w:r><w:t>新增结论段。</w:t></w:r></w:p>"#,
+            ),
+        )
+        .unwrap();
+        let dirty = ctx
+            .diff_summary(&DiffSummaryRequest { document: doc_str.clone(), revision: None, current_snapshot: None })
+            .unwrap();
+        assert_eq!(dirty["hasHead"], json!(true));
+        assert_eq!(dirty["unchanged"], json!(false));
+        assert_eq!(dirty["modifiedParagraphs"], json!(1));
+        assert_eq!(dirty["addedParagraphs"], json!(1));
+        assert_eq!(dirty["changedSections"], json!(["引言"]));
+
+        // Commit v2 and inspect historical commit diff
+        let c2 = ctx
+            .commit(&CommitRequest {
+                document: doc_str.clone(),
+                message: "修订引言".into(),
+                author: "Tester".into(),
+                expected_head: Some(rev1),
+                expected_branch: None,
+            })
+            .unwrap();
+        let rev2 = c2["commit"].as_str().unwrap().to_string();
+        let hist = ctx
+            .diff_summary(&DiffSummaryRequest { document: doc_str.clone(), revision: Some(rev2), current_snapshot: None })
+            .unwrap();
+        assert_eq!(hist["modifiedParagraphs"], json!(1));
+        assert_eq!(hist["addedParagraphs"], json!(1));
+
+        // 4. Reject snapshot outside sessions folder
+        let outside = root.join("outside.xml");
+        std::fs::write(&outside, b"<w:document/>").unwrap();
+        assert!(ctx
+            .diff_summary(&DiffSummaryRequest {
+                document: doc_str,
+                revision: None,
+                current_snapshot: Some(outside.to_string_lossy().into_owned()),
+            })
+            .is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

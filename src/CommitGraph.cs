@@ -23,17 +23,27 @@ namespace WordGit
     internal static class CommitGraph
     {
         private static readonly Color[] LaneColors = { Color.RoyalBlue, Color.SeaGreen, Color.DarkOrange, Color.MediumVioletRed, Color.DarkCyan, Color.DarkViolet };
-
-        private static Color ColorFor(int index, bool selected)
+        private static readonly Color[] DarkLaneColors =
         {
-            if (selected) return SystemColors.HighlightText;
+            Color.FromArgb(91, 155, 248),
+            Color.FromArgb(90, 196, 132),
+            Color.FromArgb(245, 166, 66),
+            Color.FromArgb(232, 107, 168),
+            Color.FromArgb(78, 205, 196),
+            Color.FromArgb(185, 142, 255)
+        };
+
+        private static Color ColorFor(int index, bool selected, bool dark)
+        {
+            if (selected) return Color.White;
             // High contrast themes replace the palette with the system text colour; the lane position
             // still tells branches apart.
             if (SystemInformation.HighContrast) return SystemColors.WindowText;
-            return LaneColors[index % LaneColors.Length];
+            var palette = dark ? DarkLaneColors : LaneColors;
+            return palette[index % palette.Length];
         }
 
-        public static void Paint(DataGridViewCellPaintingEventArgs args, GraphRow row, float laneSpacing)
+        public static void Paint(DataGridViewCellPaintingEventArgs args, GraphRow row, float laneSpacing, bool dark = false)
         {
             args.PaintBackground(args.ClipBounds, true);
             var area = args.CellBounds;
@@ -54,12 +64,12 @@ namespace WordGit
                     var startY = area.Top + edge.Start * area.Height / 2f;
                     var endY = area.Top + edge.End * area.Height / 2f;
                     var bend = (endY - startY) / 2f;
-                    using (var pen = new Pen(ColorFor(edge.Color, selected), 2f * scale))
+                    using (var pen = new Pen(ColorFor(edge.Color, selected, dark), 2f * scale))
                         args.Graphics.DrawBezier(pen, startX, startY, startX, startY + bend, endX, endY - bend, endX, endY);
                 }
                 var center = origin + row.Node * step;
                 var radius = 4f * scale;
-                var color = ColorFor(row.NodeColor, selected);
+                var color = ColorFor(row.NodeColor, selected, dark);
                 if (row.IsHead)
                     using (var pen = new Pen(color, 1.4f * scale))
                         args.Graphics.DrawEllipse(pen, center - radius * 1.7f, mid - radius * 1.7f, radius * 3.4f, radius * 3.4f);

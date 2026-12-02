@@ -130,7 +130,7 @@ $sessionsBefore = Get-TestDataHashes $sessions
 $identity = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $PackageRoot 'bin\WordGit.dll'))
 # install.ps1 registers fixed CLSIDs and ProgIDs; they must be the ones compiled into the plugin.
 $assembly = [Reflection.Assembly]::LoadFrom((Join-Path $PackageRoot 'bin\WordGit.dll'))
-foreach ($expected in @(@('WordGit.Connect', $WordGitConnectClsid, $WordGitConnectProgId), @('WordGit.HistoryPane', $WordGitPaneClsid, $WordGitPaneProgId))) {
+foreach ($expected in @(@('WordGit.Connect', $WordGitConnectClsid, $WordGitConnectProgId), @('WordGit.HistoryPane', $WordGitPaneClsid, $WordGitPaneProgId), @('WordGit.WorkspacePane', $WordGitWorkspaceClsid, $WordGitWorkspaceProgId))) {
     $type = $assembly.GetType($expected[0], $true)
     $progId = @($type.GetCustomAttributes([Runtime.InteropServices.ProgIdAttribute], $false))[0].Value
     Assert-InstallTest ((('{' + $type.GUID.ToString().ToUpperInvariant() + '}') -eq $expected[1]) -and ($progId -eq $expected[2])) ('install.ps1 registers a different COM identity for ' + $expected[0])
