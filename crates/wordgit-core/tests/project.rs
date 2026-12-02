@@ -379,7 +379,7 @@ fn relink_continues_history_after_rename_and_edit() {
     assert_eq!(before.untracked, vec!["章节/终稿.docx"]);
     let missing_id = before.files[0].id.clone();
 
-    let (info, statuses) = project.workspace_folder_status(&[renamed.clone()]).unwrap();
+    let (info, statuses) = project.workspace_folder_status(std::slice::from_ref(&renamed)).unwrap();
     assert_eq!(info.missing_count, 1);
     assert_eq!(statuses.get(&renamed).unwrap().git_state, "untracked");
 
@@ -399,7 +399,7 @@ fn relink_continues_history_after_rename_and_edit() {
     assert_eq!(after.files[0].working_state, "changed");
     assert!(after.untracked.is_empty());
 
-    let (info_after, statuses_after) = project.workspace_folder_status(&[renamed.clone()]).unwrap();
+    let (info_after, statuses_after) = project.workspace_folder_status(std::slice::from_ref(&renamed)).unwrap();
     assert_eq!(info_after.missing_count, 0);
     assert_eq!(statuses_after.get(&renamed).unwrap().git_state, "changed");
 

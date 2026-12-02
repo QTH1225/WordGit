@@ -584,58 +584,42 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> (Vec<Parag
 
             // Opening or self-closing tag
             match name {
-                "w:del" | "w:moveFrom" | "w:instrText" | "w:delInstrText" | "w:delText" => {
-                    if !is_self_closing {
-                        skip_depth += 1;
+                "w:del" | "w:moveFrom" | "w:instrText" | "w:delInstrText" | "w:delText" if !is_self_closing => {
+                    skip_depth += 1;
+                }
+                "w:tbl" if skip_depth == 0 => {
+                    tables += 1;
+                }
+                "m:oMath" if skip_depth == 0 => {
+                    equations += 1;
+                }
+                "w:p" if !is_self_closing => {
+                    stack.push(ParagraphBuilder { text: String::new(), heading: false, level: 0 });
+                }
+                "w:pStyle" if skip_depth == 0 => {
+                    if let (Some(top), Some(val)) = (stack.last_mut(), attr_value(tag, "w:val")) {
+                        if let Some(level) = heading_level_from_style(&val, heading_styles) {
+                            top.heading = true;
+                            top.level = level;
+                        }
                     }
                 }
-                "w:tbl" => {
-                    if skip_depth == 0 {
-                        tables += 1;
-                    }
-                }
-                "m:oMath" => {
-                    if skip_depth == 0 {
-                        equations += 1;
-                    }
-                }
-                "w:p" => {
-                    if !is_self_closing {
-                        stack.push(ParagraphBuilder { text: String::new(), heading: false, level: 0 });
-                    }
-                }
-                "w:pStyle" => {
-                    if skip_depth == 0 {
-                        if let (Some(top), Some(val)) = (stack.last_mut(), attr_value(tag, "w:val")) {
-                            if let Some(level) = heading_level_from_style(&val, heading_styles) {
+                "w:outlineLvl" if skip_depth == 0 => {
+                    if let (Some(top), Some(val)) = (stack.last_mut(), attr_value(tag, "w:val")) {
+                        if let Ok(lvl) = val.trim().parse::<u8>() {
+                            if lvl < 9 {
                                 top.heading = true;
-                                top.level = level;
+                                top.level = lvl + 1;
                             }
                         }
                     }
                 }
-                "w:outlineLvl" => {
-                    if skip_depth == 0 {
-                        if let (Some(top), Some(val)) = (stack.last_mut(), attr_value(tag, "w:val")) {
-                            if let Ok(lvl) = val.trim().parse::<u8>() {
-                                if lvl < 9 {
-                                    top.heading = true;
-                                    top.level = lvl + 1;
-                                }
-                            }
-                        }
-                    }
+                "w:t" | "m:t" if !is_self_closing => {
+                    in_text = true;
                 }
-                "w:t" | "m:t" => {
-                    if !is_self_closing {
-                        in_text = true;
-                    }
-                }
-                "w:tab" | "w:br" | "w:cr" => {
-                    if skip_depth == 0 {
-                        if let Some(top) = stack.last_mut() {
-                            top.text.push(' ');
-                        }
+                "w:tab" | "w:br" | "w:cr" if skip_depth == 0 => {
+                    if let Some(top) = stack.last_mut() {
+                        top.text.push(' ');
                     }
                 }
                 _ => {}
