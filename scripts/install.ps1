@@ -5,7 +5,9 @@ param(
     [switch]$Plan,
     [switch]$LibraryOnly,
     [string]$SetupExecutable,
-    [string]$DataDirectory
+    [string]$DataDirectory,
+    # A MinGit ZIP downloaded beforehand, for machines without internet access.
+    [string]$GitArchive
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -69,6 +71,8 @@ function Get-WordGitEnvironment {
     }
     if ($release -lt 528040) { throw '需要 .NET Framework 4.8 或更新版本。下载：https://dotnet.microsoft.com/download/dotnet-framework/net48' }
 
+    # Git is optional here: without a system Git 2.46+, the kernel downloads a pinned MinGit during
+    # installation (see Install-WordGitGit), so a missing or old Git is reported, not fatal.
     $git = $null
     $explicit = [Environment]::GetEnvironmentVariable('WORDGIT_GIT')
     if (-not $explicit) { $explicit = [Environment]::GetEnvironmentVariable('WORDGIT_GIT', 'User') }
@@ -86,14 +90,26 @@ function Get-WordGitEnvironment {
             if (Test-Path -LiteralPath $candidate -PathType Leaf) { $git = $candidate }
         }
     }
-    if (-not $git) { throw '未找到 Git for Windows。请先安装 2.51 或更新版本：https://git-scm.com/install/windows' }
-    $gitVersionText = (& $git --version 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $gitVersionText -notmatch 'git version (\d+\.\d+\.\d+)') {
-        throw 'Git 无法运行，请重新安装 Git for Windows。'
+    $gitVersion = $null
+    if ($git) {
+        $gitVersionText = (& $git --version 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $gitVersionText -match 'git version (\d+\.\d+\.\d+)') { $gitVersion = [version]$Matches[1] }
     }
-    $gitVersion = [version]$Matches[1]
-    if ($gitVersion -lt [version]'2.51.0') { throw "Git 版本为 $gitVersion，需要 2.51 或更新版本。" }
-    [PSCustomObject]@{ WordPath = $wordPath; WordBits = $wordBits; GitPath = $git; GitVersion = $gitVersion.ToString(); FrameworkRelease = $release }
+    if (-not $gitVersion -or $gitVersion -lt [version]'2.46.0') { $git = $null }
+    [PSCustomObject]@{ WordPath = $wordPath; WordBits = $wordBits; GitPath = $git; GitVersion = $(if ($git) { $gitVersion.ToString() } else { $null }); FrameworkRelease = $release }
+}
+
+# Uses a system Git 2.46+ when there is one; otherwise downloads the pinned MinGit (domestic mirrors
+# first, SHA-256 checked) or installs it from -GitArchive. A failure does not abort the install:
+# WordGit offers the same download again when it first needs Git.
+function Install-WordGitGit([string]$Kernel, [string]$Archive) {
+    if (-not (Test-Path -LiteralPath $Kernel -PathType Leaf)) { return }
+    $arguments = @('git', 'install')
+    if ($Archive) { $arguments += @('--archive', [IO.Path]::GetFullPath($Archive)) }
+    & $Kernel @arguments 2>&1 | ForEach-Object { Write-Output ([string]$_) }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Output 'Git 暂未安装成功。安装仍会继续；首次使用时 WordGit 会提示再次下载，也可以选择已下载的 MinGit 压缩包。'
+    }
 }
 
 function Get-WordGitInstallDirectory {
@@ -353,6 +369,11 @@ if ($Uninstall) {
     $kernel = Join-Path $installDir 'wordgit.exe'
     if (Test-Path -LiteralPath $kernel -PathType Leaf) { try { & $kernel uninstall | Out-Null } catch { } }
     Remove-WordGitFiles $installDir
+    # The MinGit WordGit downloaded is a tool, not data.
+    $downloadedGit = Join-Path (Split-Path -Parent $installDir) 'git'
+    if (Test-Path -LiteralPath $downloadedGit) {
+        try { Remove-Item -LiteralPath $downloadedGit -Recurse -Force -ErrorAction Stop } catch { Write-Output '下载的 Git 仍在使用，稍后可手动删除：git' }
+    }
     Write-Output '已卸载 WordGit（含 WPS 文字加载项）。文档、repositories 历史仓库、sessions 审阅稿和 logs 日志均保留。'
     return
 }
@@ -378,7 +399,10 @@ if ($Plan) {
     return
 }
 Write-Output "Microsoft Word：$($environmentInfo.WordBits) 位"
-Write-Output "Git：$($environmentInfo.GitVersion)"
+if ($environmentInfo.GitPath) { Write-Output "Git：$($environmentInfo.GitVersion)（系统已安装）" }
+elseif ($GitArchive) { Write-Output 'Git：将从所选压缩包安装 MinGit' }
+else { Write-Output 'Git：未找到 2.46 以上版本，安装时将自动下载 MinGit（约 50 MB）' }
+if ($GitArchive -and -not (Test-Path -LiteralPath $GitArchive -PathType Leaf)) { throw "找不到 Git 压缩包：$GitArchive" }
 Write-Output '.NET Framework：4.8 或更新版本'
 Write-Output "WordGit：$version"
 if ($CheckOnly) { Write-Output '环境和安装文件检查通过。'; return }
@@ -404,6 +428,7 @@ try {
     Register-WordGitProgram $base $installDir $version
     $kernel = Register-WordGitKernel $base $installDir
 } finally { $base.Dispose() }
+Install-WordGitGit $kernel $GitArchive
 Start-WordGitKernel $kernel
 Install-WordGitWpsAddin $installDir
 # Remove only obsolete versioned plugin binaries after registration succeeds.

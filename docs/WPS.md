@@ -14,13 +14,14 @@ WPS 文字通过 JS 加载项连接 WordGit 的 Rust 本地服务，支持提交
 
 ## 安装（Windows）
 
-若同时安装了 Microsoft Word，运行 WordGit 的 Windows 图形安装程序即可部署两个加载项。只使用 WPS 文字时，将 ZIP 安装包解压到长期保留的目录，安装 Git for Windows 2.51 或更新版，并在解压目录运行：
+若同时安装了 Microsoft Word，运行 WordGit 的 Windows 图形安装程序即可部署两个加载项。只使用 WPS 文字时，将 ZIP 安装包解压到长期保留的目录，并在解压目录运行：
 
 ```powershell
+.\bin\wordgit.exe git install
 .\bin\wordgit.exe install --addin .\addin-wps
 ```
 
-命令会部署 WPS 加载项、注册登录自启并启动内核。重新打开 WPS 文字完成加载。卸载时在同一目录运行 `.\bin\wordgit.exe uninstall`，已有历史保留。
+第一条命令在没有 Git 2.46+ 时下载精简版 MinGit（约 50 MB，优先国内镜像，校验 SHA-256）；离线时改用 `.\bin\wordgit.exe git install --archive <MinGit-*-64-bit.zip>`。跳过这一步也可以，首次使用时 WPS 加载项会提示下载。第二条命令会部署 WPS 加载项、注册登录自启并启动内核。重新打开 WPS 文字完成加载。卸载时在同一目录运行 `.\bin\wordgit.exe uninstall`，已有历史保留。
 
 ## 安装（Linux）
 

@@ -1112,6 +1112,13 @@ namespace WordGit
             catch (Exception error)
             {
                 AppPaths.LogError(error.ToString());
+                if (GitSetup.IsMissingGit(error))
+                {
+                    // No Git yet: offer the download instead of a dead-end message.
+                    try { GitSetup.Offer(word.Owner, "这项操作需要 Git，但这台电脑上还没有可用的 Git。"); }
+                    catch (Exception offerError) { AppPaths.LogError("offer git: " + offerError); }
+                    return;
+                }
                 var message = Diagnostics.FormatUserError(error);
                 try { MessageBox.Show(word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
                 catch (Exception) { MessageBox.Show(message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }

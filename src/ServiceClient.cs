@@ -105,6 +105,18 @@ namespace WordGit
             return ServiceInfo.From(Call("info", Args()));
         }
 
+        internal GitInfo GitStatus()
+        {
+            return GitInfo.From(Call("git/status", Args()));
+        }
+
+        // Downloads the pinned MinGit (archive == null) or installs it from a local ZIP.
+        internal string InstallGit(string archive, string operation)
+        {
+            var body = String.IsNullOrEmpty(archive) ? Args("operation", operation) : Args("archive", archive, "operation", operation);
+            return Json.String(Call("git/install", body), "message");
+        }
+
         // Best-effort probe used by diagnostics; never starts or blocks waiting for a stopped service.
         internal static ServiceInfo TryReadRunningInfo(out string errorMessage)
         {

@@ -13,4 +13,8 @@ WordGit — Word/WPS 文档版本管理
   wordgit version
 
 wordgit data-directory [绝对路径]  查看数据目录；服务停止时可迁移历史。
+wordgit git status                查看正在使用的 Git（来源与版本）
+wordgit git install [--archive 文件] [--force]
+                                  Windows：下载固定版本的 MinGit（约 50 MB，优先国内镜像，校验 SHA-256）；
+                                  离线时用 --archive 指定已下载的 MinGit 压缩包。已有 2.46+ 的系统 Git 时跳过。
 运行目录可用环境变量 WORDGIT_HOME 指定；git 路径可用 WORDGIT_GIT 指定。

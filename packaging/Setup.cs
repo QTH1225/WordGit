@@ -84,13 +84,14 @@ namespace WordGitSetup
             catch { result.Dispose(); throw; }
         }
 
-        public ScriptResult Run(string mode, string dataDirectory = null)
+        public ScriptResult Run(string mode, string dataDirectory = null, string gitArchive = null, Action<string> onLine = null)
         {
             var executable = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
             var script = System.IO.Path.Combine(Root, "install.ps1");
             var arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(script);
             if (!String.IsNullOrEmpty(mode)) arguments += " " + mode;
             if (!String.IsNullOrEmpty(dataDirectory)) arguments += " -DataDirectory " + Quote(dataDirectory);
+            if (!String.IsNullOrEmpty(gitArchive)) arguments += " -GitArchive " + Quote(gitArchive);
             arguments += " -SetupExecutable " + Quote(Assembly.GetExecutingAssembly().Location);
             var start = new ProcessStartInfo(executable, arguments) {
                 UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
@@ -100,13 +101,29 @@ namespace WordGitSetup
             // Started from a PowerShell 7 terminal, Setup inherits a module path whose 7.x modules
             // Windows PowerShell 5.1 cannot load; without it, 5.1 uses its own defaults.
             start.EnvironmentVariables.Remove("PSModulePath");
-            using (var process = Process.Start(start))
+            using (var process = new Process { StartInfo = start })
             {
-                var output = process.StandardOutput.ReadToEndAsync();
-                var error = process.StandardError.ReadToEndAsync();
+                // Lines are reported as they arrive, so a Git download shows its progress.
+                var output = new StringBuilder();
+                var error = new StringBuilder();
+                process.OutputDataReceived += (sender, args) =>
+                {
+                    if (args.Data == null) return;
+                    lock (output) output.AppendLine(args.Data);
+                    if (onLine != null) onLine(args.Data);
+                };
+                process.ErrorDataReceived += (sender, args) =>
+                {
+                    if (args.Data == null) return;
+                    lock (output) error.AppendLine(args.Data);
+                    if (onLine != null) onLine(args.Data);
+                };
+                process.Start();
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                // Without a timeout, WaitForExit also waits for both streams to reach their end.
                 process.WaitForExit();
-                Task.WaitAll(output, error);
-                return new ScriptResult { Code = process.ExitCode, Output = output.Result + error.Result };
+                lock (output) return new ScriptResult { Code = process.ExitCode, Output = output.ToString() + error.ToString() };
             }
         }
 
@@ -146,6 +163,7 @@ namespace WordGitSetup
         private readonly TextBox dataDirectory = new TextBox { Dock = DockStyle.Fill, AccessibleName = "数据目录" };
         private readonly ProgressBar progress = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Style = ProgressBarStyle.Marquee };
         private bool busy, removed;
+        private string gitArchive;
 
         public SetupForm(Payload payload, bool uninstallMode, bool checkEnvironment = true)
         {
@@ -175,7 +193,11 @@ namespace WordGitSetup
             layout.Controls.Add(new Label { Text = "WordGit " + new Version(payload.Manifest.Version).ToString(3), Font = new Font(Font.FontFamily, 20, FontStyle.Bold), AutoSize = true }, 0, 0);
             layout.Controls.Add(new Label { Text = "适用于 Microsoft Word 和 WPS 文字。\r\n安装、更新或卸载前，请保存并关闭编辑器。", AutoSize = true, Margin = new Padding(0, 10, 0, 10) }, 0, 1);
             var links = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10) };
-            AddLink(links, "下载 Git for Windows", "https://git-scm.com/install/windows");
+            // Git is downloaded during installation when the computer has no Git 2.46+; offline
+            // machines can point to a MinGit ZIP fetched elsewhere.
+            var offlineGit = new LinkLabel { Text = "离线安装 Git（选择 MinGit 压缩包）…", AutoSize = true, Margin = new Padding(0, 0, 16, 0), Visible = !uninstallMode };
+            offlineGit.LinkClicked += (sender, args) => ChooseGitArchive(offlineGit);
+            links.Controls.Add(offlineGit);
             AddLink(links, "下载 .NET Framework 4.8", "https://dotnet.microsoft.com/download/dotnet-framework/net48");
             layout.Controls.Add(links, 0, 2);
             var current = CurrentDataDirectory();
@@ -218,7 +240,35 @@ namespace WordGitSetup
             close.Click += (sender, args) => Close();
             FormClosing += (sender, args) => { if (busy) args.Cancel = true; };
             FormClosed += (sender, args) => { if (removed) Program.ScheduleCleanup(); };
+            Load += (sender, args) => FitToContent(layout);
             if (!uninstallMode && checkEnvironment) Shown += (sender, args) => Run("-CheckOnly");
+        }
+
+        // The design size (610 x 420) is in pixels at 100 %; with larger text or display scaling the
+        // fixed rows grow and squeeze the log. Scale the width with the font, then make the height
+        // fit every fixed row plus about nine log lines, within the screen's working area.
+        private void FitToContent(TableLayoutPanel layout)
+        {
+            var screen = Screen.FromControl(this).WorkingArea;
+            var scale = Math.Max(1.0, Font.Height / 15.0);
+            var chromeWidth = Width - ClientSize.Width;
+            var chromeHeight = Height - ClientSize.Height;
+            var width = Math.Min(screen.Width * 9 / 10 - chromeWidth, (int)Math.Round(610 * scale));
+            if (ClientSize.Width < width) ClientSize = new Size(width, ClientSize.Height);
+            layout.PerformLayout();
+            var rows = layout.GetRowHeights();
+            var fixedHeight = layout.Padding.Vertical;
+            for (var row = 0; row < rows.Length; row++) if (row != 4) fixedHeight += rows[row];
+            // The progress bar stays hidden until an operation runs; keep its room reserved.
+            if (!progress.Visible) fixedHeight += progress.Height + progress.Margin.Vertical;
+            var lineHeight = log.Font.Height;
+            var maxClient = screen.Height * 9 / 10 - chromeHeight;
+            var target = Math.Min(maxClient, fixedHeight + lineHeight * 9 + 10);
+            if (ClientSize.Height < target) ClientSize = new Size(ClientSize.Width, target);
+            MinimumSize = new Size(Math.Min(width, (int)Math.Round(560 * scale)) + chromeWidth,
+                Math.Min(maxClient, fixedHeight + lineHeight * 4 + 10) + chromeHeight);
+            if (StartPosition == FormStartPosition.CenterScreen)
+                Location = new Point(screen.Left + Math.Max(0, (screen.Width - Width) / 2), screen.Top + Math.Max(0, (screen.Height - Height) / 2));
         }
 
         private static string CurrentDataDirectory()
@@ -250,6 +300,17 @@ namespace WordGitSetup
                 if (picker.ShowDialog(this) == DialogResult.OK) dataDirectory.Text = picker.SelectedPath;
         }
 
+        private void ChooseGitArchive(LinkLabel link)
+        {
+            using (var picker = new OpenFileDialog { Title = "选择 MinGit 压缩包（MinGit-*-64-bit.zip）", Filter = "MinGit 压缩包 (MinGit-*.zip)|MinGit-*.zip|ZIP 文件 (*.zip)|*.zip", CheckFileExists = true })
+            {
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                gitArchive = picker.FileName;
+                link.Text = "离线 Git：" + Path.GetFileName(gitArchive) + "（点击更换）";
+                log.Text = "安装时将从所选压缩包安装 Git，并校验 SHA-256；文件不对时会提示正确的下载地址。";
+            }
+        }
+
         private static void AddLink(FlowLayoutPanel parent, string title, string url)
         {
             var link = new LinkLabel { Text = title, AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
@@ -267,7 +328,14 @@ namespace WordGitSetup
             log.Text = mode == "-Uninstall" ? "正在卸载插件，保留版本历史……" : mode == "-CheckOnly" ? "正在检查运行环境……" : "正在安装 WordGit……";
             try
             {
-                var result = await Task.Run(() => payload.Run(mode, selectedDirectory));
+                var archive = mode == "" ? gitArchive : null;
+                Action<string> append = line =>
+                {
+                    if (IsDisposed) return;
+                    try { BeginInvoke(new Action(() => { if (!IsDisposed) log.AppendText("\r\n" + line); })); }
+                    catch (InvalidOperationException) { }
+                };
+                var result = await Task.Run(() => payload.Run(mode, selectedDirectory, archive, append));
                 removed = result.Code == 0 && mode == "-Uninstall" || removed && mode == "-CheckOnly";
                 log.Text = result.Output.Trim();
                 if (result.Code != 0) log.AppendText("\r\n\r\n操作未完成。请根据上面的提示处理后重试。");

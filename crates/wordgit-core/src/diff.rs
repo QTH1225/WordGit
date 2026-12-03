@@ -3,6 +3,7 @@
 //!
 //! Uses only the crates already in the workspace (`flate2`, `serde`) so builds stay `--locked`.
 
+use crate::zipread::{read_central_directory, seek_to_data, ZipCentralEntry};
 use crate::{docx, Error, Result};
 use flate2::read::DeflateDecoder;
 use serde::Serialize;
@@ -17,6 +18,11 @@ const MAX_FLAT_OPC_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DIFF_TEXT_CHARS: usize = 4800;
 const MAX_PARAGRAPH_SNIPPET_CHARS: usize = 240;
 const MAX_SECTIONS_REPORTED: usize = 6;
+const MAX_SECTION_STATS: usize = 12;
+const MAX_COMMENTS_REPORTED: usize = 20;
+const MAX_COMMENT_SNIPPET_CHARS: usize = 80;
+/// Label for paragraphs that come before the document's first heading.
+const LEADING_SECTION: &str = "开头（首个标题之前）";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paragraph {
@@ -25,14 +31,37 @@ pub struct Paragraph {
     pub text: String,
 }
 
+/// One review comment: who wrote it, its plain text and whether it was marked done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub author: String,
+    pub text: String,
+    pub resolved: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DocContent {
     pub paragraphs: Vec<Paragraph>,
     pub tables: usize,
-    pub comments: usize,
+    pub comments: Vec<Comment>,
     pub equations: usize,
     /// Map from lowercase media path (e.g. `word/media/image1.png`) to content fingerprint.
     pub media: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommentChange {
+    pub author: String,
+    pub text: String,
+}
+
+/// Paragraph changes attributed to the heading they fall under.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SectionChange {
+    pub title: String,
+    pub added: usize,
+    pub removed: usize,
+    pub modified: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -51,6 +80,11 @@ pub struct DiffSummary {
     pub comments_delta: i64,
     pub equations_delta: i64,
     pub changed_sections: Vec<String>,
+    /// Per-heading paragraph counts, in document order (at most [`MAX_SECTION_STATS`]).
+    pub sections: Vec<SectionChange>,
+    pub comments_added: Vec<CommentChange>,
+    pub comments_removed: Vec<CommentChange>,
+    pub comments_resolved: Vec<CommentChange>,
     pub diff_text: String,
     pub suggested_subject: String,
     pub suggested_body: String,
@@ -73,6 +107,10 @@ impl DiffSummary {
             comments_delta: 0,
             equations_delta: 0,
             changed_sections: Vec::new(),
+            sections: Vec::new(),
+            comments_added: Vec::new(),
+            comments_removed: Vec::new(),
+            comments_resolved: Vec::new(),
             diff_text: "文件内容与最新提交一致，没有检测到改动。".into(),
             suggested_subject: String::new(),
             suggested_body: String::new(),
@@ -158,22 +196,14 @@ pub fn extract_from_bytes(bytes: &[u8]) -> Result<DocContent> {
     }
 }
 
-// ---- ZIP reader (ZIP64 aware, zero extra crates) ---------------------------------------------
-
-struct ZipCentralEntry {
-    name: String,
-    method: u16,
-    crc: u32,
-    compressed_size: u64,
-    uncompressed_size: u64,
-    local_header_offset: u64,
-}
+// ---- ZIP parts ---------------------------------------------------------------------------------
 
 fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
     let entries = read_central_directory(stream).map_err(|_| Error::data("文件不是可读取的 Word .docx。"))?;
     let mut document_xml: Option<String> = None;
     let mut styles_xml: Option<String> = None;
     let mut comments_xml: Option<String> = None;
+    let mut comments_extended_xml: Option<String> = None;
     let mut media = BTreeMap::new();
 
     for entry in &entries {
@@ -189,6 +219,10 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
             if let Ok(bytes) = read_zip_member(stream, entry, MAX_AUX_XML_BYTES) {
                 comments_xml = Some(String::from_utf8_lossy(&bytes).into_owned());
             }
+        } else if lower == "word/commentsextended.xml" {
+            if let Ok(bytes) = read_zip_member(stream, entry, MAX_AUX_XML_BYTES) {
+                comments_extended_xml = Some(String::from_utf8_lossy(&bytes).into_owned());
+            }
         } else if lower.starts_with("word/media/") && !lower.ends_with('/') {
             let fp = ((entry.crc as u64) << 32) ^ entry.uncompressed_size;
             media.insert(lower, fp);
@@ -198,153 +232,18 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
     let document_xml = document_xml.ok_or_else(|| Error::data("文档缺少正文部件 word/document.xml。"))?;
     let heading_styles = styles_xml.as_deref().map(parse_heading_styles).unwrap_or_default();
     let (paragraphs, tables, equations) = parse_document_xml(&document_xml, &heading_styles);
-    let comments = comments_xml.as_deref().map(parse_comments_count).unwrap_or(0);
+    let comments = comments_xml
+        .as_deref()
+        .map(|xml| parse_comments(xml, comments_extended_xml.as_deref()))
+        .unwrap_or_default();
     Ok(DocContent { paragraphs, tables, comments, equations, media })
-}
-
-fn read_central_directory<R: Read + Seek>(stream: &mut R) -> std::io::Result<Vec<ZipCentralEntry>> {
-    let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a zip archive");
-    let length = stream.seek(SeekFrom::End(0))?;
-    if length < 22 {
-        return Err(bad());
-    }
-    let tail_length = (65_557u64).min(length) as usize;
-    let mut tail = vec![0u8; tail_length];
-    stream.seek(SeekFrom::Start(length - tail_length as u64))?;
-    stream.read_exact(&mut tail)?;
-    let eocd = (0..=tail_length - 22)
-        .rev()
-        .find(|&at| tail[at..at + 4] == [0x50, 0x4b, 0x05, 0x06])
-        .ok_or_else(bad)?;
-
-    let le16 = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
-    let le32 = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-    let le64 = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
-
-    let mut count = le16(&tail, eocd + 10) as u64;
-    let mut directory_size = le32(&tail, eocd + 12) as u64;
-    let mut directory = le32(&tail, eocd + 16) as u64;
-    if count == 0xFFFF || directory == 0xFFFF_FFFF || directory_size == 0xFFFF_FFFF {
-        if eocd < 20 || tail[eocd - 20..eocd - 16] != [0x50, 0x4b, 0x06, 0x07] {
-            return Err(bad());
-        }
-        let record = le64(&tail, eocd - 12);
-        let mut zip64 = [0u8; 56];
-        stream.seek(SeekFrom::Start(record))?;
-        stream.read_exact(&mut zip64)?;
-        if zip64[..4] != [0x50, 0x4b, 0x06, 0x06] {
-            return Err(bad());
-        }
-        count = le64(&zip64, 32);
-        directory_size = le64(&zip64, 40);
-        directory = le64(&zip64, 48);
-    }
-    if directory_size > 64 * 1024 * 1024 || directory.saturating_add(directory_size) > length {
-        return Err(bad());
-    }
-    let mut records = vec![0u8; directory_size as usize];
-    stream.seek(SeekFrom::Start(directory))?;
-    stream.read_exact(&mut records)?;
-
-    let mut entries = Vec::with_capacity(count.min(4096) as usize);
-    let mut cursor = 0usize;
-    for _ in 0..count {
-        if cursor + 46 > records.len() || records[cursor..cursor + 4] != [0x50, 0x4b, 0x01, 0x02] {
-            return Err(bad());
-        }
-        let method = le16(&records, cursor + 10);
-        let crc = le32(&records, cursor + 16);
-        let mut compressed_size = le32(&records, cursor + 20) as u64;
-        let mut uncompressed_size = le32(&records, cursor + 24) as u64;
-        let name_length = le16(&records, cursor + 28) as usize;
-        let extra_length = le16(&records, cursor + 30) as usize;
-        let comment_length = le16(&records, cursor + 32) as usize;
-        let mut local_header_offset = le32(&records, cursor + 42) as u64;
-
-        let name_start = cursor + 46;
-        let extra_start = name_start + name_length;
-        let next_cursor = extra_start + extra_length + comment_length;
-        if next_cursor > records.len() {
-            return Err(bad());
-        }
-        let name = String::from_utf8_lossy(&records[name_start..extra_start]).into_owned();
-        if compressed_size == 0xFFFF_FFFF || uncompressed_size == 0xFFFF_FFFF || local_header_offset == 0xFFFF_FFFF {
-            parse_zip64_extra(
-                &records[extra_start..extra_start + extra_length],
-                &mut uncompressed_size,
-                &mut compressed_size,
-                &mut local_header_offset,
-            );
-        }
-        entries.push(ZipCentralEntry {
-            name,
-            method,
-            crc,
-            compressed_size,
-            uncompressed_size,
-            local_header_offset,
-        });
-        cursor = next_cursor;
-    }
-    Ok(entries)
-}
-
-fn parse_zip64_extra(extra: &[u8], uncompressed: &mut u64, compressed: &mut u64, offset: &mut u64) {
-    let mut pos = 0usize;
-    while pos + 4 <= extra.len() {
-        let id = u16::from_le_bytes([extra[pos], extra[pos + 1]]);
-        let len = u16::from_le_bytes([extra[pos + 2], extra[pos + 3]]) as usize;
-        pos += 4;
-        if pos + len > extra.len() {
-            break;
-        }
-        if id == 0x0001 {
-            let mut inner = pos;
-            let end = pos + len;
-            let mut take_u64 = || -> Option<u64> {
-                if inner + 8 <= end {
-                    let v = u64::from_le_bytes(extra[inner..inner + 8].try_into().unwrap());
-                    inner += 8;
-                    Some(v)
-                } else {
-                    None
-                }
-            };
-            if *uncompressed == 0xFFFF_FFFF {
-                if let Some(v) = take_u64() {
-                    *uncompressed = v;
-                }
-            }
-            if *compressed == 0xFFFF_FFFF {
-                if let Some(v) = take_u64() {
-                    *compressed = v;
-                }
-            }
-            if *offset == 0xFFFF_FFFF {
-                if let Some(v) = take_u64() {
-                    *offset = v;
-                }
-            }
-            break;
-        }
-        pos += len;
-    }
 }
 
 fn read_zip_member<R: Read + Seek>(stream: &mut R, entry: &ZipCentralEntry, max_bytes: usize) -> Result<Vec<u8>> {
     if entry.uncompressed_size > max_bytes as u64 {
         return Err(Error::data("文档正文 XML 过大，无法生成摘要。"));
     }
-    stream.seek(SeekFrom::Start(entry.local_header_offset))?;
-    let mut local = [0u8; 30];
-    stream.read_exact(&mut local)?;
-    if local[..4] != [0x50, 0x4b, 0x03, 0x04] {
-        return Err(Error::data("DOCX 部件头损坏。"));
-    }
-    let name_len = u16::from_le_bytes([local[26], local[27]]) as u64;
-    let extra_len = u16::from_le_bytes([local[28], local[29]]) as u64;
-    stream.seek(SeekFrom::Start(entry.local_header_offset + 30 + name_len + extra_len))?;
-
+    seek_to_data(stream, entry).map_err(|_| Error::data("DOCX 部件头损坏。"))?;
     let mut compressed = vec![0u8; entry.compressed_size as usize];
     stream.read_exact(&mut compressed)?;
     match entry.method {
@@ -368,6 +267,7 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
     let mut document_xml: Option<&str> = None;
     let mut styles_xml: Option<&str> = None;
     let mut comments_xml: Option<&str> = None;
+    let mut comments_extended_xml: Option<&str> = None;
     let mut media = BTreeMap::new();
 
     let mut cursor = 0usize;
@@ -388,6 +288,8 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
             styles_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>");
         } else if lower == "word/comments.xml" {
             comments_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>");
+        } else if lower == "word/commentsextended.xml" {
+            comments_extended_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>");
         } else if lower.starts_with("word/media/") {
             let payload = inner_tag_slice(part_body, "<pkg:binaryData>", "</pkg:binaryData>").unwrap_or("");
             media.insert(lower, fnv1a_hash(payload.as_bytes()));
@@ -401,7 +303,7 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
     };
     let heading_styles = styles_xml.map(parse_heading_styles).unwrap_or_default();
     let (paragraphs, tables, equations) = parse_document_xml(document_xml, &heading_styles);
-    let comments = comments_xml.map(parse_comments_count).unwrap_or(0);
+    let comments = comments_xml.map(|xml| parse_comments(xml, comments_extended_xml)).unwrap_or_default();
     Ok(DocContent { paragraphs, tables, comments, equations, media })
 }
 
@@ -638,18 +540,62 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> (Vec<Parag
     (paragraphs, tables, equations)
 }
 
-fn parse_comments_count(comments_xml: &str) -> usize {
-    let mut count = 0usize;
+/// Finds every `<name ...>` opening tag (exact element name, not a longer one sharing the prefix),
+/// returning `(tag_start, tag_end_exclusive)` byte ranges.
+fn element_tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let open = format!("<{name}");
     let mut cursor = 0usize;
-    while let Some(rel) = comments_xml[cursor..].find("<w:comment") {
-        let start = cursor + rel;
-        let next = comments_xml.as_bytes().get(start + 10).copied().unwrap_or(0);
-        if next == b' ' || next == b'>' || next == b'\t' || next == b'\r' || next == b'\n' {
-            count += 1;
+    std::iter::from_fn(move || {
+        while let Some(rel) = xml[cursor..].find(&open) {
+            let start = cursor + rel;
+            cursor = start + open.len();
+            let next = xml.as_bytes().get(cursor).copied().unwrap_or(0);
+            if !(next.is_ascii_whitespace() || next == b'>' || next == b'/') {
+                continue;
+            }
+            let end = xml[start..].find('>').map(|e| start + e + 1)?;
+            cursor = end;
+            return Some((start, end));
         }
-        cursor = start + 10;
+        None
+    })
+}
+
+/// Comments with author, text and the "done" flag Word keeps in `commentsExtended.xml`, matched
+/// through the `w14:paraId` of each comment's last paragraph.
+fn parse_comments(comments_xml: &str, extended_xml: Option<&str>) -> Vec<Comment> {
+    let mut done: HashSet<String> = HashSet::new();
+    if let Some(extended) = extended_xml {
+        for (start, end) in element_tags(extended, "w15:commentEx") {
+            let tag = &extended[start..end];
+            let finished = attr_value(tag, "w15:done").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            if let (true, Some(id)) = (finished, attr_value(tag, "w15:paraId")) {
+                done.insert(id.to_ascii_uppercase());
+            }
+        }
     }
-    count
+    let mut comments = Vec::new();
+    for (start, end) in element_tags(comments_xml, "w:comment") {
+        let tag = &comments_xml[start..end];
+        let author = attr_value(tag, "w:author").unwrap_or_default().trim().to_string();
+        let body = if tag.ends_with("/>") {
+            ""
+        } else {
+            match comments_xml[end..].find("</w:comment>") {
+                Some(close) => &comments_xml[end..end + close],
+                None => &comments_xml[end..],
+            }
+        };
+        let (paragraphs, _, _) = parse_document_xml(body, &HashSet::new());
+        let text = paragraphs.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+        let last_para = element_tags(body, "w:p")
+            .filter_map(|(s, e)| attr_value(&body[s..e], "w14:paraId"))
+            .last()
+            .map(|id| id.to_ascii_uppercase());
+        let resolved = last_para.is_some_and(|id| done.contains(&id));
+        comments.push(Comment { author, text, resolved });
+    }
+    comments
 }
 
 fn attr_value(tag: &str, name: &str) -> Option<String> {
@@ -797,6 +743,7 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
     let mut modified_paragraphs = 0usize;
     let mut changed_sections: Vec<String> = Vec::new();
     let mut seen_sections: HashSet<String> = HashSet::new();
+    let mut sections: Vec<SectionChange> = Vec::new();
 
     // Group contiguous delete/insert runs into hunks.
     let mut hunks: Vec<(Option<String>, Vec<&str>, Vec<&str>)> = Vec::new();
@@ -830,6 +777,20 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
                 changed_sections.push(sec.clone());
             }
         }
+        let title = section.clone().unwrap_or_else(|| LEADING_SECTION.to_string());
+        let index = match sections.iter().position(|s| s.title == title) {
+            Some(index) => Some(index),
+            None if sections.len() < MAX_SECTION_STATS => {
+                sections.push(SectionChange { title, added: 0, removed: 0, modified: 0 });
+                Some(sections.len() - 1)
+            }
+            None => None,
+        };
+        if let Some(stats) = index.map(|i| &mut sections[i]) {
+            stats.modified += paired;
+            stats.removed += dels.len() - paired;
+            stats.added += ins.len() - paired;
+        }
         hunks.push((
             section,
             dels.into_iter().map(|(_, s)| s).collect(),
@@ -854,8 +815,9 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
     }
 
     let tables_delta = new.tables as i64 - old.tables as i64;
-    let comments_delta = new.comments as i64 - old.comments as i64;
+    let comments_delta = new.comments.len() as i64 - old.comments.len() as i64;
     let equations_delta = new.equations as i64 - old.equations as i64;
+    let comment_changes = compare_comments(&old.comments, &new.comments);
 
     let has_semantic_change = added_paragraphs > 0
         || removed_paragraphs > 0
@@ -865,6 +827,7 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         || media_modified > 0
         || tables_delta != 0
         || comments_delta != 0
+        || !comment_changes.is_empty()
         || equations_delta != 0;
 
     let format_only = !has_semantic_change;
@@ -878,13 +841,13 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         media_modified,
         tables_delta,
         equations_delta,
-        comments_delta,
+        &comment_changes,
     );
 
     let diff_text = if format_only {
-        "正文文字、图片、表格与批注数量均未变化，仅调整格式、样式或排版。".into()
+        "正文文字、图片、表格与批注均未变化，仅调整格式、样式或排版。".into()
     } else {
-        build_diff_text(&changed_sections, &stats_line, &hunks)
+        build_diff_text(&changed_sections, &stats_line, &comment_changes, &hunks)
     };
 
     let (suggested_subject, suggested_body) = if format_only {
@@ -900,7 +863,7 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
             media_modified,
             tables_delta,
             equations_delta,
-            comments_delta,
+            &comment_changes,
             &hunks,
             &stats_line,
         )
@@ -920,10 +883,66 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         comments_delta,
         equations_delta,
         changed_sections,
+        sections,
+        comments_added: comment_changes.added,
+        comments_removed: comment_changes.removed,
+        comments_resolved: comment_changes.resolved,
         diff_text,
         suggested_subject,
         suggested_body,
     }
+}
+
+#[derive(Default)]
+struct CommentChanges {
+    added: Vec<CommentChange>,
+    removed: Vec<CommentChange>,
+    resolved: Vec<CommentChange>,
+}
+
+impl CommentChanges {
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.resolved.is_empty()
+    }
+}
+
+fn comment_change(comment: &Comment) -> CommentChange {
+    CommentChange { author: comment.author.clone(), text: truncate_chars(&comment.text, MAX_COMMENT_SNIPPET_CHARS) }
+}
+
+/// Matches comments by author and text (ids are renumbered whenever Word saves), so an edited
+/// comment shows up as one removed and one added.
+fn compare_comments(old: &[Comment], new: &[Comment]) -> CommentChanges {
+    let mut remaining: HashMap<(&str, &str), Vec<bool>> = HashMap::new();
+    for comment in old {
+        remaining.entry((comment.author.as_str(), comment.text.as_str())).or_default().push(comment.resolved);
+    }
+    let mut changes = CommentChanges::default();
+    for comment in new {
+        let key = (comment.author.as_str(), comment.text.as_str());
+        let matched = remaining.get_mut(&key).and_then(|flags| {
+            // Prefer pairing with an old comment in the same state, so a resolve is not misread.
+            let at = flags.iter().position(|&r| r == comment.resolved).unwrap_or(0);
+            (!flags.is_empty()).then(|| flags.remove(at))
+        });
+        match matched {
+            None => changes.added.push(comment_change(comment)),
+            Some(was_resolved) if comment.resolved && !was_resolved => changes.resolved.push(comment_change(comment)),
+            Some(_) => {}
+        }
+    }
+    for comment in old {
+        let key = (comment.author.as_str(), comment.text.as_str());
+        if let Some(flags) = remaining.get_mut(&key) {
+            if flags.pop().is_some() {
+                changes.removed.push(comment_change(comment));
+            }
+        }
+    }
+    for list in [&mut changes.added, &mut changes.removed, &mut changes.resolved] {
+        list.truncate(MAX_COMMENTS_REPORTED);
+    }
+    changes
 }
 
 fn summarize_initial(doc: &DocContent) -> DiffSummary {
@@ -943,7 +962,7 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         doc.media.len(),
         doc.tables,
         doc.equations,
-        doc.comments
+        doc.comments.len()
     ));
     if !headings.is_empty() {
         diff_text.push_str("目录结构：\n");
@@ -990,7 +1009,7 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         body_parts.push(format!("- 内容概要：{}", truncate_chars(&fallback.join("；"), 180)));
     }
 
-    if doc.paragraphs.is_empty() && doc.media.is_empty() && doc.tables == 0 && doc.equations == 0 && doc.comments == 0 {
+    if doc.paragraphs.is_empty() && doc.media.is_empty() && doc.tables == 0 && doc.equations == 0 && doc.comments.is_empty() {
         body_parts.push("- 空白文档初始化。".into());
     } else {
         let mut counts = vec![format!("{} 个段落", doc.paragraphs.len())];
@@ -1003,8 +1022,8 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         if doc.equations > 0 {
             counts.push(format!("{} 处公式", doc.equations));
         }
-        if doc.comments > 0 {
-            counts.push(format!("{} 条批注", doc.comments));
+        if !doc.comments.is_empty() {
+            counts.push(format!("{} 条批注", doc.comments.len()));
         }
         body_parts.push(format!("- 文档概览：含 {}", counts.join("、")));
     }
@@ -1020,9 +1039,13 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         media_removed: 0,
         media_modified: 0,
         tables_delta: doc.tables as i64,
-        comments_delta: doc.comments as i64,
+        comments_delta: doc.comments.len() as i64,
         equations_delta: doc.equations as i64,
         changed_sections: headings.into_iter().take(MAX_SECTIONS_REPORTED).collect(),
+        sections: Vec::new(),
+        comments_added: doc.comments.iter().take(MAX_COMMENTS_REPORTED).map(comment_change).collect(),
+        comments_removed: Vec::new(),
+        comments_resolved: Vec::new(),
         diff_text: diff_text.trim_end().to_string(),
         suggested_subject,
         suggested_body: body_parts.join("\n"),
@@ -1051,7 +1074,7 @@ fn format_stats_line(
     media_modified: usize,
     tables_delta: i64,
     equations_delta: i64,
-    comments_delta: i64,
+    comments: &CommentChanges,
 ) -> String {
     let mut parts = Vec::new();
     if modified > 0 {
@@ -1082,17 +1105,34 @@ fn format_stats_line(
     } else if equations_delta < 0 {
         parts.push(format!("删除 {} 处公式", -equations_delta));
     }
-    if comments_delta > 0 {
-        parts.push(format!("新增 {comments_delta} 条批注"));
-    } else if comments_delta < 0 {
-        parts.push(format!("处理 {} 条批注", -comments_delta));
+    if !comments.added.is_empty() {
+        parts.push(format!("新增 {} 条批注", comments.added.len()));
+    }
+    if !comments.resolved.is_empty() {
+        parts.push(format!("解决 {} 条批注", comments.resolved.len()));
+    }
+    if !comments.removed.is_empty() {
+        parts.push(format!("删除 {} 条批注", comments.removed.len()));
     }
     parts.join("，")
+}
+
+/// Lists comment changes as `+ 作者：内容` (added), `✓` (resolved) and `- ` (removed).
+fn comment_lines(comments: &CommentChanges) -> String {
+    let mut out = String::new();
+    for (mark, list) in [("+", &comments.added), ("✓", &comments.resolved), ("-", &comments.removed)] {
+        for change in list.iter().take(8) {
+            let author = if change.author.is_empty() { "未署名" } else { change.author.as_str() };
+            out.push_str(&format!("{mark} {author}：{}\n", change.text));
+        }
+    }
+    out
 }
 
 fn build_diff_text(
     changed_sections: &[String],
     stats_line: &str,
+    comments: &CommentChanges,
     hunks: &[(Option<String>, Vec<&str>, Vec<&str>)],
 ) -> String {
     let mut out = String::new();
@@ -1105,6 +1145,10 @@ fn build_diff_text(
         out.push_str("涉及章节：");
         out.push_str(&changed_sections.join("、"));
         out.push('\n');
+    }
+    if !comments.is_empty() {
+        out.push_str("\n## 批注\n");
+        out.push_str(&comment_lines(comments));
     }
     let mut used = out.chars().count();
     let mut last_section: Option<&str> = None;
@@ -1155,7 +1199,7 @@ fn build_local_suggestion(
     media_modified: usize,
     tables_delta: i64,
     equations_delta: i64,
-    comments_delta: i64,
+    comments: &CommentChanges,
     hunks: &[(Option<String>, Vec<&str>, Vec<&str>)],
     stats_line: &str,
 ) -> (String, String) {
@@ -1187,12 +1231,18 @@ fn build_local_suggestion(
     } else if modified == 0 && added == 0 && removed == 0 {
         if media_added > 0 || media_removed > 0 || media_modified > 0 {
             "更新文档图片".into()
-        } else if comments_delta != 0 {
-            if comments_delta > 0 {
-                format!("新增 {comments_delta} 条批注")
-            } else {
-                format!("处理 {} 条批注", -comments_delta)
+        } else if !comments.is_empty() {
+            let mut parts = Vec::new();
+            if !comments.added.is_empty() {
+                parts.push(format!("新增 {} 条", comments.added.len()));
             }
+            if !comments.resolved.is_empty() {
+                parts.push(format!("解决 {} 条", comments.resolved.len()));
+            }
+            if !comments.removed.is_empty() {
+                parts.push(format!("删除 {} 条", comments.removed.len()));
+            }
+            format!("处理批注（{}）", parts.join("，"))
         } else if tables_delta != 0 {
             "调整文档表格".into()
         } else if equations_delta != 0 {
@@ -1216,6 +1266,10 @@ fn build_local_suggestion(
     }
     if !stats_line.is_empty() {
         body.push(format!("- 变更概览：{stats_line}"));
+    }
+    if let Some(first) = comments.resolved.first().or_else(|| comments.added.first()) {
+        let verb = if comments.resolved.is_empty() { "新增批注" } else { "已解决批注" };
+        body.push(format!("- {verb}：{}", truncate_chars(&first.text, 40)));
     }
     (truncate_chars(&subject, 52), body.join("\n"))
 }
@@ -1438,7 +1492,7 @@ mod tests {
         let bytes = build_docx(doc, Some(styles), Some(comments), &[("word/media/image1.png", b"png1")]);
         let content = extract_from_bytes(&bytes).unwrap();
         assert_eq!(content.tables, 1);
-        assert_eq!(content.comments, 2);
+        assert_eq!(content.comments.len(), 2);
         assert_eq!(content.equations, 1);
         assert_eq!(content.media.len(), 1);
         assert!(content.paragraphs[0].heading);
@@ -1558,5 +1612,65 @@ mod tests {
         let c2 = extract_from_bytes(&build_docx(&new_xml, None, None, &[])).unwrap();
         let summary = summarize(Some(&c1), &c2, false);
         assert!(summary.diff_text.chars().count() <= MAX_DIFF_TEXT_CHARS + 60);
+    }
+
+    fn comment(id: &str, author: &str, para: &str, text: &str) -> String {
+        format!(r#"<w:comment w:id="{id}" w:author="{author}"><w:p w14:paraId="{para}"><w:r><w:t>{text}</w:t></w:r></w:p></w:comment>"#)
+    }
+
+    #[test]
+    fn reports_comment_content_resolution_and_section_stats() {
+        let body = r#"<w:document><w:body>
+            <w:p><w:r><w:t>摘要文字。</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1 引言</w:t></w:r></w:p>
+            <w:p><w:r><w:t>引言正文。</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let edited = r#"<w:document><w:body>
+            <w:p><w:r><w:t>摘要文字（修订）。</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1 引言</w:t></w:r></w:p>
+            <w:p><w:r><w:t>引言正文。</w:t></w:r></w:p>
+            <w:p><w:r><w:t>新增一段。</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let old_comments = format!(
+            "<w:comments>{}{}</w:comments>",
+            comment("0", "导师", "1A2B3C4D", "请补充文献"),
+            comment("1", "同学", "00000001", "这句有歧义")
+        );
+        let new_comments = format!(
+            "<w:comments>{}{}</w:comments>",
+            comment("3", "导师", "1A2B3C4D", "请补充文献"),
+            comment("4", "导师", "00000002", "图 2 &amp; 表 1 不一致")
+        );
+        let extended = br#"<w15:commentsEx><w15:commentEx w15:paraId="1a2b3c4d" w15:done="1"/></w15:commentsEx>"#;
+        let v1 = build_docx(body, None, Some(&old_comments), &[]);
+        let v2 = build_docx(edited, None, Some(&new_comments), &[("word/commentsExtended.xml", extended)]);
+        let c1 = extract_from_bytes(&v1).unwrap();
+        let c2 = extract_from_bytes(&v2).unwrap();
+        assert_eq!(c2.comments[0], Comment { author: "导师".into(), text: "请补充文献".into(), resolved: true });
+        let summary = summarize(Some(&c1), &c2, false);
+        assert_eq!(summary.comments_resolved, vec![CommentChange { author: "导师".into(), text: "请补充文献".into() }]);
+        assert_eq!(summary.comments_added, vec![CommentChange { author: "导师".into(), text: "图 2 & 表 1 不一致".into() }]);
+        assert_eq!(summary.comments_removed, vec![CommentChange { author: "同学".into(), text: "这句有歧义".into() }]);
+        assert_eq!(
+            summary.sections,
+            vec![
+                SectionChange { title: LEADING_SECTION.into(), added: 0, removed: 0, modified: 1 },
+                SectionChange { title: "1 引言".into(), added: 1, removed: 0, modified: 0 },
+            ]
+        );
+        assert!(summary.diff_text.contains("✓ 导师：请补充文献"));
+        assert!(summary.diff_text.contains("- 同学：这句有歧义"));
+        assert!(summary.diff_text.contains("解决 1 条批注"));
+    }
+
+    #[test]
+    fn comment_only_change_is_not_format_only() {
+        let body = r#"<w:document><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>"#;
+        let old = build_docx(body, None, Some(&format!("<w:comments>{}</w:comments>", comment("0", "甲", "AA", "旧意见"))), &[]);
+        let new = build_docx(body, None, Some(&format!("<w:comments>{}</w:comments>", comment("0", "甲", "AA", "新意见"))), &[]);
+        let summary = summarize(Some(&extract_from_bytes(&old).unwrap()), &extract_from_bytes(&new).unwrap(), false);
+        assert!(!summary.format_only);
+        assert_eq!(summary.comments_delta, 0);
+        assert_eq!(summary.suggested_subject, "处理批注（新增 1 条，删除 1 条）");
     }
 }

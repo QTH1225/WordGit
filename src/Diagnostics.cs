@@ -52,8 +52,11 @@ namespace WordGit
             if (ContainsAny(text, "无法连接 WordGit 内核", "内核没有运行", "内核响应超时"))
                 return "请关闭并重新打开 Word；若仍无法连接，请在「关于 WordGit」中复制诊断信息以排查原因。";
 
-            if (ContainsAny(text, "找不到 Git", "git.exe", "Git 未安装"))
-                return "请先安装 Git for Windows，或重新运行 WordGit 安装程序。";
+            if (ContainsAny(text, "找不到 Git", "无法启动 git", "Git 未安装"))
+                return "点击「关于 WordGit」→「安装 / 修复 Git」自动下载 MinGit（约 50 MB），离线时可选择已下载的 MinGit 压缩包。";
+
+            if (ContainsAny(text, "等待 Git 登录"))
+                return "重新执行这项操作，并在弹出的 Git 登录窗口或浏览器中完成登录；登录窗口可能在其他窗口后面。";
 
             if (ContainsAny(text, "超时", "timed out", "timeout"))
                 return "本次操作耗时较长，请稍后重试；若是远程仓库同步，请检查网络与代理设置。";
@@ -81,6 +84,16 @@ namespace WordGit
             {
                 report.AppendLine("本地内核：已连接 v" + serviceInfo.Version + " (" + serviceInfo.Os + "/" + serviceInfo.Arch + ")");
                 report.AppendLine("数据目录：" + ScrubSecrets(serviceInfo.DataDirectory ?? serviceInfo.Home));
+                var git = serviceInfo.Git;
+                if (git == null) report.AppendLine("Git：内核未报告（旧版内核）");
+                else
+                {
+                    report.AppendLine("Git：" + git.Describe());
+                    if (git.Found) report.AppendLine("Git 路径：" + ScrubSecrets(git.Path));
+                    else if (!String.IsNullOrWhiteSpace(git.Error)) report.AppendLine("Git 查找结果：" + ScrubSecrets(git.Error));
+                    if (git.Downloadable)
+                        report.AppendLine("MinGit " + git.PinnedVersion + "：" + (git.PinnedInstalled ? "已下载" : "未下载"));
+                }
             }
             else if (!String.IsNullOrWhiteSpace(serviceError))
             {

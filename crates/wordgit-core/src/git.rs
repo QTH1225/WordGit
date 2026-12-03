@@ -2,15 +2,22 @@
 //! timeouts and process-tree cleanup. Repository semantics live in [`crate::history`].
 
 use crate::{Error, Result};
+use serde::Serialize;
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(45);
 pub const NETWORK_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+/// Longest total time a network operation may sit waiting for the user to sign in (a credential
+/// manager window or browser login). The idle timeout is paused meanwhile.
+pub const LOGIN_WAIT_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// A system Git older than this is used only when no downloaded MinGit is available.
+pub const PREFERRED_SYSTEM_VERSION: (u32, u32) = (2, 46);
 
 /// `core.fsync=committed` flushes loose objects, packs and refs before Git reports success, so a
 /// power loss right after a commit cannot leave a branch pointing at an empty object.
@@ -65,6 +72,72 @@ pub struct Git {
     directory: PathBuf,
 }
 
+/// Where the Git that WordGit runs came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitSource {
+    /// `WORDGIT_GIT`.
+    Explicit,
+    /// Found on `PATH` or in the usual install folders.
+    System,
+    /// MinGit downloaded by WordGit into `<root>/git/<version>`.
+    Bundled,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct GitLocation {
+    pub path: PathBuf,
+    pub version: String,
+    pub source: GitSource,
+}
+
+/// Major, minor, patch.
+pub type GitVersion = (u32, u32, u32);
+
+/// `git version` of an executable, cached per path. `None` when it does not run.
+pub fn version_of(path: &Path) -> Option<GitVersion> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<GitVersion>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(known) = cache.lock().unwrap_or_else(|p| p.into_inner()).get(path) {
+        return *known;
+    }
+    let text = Git::new(path, std::env::temp_dir()).invoke(None, None, &["version"]).and_then(GitResult::text).ok();
+    let version = text.as_deref().and_then(parse_version);
+    cache.lock().unwrap_or_else(|p| p.into_inner()).insert(path.to_path_buf(), version);
+    version
+}
+
+fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let rest = text.trim().strip_prefix("git version ")?;
+    let mut numbers = rest.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse::<u32>().ok());
+    Some((numbers.next()??, numbers.next()??, numbers.next().flatten().unwrap_or(0)))
+}
+
+fn version_text(version: Option<(u32, u32, u32)>) -> String {
+    version.map(|(a, b, c)| format!("{a}.{b}.{c}")).unwrap_or_default()
+}
+
+/// The first Git on `PATH`, then in the usual install folders.
+fn system_git() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "git.exe" } else { "git" };
+    let mut folders: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    #[cfg(windows)]
+    for (variable, suffix) in [("ProgramFiles", "Git\\cmd"), ("ProgramFiles(x86)", "Git\\cmd"), ("LOCALAPPDATA", "Programs\\Git\\cmd")] {
+        if let Some(base) = std::env::var_os(variable) {
+            folders.push(PathBuf::from(base).join(suffix));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    folders.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    folders.extend(["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    folders.into_iter().find_map(|folder| {
+        let folder = PathBuf::from(folder.to_string_lossy().trim().trim_matches('"'));
+        let candidate = folder.join(name);
+        (folder.is_absolute() && candidate.is_file()).then_some(candidate)
+    })
+}
+
 impl Git {
     pub fn new(executable: impl Into<PathBuf>, directory: impl Into<PathBuf>) -> Self {
         Git { executable: executable.into(), directory: directory.into() }
@@ -74,41 +147,39 @@ impl Git {
         &self.executable
     }
 
-    /// `WORDGIT_GIT` (absolute path) wins; then `PATH`; then the usual Git for Windows folders.
     pub fn find() -> Result<PathBuf> {
+        Git::locate().map(|location| location.path)
+    }
+
+    /// `WORDGIT_GIT` (absolute path) wins; then a system Git of at least
+    /// [`PREFERRED_SYSTEM_VERSION`]; then the MinGit WordGit downloaded (Windows); then any older
+    /// system Git.
+    pub fn locate() -> Result<GitLocation> {
         if let Some(explicit) = std::env::var_os("WORDGIT_GIT").filter(|v| !v.is_empty()) {
             let path = PathBuf::from(explicit);
             if !path.is_absolute() || !path.is_file() {
                 return Err(Error::invalid("WORDGIT_GIT 必须指向有效的 git 可执行文件绝对路径。"));
             }
-            return Ok(path);
+            let version = version_text(version_of(&path));
+            return Ok(GitLocation { path, version, source: GitSource::Explicit });
         }
-        let name = if cfg!(windows) { "git.exe" } else { "git" };
-        let mut folders: Vec<PathBuf> =
-            std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        let system = system_git();
+        let system_version = system.as_deref().and_then(version_of);
+        if let (Some(path), Some(version)) = (&system, system_version) {
+            if (version.0, version.1) >= PREFERRED_SYSTEM_VERSION {
+                return Ok(GitLocation { path: path.clone(), version: version_text(Some(version)), source: GitSource::System });
+            }
+        }
         #[cfg(windows)]
-        for (variable, suffix) in [
-            ("ProgramFiles", "Git\\cmd"),
-            ("ProgramFiles(x86)", "Git\\cmd"),
-            ("LOCALAPPDATA", "Programs\\Git\\cmd"),
-        ] {
-            if let Some(base) = std::env::var_os(variable) {
-                folders.push(PathBuf::from(base).join(suffix));
-            }
+        if let Some(path) = crate::mingit::installed(&crate::paths::AppPaths::from_environment().root) {
+            let version = version_text(version_of(&path));
+            return Ok(GitLocation { path, version, source: GitSource::Bundled });
         }
-        #[cfg(target_os = "macos")]
-        folders.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
-        #[cfg(all(not(windows), not(target_os = "macos")))]
-        folders.extend(["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
-        for folder in folders {
-            let folder = PathBuf::from(folder.to_string_lossy().trim().trim_matches('"'));
-            let candidate = folder.join(name);
-            if folder.is_absolute() && candidate.is_file() {
-                return Ok(candidate);
-            }
+        if let (Some(path), Some(version)) = (system, system_version) {
+            return Ok(GitLocation { path, version: version_text(Some(version)), source: GitSource::System });
         }
         Err(Error::invalid(if cfg!(windows) {
-            "找不到 Git for Windows。请安装 Git，或用 WORDGIT_GIT 指定 git.exe。"
+            "找不到 Git。请在 WordGit 中点击「安装 Git」自动下载（约 50 MB），或运行 wordgit.exe git install；也可以安装 Git for Windows，或用 WORDGIT_GIT 指定 git.exe。"
         } else if cfg!(target_os = "macos") {
             "找不到 git。请先安装 Xcode 命令行工具（xcode-select --install）或通过 Homebrew 安装 Git，或用 WORDGIT_GIT 指定 git 的路径。"
         } else {
@@ -234,7 +305,10 @@ impl Git {
 
     /// Network operations have no total deadline, only a deadline for silence: a first clone over
     /// a slow link can legitimately take far longer than any fixed limit. Progress output counts as
-    /// activity. Cancellation and timeouts stop the whole tree, including remote helpers and ssh.
+    /// activity. While a credential helper or askpass program is running (the user is signing in
+    /// in a window or browser), silence is not counted; that wait is capped by
+    /// [`LOGIN_WAIT_LIMIT`]. Cancellation and timeouts stop the whole tree, including remote
+    /// helpers and ssh.
     pub fn run_network(&self, mut command: Command, cancel: &AtomicBool, idle_timeout: Duration) -> Result<()> {
         if cancel.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
@@ -259,6 +333,7 @@ impl Git {
             let output = scope.spawn(move || {
                 pump(stdout, |_| activity.store(started.elapsed().as_millis() as u64, Ordering::SeqCst))
             });
+            let mut login = LoginWait::default();
             let status = loop {
                 if let Some(status) = tree.child.try_wait()? {
                     break status;
@@ -267,7 +342,22 @@ impl Git {
                     tree.kill();
                     return Err(Error::Cancelled);
                 }
-                let idle = started.elapsed().as_millis() as u64 - last_activity.load(Ordering::SeqCst);
+                let now = started.elapsed().as_millis() as u64;
+                let idle = now.saturating_sub(last_activity.load(Ordering::SeqCst));
+                // Only look for a sign-in window once Git has gone quiet.
+                if idle > LOGIN_PROBE_AFTER_MS {
+                    match login.observe(tree.waiting_for_login(), Instant::now(), LOGIN_WAIT_LIMIT) {
+                        LoginState::Waiting => last_activity.store(now, Ordering::SeqCst),
+                        LoginState::TooLong => {
+                            tree.kill();
+                            return Err(Error::Timeout(
+                                "等待 Git 登录超过 15 分钟，已停止。请重新操作，并在弹出的窗口或浏览器中完成登录。".into(),
+                            ));
+                        }
+                        LoginState::None => {}
+                    }
+                }
+                let idle = now.saturating_sub(last_activity.load(Ordering::SeqCst));
                 if idle > idle_timeout.as_millis() as u64 {
                     tree.kill();
                     return Err(Error::Timeout(
@@ -411,6 +501,50 @@ pub fn is_progress_line(line: &str) -> bool {
     })
 }
 
+/// Milliseconds of silence after which a network operation checks for a sign-in window.
+const LOGIN_PROBE_AFTER_MS: u64 = 2_000;
+
+#[derive(Debug, PartialEq, Eq)]
+enum LoginState {
+    None,
+    Waiting,
+    TooLong,
+}
+
+/// Total time spent waiting for the user to sign in, across every prompt of one operation.
+#[derive(Default)]
+struct LoginWait {
+    waited: Duration,
+    last: Option<Instant>,
+}
+
+impl LoginWait {
+    fn observe(&mut self, waiting: bool, now: Instant, limit: Duration) -> LoginState {
+        if !waiting {
+            self.last = None;
+            return LoginState::None;
+        }
+        if let Some(last) = self.last {
+            self.waited += now.saturating_duration_since(last);
+        }
+        self.last = Some(now);
+        if self.waited > limit {
+            LoginState::TooLong
+        } else {
+            LoginState::Waiting
+        }
+    }
+}
+
+/// Credential helpers (`git-credential-manager`, `git-credential-wincred`, ...) and askpass
+/// programs are what the user interacts with while signing in.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_login_helper(image: &str) -> bool {
+    let name = image.rsplit(['\\', '/']).next().unwrap_or(image).to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    name.starts_with("git-credential-") || name.contains("askpass")
+}
+
 /// A started Git process plus a container for every helper it spawns (a process group on Unix, a
 /// job object on Windows). Only an explicit kill stops the tree; a normal exit leaves
 /// intentionally detached helpers (such as a credential cache daemon) alone.
@@ -472,6 +606,56 @@ impl ProcessTree {
         }
     }
 
+    /// Whether a credential helper or askpass program is running inside this tree (Windows only;
+    /// on Unix helpers are not interactive windows, so silence always counts).
+    fn waiting_for_login(&self) -> bool {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::CloseHandle;
+            use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject};
+            use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+            if self.job.is_null() {
+                return false;
+            }
+            #[repr(C)]
+            struct ProcessIds {
+                assigned: u32,
+                listed: u32,
+                ids: [usize; 64],
+            }
+            let mut list = ProcessIds { assigned: 0, listed: 0, ids: [0; 64] };
+            // SAFETY: the buffer is a JOBOBJECT_BASIC_PROCESS_ID_LIST with room for 64 ids; with
+            // more processes the call fails with ERROR_MORE_DATA but still fills what fits.
+            unsafe {
+                QueryInformationJobObject(
+                    self.job,
+                    JobObjectBasicProcessIdList,
+                    &mut list as *mut ProcessIds as *mut core::ffi::c_void,
+                    std::mem::size_of::<ProcessIds>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            let _ = list.assigned;
+            for &pid in &list.ids[..(list.listed as usize).min(list.ids.len())] {
+                // SAFETY: query-only handle, closed right after use.
+                let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32) };
+                if handle.is_null() {
+                    continue;
+                }
+                let mut buffer = [0u16; 1024];
+                let mut size = buffer.len() as u32;
+                let named = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) } != 0;
+                unsafe { CloseHandle(handle) };
+                if named && is_login_helper(&String::from_utf16_lossy(&buffer[..size as usize])) {
+                    return true;
+                }
+            }
+            false
+        }
+        #[cfg(not(windows))]
+        false
+    }
+
     fn kill(&mut self) {
         #[cfg(unix)]
         // SAFETY: the child leads its own process group (process_group(0)).
@@ -520,5 +704,36 @@ mod tests {
         detail.push("Counting objects: 1\rfatal: could not read Username\nerror: fai");
         detail.push("led to push\n");
         assert_eq!(detail.message(), "fatal: could not read Username\nerror: failed to push");
+    }
+
+    #[test]
+    fn login_helpers_are_recognised() {
+        assert!(is_login_helper(r"C:\Users\a\AppData\Local\WordGit\git\2.56.1.2\ucrt64\bin\git-credential-manager.exe"));
+        assert!(is_login_helper("/usr/lib/git-core/git-credential-libsecret"));
+        assert!(is_login_helper(r"C:\tools\ssh-askpass.EXE"));
+        assert!(!is_login_helper(r"C:\Program Files\Git\cmd\git.exe"));
+        assert!(!is_login_helper(r"C:\Windows\System32\OpenSSH\ssh.exe"));
+    }
+
+    #[test]
+    fn login_wait_accumulates_only_while_signing_in() {
+        let limit = Duration::from_secs(10);
+        let start = Instant::now();
+        let mut wait = LoginWait::default();
+        assert_eq!(wait.observe(true, start, limit), LoginState::Waiting);
+        assert_eq!(wait.observe(true, start + Duration::from_secs(6), limit), LoginState::Waiting);
+        // The window closed; time without it does not count.
+        assert_eq!(wait.observe(false, start + Duration::from_secs(100), limit), LoginState::None);
+        assert_eq!(wait.observe(true, start + Duration::from_secs(200), limit), LoginState::Waiting);
+        assert_eq!(wait.observe(true, start + Duration::from_secs(203), limit), LoginState::Waiting);
+        assert_eq!(wait.observe(true, start + Duration::from_secs(205), limit), LoginState::TooLong);
+    }
+
+    #[test]
+    fn versions_are_parsed() {
+        assert_eq!(parse_version("git version 2.56.1.windows.2"), Some((2, 56, 1)));
+        assert_eq!(parse_version("git version 2.39.5 (Apple Git-154)"), Some((2, 39, 5)));
+        assert_eq!(parse_version("git version 2.46"), Some((2, 46, 0)));
+        assert_eq!(parse_version("not git"), None);
     }
 }

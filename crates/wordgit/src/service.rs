@@ -191,6 +191,8 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/version/export", Context::export);
     route!(api, "/api/v1/version/compare", Context::compare_files);
     route!(api, "/api/v1/version/diff-summary", Context::diff_summary);
+    route!(api, "/api/v1/git/status", Context::git_status);
+    route!(api, "/api/v1/git/install", Context::git_install);
     route!(api, "/api/v1/version/restore", Context::restore_prepare);
     route!(api, "/api/v1/merge/collaboration", Context::collaboration_plan);
     route!(api, "/api/v1/merge/branch", Context::merge_branch_plan);

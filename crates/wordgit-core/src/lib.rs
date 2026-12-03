@@ -18,12 +18,14 @@ pub mod graph;
 pub mod history;
 pub mod journal;
 pub mod maintenance;
+pub mod mingit;
 pub mod paths;
 pub mod project;
 pub mod remote;
 pub mod review;
 pub mod snapshot;
 pub mod view;
+mod zipread;
 
 pub use history::{PreparedSnapshot, Repo, Revision};
 

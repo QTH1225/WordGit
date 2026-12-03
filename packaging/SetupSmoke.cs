@@ -130,6 +130,10 @@ namespace WordGitSetup
                         foreach (var control in All(form).Where(control => control is Button || control is Label))
                             if (control.Visible && !control.Parent.ClientRectangle.Contains(control.Bounds))
                                 throw new Exception("Clipped setup control: " + control.Text);
+                        // The log must stay readable at any text size (at least four lines).
+                        var log = All(form).OfType<TextBox>().Single(box => box.Multiline);
+                        if (log.ClientSize.Height < log.Font.Height * 4)
+                            throw new Exception("Setup log is squeezed to " + log.ClientSize.Height + " px.");
                         using (var bitmap = new Bitmap(form.Width, form.Height))
                         {
                             form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));

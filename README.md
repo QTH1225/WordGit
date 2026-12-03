@@ -100,7 +100,7 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 | --- | --- |
 | 系统 | Windows 10 / 11 x64 |
 | 编辑器 | 图形安装程序要求安装桌面版 Microsoft Word，可同时部署 WPS 文字加载项。仅使用 WPS 时见 [WPS 独立安装](docs/WPS.md#安装windows) |
-| Git | [Git for Windows 2.51+](https://git-scm.com/install/windows) |
+| Git | 无需单独安装。电脑上已有 Git 2.46+ 时直接使用；否则安装程序会自动下载精简版 MinGit（约 50 MB，优先华为云 / npmmirror 国内镜像，校验 SHA-256，只供 WordGit 使用）。离线电脑可在安装程序中点击“离线安装 Git”，选择在别处下载好的 `MinGit-*-64-bit.zip` |
 | 运行时 | [.NET Framework 4.8+](https://dotnet.microsoft.com/download/dotnet-framework/net48) |
 
 版本历史、分支、返稿合并和远程同步由随安装包部署的 Rust 内核 `wordgit.exe` 完成。安装后会启动内核，内核退出后可由 Word 自动拉起。Windows 内核已静态链接 VC++ 运行库，安装包无需另外安装 VC++ 运行库或 Rust 工具链。
@@ -152,7 +152,7 @@ WordGit 是 Word 的 COM 加载项，**不需要在 Word 里手动添加文件**
 | --- | --- |
 | 加载项被取消勾选 | **文件 → 选项 → 加载项**，底部“管理”选择 **COM 加载项** → **转到**，勾选 **WordGit** → **确定**。 |
 | 被 Word 自动禁用（Word 启动时崩溃或加载过慢后会这样做） | 同一页面“管理”选择 **禁用项目** → **转到**，选中 WordGit → **启用**，然后重启 Word，再按上一行勾选。 |
-| 环境不完整 | 双击 ZIP 包中的 `Check.cmd`，或在安装程序中点击“检查环境”，确认 Word、Git for Windows 与 .NET Framework 4.8；缺什么装什么，再重新运行安装程序。 |
+| 环境不完整 | 双击 ZIP 包中的 `Check.cmd`，或在安装程序中点击“检查环境”，确认 Word 与 .NET Framework 4.8；缺什么装什么，再重新运行安装程序。Git 下载失败时，可在 Word 的 **关于 WordGit → 安装 / 修复 Git** 重新下载或选择本地压缩包。 |
 | 单位电脑开启了“要求应用程序加载项由受信任的发布者签名” | 当前安装包未做代码签名，会被该策略拦截（位置：**文件 → 选项 → 信任中心 → 信任中心设置 → 加载项**）。这项通常由管理员统一设置，需请管理员放行。 |
 | 以安全模式启动 Word（如 `winword /safe`） | 安全模式不载入任何加载项，请正常启动 Word。 |
 | 刚升级完 | 确认已关闭所有 Word 窗口后再运行新版安装程序；仍不出现时重新运行一次 **安装 / 更新**。 |

@@ -16,6 +16,7 @@ namespace WordGit
         private readonly Button checkButton = DialogLayout.Button("检查更新");
         private readonly Button copyDiagnosticsButton = DialogLayout.Button("复制诊断信息");
         private readonly Button openLogsButton = DialogLayout.Button("打开日志目录");
+        private readonly Button gitButton = DialogLayout.Button("安装 / 修复 Git");
         private readonly Label updateStatus = new Label
         {
             Name = "updateStatus", AccessibleName = "更新状态", AutoSize = true, Dock = DockStyle.Fill,
@@ -94,8 +95,11 @@ namespace WordGit
             copyDiagnosticsButton.Click += (sender, args) => CopyDiagnostics();
             openLogsButton.Name = "openLogs";
             openLogsButton.Click += (sender, args) => Diagnostics.OpenLogDirectory(this);
+            gitButton.Name = "installGit";
+            gitButton.Click += (sender, args) => GitSetup.Offer(this, GitSummary());
             supportTools.Controls.Add(copyDiagnosticsButton);
             supportTools.Controls.Add(openLogsButton);
+            supportTools.Controls.Add(gitButton);
             layout.Controls.Add(supportTools, 0, 4);
 
             layout.Controls.Add(updateStatus, 0, 5);
@@ -128,6 +132,15 @@ namespace WordGit
             Controls.Add(layout);
             DialogLayout.UseCrispText(this);
             wrap();
+        }
+
+        // Current Git as the running kernel reports it, shown above the install choices.
+        private static string GitSummary()
+        {
+            string serviceError;
+            var info = ServiceClient.TryReadRunningInfo(out serviceError);
+            if (info == null || info.Git == null) return null;
+            return "当前 Git：" + info.Git.Describe();
         }
 
         internal string CopyDiagnostics()

@@ -58,6 +58,7 @@ namespace WordGit
                 VerifyRemoteUi(args[0], items);
                 VerifyImportReview(args[0], items);
                 VerifyAboutDialog(args[0]);
+                VerifyGitSetupDialog();
                 VerifyUpdateDialog(args[0]);
                 VerifyBackgroundOperationCancel();
                 VerifyHistoryPane(args[0], items, one, three);
@@ -1437,6 +1438,31 @@ namespace WordGit
             finally { File.Delete(file); }
         }
 
+        // The kernel's "no Git" error leads to the download offer; the dialog's choices are found by
+        // their stable control names.
+        private static void VerifyGitSetupDialog()
+        {
+            if (!GitSetup.IsMissingGit(new ServiceException("找不到 Git。请在 WordGit 中点击「安装 Git」自动下载", "invalid")) ||
+                !GitSetup.IsMissingGit(new InvalidOperationException("外层", new ServiceException("无法启动 git，请确认已安装 Git。", "invalid"))) ||
+                GitSetup.IsMissingGit(new InvalidOperationException("Git 操作失败：fatal: bad object")))
+                throw new InvalidOperationException("Missing-Git detection is wrong");
+            if (!(Diagnostics.ActionableHint(null, "找不到 Git。") ?? "").Contains("安装 / 修复 Git"))
+                throw new InvalidOperationException("Missing-Git hint does not point to the installer");
+            using (var dialog = new GitSetupDialog("这项操作需要 Git。"))
+            {
+                dialog.Show();
+                var names = Descendants(dialog).OfType<Button>().Select(button => button.Name).OrderBy(name => name).ToArray();
+                if (!names.SequenceEqual(new[] { "gitSetupCancel", "gitSetupDownload", "gitSetupLocal" }))
+                    throw new InvalidOperationException("Git setup dialog has unexpected buttons: " + String.Join(",", names));
+                if (!Descendants(dialog).OfType<Label>().Single(label => label.Name == "gitSetupIntro").Text.StartsWith("这项操作需要 Git。"))
+                    throw new InvalidOperationException("Git setup dialog lost the reason");
+                Descendants(dialog).OfType<Button>().Single(button => button.Name == "gitSetupDownload").PerformClick();
+                if (dialog.DialogResult != DialogResult.OK || dialog.Archive != null)
+                    throw new InvalidOperationException("Choosing download did not close the dialog with no archive");
+            }
+            Console.WriteLine("PASS: missing Git is detected and the setup dialog offers download, local archive and cancel.");
+        }
+
         private static void VerifyAboutDialog(string output)
         {
             var pending = new System.Threading.Tasks.TaskCompletionSource<UpdateResult>();
@@ -1451,7 +1477,8 @@ namespace WordGit
                     throw new InvalidOperationException("About dialog lost a named link or shows a raw URL");
                 var status = Descendants(dialog).OfType<Label>().Single(label => label.Name == "updateStatus");
                 VerifyAboutContent(dialog);
-                if (status.Visible || Descendants(dialog).OfType<Button>().Count() != 4 ||
+                var aboutButtons = Descendants(dialog).OfType<Button>().ToList();
+                if (status.Visible || aboutButtons.Count != 5 || !aboutButtons.Any(button => button.Name == "installGit" && button.Text == "安装 / 修复 Git") ||
                     !Descendants(dialog).OfType<Label>().Any(label => label.Text == "版本 " + AppInfo.DisplayVersion))
                     throw new InvalidOperationException("About overview has unexpected buttons or lacks the current version");
                 Render(dialog, Path.Combine(output, "about-dialog.png"));

@@ -302,6 +302,19 @@ pub struct CancelRequest {
     pub operation: String,
 }
 
+/// Installs the pinned MinGit: from `archive` (a local ZIP the user picked) or by downloading.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GitInstallRequest {
+    #[serde(default)]
+    pub archive: Option<String>,
+    #[serde(default)]
+    pub operation: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct EmptyRequest {}
+
 /// A project addressed by one of its documents or by its folder.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -476,7 +489,62 @@ impl Context {
             "home": self.paths.root,
             "dataDirectory": self.paths.data_directory(),
             "sessions": self.paths.sessions(),
+            "git": self.git_info(),
         })
+    }
+
+    /// The Git in use (path, version, where it came from) and the MinGit WordGit would download.
+    pub fn git_info(&self) -> Value {
+        let pin = wordgit_core::mingit::pin();
+        let located = match &self.git {
+            Some(path) => Ok(wordgit_core::git::GitLocation {
+                path: path.clone(),
+                version: wordgit_core::git::version_of(path)
+                    .map(|(a, b, c)| format!("{a}.{b}.{c}"))
+                    .unwrap_or_default(),
+                source: if path.starts_with(wordgit_core::mingit::tools_root(&self.paths.root)) {
+                    wordgit_core::git::GitSource::Bundled
+                } else if std::env::var_os("WORDGIT_GIT").is_some_and(|v| Path::new(&v) == path.as_path()) {
+                    wordgit_core::git::GitSource::Explicit
+                } else {
+                    wordgit_core::git::GitSource::System
+                },
+            }),
+            None => wordgit_core::git::Git::locate(),
+        };
+        let mut info = match located {
+            Ok(location) => json!({ "found": true, "path": location.path, "version": location.version, "source": location.source }),
+            Err(error) => json!({ "found": false, "error": error.to_string() }),
+        };
+        info["downloadable"] = json!(cfg!(windows));
+        info["pinnedVersion"] = json!(pin.version);
+        info["pinnedFile"] = json!(pin.file);
+        info["pinnedInstalled"] = json!(wordgit_core::mingit::pinned_installed(&self.paths.root));
+        info
+    }
+
+    pub fn git_status(&self, _request: &EmptyRequest) -> Result<Value> {
+        Ok(self.git_info())
+    }
+
+    /// Downloads (or imports) the pinned MinGit. Long-running; cancellable through `operation`.
+    pub fn git_install(&self, request: &GitInstallRequest) -> Result<Value> {
+        if !cfg!(windows) {
+            return Err(Error::invalid("只有 Windows 版 WordGit 需要下载 Git；请用系统包管理器安装 Git。"));
+        }
+        let root = self.paths.root.clone();
+        let executable = match request.archive.as_deref().filter(|a| !a.trim().is_empty()) {
+            Some(archive) => wordgit_core::mingit::install_archive(&root, Path::new(archive))?,
+            None => self.with_cancel(request.operation.as_deref(), |cancel| {
+                wordgit_core::mingit::ensure(&root, cancel, &mut |_, _, _| {})
+            })?,
+        };
+        let version = wordgit_core::git::version_of(&executable).map(|(a, b, c)| format!("{a}.{b}.{c}")).unwrap_or_default();
+        Ok(json!({
+            "path": executable,
+            "version": version,
+            "message": format!("Git {version} 已安装，可以继续使用 WordGit。"),
+        }))
     }
 
     pub fn take_notices(&self) -> Value {

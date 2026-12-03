@@ -72,8 +72,8 @@ namespace WordGit
             {
                 Name = "remoteNote", AutoSize = true, ForeColor = SystemColors.ControlText,
                 Margin = new Padding(0, 10, 0, 4),
-                Text = clone ? "项目仓库会在所选文件夹中还原全部稿件和目录结构；单份稿件的仓库会还原为其中的一份 DOCX。不会覆盖已有文件或历史。\r\n\r\n首次 HTTPS 连接可能由 Git for Windows 打开浏览器登录；SSH 需先配置密钥和主机信任。"
-                    : "首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。更换地址时旧远程历史会归档保留。\r\n\r\n首次 HTTPS 连接可能由 Git for Windows 打开浏览器登录。获取不会覆盖当前稿，双方修改通过 Word 修订合并。"
+                Text = clone ? "项目仓库会在所选文件夹中还原全部稿件和目录结构；单份稿件的仓库会还原为其中的一份 DOCX。不会覆盖已有文件或历史。\r\n\r\n首次 HTTPS 连接可能由 Git 凭据管理器打开浏览器登录；SSH 需先配置密钥和主机信任。"
+                    : "首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。更换地址时旧远程历史会归档保留。\r\n\r\n首次 HTTPS 连接可能由 Git 凭据管理器打开浏览器登录。获取不会覆盖当前稿，双方修改通过 Word 修订合并。"
             };
             layout.Controls.Add(note, 0, 7);
             var actions = DialogLayout.Buttons(true);

@@ -4,6 +4,7 @@
 //! wordgit serve [--port N]            run the service the WPS add-in talks to
 //! wordgit install [--addin DIR]       deploy the WPS add-in, enable autostart, start the service
 //! wordgit uninstall                   remove the add-in and autostart (history is kept)
+//! wordgit git status|install          show the Git in use / download the pinned MinGit (Windows)
 //! wordgit call <endpoint> [JSON]      run one API operation in-process and print the JSON result
 //! wordgit status|log <doc>            shortcuts for common calls
 //! wordgit commit <doc> -m <message>
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
         "install" => install(&args[1..]),
         "uninstall" => uninstall(),
         "data-directory" => configure_directory(&args[1..]),
+        "git" => git_command(&args[1..]),
         "call" => call(&args[1..]),
         "status" | "log" | "commit" => shortcut(command, &args[1..]),
         "version" | "--version" | "-V" => {
@@ -61,8 +63,78 @@ fn option(args: &[String], name: &str) -> Option<String> {
 
 fn context(paths: AppPaths) -> Result<Arc<Context>, String> {
     let paths = data_directory::load(paths).map_err(|error| error.to_string())?;
-    let git = wordgit_core::git::Git::find().map_err(|e| e.to_string())?;
-    Ok(make_context(paths, Some(git)))
+    // Without Git the service still starts, so the add-in can offer to download it; operations
+    // look for Git again on every call until one is found.
+    let git = wordgit_core::git::Git::find().ok();
+    Ok(make_context(paths, git))
+}
+
+/// `wordgit git [status]` and `wordgit git install [--archive ZIP] [--force]`.
+fn git_command(args: &[String]) -> Result<(), String> {
+    use wordgit_core::git::{Git, GitSource, PREFERRED_SYSTEM_VERSION};
+    use wordgit_core::mingit;
+    let root = AppPaths::from_environment().root;
+    match args.first().map(String::as_str).unwrap_or("status") {
+        "status" => {
+            let pin = mingit::pin();
+            let value = match Git::locate() {
+                Ok(location) => json!({ "found": true, "path": location.path, "version": location.version, "source": location.source }),
+                Err(error) => json!({ "found": false, "error": error.to_string() }),
+            };
+            println!("{}", serde_json::to_string_pretty(&json!({
+                "git": value,
+                "pinnedVersion": pin.version,
+                "pinnedInstalled": mingit::pinned_installed(&root),
+            })).unwrap_or_default());
+            Ok(())
+        }
+        "install" => {
+            if let Some(archive) = option(args, "--archive") {
+                let executable = mingit::install_archive(&root, std::path::Path::new(&archive)).map_err(|e| e.to_string())?;
+                println!("已从本地文件安装 Git：{}", executable.display());
+                return Ok(());
+            }
+            let force = args.iter().any(|a| a == "--force");
+            if !force {
+                if let Ok(location) = Git::locate() {
+                    let numbers: Vec<u32> = location.version.split('.').filter_map(|p| p.parse().ok()).collect();
+                    let recent = (numbers.first().copied().unwrap_or(0), numbers.get(1).copied().unwrap_or(0)) >= PREFERRED_SYSTEM_VERSION;
+                    let pinned = location.source == GitSource::Bundled && mingit::pinned_installed(&root);
+                    if (recent && location.source != GitSource::Bundled) || pinned {
+                        println!("使用 Git {}（{}），无需下载。", location.version, location.path.display());
+                        return Ok(());
+                    }
+                }
+            }
+            if !cfg!(windows) {
+                return Err("只有 Windows 需要下载 MinGit；请用系统包管理器安装 Git。".into());
+            }
+            let pin = mingit::pin();
+            println!("正在下载 Git {}（约 {} MB）……", pin.version, pin.size / 1_048_576);
+            let mut last_step = u64::MAX;
+            let mut last_host = String::new();
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let executable = mingit::ensure(&root, &cancel, &mut |done, total, host| {
+                use std::io::Write;
+                if host != last_host {
+                    println!("下载源：{host}");
+                    last_host = host.to_string();
+                    last_step = u64::MAX;
+                }
+                let total = if total == 0 { pin.size } else { total };
+                let step = done * 10 / total.max(1);
+                if step != last_step {
+                    last_step = step;
+                    println!("  {} / {} MB", done / 1_048_576, total / 1_048_576);
+                    let _ = std::io::stdout().flush();
+                }
+            })
+            .map_err(|e| e.to_string())?;
+            println!("Git 已安装：{}", executable.display());
+            Ok(())
+        }
+        other => Err(format!("未知的 git 子命令：{other}。可用：status、install [--archive 文件] [--force]")),
+    }
 }
 
 fn make_context(paths: AppPaths, git: Option<PathBuf>) -> Arc<Context> {
@@ -235,6 +307,8 @@ pub fn dispatch(ctx: &Context, endpoint: &str, body: Value) -> Result<Value, Str
         "version/export" => ctx.export(&parse(body)?),
         "version/compare" => ctx.compare_files(&parse(body)?),
         "version/restore" => ctx.restore_prepare(&parse(body)?),
+        "git/status" => ctx.git_status(&parse(body)?),
+        "git/install" => ctx.git_install(&parse(body)?),
         "merge/collaboration" => collaboration::plan(&parse(body)?),
         "merge/branch" => ctx.merge_branch_plan(&parse(body)?),
         "merge/versions" => ctx.merge_versions_plan(&parse(body)?),

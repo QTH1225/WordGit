@@ -19,9 +19,48 @@
             if (message) await WG.notify(message, "WordGit · " + title);
         } catch (error) {
             WG.touch();
+            var text = WG.errorText(error);
+            if (WG.isMissingGit(text)) {
+                busy = null;
+                await WG.offerGit("这项操作需要 Git，但这台电脑上还没有可用的 Git。");
+                return;
+            }
             await WG.notify(WG.formatError(error), "WordGit · " + title);
         } finally {
             busy = null;
+        }
+    };
+
+    WG.isMissingGit = function (text) {
+        return /找不到 Git|无法启动 git/i.test(String(text || ""));
+    };
+
+    // Downloads the pinned MinGit through the kernel (domestic mirrors first, SHA-256 checked), or
+    // installs a MinGit ZIP the user picks when the computer is offline.
+    WG.offerGit = async function (reason) {
+        var status = null;
+        try { status = await WG.call("git/status", {}); } catch (error) { status = null; }
+        if (status && !status.downloadable) {
+            // Linux / macOS: Git comes from the system package manager.
+            await WG.notify((reason ? reason + "\n\n" : "") + (status.error || "请先用系统包管理器安装 Git。"), "WordGit · 安装 Git");
+            return;
+        }
+        var download = await WG.confirm((reason ? reason + "\n\n" : "") +
+            "WordGit 用 Git 保存版本历史。点击「自动下载」获取精简版 MinGit（约 50 MB，优先国内镜像，校验 SHA-256，只供 WordGit 使用）。\n\n" +
+            "离线电脑请点「取消」，然后选择已下载的 MinGit 压缩包（MinGit-*-64-bit.zip）。", "WordGit · 安装 Git", "自动下载");
+        var archive = null;
+        if (!download) {
+            archive = WG.pickFile("选择 MinGit 压缩包（MinGit-*-64-bit.zip）", false, null, "*.zip");
+            if (!archive) return;
+        }
+        try {
+            var result = await WG.withProgress(archive ? "安装 Git" : "下载 Git",
+                archive ? "正在校验并解压所选压缩包…" : "正在下载 MinGit（约 50 MB）…", function (operation) {
+                    return WG.call("git/install", archive ? { archive: archive, operation: operation } : { operation: operation });
+                });
+            await WG.notify(result.message || "Git 已安装。", "WordGit · 安装 Git");
+        } catch (error) {
+            await WG.notify(WG.formatError(error), "WordGit · 安装 Git");
         }
     };
 

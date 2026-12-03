@@ -103,9 +103,9 @@ WordGit 支持通过 GitHub、Gitee 或自建的 Git 服务器（Gitea、GitLab 
 
 ### 登录与连接
 
-HTTPS 使用 Git for Windows 配置的凭据管理器，插件不保存口令或令牌。首次连接可能打开浏览器登录；也可先按 [GitHub 官方说明](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) 配置 Git Credential Manager 或 GitHub CLI。SSH 使用预先配置的密钥，插件不会通过终端索要口令；在 Git 中设置过 `core.sshCommand`（例如使用 PuTTY 的 plink 或指定密钥）时沿用该设置，否则首次连接会自动记录服务器的主机密钥。
+HTTPS 使用 Git 自带的凭据管理器（系统 Git 的配置，或 WordGit 下载的 MinGit 内置的 Git Credential Manager），插件不保存口令或令牌，凭据存放在 Windows 凭据管理器中，与已安装的 Git for Windows 共用。首次连接可能打开浏览器登录；也可先按 [GitHub 官方说明](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git) 配置 Git Credential Manager 或 GitHub CLI。SSH 使用预先配置的密钥，插件不会通过终端索要口令；在 Git 中设置过 `core.sshCommand`（例如使用 PuTTY 的 plink 或指定密钥）时沿用该设置，否则首次连接会自动记录服务器的主机密钥。
 
-网络操作没有总时长限制，大仓库首次克隆在慢速网络下也能完成；连续约 3 分钟没有任何传输进展时自动停止。点击“取消”会同时结束 Git 启动的所有辅助进程。获取时会校验下载对象的结构，格式异常的对象会被拒绝。
+网络操作没有总时长限制，大仓库首次克隆在慢速网络下也能完成；连续约 3 分钟没有任何传输进展时自动停止。正在登录窗口或浏览器中登录时不算“没有进展”，但单次操作累计等待登录最多 15 分钟。点击“取消”会同时结束 Git 启动的所有辅助进程。获取时会校验下载对象的结构，格式异常的对象会被拒绝。
 
 克隆得到的稿件带有 Windows 的“来自网络”标记，之后在资源管理器中直接打开时，Word 可能先以受保护视图显示，确认来源后点击“启用编辑”即可。
 

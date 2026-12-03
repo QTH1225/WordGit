@@ -1,6 +1,6 @@
 # 开发与验证
 
-需要 Windows、.NET Framework 4.8、[Rust 工具链](https://rustup.rs/)（编译内核 `wordgit.exe`），以及 Git for Windows 2.51+。真机测试还需要桌面版 Microsoft Word。
+需要 Windows、.NET Framework 4.8、[Rust 工具链](https://rustup.rs/)（编译内核 `wordgit.exe`），以及 Git 2.46+（系统 Git，或用 `wordgit.exe git install` 下载的 MinGit）。真机测试还需要桌面版 Microsoft Word。
 
 本地开发与 CI 共用以下版本配置。Rustup 从仓库根目录的 `rust-toolchain.toml` 自动选择工具链。
 
@@ -113,7 +113,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1 -T
 
 WordGit.Connect 和 WordGit.HistoryPane 注册到当前用户的 COM 类和 Word 加载项项下，安装器根据 WINWORD.EXE 的实际架构选择 32/64 位注册表视图。CLSID 与 ProgID 同时写在源码属性和 scripts/install.ps1 开头的变量中，安装测试会核对两者一致。卸载不处理历史仓库或审阅稿。内核用 `HKCU\...\Run` 的 `WordGit` 值登录自启，WPS 加载项由 `wordgit install --addin` 写入 `jsaddons` 与 `publish.xml`。
 
-所有 git.exe 调用都在 `crates/wordgit-core/src/git.rs`：清除继承的 GIT_* 环境变量、屏蔽全局与系统配置（网络操作除外，以使用用户的凭据和代理）、`core.longpaths`、`core.fsync=committed`，并支持超时取消与整棵进程树结束。新增 Git 调用时不要绕过它直接启动进程。
+所有 git.exe 调用都在 `crates/wordgit-core/src/git.rs`：清除继承的 GIT_* 环境变量、屏蔽全局与系统配置（网络操作除外，以使用用户的凭据和代理）、`core.longpaths`、`core.fsync=committed`，并支持超时取消与整棵进程树结束。新增 Git 调用时不要绕过它直接启动进程。网络操作只按“无输出”计时（180 秒）；Windows 上若进程树里正运行凭据管理器或 askpass（用户在登录窗口或浏览器中登录），暂停这项计时，单次操作累计等待登录最长 15 分钟。
+
+Git 的查找顺序（`Git::locate`）：`WORDGIT_GIT` → 2.46 及以上的系统 Git → WordGit 下载的 MinGit（`<数据根目录>\git\<版本>`）→ 更旧的系统 Git。MinGit 的版本、文件名、SHA-256 和下载源固定在 `toolchains/mingit.json`，编译时嵌入内核；升级 MinGit 时只改这个文件（哈希取自 Git for Windows 发布页）。`crates/wordgit-core/src/mingit.rs` 依次尝试华为云、npmmirror、GitHub，下载用系统 WinHTTP（沿用系统代理与证书），每个来源都必须得到同一个哈希；解压到 `.staging-*`、写入完成标记后再改名到版本目录，旧版本在不再占用时删除。入口有三个：`wordgit.exe git install [--archive ZIP]`（安装脚本调用）、服务接口 `git/install`（Word 的“安装 / 修复 Git”和 WPS 的提示），以及卸载时 `install.ps1` 删除 `git` 目录。
 
 替换用户的当前稿只能走两段式：加载项先调用 `branch/switch`、`version/restore`、`merge/finish` 或 `remote/pull` 拿到计划（计划持有该文档的锁，10 分钟过期），关掉文档后调用 `plan/apply`；内核 `review::replace_working_copy` 先写 journal 意图、再用备份替换，失败时回滚，Word 中途退出后启动时按 journal 恢复。放弃计划必须调用 `plan/cancel`，否则文档会被锁住。Word 线程上的异步入口在第一次 await 前调用 `UiThread.EnsureContext()`。
 

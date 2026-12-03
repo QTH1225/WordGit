@@ -28,7 +28,7 @@ body:
     id: environment
     attributes:
       label: Windows、Word 与 Git 版本
-      placeholder: 例如 Windows 11 24H2 / Microsoft 365 版本 2410 / Git 2.51.0
+      placeholder: 例如 Windows 11 24H2 / Microsoft 365 版本 2410 / Git 2.56.1（WordGit 下载的 MinGit，可在「关于 WordGit → 复制诊断信息」中查看）
     validations:
       required: true
   - type: dropdown

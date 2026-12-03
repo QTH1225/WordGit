@@ -395,6 +395,7 @@ namespace WordGit
     internal sealed class ServiceInfo
     {
         public string Version, Os, Arch, Home, DataDirectory, Sessions;
+        public GitInfo Git;
 
         internal static ServiceInfo From(Dictionary<string, object> value)
         {
@@ -407,6 +408,52 @@ namespace WordGit
                 Home = Json.String(value, "home"),
                 DataDirectory = Json.String(value, "dataDirectory"),
                 Sessions = Json.String(value, "sessions"),
+                Git = GitInfo.From(Json.Object(value, "git")),
+            };
+        }
+    }
+
+    // The Git the kernel runs: found or not, where it came from (explicit / system / bundled) and
+    // the MinGit version WordGit downloads when there is none.
+    internal sealed class GitInfo
+    {
+        public bool Found, Downloadable, PinnedInstalled;
+        public string Path, Version, Source, Error, PinnedVersion, PinnedFile;
+
+        internal string SourceLabel
+        {
+            get
+            {
+                switch (Source)
+                {
+                    case "bundled": return "WordGit 下载的 MinGit";
+                    case "explicit": return "WORDGIT_GIT 指定";
+                    case "system": return "系统已安装";
+                    default: return Source ?? "";
+                }
+            }
+        }
+
+        internal string Describe()
+        {
+            if (!Found) return "未找到" + (String.IsNullOrEmpty(PinnedVersion) ? "" : "（可下载 MinGit " + PinnedVersion + "）");
+            return (String.IsNullOrEmpty(Version) ? "未知版本" : Version) + "（" + SourceLabel + "）";
+        }
+
+        internal static GitInfo From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            return new GitInfo
+            {
+                Found = Json.Bool(value, "found"),
+                Downloadable = Json.Bool(value, "downloadable"),
+                PinnedInstalled = Json.Bool(value, "pinnedInstalled"),
+                Path = Json.String(value, "path"),
+                Version = Json.String(value, "version"),
+                Source = Json.String(value, "source"),
+                Error = Json.String(value, "error"),
+                PinnedVersion = Json.String(value, "pinnedVersion"),
+                PinnedFile = Json.String(value, "pinnedFile"),
             };
         }
     }

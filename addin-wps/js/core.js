@@ -44,8 +44,11 @@
         if (/没有连接到 WordGit 服务|无法连接 WordGit/.test(text)) {
             return "请重启 WPS 或重新运行安装程序；也可在「关于 WordGit」中复制诊断信息。";
         }
-        if (/找不到 Git|git\.exe|Git 未安装/i.test(text)) {
-            return "请确认系统已安装 Git，或重新运行 WordGit 安装程序。";
+        if (/找不到 Git|无法启动 git|Git 未安装/i.test(text)) {
+            return "再次执行操作时选择「自动下载」安装 MinGit（约 50 MB）；离线时可选择已下载的 MinGit 压缩包，或在安装目录运行 bin\\wordgit.exe git install。";
+        }
+        if (/等待 Git 登录/.test(text)) {
+            return "重新执行这项操作，并在弹出的 Git 登录窗口或浏览器中完成登录；登录窗口可能在其他窗口后面。";
         }
         if (/超时|timeout|timed out/i.test(text)) {
             return "操作耗时较长，请稍后重试；如为远程同步，请检查网络与代理设置。";
