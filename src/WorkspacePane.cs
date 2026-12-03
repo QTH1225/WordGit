@@ -13,17 +13,19 @@ namespace WordGit
 {
     internal sealed class WorkspaceEntry
     {
-        internal string Name, Path, GitState;
+        internal string Name, Path;
         internal bool Directory;
         internal bool ParentLink;
-        internal int Ahead, Behind;
+        // The kernel's view of a .docx in a repository: badge after the name ("" for none), tone
+        // and tooltip. Null for folders and files without version state.
+        internal string Badge, Tone, Tooltip;
     }
 
+    // The project bar of workspace/list: the kernel's line for the folder's project.
     internal sealed class WorkspaceProjectSummary
     {
-        internal string Root, Url;
-        internal int MissingCount;
-        internal bool Linked { get { return !String.IsNullOrEmpty(Url); } }
+        internal string Root;
+        internal ViewLine View;
     }
 
     internal sealed class WorkspaceListing
@@ -38,14 +40,18 @@ namespace WordGit
         internal static WorkspaceListing From(Dictionary<string, object> value)
         {
             var items = Json.Array(value, "entries")
-                .OfType<Dictionary<string, object>>().Select(item => new WorkspaceEntry
+                .OfType<Dictionary<string, object>>().Select(item =>
                 {
-                    Name = Json.String(item, "name"),
-                    Path = Json.String(item, "path"),
-                    Directory = Json.Bool(item, "directory"),
-                    GitState = Json.String(item, "gitState"),
-                    Ahead = Json.Int(item, "ahead"),
-                    Behind = Json.Int(item, "behind"),
+                    var view = Json.Object(item, "view");
+                    return new WorkspaceEntry
+                    {
+                        Name = Json.String(item, "name"),
+                        Path = Json.String(item, "path"),
+                        Directory = Json.Bool(item, "directory"),
+                        Badge = Json.String(view, "badge"),
+                        Tone = Json.String(view, "tone"),
+                        Tooltip = Json.String(view, "tooltip"),
+                    };
                 }).ToArray();
             var project = Json.Object(value, "project");
             return new WorkspaceListing
@@ -57,8 +63,7 @@ namespace WordGit
                 Project = project == null ? null : new WorkspaceProjectSummary
                 {
                     Root = Json.String(project, "root"),
-                    Url = Json.String(project, "url"),
-                    MissingCount = Json.Int(project, "missingCount"),
+                    View = ViewLine.From(Json.Object(project, "view")),
                 },
             };
         }
@@ -130,7 +135,7 @@ namespace WordGit
         private readonly Label pathCaption = new Label { Text = "当前文件夹", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 5, 0) };
         private readonly TextBox pathBox = new TextBox { Name = "folderPath", Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Margin = new Padding(0) };
         private readonly TableLayoutPanel pathBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 2, 0, 2) };
-        private readonly Label projectStatus = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly Label projectStatus = new Label { Name = "projectStatus", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly TableLayoutPanel projectBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 2, 0, 4), Visible = false };
         private readonly Label status = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, Height = 22, TextAlign = ContentAlignment.MiddleLeft };
         private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
@@ -319,8 +324,8 @@ namespace WordGit
             outside.ForeColor = theme.Ink;
             foreach (var button in new[] { choose, refresh, copyPath, add, projectAction })
                 PaneTheme.ApplyButtonColors(button, theme, false);
-            if (currentProject != null)
-                projectStatus.ForeColor = currentProject.MissingCount > 0 ? theme.DirtyInk : theme.Accent;
+            if (currentProject != null && currentProject.View != null)
+                projectStatus.ForeColor = theme.ToneInk(currentProject.View.Tone);
             PaneTheme.ApplyMenuTheme(tabOptions, theme);
             PaneTheme.ApplyMenuTheme(treeOptions, theme);
             ApplyTreeTheme(tree.Nodes);
@@ -336,9 +341,7 @@ namespace WordGit
                 var entry = node.Tag as WorkspaceEntry;
                 if (entry == null) node.ForeColor = theme.MutedInk;
                 else if (entry.ParentLink) node.ForeColor = theme.MutedInk;
-                else if (!entry.Directory && entry.GitState == "changed") node.ForeColor = theme.DirtyInk;
-                else if (!entry.Directory && (entry.GitState == "untracked" || entry.GitState == "noCommit")) node.ForeColor = theme.MutedInk;
-                else node.ForeColor = Color.Empty;
+                else node.ForeColor = EntryColor(entry);
                 if (node.Nodes.Count > 0) ApplyTreeTheme(node.Nodes);
             }
         }
@@ -585,18 +588,16 @@ namespace WordGit
         private void UpdateProjectBar(WorkspaceProjectSummary summary)
         {
             currentProject = summary;
-            if (String.IsNullOrEmpty(root) || summary == null)
+            if (String.IsNullOrEmpty(root) || summary == null || summary.View == null)
             {
                 projectBar.Visible = false;
                 return;
             }
             projectBar.Visible = true;
-            var label = "WordGit 项目 · " + (summary.Linked ? "已关联远程" : "仅本地");
-            if (summary.MissingCount > 0) label += " · " + summary.MissingCount + " 份待关联";
-            projectStatus.Text = label;
-            projectStatus.ForeColor = summary.MissingCount > 0 ? theme.DirtyInk : theme.Accent;
+            projectStatus.Text = summary.View.Label;
+            projectStatus.ForeColor = theme.ToneInk(summary.View.Tone);
             projectAction.Text = "项目概览";
-            tips.SetToolTip(projectStatus, "项目目录：" + summary.Root + (summary.Linked ? "\n远程：" + summary.Url : ""));
+            tips.SetToolTip(projectStatus, summary.View.Tooltip);
         }
 
         private void LoadRoot()
@@ -663,52 +664,21 @@ namespace WordGit
             };
         }
 
+        // Folders show their name; a .docx in a repository adds the kernel's badge, tooltip and tone.
         private TreeNode EntryNode(WorkspaceEntry item)
         {
             var icon = item.Directory ? WorkspaceIcons.Folder : WorkspaceIcons.Kind(item.Path);
-            var text = item.Name;
-            var tooltip = item.Path;
-            var color = Color.Empty;
-            if (!item.Directory && !String.IsNullOrEmpty(item.GitState))
-            {
-                var badges = new List<string>();
-                if (item.GitState == "changed")
-                {
-                    badges.Add("●");
-                    color = theme.DirtyInk;
-                    tooltip += "\n状态：有未提交修改";
-                }
-                else if (item.GitState == "untracked")
-                {
-                    badges.Add("未提交");
-                    color = theme.MutedInk;
-                    tooltip += "\n状态：尚未纳入版本";
-                }
-                else if (item.GitState == "noCommit")
-                {
-                    badges.Add("尚无提交");
-                    color = theme.MutedInk;
-                    tooltip += "\n状态：尚无提交";
-                }
-                else if (item.GitState == "clean")
-                {
-                    tooltip += "\n状态：与最新提交一致";
-                }
-                if (item.Ahead > 0)
-                {
-                    badges.Add("↑" + item.Ahead);
-                    tooltip += "\n领先远程 " + item.Ahead + " 个版本";
-                }
-                if (item.Behind > 0)
-                {
-                    badges.Add("↓" + item.Behind);
-                    tooltip += "\n落后远程 " + item.Behind + " 个版本";
-                }
-                if (badges.Count > 0) text += "  " + String.Join(" ", badges);
-            }
-            var node = new TreeNode(text) { Tag = item, ToolTipText = tooltip, ImageKey = icon, SelectedImageKey = icon };
+            var text = String.IsNullOrEmpty(item.Badge) ? item.Name : item.Name + "  " + item.Badge;
+            var node = new TreeNode(text) { Tag = item, ToolTipText = item.Tooltip ?? item.Path, ImageKey = icon, SelectedImageKey = icon };
+            var color = EntryColor(item);
             if (!color.IsEmpty) node.ForeColor = color;
             return node;
+        }
+
+        // Normal entries keep the tree's own ink so they follow the theme.
+        private Color EntryColor(WorkspaceEntry item)
+        {
+            return String.IsNullOrEmpty(item.Tone) || item.Tone == "normal" ? Color.Empty : theme.ToneInk(item.Tone);
         }
 
         private static bool Pending(TreeNode node) { return node.Nodes.Count == 1 && node.Nodes[0].Tag == null; }

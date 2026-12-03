@@ -177,6 +177,22 @@ namespace WordGit
             Placeholder = placeholder;
         }
 
+        // The ink of a kernel tone (views.rs): normal, muted, accent, clean, dirty, warning, error.
+        // Warning shares the dirty ink; an unknown tone reads as normal text.
+        internal Color ToneInk(string tone)
+        {
+            switch (tone)
+            {
+                case "muted": return MutedInk;
+                case "accent": return Accent;
+                case "clean": return CleanInk;
+                case "dirty":
+                case "warning": return DirtyInk;
+                case "error": return ErrorInk;
+                default: return Ink;
+            }
+        }
+
         internal static PaneTheme Current()
         {
             if (Override != null) return Override;

@@ -11,20 +11,47 @@ using System.Threading.Tasks;
 
 namespace WordGit
 {
-    // A failure reported by the local core. Kind mirrors the service error kinds:
-    // invalid, data, timeout, cancelled, io.
+    // A failure reported by the local core. Kind mirrors the service error kinds (invalid, data,
+    // timeout, cancelled, io, request, forbidden); Code is the kernel's stable error code
+    // (crates/wordgit/src/hints.rs) and Hint its troubleshooting advice or null.
     internal sealed class ServiceException : Exception
     {
         internal readonly string Kind;
+        internal readonly string Code;
+        internal readonly string Hint;
         internal readonly bool Retryable;
 
-        internal ServiceException(string message, string kind, bool retryable = false) : base(message)
+        internal ServiceException(string message, string kind, bool retryable = false, string code = null, string hint = null) : base(message)
         {
             Kind = String.IsNullOrEmpty(kind) ? "io" : kind;
+            Code = String.IsNullOrEmpty(code) ? null : code;
+            Hint = String.IsNullOrEmpty(hint) ? null : hint;
             Retryable = retryable;
         }
 
         internal bool IsCancelled { get { return Kind == "cancelled"; } }
+
+        // An error response body { error, kind, code, hint } with its HTTP status.
+        internal static ServiceException FromResponse(Dictionary<string, object> body, int status)
+        {
+            var message = Json.String(body, "error");
+            return new ServiceException(
+                String.IsNullOrEmpty(message) ? "WordGit 内核返回错误（" + status + "）。" : message,
+                Json.String(body, "kind"), status == (int)HttpStatusCode.Unauthorized,
+                Json.String(body, "code"), Json.String(body, "hint"));
+        }
+    }
+
+    // The kernel's classification of a message: { code, hint } from ui/hint.
+    internal sealed class ErrorHint
+    {
+        internal string Code, Hint;
+
+        internal static ErrorHint From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            return new ErrorHint { Code = Json.String(value, "code"), Hint = Json.String(value, "hint") };
+        }
     }
 
     // Remote synchronisation of one document's current branch.
@@ -41,6 +68,7 @@ namespace WordGit
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WordGit");
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         private static readonly HttpClient Quick = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+        private static readonly HttpClient Hinting = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         private static ServiceClient current;
 
         private readonly int port;
@@ -98,9 +126,10 @@ namespace WordGit
             return DocumentStatus.From(Call("status", Args("document", document)));
         }
 
-        internal string WorkingState(string document)
+        // The working-copy line of a lightweight status request (no history read).
+        internal WorkingView WorkingState(string document)
         {
-            return Json.String(Call("status", Args("document", document, "workingOnly", true)), "workingState");
+            return WorkingView.From(Call("status", Args("document", document, "workingOnly", true)));
         }
 
         internal ServiceInfo Info()
@@ -140,6 +169,27 @@ namespace WordGit
         internal string[] TakeNotices()
         {
             return Json.Strings(Call("notices", Args()), "notices");
+        }
+
+        // Classifies an error raised in the add-in itself with the kernel's rule table (ui/hint).
+        // Best effort for an error message: never starts the kernel, gives up after two seconds and
+        // returns null when the kernel does not answer.
+        internal static ErrorHint TryHint(string message)
+        {
+            try
+            {
+                ServiceClient client;
+                lock (Gate) client = current;
+                if (client == null) client = FromServiceFile();
+                if (client == null) return null;
+                using (var request = client.CreateRequest("ui/hint", Json.Send(Args("message", message ?? ""))))
+                using (var response = Hinting.SendAsync(request).GetAwaiter().GetResult())
+                {
+                    if (!response.IsSuccessStatusCode) return null;
+                    return ErrorHint.From(Json.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+                }
+            }
+            catch (Exception) { return null; }
         }
 
         internal CommitHistory History(string document, string branch)
@@ -377,11 +427,10 @@ namespace WordGit
                 catch (InvalidOperationException) { parsed = null; }
                 if (!response.IsSuccessStatusCode)
                 {
-                    var message = parsed == null ? null : Json.String(parsed, "error");
-                    var kind = parsed == null ? null : Json.String(parsed, "kind");
-                    throw new ServiceException(
-                        String.IsNullOrEmpty(message) ? "WordGit 内核返回错误（" + (int)response.StatusCode + "）。" : message,
-                        kind, response.StatusCode == HttpStatusCode.Unauthorized);
+                    if (parsed == null)
+                        throw new ServiceException("WordGit 内核返回错误（" + (int)response.StatusCode + "）。", null,
+                            response.StatusCode == HttpStatusCode.Unauthorized);
+                    throw ServiceException.FromResponse(parsed, (int)response.StatusCode);
                 }
                 if (parsed == null) throw new ServiceException("WordGit 内核返回的数据无法识别。", "io");
                 return parsed;

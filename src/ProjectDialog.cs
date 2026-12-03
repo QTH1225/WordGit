@@ -15,7 +15,7 @@ namespace WordGit
     {
         internal readonly TextBox Folder = new TextBox { Dock = DockStyle.Fill, AccessibleName = "项目文件夹" };
         internal readonly ListView Documents = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
-            MultiSelect = false, HideSelection = false, AccessibleName = "项目稿件" };
+            MultiSelect = false, HideSelection = false, ShowItemToolTips = true, AccessibleName = "项目稿件" };
         internal ProjectAction Action { get; private set; }
         internal string SelectedFolder { get; private set; }
         internal string SelectedDocument { get; private set; }
@@ -94,19 +94,25 @@ namespace WordGit
             return dialog;
         }
 
-        // The documents of a project and the actions that cover all of them.
+        // The documents of a project and the actions that cover all of them. Every text comes from
+        // the kernel's project view (title, folder and remote lines, the local / remote columns).
         internal static ProjectDialog ForProject(ProjectOverview project)
         {
-            var dialog = new ProjectDialog("WordGit · 项目「" + project.Name + "」") { ClientSize = new Size(760, 440), MinimumSize = new Size(680, 400) };
+            var view = project.View;
+            var dialog = new ProjectDialog(view.Title) { ClientSize = new Size(760, 440), MinimumSize = new Size(680, 400) };
             var linked = !String.IsNullOrEmpty(project.Url);
             var layout = DialogLayout.Stack(5);
             for (var row = 0; row < 5; row++) layout.RowStyles.Add(new RowStyle(row == 2 ? SizeType.Percent : SizeType.AutoSize, row == 2 ? 100 : 0));
             dialog.Controls.Add(layout);
-            var folder = DialogLayout.Label("项目文件夹：" + project.Root);
+            var folder = DialogLayout.Label(view.Folder);
+            folder.Name = "projectFolder";
             folder.AutoEllipsis = true;
             layout.Controls.Add(folder, 0, 0);
-            layout.Controls.Add(DialogLayout.Label(linked ? "远程仓库：" + project.Url : "远程仓库：尚未关联（在任一稿件中点击「关联仓库」，项目内所有稿件共用）"), 0, 1);
+            var remote = DialogLayout.Label(view.Remote);
+            remote.Name = "projectRemote";
+            layout.Controls.Add(remote, 0, 1);
             var documents = dialog.Documents;
+            documents.Name = "projectDocuments";
             documents.Columns.Add("稿件", 260);
             documents.Columns.Add("当前分支", 100);
             documents.Columns.Add("本地", 130);
@@ -114,19 +120,19 @@ namespace WordGit
             var missingItems = new System.Collections.Generic.Dictionary<ListViewItem, ProjectOverview.File>();
             foreach (var file in project.Files)
             {
-                var item = new ListViewItem(new[] { file.Path, file.Branch ?? "", WorkingText(file.WorkingState), linked ? RemoteText(file.Remote) : "—" });
+                var item = Row(file.Path, file.Branch ?? "", file.View);
                 if (file.WorkingState != "missing") item.Tag = project.Absolute(file.Path);
-                else
-                {
-                    item.ForeColor = Color.FromArgb(176, 92, 0);
-                    missingItems[item] = file;
-                }
+                else missingItems[item] = file;
                 documents.Items.Add(item);
             }
             foreach (var file in project.IncomingFiles)
-                documents.Items.Add(new ListViewItem(new[] { file.Path, "—", file.Blocked ? "同名文件已存在" : "尚未获取", "协作者新增" }) { ForeColor = SystemColors.GrayText });
+                documents.Items.Add(Row(file.Path, "—", file.View));
             foreach (var path in project.Untracked)
-                documents.Items.Add(new ListViewItem(new[] { path, "—", "尚未提交", "—" }) { Tag = project.Absolute(path), ForeColor = SystemColors.GrayText });
+            {
+                var item = Row(path, "—", view.Untracked);
+                item.Tag = project.Absolute(path);
+                documents.Items.Add(item);
+            }
             layout.Controls.Add(documents, 0, 2);
             layout.Controls.Add(DialogLayout.Label("首次提交后自动纳入项目；改名且修改后若失联，可选中点击「关联新路径…」接续历史。"), 0, 3);
 
@@ -265,24 +271,15 @@ namespace WordGit
             DialogResult = DialogResult.OK;
         }
 
-        internal static string WorkingText(string state)
+        // A document row: the kernel's local and remote columns ("—" without a remote column) in
+        // the system colour of its tone (the dialog is not themed).
+        private static ListViewItem Row(string path, string branch, ProjectRowView view)
         {
-            switch (state)
-            {
-                case "clean": return "与最新提交一致";
-                case "changed": return "有未提交修改";
-                case "missing": return "文件不在原位置";
-                default: return "尚无提交";
-            }
-        }
-
-        internal static string RemoteText(RemoteState remote)
-        {
-            if (remote == null || remote.LocalTip == null) return "—";
-            if (remote.RemoteTip == null) return "尚未推送";
-            if (remote.Unrelated) return "没有共同历史";
-            if (remote.Ahead == 0 && remote.Behind == 0) return "已同步";
-            return "领先 " + remote.Ahead + " / 落后 " + remote.Behind;
+            var item = new ListViewItem(new[] { path, branch, view.Local, view.Remote ?? "—" });
+            if (view.Tone == "warning") item.ForeColor = Color.FromArgb(176, 92, 0);
+            else if (view.Tone == "muted") item.ForeColor = SystemColors.GrayText;
+            item.ToolTipText = view.State;
+            return item;
         }
 
         private static Label Note(string text)

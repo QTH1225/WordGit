@@ -91,12 +91,114 @@ namespace WordGit
         }
     }
 
+    // One display line computed by the kernel (crates/wordgit/src/views.rs). Tone is one of
+    // normal, muted, accent, clean, dirty, warning, error; PaneTheme.ToneInk maps it to a colour.
+    internal sealed class ViewLine
+    {
+        internal string Label, Tone, Tooltip;
+
+        internal static ViewLine From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            return new ViewLine
+            {
+                Label = Json.String(value, "label") ?? "",
+                Tone = Json.String(value, "tone") ?? "normal",
+                Tooltip = Json.String(value, "tooltip"),
+            };
+        }
+    }
+
+    // The working-copy line for both values of Word's own "saved" flag: the pane shows Unsaved
+    // while Word reports unsaved edits and Saved otherwise. State is the kernel's workingState.
+    internal sealed class WorkingView
+    {
+        internal string State;
+        internal ViewLine Saved, Unsaved;
+
+        internal ViewLine For(bool saved) { return saved ? Saved : Unsaved; }
+
+        // Reads workingState and workingView of a status response (full or workingOnly).
+        internal static WorkingView From(Dictionary<string, object> response)
+        {
+            var view = Json.Object(response, "workingView");
+            if (view == null) return null;
+            return new WorkingView
+            {
+                State = Json.String(response, "workingState"),
+                Saved = ViewLine.From(Json.Object(view, "saved")),
+                Unsaved = ViewLine.From(Json.Object(view, "unsaved")),
+            };
+        }
+    }
+
+    // An entry of a branch filter: the reference to load and the text to show.
+    internal sealed class BranchOption
+    {
+        internal string Value, Label;
+
+        // "" selects every branch.
+        internal string Branch { get { return String.IsNullOrEmpty(Value) ? null : Value; } }
+
+        public override string ToString() { return Label ?? Value ?? ""; }
+
+        internal static BranchOption[] List(object[] items)
+        {
+            var result = new List<BranchOption>(items.Length);
+            foreach (var item in items)
+            {
+                var value = item as Dictionary<string, object>;
+                if (value != null) result.Add(new BranchOption { Value = Json.String(value, "value") ?? "", Label = Json.String(value, "label") });
+            }
+            return result.ToArray();
+        }
+    }
+
+    // The commit dialog of a status response: plain commit or finishing a merge draft.
+    internal sealed class CommitDialogView
+    {
+        internal string Title, DefaultMessage, Ok;
+    }
+
+    // The `view` of a status response: what the history pane shows besides the graph. A preview
+    // or comparison file only has PendingMerge and Branch.
+    internal sealed class StatusView
+    {
+        internal bool PendingMerge;
+        internal ViewLine Branch, Remote, Commit;
+        internal CommitDialogView CommitDialog;
+        internal BranchOption[] BranchFilter = new BranchOption[0];
+
+        internal static StatusView From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            var dialog = Json.Object(value, "commitDialog");
+            return new StatusView
+            {
+                PendingMerge = Json.Bool(value, "pendingMerge"),
+                Branch = ViewLine.From(Json.Object(value, "branch")),
+                Remote = ViewLine.From(Json.Object(value, "remote")),
+                Commit = ViewLine.From(Json.Object(value, "commit")),
+                CommitDialog = dialog == null ? null : new CommitDialogView
+                {
+                    Title = Json.String(dialog, "title"),
+                    DefaultMessage = Json.String(dialog, "defaultMessage") ?? "",
+                    Ok = Json.String(dialog, "ok"),
+                },
+                BranchFilter = BranchOption.List(Json.Array(value, "branchFilter")),
+            };
+        }
+    }
+
     internal sealed class Revision
     {
         public string Id, Author, Subject, Message;
+        // Kernel display fields: first 8 hex digits, local author time (yyyy-MM-dd HH:mm),
+        // "shortId · dateText · subject" for pickers and "shortId · author · dateText" for the graph.
+        public string ShortId, DateText, Label, Meta;
         public string[] Parents, References;
         public DateTimeOffset Date;
-        public override string ToString() { return Date.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + "   " + Id.Substring(0, 8) + "   " + Subject + "   · " + Author; }
+        public override string ToString() { return Label ?? ""; }
 
         internal static Revision From(Dictionary<string, object> value)
         {
@@ -110,6 +212,10 @@ namespace WordGit
                 References = Json.Strings(value, "references"),
                 Subject = Json.String(value, "subject"),
                 Message = Json.String(value, "message"),
+                ShortId = Json.String(value, "shortId"),
+                DateText = Json.String(value, "dateText"),
+                Label = Json.String(value, "label"),
+                Meta = Json.String(value, "meta"),
             };
         }
 
@@ -180,15 +286,6 @@ namespace WordGit
         internal int Ahead, Behind;
         internal bool Unrelated;
         internal bool Linked { get { return !String.IsNullOrEmpty(Url); } }
-        internal string Caption
-        {
-            get {
-                if (!Linked) return "尚未关联远程仓库";
-                if (RemoteTip == null) return "origin/" + RemoteBranch + " · 尚未获取到该分支";
-                if (Unrelated) return "origin/" + RemoteBranch + " · 没有共同历史";
-                return "origin/" + RemoteBranch + " · 领先 " + Ahead + " / 落后 " + Behind;
-            }
-        }
 
         internal static RemoteState From(Dictionary<string, object> value)
         {
@@ -262,6 +359,8 @@ namespace WordGit
         internal PendingReview Review;
         internal RemoteState Remote;
         internal ProjectInfo Project;
+        internal WorkingView Working;
+        internal StatusView View;
 
         // The history with its kernel lane layout, as the pane and the history dialog draw it.
         internal CommitHistory Commits { get { return new CommitHistory(History, Graph); } }
@@ -284,6 +383,8 @@ namespace WordGit
                 History = history,
                 WorkingState = Json.String(value, "workingState"),
                 Project = ProjectInfo.From(Json.Object(value, "project")),
+                Working = WorkingView.From(value),
+                View = StatusView.From(Json.Object(value, "view")),
             };
         }
     }
@@ -291,9 +392,8 @@ namespace WordGit
     // The project a document belongs to (a folder whose documents share one repository).
     internal sealed class ProjectInfo
     {
-        internal string Root, Path, FileId;
+        internal string Root, Name, Path, FileId;
         internal bool Registered;
-        internal string Name { get { return ProjectOverview.FolderName(Root); } }
 
         internal static ProjectInfo From(Dictionary<string, object> value)
         {
@@ -301,9 +401,29 @@ namespace WordGit
             return new ProjectInfo
             {
                 Root = Json.String(value, "root"),
+                Name = Json.String(value, "name"),
                 Path = Json.String(value, "path"),
                 FileId = Json.String(value, "fileId"),
                 Registered = Json.Bool(value, "registered"),
+            };
+        }
+    }
+
+    // One row of the project overview: the local and remote columns (Remote is null when the
+    // project has no remote or the document no commit), both as one line, and the row's tone.
+    internal sealed class ProjectRowView
+    {
+        internal string Local, Remote, State, Tone;
+
+        internal static ProjectRowView From(Dictionary<string, object> value)
+        {
+            if (value == null) return new ProjectRowView { Local = "", State = "", Tone = "normal" };
+            return new ProjectRowView
+            {
+                Local = Json.String(value, "local") ?? "",
+                Remote = Json.String(value, "remote"),
+                State = Json.String(value, "state") ?? "",
+                Tone = Json.String(value, "tone") ?? "normal",
             };
         }
     }
@@ -315,26 +435,29 @@ namespace WordGit
         {
             internal string Id, Path, Branch, WorkingState;
             internal RemoteState Remote;
+            internal ProjectRowView View;
         }
 
         internal sealed class Incoming
         {
             internal string Id, Path;
             internal bool Blocked;
+            internal ProjectRowView View;
+        }
+
+        // The texts of the overview dialog: its title, the folder and remote lines, and the row
+        // shown for each untracked document.
+        internal sealed class Texts
+        {
+            internal string Name, Title, Folder, Remote;
+            internal ProjectRowView Untracked;
         }
 
         internal string Root, Url;
         internal List<File> Files = new List<File>();
         internal List<Incoming> IncomingFiles = new List<Incoming>();
         internal string[] Untracked = new string[0];
-        internal string Name { get { return FolderName(Root); } }
-
-        internal static string FolderName(string root)
-        {
-            if (String.IsNullOrEmpty(root)) return "";
-            var name = System.IO.Path.GetFileName(root.TrimEnd('\\', '/'));
-            return String.IsNullOrEmpty(name) ? root : name;
-        }
+        internal Texts View = new Texts { Untracked = ProjectRowView.From(null) };
 
         // The full path of a document listed by its project path.
         internal string Absolute(string path)
@@ -346,6 +469,16 @@ namespace WordGit
         {
             if (value == null) throw new InvalidOperationException("WordGit 服务没有返回项目信息。");
             var overview = new ProjectOverview { Root = Json.String(value, "root"), Url = Json.String(value, "url"), Untracked = Json.Strings(value, "untracked") };
+            var view = Json.Object(value, "view");
+            if (view != null)
+                overview.View = new Texts
+                {
+                    Name = Json.String(view, "name"),
+                    Title = Json.String(view, "title"),
+                    Folder = Json.String(view, "folder"),
+                    Remote = Json.String(view, "remote"),
+                    Untracked = ProjectRowView.From(Json.Object(view, "untracked")),
+                };
             foreach (var item in Json.Array(value, "files"))
             {
                 var file = item as Dictionary<string, object>;
@@ -356,12 +489,17 @@ namespace WordGit
                     Branch = Json.String(file, "branch"),
                     WorkingState = Json.String(file, "workingState"),
                     Remote = RemoteState.From(Json.Object(file, "remote")),
+                    View = ProjectRowView.From(Json.Object(file, "view")),
                 });
             }
             foreach (var item in Json.Array(value, "incoming"))
             {
                 var file = item as Dictionary<string, object>;
-                overview.IncomingFiles.Add(new Incoming { Id = Json.String(file, "id"), Path = Json.String(file, "path"), Blocked = Json.Bool(file, "blocked") });
+                overview.IncomingFiles.Add(new Incoming
+                {
+                    Id = Json.String(file, "id"), Path = Json.String(file, "path"), Blocked = Json.Bool(file, "blocked"),
+                    View = ProjectRowView.From(Json.Object(file, "view")),
+                });
             }
             return overview;
         }
@@ -640,10 +778,11 @@ namespace WordGit
         }
     }
 
-    // A place both sides changed; the user keeps one of the two descriptions.
+    // A place both sides changed; the user keeps one of the two descriptions. Title and Heading
+    // are the kernel's dialog title ("处理冲突 i / n") and the sentence quoting the original.
     internal sealed class CollaborationConflict
     {
-        public string Original, Local, Remote;
+        public string Original, Local, Remote, Title, Heading;
 
         internal static CollaborationConflict From(Dictionary<string, object> value)
         {
@@ -653,6 +792,8 @@ namespace WordGit
                 Original = Json.String(value, "original"),
                 Local = Json.String(value, "local"),
                 Remote = Json.String(value, "remote"),
+                Title = Json.String(value, "title"),
+                Heading = Json.String(value, "heading"),
             };
         }
     }

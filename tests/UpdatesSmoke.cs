@@ -175,8 +175,41 @@ namespace WordGit
             Require(!scrubbed.Contains("abcdef1234567890") && !scrubbed.Contains("tok999999") &&
                 !scrubbed.Contains("sk-1234567890abcdef") && !scrubbed.Contains("pass123"),
                 "Diagnostics secret scrubber leaked a sensitive token: " + scrubbed);
-            var hintText = Diagnostics.FormatUserError(new InvalidOperationException("文件正由另一进程使用，无法替换。"));
-            Require(hintText.Contains("排查建议") && hintText.Contains("OneDrive"), "Actionable file-lock hint missing");
+            // Error hints come from the kernel: a kernel error carries code and hint, an add-in error is
+            // classified by ui/hint (stubbed here with its JSON answer), and only "kernel unreachable"
+            // keeps a local hint.
+            var asked = new System.Collections.Generic.List<string>();
+            var previousSource = Diagnostics.HintSource;
+            Diagnostics.HintSource = message =>
+            {
+                asked.Add(message);
+                return ErrorHint.From(Json.Parse("{ \"code\": \"file_locked\", \"hint\": \"内核给出的占用建议。\" }"));
+            };
+            try
+            {
+                var kernelError = ServiceException.FromResponse(Json.Parse(
+                    "{ \"error\": \"推送被拒绝。\", \"kind\": \"invalid\", \"code\": \"push_rejected\", \"hint\": \"内核给出的推送建议。\" }"), 400);
+                Require(kernelError.Code == "push_rejected" && kernelError.Kind == "invalid", "Kernel error code was not read");
+                var advice = Environment.NewLine + Environment.NewLine + "排查建议：内核给出的推送建议。";
+                Require(Diagnostics.FormatUserError(kernelError) == "推送被拒绝。" + advice, "Kernel hint was not appended verbatim");
+                Require(Diagnostics.FormatUserError(new InvalidOperationException("外层", kernelError)) == "外层" + advice,
+                    "Kernel hint of a wrapped error did not reach the message");
+                var noHint = ServiceException.FromResponse(Json.Parse("{ \"error\": \"请选择两个版本。\", \"kind\": \"invalid\", \"code\": \"invalid\", \"hint\": null }"), 400);
+                Require(Diagnostics.FormatUserError(noHint) == "请选择两个版本。" && asked.Count == 0, "A kernel error without hint must not be classified again");
+
+                var hintText = Diagnostics.FormatUserError(new System.IO.IOException("文件正由另一进程使用，无法替换。"));
+                Require(hintText.EndsWith("排查建议：内核给出的占用建议。") && asked.Count == 1 &&
+                    asked[0].StartsWith("System.IO.IOException: 文件正由另一进程使用"), "Client error was not classified by ui/hint: " + hintText);
+
+                var unreachable = Diagnostics.FormatUserError(new ServiceException("无法连接 WordGit 内核，请重新打开编辑器后再试。", "io"));
+                Require(unreachable.EndsWith("排查建议：" + Diagnostics.KernelUnreachableHint) && asked.Count == 1,
+                    "Kernel-unreachable hint must stay local");
+
+                Diagnostics.HintSource = message => null;
+                Require(Diagnostics.FormatUserError(new InvalidOperationException("没有内核应答。")) == "没有内核应答。",
+                    "An unanswered ui/hint must leave the message alone");
+            }
+            finally { Diagnostics.HintSource = previousSource; }
         }
 
         private sealed class StubAiHandler : HttpMessageHandler

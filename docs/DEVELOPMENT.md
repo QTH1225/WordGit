@@ -220,3 +220,16 @@ Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分
 两边不一致处按下列结论统一：排查建议取 C# 措辞（占用提示含“预览窗格”，云文档提示含 OneDrive“始终保留在此设备上”）；Git 缺失提示改为两边都适用的“重新执行操作并选择「自动下载」”，非 Windows 提示用包管理器安装；文本规则把云文档规则移到网络规则之后，避免远程错误里的 `https://` 被误判为云文档；“尚无提交”的文件提示补上 C# 有而 WPS 缺的“状态：尚无提交”；项目远程列未关联时为 `null`（WPS 原为空串，C# 为“—”）；合并稿的工作状态采用 WPS 的“合并审阅稿”（C# 原显示“有未提交修改”）；侧栏远程提示合并两边内容（地址、同步说明与“同步数量以最近一次获取为准。”）；分支筛选的远程分支采用 WPS 的“远程 origin/x”（C# 原显示完整引用名）；版本时间统一为 `yyyy-MM-dd HH:mm`。
 
 界面仍自行处理的显示：依赖编辑器对象模型的批注 / 修订列表与“已接受，定位下一条”等审阅状态，文档保存与只读判断，加载中、未打开文档等请求外状态，主题色与图标，以及“连不上内核”的提示。
+
+### Word 加载项的读取位置
+
+`ServiceModels.cs` 把上述字段读成 `ViewLine`（`label`/`tone`/`tooltip`）、`WorkingView`、`StatusView`（含 `BranchOption`、`CommitDialogView`）、`ProjectRowView` 与 `ProjectOverview.Texts`；`PaneTheme.ToneInk` 是 `tone` 到主题色的唯一映射（`warning` 与 `dirty` 同色），`ProjectDialog` 不随主题，`warning`/`muted` 用原来的系统色。
+
+- 错误：`ServiceException.FromResponse` 读 `code`/`hint`；`Diagnostics.FormatUserError` 沿异常链取内核 `hint`，客户端异常经 `ServiceClient.TryHint`（`ui/hint`，2 秒超时，不启动内核）分类，发送“类型全名: 消息”及内层异常，Windows 共享 / 锁冲突（HRESULT 0x80070020/21）另附 “sharing violation”；只有“连不上内核”在 `Diagnostics.KernelUnreachableHint` 本地给出。`GitSetup.IsMissingGit` 只看 `code == "git_missing"`。
+- 侧栏：`HistoryPaneHost` 把 `status.view`/`workingView` 交给 `HistoryPaneData.View`/`Working`；`HistoryPane` 显示 `view.branch`、`view.remote`、`view.commit` 与 `view.branchFilter`，`UpdateWorkingState` 按 Word 的 `Saved` 选 `saved`/`unsaved`（未保存时直接用上次的文案，不读文件），`WorkingCopy` 缓存 `workingOnly` 的 `WorkingView`。是否显示同步按钮仍看 `remote.url`。
+- 版本：提交图第二行与提示用 `meta`，`HistoryDialog` 的哈希、时间列用 `shortId`、`dateText`，分支视图用 `view.branchFilter`；`ImportReviewDialog` 用 `label`；详情里的秒级时间仍用 `date`。
+- 提交：`VersionWorkflow.CommitCurrent` 用 `view.commitDialog` 的标题、默认说明与按钮文字，完成后显示提交结果的 `message`。
+- 项目管理器与项目概览：`WorkspacePane` 用条目的 `view.badge/tone/tooltip` 与 `project.view`；`ProjectDialog` 用 `project.view` 与各行 `view.local/remote`（`remote` 为 `null` 显示“—”），各行提示为 `state`。
+- 协作冲突：`CollaborationReview.ConflictForm` 用 `title`、`heading`。
+
+尚未纳入契约、仍由 C# 拼接的文字：切换分支前、返稿合并前的提交对话框标题（`VersionWorkflow.SwitchBranch`、`MergeCoordinator`），`HistoryDialog` 说明列的“[引用]  标题”与父提交短号，删除分支确认里的引用匹配（`ReferenceText.Label`）。

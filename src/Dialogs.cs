@@ -152,13 +152,21 @@ namespace WordGit
         public HistoryAction Action { get; private set; }
         public Revision Basis { get; private set; }
         public Revision Other { get; private set; }
-        public string SelectedBranch { get { return branchFilter.SelectedIndex > 0 ? (string)branchFilter.SelectedItem : null; } }
+        public string SelectedBranch
+        {
+            get
+            {
+                var option = branchFilter.SelectedItem as BranchOption;
+                return option == null ? null : option.Branch;
+            }
+        }
 
         // Buttons are named "history" + the action they complete, e.g. historyCompare.
         internal static string ButtonName(HistoryAction action) { return "history" + action; }
 
+        // branches is the kernel's branch filter (status view.branchFilter), "all branches" first.
         public HistoryDialog(string name, CommitHistory versions, bool allowRestore, string head, string branch = "main",
-            string[] branches = null, Func<string, CommitHistory> loadBranch = null, HistoryAction? command = null)
+            BranchOption[] branches = null, Func<string, CommitHistory> loadBranch = null, HistoryAction? command = null)
         {
             commits = versions ?? CommitHistory.Empty;
             allCommits = commits;
@@ -191,9 +199,8 @@ namespace WordGit
             branchBar.Margin = new Padding(0, 2, 0, 0);
             branchBar.Controls.Add(DialogLayout.Label("分支视图"));
             branchBar.Controls.Add(branchFilter);
-            branchFilter.Items.Add("全部分支");
-            foreach (var item in branches ?? new[] { branch }) branchFilter.Items.Add(item);
-            branchFilter.SelectedIndex = 0;
+            branchFilter.Items.AddRange(branches ?? new BranchOption[0]);
+            if (branchFilter.Items.Count > 0) branchFilter.SelectedIndex = 0;
             branchFilter.SelectedIndexChanged += (sender, args) =>
             {
                 try { FilterGraph(); }
@@ -310,9 +317,9 @@ namespace WordGit
                 switch (args.ColumnIndex)
                 {
                     case 1: args.Value = Description(revision); break;
-                    case 2: args.Value = revision.Id.Substring(0, 8); break;
+                    case 2: args.Value = revision.ShortId; break;
                     case 3: args.Value = revision.Author; break;
-                    case 4: args.Value = revision.Date.ToLocalTime().ToString("yyyy-MM-dd HH:mm"); break;
+                    case 4: args.Value = revision.DateText; break;
                 }
             };
             history.RowCount = revisions.Count;
@@ -359,8 +366,8 @@ namespace WordGit
             var revision = selection[selection.Length - 1];
             if (selection.Length == 2)
             {
-                details.Lines = new[] { "基准   " + revision.Id.Substring(0, 8) + "   " + Description(revision),
-                    "目标   " + selection[0].Id.Substring(0, 8) + "   " + Description(selection[0]) };
+                details.Lines = new[] { "基准   " + revision.ShortId + "   " + Description(revision),
+                    "目标   " + selection[0].ShortId + "   " + Description(selection[0]) };
                 return;
             }
             details.Lines = new[] { revision.Message.Replace("\r\n", "\n").Replace("\n", Environment.NewLine), revision.Author + "   ·   " + revision.Date.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz"),
@@ -443,7 +450,8 @@ namespace WordGit
         }
 
         internal static Form CommitForm(string title, string initial, out TextBox subject, out TextBox details,
-            bool branchName = false, Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null)
+            bool branchName = false, Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null,
+            string accept = null)
         {
             var dialog = new Form { Text = branchName ? "WordGit · 新建分支" : "WordGit · 提交版本",
                 StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.Sizable,
@@ -470,6 +478,7 @@ namespace WordGit
             }
             dialog.Controls.Add(layout);
             var heading = DialogLayout.Label(title);
+            heading.Name = "commitHeading";
             heading.AutoEllipsis = true;
             heading.AutoSize = false;
             heading.Dock = DockStyle.Fill;
@@ -545,7 +554,7 @@ namespace WordGit
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
-            var commit = DialogLayout.Button(branchName ? "创建" : "提交");
+            var commit = DialogLayout.Button(accept ?? (branchName ? "创建" : "提交"));
             commit.Name = "commitAccept";
             commit.DialogResult = DialogResult.OK;
             commit.Enabled = !String.IsNullOrWhiteSpace(input.Text);
@@ -646,10 +655,10 @@ namespace WordGit
         }
 
         public static string Ask(IWin32Window owner, string title, string initial, bool branchName = false,
-            Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null)
+            Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null, string accept = null)
         {
             TextBox subject, details;
-            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate))
+            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate, accept))
             {
                 owner = DialogPlacement.Prepare(dialog, owner);
                 if (dialog.ShowDialog(owner) != DialogResult.OK) return null;

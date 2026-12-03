@@ -20,43 +20,8 @@ namespace WordGit
             var selected = new bool[Conflicts.Length];
             for (var i = 0; i < selected.Length; i++)
             {
-                using (var dialog = new Form { Text = "WordGit · 处理冲突 " + (i + 1) + " / " + selected.Length,
-                    ShowInTaskbar = false, MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent,
-                    AutoScaleMode = AutoScaleMode.Font, Font = DialogLayout.UiFont,
-                    ClientSize = new Size(620, 345), MinimumSize = new Size(510, 305) })
+                using (var dialog = ConflictForm(Conflicts[i]))
                 {
-                    var layout = DialogLayout.Stack(3);
-                    layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                    layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-                    layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                    var original = Conflicts[i].Original;
-                    var heading = String.IsNullOrWhiteSpace(original) ? "双方修改了同一处。请选择这一处要保留的版本。" :
-                        "双方修改了同一处 · 原文「" + Preview(original) + "」";
-                    layout.Controls.Add(DialogLayout.Label(heading), 0, 0);
-                    var choices = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
-                    choices.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-                    choices.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-                    choices.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                    choices.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-                    var labels = new[] { "本地版本", "远端版本" };
-                    var sides = new[] { Conflicts[i].Local, Conflicts[i].Remote };
-                    for (var j = 0; j < 2; j++)
-                    {
-                        choices.Controls.Add(DialogLayout.Label(labels[j]), j, 0);
-                        choices.Controls.Add(new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true,
-                            ScrollBars = ScrollBars.Vertical, AccessibleName = labels[j],
-                            Text = (sides[j] ?? "").Replace("\r", Environment.NewLine) }, j, 1);
-                    }
-                    layout.Controls.Add(choices, 0, 1);
-                    var buttons = DialogLayout.Buttons(true);
-                    var cancel = DialogLayout.Button("取消合并"); cancel.DialogResult = DialogResult.Cancel;
-                    var local = DialogLayout.Button("保留本地"); local.DialogResult = DialogResult.No;
-                    var remote = DialogLayout.Button("保留远端"); remote.DialogResult = DialogResult.Yes;
-                    buttons.Controls.AddRange(new Control[] { cancel, remote, local });
-                    layout.Controls.Add(buttons, 0, 2);
-                    dialog.Controls.Add(layout);
-                    dialog.CancelButton = cancel;
-                    DialogLayout.UseCrispText(dialog);
                     var choice = dialog.ShowDialog(owner);
                     if (choice != DialogResult.Yes && choice != DialogResult.No) return null;
                     selected[i] = choice == DialogResult.Yes;
@@ -65,10 +30,45 @@ namespace WordGit
             return selected;
         }
 
-        private static string Preview(string value)
+        // One conflict: the kernel's title and heading above both versions. Yes keeps the remote one.
+        internal static Form ConflictForm(CollaborationConflict conflict)
         {
-            value = value.Trim().Replace("\r", " ").Replace("\n", " ");
-            return value.Length > 60 ? value.Substring(0, 60) + "…" : value;
+            var dialog = new Form { Text = conflict.Title,
+                ShowInTaskbar = false, MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent,
+                AutoScaleMode = AutoScaleMode.Font, Font = DialogLayout.UiFont,
+                ClientSize = new Size(620, 345), MinimumSize = new Size(510, 305) };
+            var layout = DialogLayout.Stack(3);
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var heading = DialogLayout.Label(conflict.Heading);
+            heading.Name = "conflictHeading";
+            layout.Controls.Add(heading, 0, 0);
+            var choices = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
+            choices.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            choices.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            choices.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            choices.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var labels = new[] { "本地版本", "远端版本" };
+            var sides = new[] { conflict.Local, conflict.Remote };
+            for (var j = 0; j < 2; j++)
+            {
+                choices.Controls.Add(DialogLayout.Label(labels[j]), j, 0);
+                choices.Controls.Add(new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true,
+                    ScrollBars = ScrollBars.Vertical, AccessibleName = labels[j],
+                    Text = (sides[j] ?? "").Replace("\r", Environment.NewLine) }, j, 1);
+            }
+            layout.Controls.Add(choices, 0, 1);
+            var buttons = DialogLayout.Buttons(true);
+            var cancel = DialogLayout.Button("取消合并"); cancel.DialogResult = DialogResult.Cancel;
+            var local = DialogLayout.Button("保留本地"); local.DialogResult = DialogResult.No;
+            var remote = DialogLayout.Button("保留远端"); remote.DialogResult = DialogResult.Yes;
+            buttons.Controls.AddRange(new Control[] { cancel, remote, local });
+            layout.Controls.Add(buttons, 0, 2);
+            dialog.Controls.Add(layout);
+            dialog.CancelButton = cancel;
+            DialogLayout.UseCrispText(dialog);
+            return dialog;
         }
     }
 

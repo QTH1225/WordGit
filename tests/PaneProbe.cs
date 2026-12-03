@@ -31,10 +31,9 @@ namespace WordGit
                     await System.Threading.Tasks.Task.Delay(150);
                     return new HistoryPaneData
                     {
-                        DocumentPath = "侧栏测试稿.docx", HistoryPath = "侧栏测试稿.docx",
-                        Branch = "main", Head = "0123456", Branches = new string[0],
+                        DocumentPath = "侧栏测试稿.docx", HistoryPath = "侧栏测试稿.docx", Head = "0123456",
                         InitialHistory = CommitHistory.Empty, IsSaved = () => true,
-                        WorkingState = () => WorkingCopyState.Clean
+                        WorkingState = () => null
                     };
                 }, (path, action, revision, other) => { });
                 pane.PrepareForShow("侧栏测试稿.docx");
