@@ -52,18 +52,16 @@ namespace WordGit
                 return;
             }
             var target = Path.GetFileName(historyPath);
-            var message = context.AskCommitMessage(document, path,
-                (finishingMerge ? "完成合并到「" : "提交到「") + target + "」 · " + branch,
-                finishingMerge ? "合并审阅稿" : "");
+            var dialog = status.View == null ? null : status.View.CommitDialog;
+            if (dialog == null) throw new InvalidOperationException("WordGit 内核没有返回提交信息，请刷新后重试。");
+            var message = context.AskCommitMessage(document, path, dialog.Title, dialog.DefaultMessage, dialog.Ok);
             if (message == null) return;
             WordDocuments.SaveDocument(document);
             var author = context.Author;
             context.RunInBackground(historyPath, "提交版本 · " + target, async token =>
             {
                 var result = await Task.Run(() => client.Commit(path, message, author, head));
-                var id = result.Commit;
-                return id == null ? "文件内容与最新提交一致。" : "已提交 " + id.Substring(0, 8) +
-                    "。提交时保存的版本已入库，之后的编辑可继续提交。";
+                return result.Message;
             }, false, () => {
                 if (finishingMerge) context.RefreshMergePanes(historyPath, path);
                 else context.RefreshPane(path);
@@ -115,8 +113,8 @@ namespace WordGit
             }
             else
             {
-                using (var dialog = new HistoryDialog(filename, status.Commits, review == null, activeTip, branch, branches,
-                    name => client.History(activePath, name), command))
+                using (var dialog = new HistoryDialog(filename, status.Commits, review == null, activeTip, branch,
+                    status.View == null ? null : status.View.BranchFilter, name => client.History(activePath, name), command))
                 {
                     if (dialog.ShowDialog(Word.Owner) != DialogResult.OK) return false;
                     action = dialog.Action;
@@ -237,7 +235,7 @@ namespace WordGit
             {
                 if (!item.References.Any(reference => ReferenceText.Label(reference) == target)) continue;
                 if (MessageBox.Show(Word.Owner, "删除已合入「" + current + "」的分支「" + target + "」？\n最后一次提交  " +
-                    item.Id.Substring(0, 8) + "。", "WordGit · 删除分支", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    item.ShortId + "。", "WordGit · 删除分支", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 break;
             }

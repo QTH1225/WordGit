@@ -12,14 +12,16 @@ namespace WordGit
 {
     internal sealed class HistoryPaneData
     {
-        public string DocumentPath, HistoryPath, Branch, Head;
-        public string[] Branches;
+        public string DocumentPath, HistoryPath, Head;
         public Func<string, CommitHistory> Load;
         public CommitHistory InitialHistory;
-        public Func<WorkingCopyState> WorkingState;
+        // The kernel's display lines of the status response (branch, remote, commit button, filter)
+        // and its working-copy lines; WorkingState reads the latter again after a save.
+        public StatusView View;
+        public WorkingView Working;
+        public Func<WorkingView> WorkingState;
         public Func<bool> IsSaved;
         public Func<List<DocumentReviewItem>> LoadReviewItems;
-        public string MergeTargetBranch;
         public Func<int> DocumentRevisionCount;
         // Cheap change detector for the review list; null means "always reload".
         public Func<string> ReviewSignature;
@@ -27,8 +29,9 @@ namespace WordGit
         public Func<DocumentReviewItem, bool, bool> ResolveReviewItem;
         public bool CanResolveRevisions;
         public RemoteState Remote;
-        // Folder name of the document's WordGit project, or null for a standalone document.
-        public string ProjectName;
+
+        // A merge draft: the commit button finishes the merge once every revision is handled.
+        internal bool PendingMerge { get { return View != null && View.PendingMerge; } }
     }
 
     [ComVisible(true), Guid("F55EC3C1-B725-4ED8-9CA6-ED51D07C3361"), ProgId(HistoryPane.ProgId)]
@@ -37,10 +40,10 @@ namespace WordGit
     {
         internal const string ProgId = "WordGit.HistoryPane";
 
-        private enum StatusTone { Muted, Clean, Dirty, Error }
-
         private PaneTheme theme = PaneTheme.Current();
-        private StatusTone workingTone = StatusTone.Muted;
+        // Kernel tones (PaneTheme.ToneInk) of the working-copy and remote lines.
+        private string workingTone = "muted";
+        private string remoteTone = "muted";
         private bool statusIsError;
         private bool remoteLinked;
 
@@ -395,13 +398,6 @@ namespace WordGit
             commitsHeading.Font = boldFont;
             commitsHeading.Height = Font.Height + 8;
             commitsHeading.Margin = new Padding(0, 0, 6, 0);
-            filter.FormattingEnabled = true;
-            filter.Format += (sender, args) =>
-            {
-                var reference = args.ListItem as string;
-                if (reference != null && reference.StartsWith(ReferenceText.RemotePrefix, StringComparison.Ordinal))
-                    args.Value = "远程 " + ReferenceText.Label(reference);
-            };
             filter.Margin = new Padding(0);
             filter.DrawItem += (sender, args) => PaintComboItem(filter, args);
             filter.SelectedIndexChanged += (sender, args) => { if (!updating && data != null) LoadGraph(null); };
@@ -417,14 +413,14 @@ namespace WordGit
             {
                 if (args.ColumnIndex != 1 || args.RowIndex >= revisions.Count) return;
                 var revision = revisions[args.RowIndex];
-                args.Value = Title(revision) + Environment.NewLine + Metadata(revision);
+                args.Value = Title(revision) + Environment.NewLine + revision.Meta;
             };
             graph.CellToolTipTextNeeded += (sender, args) =>
             {
                 if (args.RowIndex < 0 || args.RowIndex >= revisions.Count) return;
                 var revision = revisions[args.RowIndex];
                 args.ToolTipText = Title(revision) + Environment.NewLine + String.Join(" · ", revision.References) +
-                    Environment.NewLine + Metadata(revision, "yyyy-MM-dd HH:mm") +
+                    Environment.NewLine + revision.Meta +
                     Environment.NewLine + revision.Message;
             };
             graph.CellPainting += PaintRow;
@@ -471,7 +467,6 @@ namespace WordGit
             SystemEvents.UserPreferenceChanged += themePreferenceHandler;
 
             hints.SetToolTip(refresh, "刷新分支、审阅项和提交记录。");
-            hints.SetToolTip(commit, "保存当前文档，并提交到当前分支。");
             hints.SetToolTip(compareLatest, "用 Word 对比当前稿和当前分支的最新提交。");
             hints.SetToolTip(importReview, "选择送审版本和返稿，生成修订合并稿，可选择保留原始返稿分支。");
             hints.SetToolTip(linkRemote, "关联或更改远程仓库地址。");
@@ -511,16 +506,16 @@ namespace WordGit
             topPanel.BackColor = theme.Canvas;
             branch.ForeColor = theme.Ink;
             filename.ForeColor = theme.MutedInk;
-            working.ForeColor = ColorForTone(workingTone);
+            working.ForeColor = theme.ToneInk(workingTone);
             remoteCard.BackColor = theme.CardBg;
             remoteHeaderRow.BackColor = theme.CardBg;
             remoteSyncRow.BackColor = theme.CardBg;
-            remoteStatus.ForeColor = remoteLinked ? theme.Ink : theme.MutedInk;
+            remoteStatus.ForeColor = theme.ToneInk(remoteTone);
             reviewToggleBar.BackColor = theme.StripBg;
             reviewChevron.BackColor = theme.StripBg;
             reviewExpandHint.ForeColor = theme.MutedInk;
             var emphasize = reviewExpanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
-                (data != null && data.MergeTargetBranch != null);
+                (data != null && data.PendingMerge);
             commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
             bodySplit.BackColor = theme.Splitter;
             bodySplit.Panel1.BackColor = theme.Canvas;
@@ -567,17 +562,6 @@ namespace WordGit
         {
             base.OnHandleCreated(e);
             ApplyControlScrollbars();
-        }
-
-        private Color ColorForTone(StatusTone tone)
-        {
-            switch (tone)
-            {
-                case StatusTone.Clean: return theme.CleanInk;
-                case StatusTone.Dirty: return theme.DirtyInk;
-                case StatusTone.Error: return theme.ErrorInk;
-                default: return theme.MutedInk;
-            }
         }
 
         private void PaintComboItem(ComboBox box, DrawItemEventArgs args)
@@ -717,7 +701,7 @@ namespace WordGit
 
         private void UpdateReviewExpansion()
         {
-            var merging = data != null && data.MergeTargetBranch != null;
+            var merging = data != null && data.PendingMerge;
             var hasItems = allReviewItems.Count > 0 || remainingRevisions > 0;
             var hasFeedback = !String.IsNullOrEmpty(reviewStatus.Text);
             var shouldExpand = reviewUserExpanded.HasValue
@@ -743,7 +727,7 @@ namespace WordGit
             var cy = reviewChevron.Height / 2f;
             var r = Math.Max(3.5f, Font.Height * 0.22f);
             var emphasize = reviewExpanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
-                (data != null && data.MergeTargetBranch != null);
+                (data != null && data.PendingMerge);
             using (var brush = new SolidBrush(emphasize ? theme.Ink : theme.MutedInk))
             {
                 PointF[] points = reviewExpanded
@@ -759,7 +743,7 @@ namespace WordGit
             reviewFilter.Visible = expanded;
             reviewExpandHint.Visible = !expanded;
             var emphasize = expanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
-                (data != null && data.MergeTargetBranch != null);
+                (data != null && data.PendingMerge);
             commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
             reviewChevron.Invalidate();
             if (bodySplit.Panel1Collapsed == expanded)
@@ -1029,7 +1013,7 @@ namespace WordGit
             showQueued = false;
             var generation = ++reloadGeneration;
             ++graphGeneration;
-            var previousFilter = filter.SelectedIndex > 0 ? (string)filter.SelectedItem : null;
+            var previousFilter = SelectedFilterBranch;
             var previousSelection = Selected();
             var previousPath = DocumentPath;
             if (data == null || loadingFrame.Visible) ShowLoadingFrame();
@@ -1061,14 +1045,14 @@ namespace WordGit
                 updating = true;
                 try
                 {
-                    branch.Text = data.MergeTargetBranch == null ? "当前分支  " + data.Branch : "合入分支  " + data.MergeTargetBranch;
+                    var view = data.View ?? new StatusView();
+                    ShowLine(branch, view.Branch, null);
                     filename.Text = Path.GetFileName(data.HistoryPath);
-                    hints.SetToolTip(branch, branch.Text);
                     hints.SetToolTip(filename, data.HistoryPath);
                     filter.Items.Clear();
-                    filter.Items.Add("全部分支");
-                    filter.Items.AddRange(data.Branches);
-                    filter.SelectedIndex = previousFilter == null ? 0 : Math.Max(0, filter.Items.IndexOf(previousFilter));
+                    filter.Items.AddRange(view.BranchFilter);
+                    var previous = Array.FindIndex(view.BranchFilter, option => option.Branch != null && option.Branch == previousFilter);
+                    filter.SelectedIndex = filter.Items.Count == 0 ? -1 : Math.Max(0, previous);
                 }
                 finally { updating = false; }
                 var keep = previousSelection.Select(item => item.Id).ToArray();
@@ -1099,20 +1083,21 @@ namespace WordGit
                 }
             }
             if (!CurrentLoad(generation)) return;
-            filter.Enabled = data != null && data.Branches.Length > 0;
-            var merging = data != null && data.MergeTargetBranch != null;
-            commit.Text = merging ? "完成合并" : "提交版本";
+            filter.Enabled = data != null && filter.Items.Count > 1;
+            var merging = data != null && data.PendingMerge;
+            var commitView = data == null || data.View == null ? null : data.View.Commit;
+            if (commitView != null)
+            {
+                commit.Text = commitView.Label;
+                hints.SetToolTip(commit, commitView.Tooltip);
+            }
             commit.Enabled = data != null && !merging;
-            hints.SetToolTip(commit, merging ? "处理完剩余修订后，确认并提交合并结果。" : "保存当前文档，并提交到当前分支。");
             importReview.Enabled = data != null && data.Head != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
             compareLatest.Enabled = data != null && data.Head != null;
             var original = data != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
             remoteLinked = data != null && data.Remote != null && data.Remote.Linked;
-            var remoteCaption = data == null || data.Remote == null ? "尚未关联远程仓库" : data.Remote.Caption;
-            remoteStatus.Text = data != null && data.ProjectName != null ? "项目「" + data.ProjectName + "」 · " + remoteCaption : remoteCaption;
-            remoteStatus.ForeColor = remoteLinked ? theme.Ink : theme.MutedInk;
-            hints.SetToolTip(remoteStatus, data == null || data.Remote == null ? "" : (data.ProjectName != null ? "项目内所有稿件共用这个远程仓库。" + Environment.NewLine : "") +
-                (data.Remote.Url ?? "") + Environment.NewLine + "同步数量以最近一次获取为准。");
+            var remoteView = data == null || data.View == null ? null : data.View.Remote;
+            remoteTone = ShowLine(remoteStatus, remoteView, "muted");
             remoteSyncRow.Visible = remoteLinked;
             linkRemote.Enabled = original;
             var canFetchRemote = original && remoteLinked;
@@ -1123,7 +1108,7 @@ namespace WordGit
             // Reveal the graph as soon as it is ready: the review list needs a slow Word pass,
             // so it must not hold the whole pane on the loading surface.
             if (CurrentLoad(generation)) FinishPresentation();
-            if (loadAsync != null) SetWorkingState("正在检查修改…", StatusTone.Muted);
+            if (loadAsync != null) SetWorkingState("正在检查修改…", "muted", null);
             commentsTitle.Text = "正在读取批注与修订…";
             try
             {
@@ -1152,7 +1137,7 @@ namespace WordGit
                 var entries = request == null || request.LoadReviewItems == null ? new List<DocumentReviewItem>() :
                     request.LoadReviewItems().OrderBy(entry => entry.Page).ThenBy(entry => entry.ScopeStart)
                         .ThenBy(entry => entry.IsComment ? 0 : 1).ToList();
-                var merging = request != null && request.MergeTargetBranch != null;
+                var merging = request != null && request.PendingMerge;
                 var wordCount = merging && request.DocumentRevisionCount != null ? request.DocumentRevisionCount() : 0;
                 if (!CurrentLoad(generation) || data != request) return false;
                 reviewSignature = signature;
@@ -1223,7 +1208,7 @@ namespace WordGit
                 data.CanResolveRevisions && data.ResolveReviewItem != null;
             acceptRevision.Enabled = enabled;
             rejectRevision.Enabled = enabled;
-            if (data != null && data.MergeTargetBranch != null)
+            if (data != null && data.PendingMerge)
                 commit.Enabled = !loading && reviewItemsCurrent && !resolvingRevision && remainingRevisions == 0 && data.CanResolveRevisions;
         }
 
@@ -1302,14 +1287,35 @@ namespace WordGit
             args.DrawFocusRectangle();
         }
 
-        private void SetWorkingState(string text, StatusTone tone)
+        private void SetWorkingState(string text, string tone, string tooltip)
         {
             workingTone = tone;
             working.Text = text;
-            working.ForeColor = ColorForTone(tone);
-            hints.SetToolTip(working, text);
+            working.ForeColor = theme.ToneInk(tone);
+            hints.SetToolTip(working, tooltip ?? text);
         }
 
+        // Shows a kernel line on a label and returns its tone; an absent line clears the label.
+        private string ShowLine(Label label, ViewLine line, string fallbackTone)
+        {
+            var tone = line == null ? fallbackTone ?? "normal" : line.Tone;
+            label.Text = line == null ? "" : line.Label;
+            label.ForeColor = theme.ToneInk(tone);
+            hints.SetToolTip(label, line == null ? "" : line.Tooltip ?? line.Label);
+            return tone;
+        }
+
+        private string SelectedFilterBranch
+        {
+            get
+            {
+                var option = filter.SelectedItem as BranchOption;
+                return option == null ? null : option.Branch;
+            }
+        }
+
+        // The kernel's working-copy line (WorkingView) for Word's saved flag. While Word reports
+        // unsaved edits the last known lines suffice; a saved file is read again when it changed.
         internal async void UpdateWorkingState()
         {
             UiThread.EnsureContext();
@@ -1317,42 +1323,48 @@ namespace WordGit
             var request = data;
             var generation = reloadGeneration;
             var text = "";
-            var tone = StatusTone.Muted;
+            var tone = "muted";
+            string tooltip = null;
             workingQuery = true;
             try
             {
                 if (request != null)
                 {
-                    var state = request.IsSaved == null ? request.WorkingState() :
-                        (!request.IsSaved() ? WorkingCopyState.Unsaved : await Task.Run(request.WorkingState));
+                    var view = request.Working;
+                    var saved = request.IsSaved == null || request.IsSaved();
+                    if ((saved || view == null) && request.WorkingState != null)
+                        view = request.IsSaved == null ? request.WorkingState() : await Task.Run(request.WorkingState);
                     if (!CurrentLoad(generation) || data != request) return;
-                    // Editing may continue while the saved file is being checked.
-                    if (request.IsSaved != null && !request.IsSaved()) state = WorkingCopyState.Unsaved;
-                    switch (state)
+                    if (view != null)
                     {
-                        case WorkingCopyState.NoCommit: text = "尚无提交"; tone = StatusTone.Muted; break;
-                        case WorkingCopyState.Unsaved: text = "有未保存修改"; tone = StatusTone.Dirty; break;
-                        case WorkingCopyState.Changed: text = "有未提交修改"; tone = StatusTone.Dirty; break;
-                        case WorkingCopyState.Clean: text = "与最新提交一致"; tone = StatusTone.Clean; break;
+                        request.Working = view;
+                        // Editing may continue while the saved file is being checked.
+                        var line = view.For(request.IsSaved == null || request.IsSaved());
+                        if (line != null)
+                        {
+                            text = line.Label;
+                            tone = line.Tone;
+                            tooltip = line.Tooltip;
+                        }
                     }
                 }
             }
             catch (COMException) { return; }
             catch (InvalidComObjectException) { return; }
-            catch (IOException) { text = "暂无法读取修改状态"; tone = StatusTone.Error; }
-            catch (UnauthorizedAccessException) { text = "暂无法读取修改状态"; tone = StatusTone.Error; }
-            catch (InvalidOperationException) { text = "暂无法读取修改状态"; tone = StatusTone.Error; }
+            catch (IOException) { text = "暂无法读取修改状态"; tone = "error"; }
+            catch (UnauthorizedAccessException) { text = "暂无法读取修改状态"; tone = "error"; }
+            catch (InvalidOperationException) { text = "暂无法读取修改状态"; tone = "error"; }
             catch (Exception error)
             {
                 // async void: anything that escapes would surface in Word's message loop.
                 AppPaths.LogError("working state: " + error);
                 text = "暂无法读取修改状态";
-                tone = StatusTone.Error;
+                tone = "error";
             }
             finally { workingQuery = false; }
             if (!CurrentLoad(generation) || data != request) return;
             if (working.Text == text && workingTone == tone) return;
-            SetWorkingState(text, tone);
+            SetWorkingState(text, tone, tooltip);
         }
 
         private void LoadGraph(string[] keep)
@@ -1367,7 +1379,7 @@ namespace WordGit
             if (request == null) return;
             var generation = ++graphGeneration;
             graphError = null;
-            var selectedBranch = filter.SelectedIndex > 0 ? (string)filter.SelectedItem : null;
+            var selectedBranch = SelectedFilterBranch;
             graphLoading = true;
             graph.Enabled = false;
             preview.Enabled = compare.Enabled = false;
@@ -1469,7 +1481,7 @@ namespace WordGit
                 args.Graphics.SetClip(args.ClipBounds, System.Drawing.Drawing2D.CombineMode.Intersect);
                 TextRenderer.DrawText(args.Graphics, Title(revision), Font, new Rectangle(area.X + 3, top, area.Width - 8, height),
                     selected ? theme.SelectionStrongFg : theme.Ink, flags | TextFormatFlags.PreserveGraphicsClipping);
-                TextRenderer.DrawText(args.Graphics, Metadata(revision), Font, new Rectangle(area.X + 3, top + height, area.Width - 8, height),
+                TextRenderer.DrawText(args.Graphics, revision.Meta, Font, new Rectangle(area.X + 3, top + height, area.Width - 8, height),
                     selected ? theme.SelectionStrongFg : theme.MutedInk, flags | TextFormatFlags.PreserveGraphicsClipping);
                 PaintReferences(args.Graphics, revision.References,
                     new Rectangle(area.X + 3, top + 2 * height + 2, area.Width - 8, height + 2), selected);
@@ -1513,11 +1525,6 @@ namespace WordGit
         private static string Title(Revision revision)
         {
             return revision.Subject;
-        }
-
-        private static string Metadata(Revision revision, string dateFormat = "MM-dd HH:mm")
-        {
-            return revision.Id.Substring(0, 8) + "  ·  " + revision.Author + "  ·  " + revision.Date.ToLocalTime().ToString(dateFormat);
         }
 
         private Revision[] Selected()

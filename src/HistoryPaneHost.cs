@@ -162,16 +162,15 @@ namespace WordGit
                 var workingCopy = new WorkingCopy(path, () => client.WorkingState(path));
                 return new HistoryPaneData
                 {
-                    DocumentPath = path, HistoryPath = AddInContext.HistoryPath(path, review), Branch = status.Branch,
-                    Head = status.Head, Branches = status.Branches, InitialHistory = status.Commits,
-                    MergeTargetBranch = review != null && review.IsPendingMerge ? review.Branch : null,
+                    DocumentPath = path, HistoryPath = AddInContext.HistoryPath(path, review),
+                    Head = status.Head, InitialHistory = status.Commits,
+                    View = status.View, Working = status.Working,
                     Load = name => client.History(path, name),
-                    WorkingState = workingCopy.State, Remote = status.Remote,
-                    ProjectName = status.Project == null ? null : status.Project.Name
+                    WorkingState = workingCopy.State, Remote = status.Remote
                 };
             });
             result.IsSaved = () => (bool)((dynamic)document).Saved;
-            var pendingMerge = result.MergeTargetBranch != null;
+            var pendingMerge = result.PendingMerge;
             result.LoadReviewItems = () => WordDocuments.ReviewItems(document, !pendingMerge);
             result.ReviewSignature = () => WordDocuments.ReviewSignature(document);
             result.CanResolveRevisions = !readOnly;

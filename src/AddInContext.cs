@@ -167,7 +167,8 @@ namespace WordGit
         }
 
         // The commit message dialog, with the kernel's change summary behind its suggestion button.
-        internal string AskCommitMessage(object document, string path, string title, string initial)
+        // accept names the confirm button (the kernel's commitDialog.ok); null keeps "提交".
+        internal string AskCommitMessage(object document, string path, string title, string initial, string accept = null)
         {
             string snapshot = null;
             if (document != null)
@@ -197,7 +198,7 @@ namespace WordGit
                     if (cached == null)
                         cached = await Task.Run(() => client.DiffSummary(path, null, snapshot), token);
                     return await CommitAssistant.GenerateAsync(cached, docName, token);
-                });
+                }, accept);
             }
             finally
             {

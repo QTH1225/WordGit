@@ -71,8 +71,7 @@ namespace WordGit
             layout.Controls.Add(fileRow, 0, 0);
             BasisPicker.Items.Add("请选择实际发出的送审版本");
             foreach (var revision in revisions)
-                BasisPicker.Items.Add(revision.Id.Substring(0, 8) + " · " +
-                    revision.Date.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + " · " + revision.Subject);
+                BasisPicker.Items.Add(revision.Label);
             BasisPicker.SelectedIndex = 0;
             layout.Controls.Add(Field("送审版本", BasisPicker), 0, 1);
             var target = new TextBox { Name = "targetBranch", Text = currentBranch, Dock = DockStyle.Fill, ReadOnly = true, AccessibleName = "合入分支" };

@@ -11,14 +11,13 @@ namespace WordGit
     // install it from a ZIP the user downloaded elsewhere.
     internal static class GitSetup
     {
+        // The kernel reports a missing Git with the error code git_missing.
         internal static bool IsMissingGit(Exception error)
         {
             for (var current = error; current != null; current = current.InnerException)
             {
-                var message = current.Message ?? "";
-                if (message.IndexOf("找不到 Git", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    message.IndexOf("无法启动 git", StringComparison.OrdinalIgnoreCase) >= 0)
-                    return true;
+                var service = current as ServiceException;
+                if (service != null && service.Code == "git_missing") return true;
             }
             return false;
         }

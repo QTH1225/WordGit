@@ -38,19 +38,24 @@ namespace WordGit
                 VerifyWorkspaceCloseDialog(args[0]);
                 VerifyDataDirectoryDialog(args[0]);
                 using (var history = new HistoryDialog("论文独创性声明.docx", graph, true, one, "main",
-                    new[] { "main", "review" }, branch => branch == "review" ? Linear(items[2], items[3]) : graph))
+                    PaneView("当前分支  main").BranchFilter, branch => branch == "review" ? Linear(items[2], items[3]) : graph))
                 {
                     Render(history, Path.Combine(args[0], "history-graph.png"));
                     history.Size = history.MinimumSize;
                     Render(history, Path.Combine(args[0], "history-graph-min.png"));
                     var grid = Descendants(history).OfType<DataGridView>().Single();
+                    if ((string)grid.Rows[1].Cells[2].Value != items[1].ShortId || (string)grid.Rows[1].Cells[4].Value != items[1].DateText)
+                        throw new InvalidOperationException("Version list did not show the kernel's short id and time");
                     grid.Rows[2].Selected = true;
                     if (Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.Preview)).Enabled ||
                         !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.Compare)).Enabled)
                         throw new InvalidOperationException("Invalid actions for multi-selection");
                     var filter = Descendants(history).OfType<ComboBox>().Single();
-                    filter.SelectedItem = "review";
-                    if (grid.RowCount != 2 || !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.SwitchBranch)).Enabled ||
+                    if (filter.Items.Count != 3 || filter.Text != "全部分支")
+                        throw new InvalidOperationException("Version list did not show the kernel's branch filter");
+                    SelectBranch(filter, "review");
+                    if (grid.RowCount != 2 || history.SelectedBranch != "review" ||
+                        !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.SwitchBranch)).Enabled ||
                         !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.MergeBranch)).Enabled)
                         throw new InvalidOperationException("Invalid filtered branch state");
                     Render(history, Path.Combine(args[0], "history-branch-min.png"));
@@ -208,6 +213,24 @@ namespace WordGit
                 if (body != null || subject.Multiline || branch.AcceptButton == null)
                     throw new InvalidOperationException("The branch-name dialog acquired a commit body field");
                 Render(branch, Path.Combine(output, "create-branch-input.png"));
+            }
+            // A merge draft's commit dialog comes entirely from the kernel's status view.
+            var merge = StatusView.From(KernelJson("{ 'pendingMerge': true, 'commitDialog': { 'title': '完成合并到「论文.docx」 · main', " +
+                "'defaultMessage': '合并审阅稿', 'ok': '完成合并' } }")).CommitDialog;
+            using (var form = Dialogs.CommitForm(merge.Title, merge.DefaultMessage, out subject, out body, false, null, merge.Ok))
+            {
+                if (subject.Text != "合并审阅稿" || Named<Button>(form, "commitAccept").Text != "完成合并" ||
+                    Named<Label>(form, "commitHeading").Text != "完成合并到「论文.docx」 · main")
+                    throw new InvalidOperationException("The merge commit dialog did not show the kernel's texts");
+            }
+            // A merge/collaboration conflict carries its dialog title and heading.
+            var plan = CollaborationPlan.From(KernelJson("{ 'decisions': [], 'conflicts': [ { 'original': '原文 很长', 'local': '本地改法', " +
+                "'remote': '远端改法', 'title': 'WordGit · 处理冲突 1 / 2', 'heading': '双方修改了同一处 · 原文「原文 很长」' } ] }"));
+            using (var conflict = CollaborationReview.ConflictForm(plan.Conflicts[0]))
+            {
+                Render(conflict, Path.Combine(output, "collaboration-conflict.png"));
+                if (conflict.Text != "WordGit · 处理冲突 1 / 2" || Named<Label>(conflict, "conflictHeading").Text != "双方修改了同一处 · 原文「原文 很长」")
+                    throw new InvalidOperationException("The conflict dialog did not show the kernel's title and heading");
             }
             using (var form = Dialogs.CommitForm("提交到「论文独创性声明.docx」 · main", "", out subject, out body, false,
                 token => System.Threading.Tasks.Task.FromResult(new CommitSuggestion
@@ -375,7 +398,8 @@ namespace WordGit
         private static void VerifyHistoryPane(string output, List<Revision> items, CommitHistory graph, string mainTip, string reviewTip)
         {
             var current = "main";
-            var state = WorkingCopyState.Clean;
+            var state = CleanCopy;
+            var saved = true;
             var selected = new List<string>();
             using (var host = new Form { ClientSize = new Size(420, 520), ForeColor = Color.White })
             using (var pane = new HistoryPane { Dock = DockStyle.Fill })
@@ -383,10 +407,10 @@ namespace WordGit
                 host.Controls.Add(pane);
                 pane.Bind(() => new HistoryPaneData
                 {
-                    DocumentPath = @"C:\test\论文.docx", HistoryPath = @"C:\test\论文.docx", Branch = current,
-                    Head = current == "main" ? mainTip : reviewTip, Branches = new[] { "main", "review" },
+                    DocumentPath = @"C:\test\论文.docx", HistoryPath = @"C:\test\论文.docx",
+                    Head = current == "main" ? mainTip : reviewTip, View = PaneView("当前分支  " + current),
                     Load = filter => filter == "review" ? Linear(items[2], items[3]) : graph,
-                    WorkingState = () => state,
+                    WorkingState = () => state, IsSaved = () => saved,
                     LoadReviewItems = () => new List<DocumentReviewItem> {
                         DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 2, Author = "导师", Text = "请补充试验条件。", ScopeStart = 12 }),
                         DocumentReviewItem.ForComment(new DocumentComment { Index = 2, Page = 5, Author = "作者", Text = "这一段需要核对数据。", ScopeStart = 80 }),
@@ -437,7 +461,9 @@ namespace WordGit
                     throw new InvalidOperationException("History pane sent the wrong revisions");
                 var branchLabel = Named<Label>(pane, "paneBranch");
                 var workingLabel = Named<Label>(pane, "paneWorkingState");
-                filterBox.SelectedItem = "review";
+                if (filterBox.Text != "全部分支" || filterBox.Items.Count != 3)
+                    throw new InvalidOperationException("The pane did not list the kernel's branch filter");
+                SelectBranch(filterBox, "review");
                 if (grid.RowCount != 2 || branchLabel.Text != "当前分支  main")
                     throw new InvalidOperationException("Branch filtering changed the current branch");
                 var compareLatest = Named<Button>(pane, "compareLatest");
@@ -446,23 +472,26 @@ namespace WordGit
                     throw new InvalidOperationException("Latest comparison must ignore the selected row and filter");
                 var commit = Named<Button>(pane, "commit");
                 commit.PerformClick();
-                if (!commit.Enabled || selected.Last() != "Commit::")
+                if (!commit.Enabled || commit.Text != "提交版本" || selected.Last() != "Commit::")
                     throw new InvalidOperationException("Pane commit must target its current document and branch");
                 var import = Named<Button>(pane, "importReview");
                 import.PerformClick();
                 if (!import.Enabled || selected.Last() != "ImportReview::")
                     throw new InvalidOperationException("Pane review import did not target its document");
-                state = WorkingCopyState.Unsaved;
-                pane.UpdateWorkingState();
-                if (workingLabel.Text != "有未保存修改")
-                    throw new InvalidOperationException("Unsaved status was not displayed");
-                state = WorkingCopyState.Changed;
-                pane.UpdateWorkingState();
-                if (workingLabel.Text != "有未提交修改")
-                    throw new InvalidOperationException("Uncommitted status was not displayed");
+                // The kernel's working lines are shown verbatim; Word's saved flag picks one of the two.
+                PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "与最新提交一致"; });
+                if (workingLabel.ForeColor != PaneTheme.Light.CleanInk)
+                    throw new InvalidOperationException("The clean tone was not mapped to the clean ink");
+                saved = false;
+                PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "有未保存修改"; });
+                if (workingLabel.ForeColor != PaneTheme.Light.DirtyInk)
+                    throw new InvalidOperationException("Unsaved status was not displayed with the dirty ink");
+                saved = true;
+                state = ChangedCopy;
+                PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "有未提交修改"; });
                 current = "review";
                 pane.Reload();
-                if ((string)filterBox.SelectedItem != "review" || branchLabel.Text != "当前分支  review")
+                if (SelectedBranchValue(filterBox) != "review" || branchLabel.Text != "当前分支  review")
                     throw new InvalidOperationException("History pane did not refresh the current branch");
                 host.ClientSize = new Size(300, 440);
                 Render(host, Path.Combine(output, "history-pane-narrow.png"));
@@ -497,13 +526,16 @@ namespace WordGit
                 pane.Bind(() => new HistoryPaneData
                 {
                     DocumentPath = @"C:\test\独立备忘.docx", HistoryPath = @"C:\test\独立备忘.docx",
-                    Branch = "main", Head = null, Branches = new string[0], ProjectName = "项目外文件",
-                    Load = filter => CommitHistory.Empty, WorkingState = () => WorkingCopyState.NoCommit,
+                    Head = null, View = PaneView("当前分支  main", filter: "[ { 'value': '', 'label': '全部分支' } ]"),
+                    Load = filter => CommitHistory.Empty, WorkingState = () => NoCommitCopy,
                     LoadReviewItems = () => new List<DocumentReviewItem>()
                 }, (path, action, first, second) => { });
                 pane.Reload();
                 if (!Descendants(pane).OfType<SplitContainer>().Single().Panel1Collapsed)
                     throw new InvalidOperationException("Empty review section did not auto-collapse");
+                if (Named<Label>(pane, "paneWorkingState").Text != "尚无提交" || Named<Label>(pane, "remoteStatus").Text != "尚未关联远程仓库" ||
+                    Named<Label>(pane, "remoteStatus").ForeColor != PaneTheme.Light.MutedInk || Named<ComboBox>(pane, "branchFilter").Enabled)
+                    throw new InvalidOperationException("The empty document did not show the kernel's lines");
                 Render(host, Path.Combine(output, "history-pane-empty.png"));
                 var emptyGrid = Descendants(pane).OfType<DataGridView>().Single();
                 if (emptyGrid.Height < 300)
@@ -531,9 +563,9 @@ namespace WordGit
                     pane.Bind(() => new HistoryPaneData
                     {
                         DocumentPath = @"C:\test\论文.docx", HistoryPath = @"C:\test\论文.docx",
-                        Branch = "main", Head = mainTip, Branches = new[] { "main", "review" },
-                        Load = filter => graph, WorkingState = () => WorkingCopyState.Changed,
-                        Remote = new RemoteState { Url = "https://github.com/owner/paper.git", RemoteBranch = "main", RemoteTip = reviewTip, LocalTip = mainTip, Ahead = 2, Behind = 1 },
+                        Head = mainTip, View = PaneView("当前分支  main", LinkedRemote),
+                        Load = filter => graph, WorkingState = () => ChangedCopy,
+                        Remote = new RemoteState { Url = "https://github.com/owner/paper.git" },
                         LoadReviewItems = () => new List<DocumentReviewItem> {
                             DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 2, Author = "导师", Text = "请补充试验条件。", ScopeStart = 12 }),
                             new DocumentReviewItem { Index = 1, Page = 3, Author = "作者", Text = "新增试验方法。", ScopeStart = 40, RevisionType = 1 }
@@ -552,8 +584,8 @@ namespace WordGit
         {
             return new HistoryPaneData {
                 DocumentPath = @"C:\test\异步稿件.docx", HistoryPath = @"C:\test\异步稿件.docx",
-                Branch = branch, Head = items.Revisions[0].Id, Branches = new[] { "main", "review" },
-                Load = filter => items, WorkingState = () => WorkingCopyState.Clean,
+                Head = items.Revisions[0].Id, View = PaneView("当前分支  " + branch), Working = CleanCopy,
+                Load = filter => items, WorkingState = () => CleanCopy,
                 LoadReviewItems = () => new List<DocumentReviewItem>()
             };
         }
@@ -619,7 +651,7 @@ namespace WordGit
                         throw new InvalidOperationException("Document hashing ran on the UI thread");
                     workingEntered.Set();
                     if (!workingRelease.Wait(4000)) throw new InvalidOperationException("Working-state gate timed out");
-                    return WorkingCopyState.Clean;
+                    return CleanCopy;
                 };
                 metadata.SetResult(snapshot);
                 PumpUntil(() => graphEntered.IsSet);
@@ -687,15 +719,15 @@ namespace WordGit
             {
                 File.WriteAllText(path, "first");
                 var modified = File.GetLastWriteTimeUtc(path);
-                var state = "clean";
+                var state = CleanCopy;
                 var reads = 0;
                 var copy = new WorkingCopy(path, () => { reads++; return state; });
-                if (copy.State() != WorkingCopyState.Clean || copy.State() != WorkingCopyState.Clean || reads != 1)
+                if (copy.State() != CleanCopy || copy.State() != CleanCopy || reads != 1)
                     throw new InvalidOperationException("An unchanged saved file caused repeated checks");
-                state = "changed";
+                state = ChangedCopy;
                 File.WriteAllText(path, "newer");
                 File.SetLastWriteTimeUtc(path, modified.AddSeconds(1));
-                if (copy.State() != WorkingCopyState.Changed || copy.State() != WorkingCopyState.Changed || reads != 2)
+                if (copy.State() != ChangedCopy || copy.State() != ChangedCopy || reads != 2)
                     throw new InvalidOperationException("A same-size save did not refresh the working state");
             }
             finally { File.Delete(path); }
@@ -731,7 +763,7 @@ namespace WordGit
                     var submit = Named<Button>(pane, "commit");
                     PumpUntil(() => !frame.Visible && submit.Enabled);
                     var filter = Named<ComboBox>(pane, "branchFilter");
-                    filter.SelectedItem = "review";
+                    SelectBranch(filter, "review");
                     var preview = Named<Button>(pane, "preview");
                     PumpUntil(() => preview.Enabled);
                     var grid = Descendants(pane).OfType<DataGridView>().Single();
@@ -741,7 +773,7 @@ namespace WordGit
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     for (var i = 0; i < 10; i++) panes.Show(window, path, load, open);
                     Application.DoEvents();
-                    if (reads != 1 || frame.Visible || (string)filter.SelectedItem != "review" ||
+                    if (reads != 1 || frame.Visible || SelectedBranchValue(filter) != "review" ||
                         grid.SelectedRows.Count != 1 || grid.SelectedRows[0].Index != 2)
                         throw new InvalidOperationException("Showing an open pane reloaded or reset its selection");
                     Console.WriteLine("PASS: ten repeated pane clicks " + clock.ElapsedMilliseconds + " ms, zero extra loads.");
@@ -870,8 +902,9 @@ namespace WordGit
             {
                 host.Controls.Add(pane);
                 pane.Bind(() => new HistoryPaneData {
-                    DocumentPath = @"C:\test\审阅.docx", HistoryPath = @"C:\test\审阅.docx", Branch = "main",
-                    Branches = new string[0], Load = branch => CommitHistory.Empty, WorkingState = () => WorkingCopyState.Unsaved,
+                    DocumentPath = @"C:\test\审阅.docx", HistoryPath = @"C:\test\审阅.docx",
+                    View = PaneView(merging ? "合入分支  main" : "当前分支  main", merging: merging),
+                    Load = branch => CommitHistory.Empty, WorkingState = () => WorkingFor("review", "合并审阅稿", "dirty"),
                     LoadReviewItems = () => {
                         if (failReviewRead) throw new NullReferenceException("模拟 Word 读取修订时返回空对象");
                         return pending.ToList();
@@ -881,7 +914,7 @@ namespace WordGit
                         return signature;
                     },
                     NavigateReviewItem = item => navigated.Add(item.Text),
-                    CanResolveRevisions = editable, MergeTargetBranch = merging ? "main" : null,
+                    CanResolveRevisions = editable,
                     DocumentRevisionCount = () => nativeCount,
                     ResolveReviewItem = (item, accept) => {
                         if (fail) return false;
@@ -904,7 +937,7 @@ namespace WordGit
                 var reviewFilter = Named<ComboBox>(pane, "reviewFilter");
                 reviewFilter.SelectedItem = "批注";
                 if (finish.Enabled || finish.Text != "完成合并" || reviewTitle.Text != "剩余修订 3 条 · 批注 1" ||
-                    Named<Label>(pane, "paneBranch").Text != "合入分支  main")
+                    Named<Label>(pane, "paneBranch").Text != "合入分支  main" || Named<Label>(pane, "paneWorkingState").Text != "合并审阅稿")
                     throw new InvalidOperationException("Filtering comments hid the pending revisions or enabled merge");
                 reviewFilter.SelectedItem = "全部";
                 var list = Named<ListBox>(pane, "reviewList");
@@ -1095,10 +1128,11 @@ namespace WordGit
             var actions = new List<HistoryAction>();
             string lastFilter = null;
             var data = new HistoryPaneData {
-                DocumentPath = @"C:\test\当前稿.docx", HistoryPath = @"C:\test\当前稿.docx", Branch = "main", Head = items[0].Id,
-                Branches = new[] { "main", ReferenceText.RemotePrefix + "main" },
+                DocumentPath = @"C:\test\当前稿.docx", HistoryPath = @"C:\test\当前稿.docx", Head = items[0].Id,
+                View = PaneView("当前分支  main", LinkedRemote, "[ { 'value': '', 'label': '全部分支' }, { 'value': 'main', 'label': 'main' }, " +
+                    "{ 'value': 'refs/remotes/origin/main', 'label': '远程 origin/main' } ]"),
                 Load = filter => { lastFilter = filter; return filter == null ? graph : Linear(items[0], items[1]); },
-                WorkingState = () => WorkingCopyState.Clean,
+                WorkingState = () => CleanCopy,
                 LoadReviewItems = () => new List<DocumentReviewItem>(),
                 Remote = new RemoteState { Url = "https://github.com/owner/paper.git", RemoteBranch = "main", RemoteTip = items[2].Id, LocalTip = items[0].Id, Ahead = 2, Behind = 1 }
             };
@@ -1109,16 +1143,17 @@ namespace WordGit
                 pane.Bind(() => data, (path, action, first, second) => actions.Add(action));
                 pane.Reload();
                 Render(host, Path.Combine(output, "remote-history-pane.png"));
-                if (!Named<Label>(pane, "remoteStatus").Text.Contains("领先 2 / 落后 1"))
-                    throw new InvalidOperationException("Remote synchronization state is missing");
+                var remoteLine = Named<Label>(pane, "remoteStatus");
+                if (remoteLine.Text != "项目「论文」 · origin/main · 领先 2 / 落后 1" || remoteLine.ForeColor != PaneTheme.Light.Ink)
+                    throw new InvalidOperationException("Remote synchronization line is not the kernel's");
                 host.Show();
                 foreach (var name in new[] { "fetchRemote", "pullRemote", "pushRemote" })
                     Named<Button>(pane, name).PerformClick();
                 if (!actions.SequenceEqual(new[] { HistoryAction.FetchRemote, HistoryAction.PullRemote, HistoryAction.PushRemote }))
                     throw new InvalidOperationException("Remote buttons sent the wrong actions");
                 var filter = Named<ComboBox>(pane, "branchFilter");
-                filter.SelectedItem = ReferenceText.RemotePrefix + "main";
-                if (lastFilter != ReferenceText.RemotePrefix + "main" || Named<DataGridView>(pane, "commitGraph").RowCount != 2)
+                SelectBranch(filter, "refs/remotes/origin/main");
+                if (filter.Text != "远程 origin/main" || lastFilter != "refs/remotes/origin/main" || Named<DataGridView>(pane, "commitGraph").RowCount != 2)
                     throw new InvalidOperationException("Remote branch view did not load its own history");
                 host.ClientSize = new Size(300, 520);
                 Render(host, Path.Combine(output, "remote-history-narrow.png"));
@@ -1159,13 +1194,24 @@ namespace WordGit
                 if (dialog.Action != ProjectAction.Create || dialog.SelectedFolder != Path.GetFullPath(output))
                     throw new InvalidOperationException("Project creation lost the folder");
             }
-            var overview = new ProjectOverview { Root = @"C:\稿件\毕业设计", Url = "https://git.example.com/team/thesis.git",
-                Untracked = new[] { "附录/草稿.docx" } };
-            overview.Files.Add(new ProjectOverview.File { Id = "thesis-1111", Path = "论文.docx", Branch = "main", WorkingState = "clean",
-                Remote = new RemoteState { Url = overview.Url, LocalTip = "a", RemoteTip = "b", Ahead = 1, Behind = 0 } });
-            overview.Files.Add(new ProjectOverview.File { Id = "ch1-2222", Path = "章节/第一章.docx", Branch = "老师返稿", WorkingState = "changed",
-                Remote = new RemoteState { Url = overview.Url, LocalTip = "a" } });
-            overview.IncomingFiles.Add(new ProjectOverview.Incoming { Id = "答辩-3fa2", Path = "答辩/答辩稿.docx" });
+            // A project/status `project` as views.rs fills it in.
+            const string files =
+                "{ 'id': 'thesis-1111', 'path': '论文.docx', 'branch': 'main', 'workingState': 'clean', " +
+                "  'view': { 'local': '与最新提交一致', 'remote': '领先 1 / 落后 0', 'state': '与最新提交一致 · 领先 1 / 落后 0', 'tone': 'normal' } }, " +
+                "{ 'id': 'ch1-2222', 'path': '章节/第一章.docx', 'branch': '老师返稿', 'workingState': 'changed', " +
+                "  'view': { 'local': '有未提交修改', 'remote': '尚未推送', 'state': '有未提交修改 · 尚未推送', 'tone': 'normal' } }";
+            const string missing =
+                ", { 'id': 'old-3333', 'path': '旧稿.docx', 'branch': 'main', 'workingState': 'missing', " +
+                "  'view': { 'local': '文件不在原位置', 'remote': null, 'state': '文件不在原位置', 'tone': 'warning' } }";
+            Func<string, ProjectOverview> project = extra => ProjectOverview.From(KernelJson(
+                "{ 'root': 'C:\\\\稿件\\\\毕业设计', 'url': 'https://git.example.com/team/thesis.git', 'untracked': [ '附录/草稿.docx' ], " +
+                "'files': [ " + files + extra + " ], " +
+                "'incoming': [ { 'id': '答辩-3fa2', 'path': '答辩/答辩稿.docx', 'blocked': false, " +
+                "  'view': { 'local': '尚未获取', 'remote': '协作者新增', 'state': '协作者新增 · 尚未获取', 'tone': 'muted' } } ], " +
+                "'view': { 'name': '毕业设计', 'title': 'WordGit · 项目「毕业设计」', 'folder': '项目文件夹：C:\\\\稿件\\\\毕业设计', " +
+                "  'remote': '远程仓库：https://git.example.com/team/thesis.git', " +
+                "  'untracked': { 'local': '尚未提交', 'remote': null, 'state': '尚未提交', 'tone': 'muted' } } }"));
+            var overview = project("");
             using (var dialog = ProjectDialog.ForProject(overview))
             {
                 Render(dialog, Path.Combine(output, "project-overview.png"));
@@ -1173,8 +1219,14 @@ namespace WordGit
                 Render(dialog, Path.Combine(output, "project-overview-min.png"));
                 var list = dialog.Documents;
                 if (list.Items.Count != 4 || list.Items[0].SubItems[3].Text != "领先 1 / 落后 0" || list.Items[1].SubItems[3].Text != "尚未推送" ||
+                    list.Items[2].SubItems[2].Text != "尚未获取" || list.Items[2].SubItems[3].Text != "协作者新增" ||
+                    list.Items[3].SubItems[2].Text != "尚未提交" || list.Items[3].SubItems[3].Text != "—" ||
                     list.Items[2].Tag != null || (string)list.Items[3].Tag != @"C:\稿件\毕业设计\附录\草稿.docx")
                     throw new InvalidOperationException("Project overview lists the wrong documents");
+                if (dialog.Text != "WordGit · 项目「毕业设计」" || Named<Label>(dialog, "projectFolder").Text != @"项目文件夹：C:\稿件\毕业设计" ||
+                    Named<Label>(dialog, "projectRemote").Text != "远程仓库：https://git.example.com/team/thesis.git" ||
+                    list.Items[2].ForeColor != SystemColors.GrayText)
+                    throw new InvalidOperationException("Project overview did not show the kernel's texts");
                 if (!Named<Button>(dialog, "projectFetch").Enabled || !Named<Button>(dialog, "projectPush").Enabled ||
                     !Named<Button>(dialog, "projectReceive").Enabled ||
                     Named<Button>(dialog, "projectOpen").Enabled || Named<Button>(dialog, "projectRelink").Enabled)
@@ -1185,13 +1237,14 @@ namespace WordGit
                 if (dialog.Action != ProjectAction.Open || dialog.SelectedDocument != @"C:\稿件\毕业设计\章节\第一章.docx")
                     throw new InvalidOperationException("Project overview opened the wrong document");
             }
-            overview.Files.Add(new ProjectOverview.File { Id = "old-3333", Path = "旧稿.docx", Branch = "main", WorkingState = "missing" });
+            overview = project(missing);
             using (var dialog = ProjectDialog.ForProject(overview))
             {
                 dialog.Show();
                 var list = dialog.Documents;
                 list.Items[2].Selected = true;
-                if (Named<Button>(dialog, "projectOpen").Enabled || !Named<Button>(dialog, "projectRelink").Enabled)
+                if (Named<Button>(dialog, "projectOpen").Enabled || !Named<Button>(dialog, "projectRelink").Enabled ||
+                    list.Items[2].SubItems[3].Text != "—" || list.Items[2].ForeColor != Color.FromArgb(176, 92, 0))
                     throw new InvalidOperationException("Missing project file must enable relink and disable open");
             }
             VerifyWorkspacePane(output);
@@ -1207,12 +1260,21 @@ namespace WordGit
                 var cache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
                 var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var selectedFolders = new List<string>();
-                WorkspaceProjectSummary projectSummary = new WorkspaceProjectSummary
-                {
-                    Root = @"C:\稿件\毕业设计",
-                    Url = "https://git.example.com/team/thesis.git",
-                    MissingCount = 1
-                };
+                // workspace/list responses as the kernel sends them (views.rs adds every `view`).
+                var inProject = true;
+                var project = "'project': { 'root': 'C:\\\\稿件\\\\毕业设计', 'url': 'https://git.example.com/team/thesis.git', 'missingCount': 1, " +
+                    "'view': { 'label': 'WordGit 项目 · 已关联远程 · 1 份待关联', 'tone': 'warning', " +
+                    "'tooltip': '项目目录：C:\\\\稿件\\\\毕业设计\\n远程：https://git.example.com/team/thesis.git' } }";
+                var appendix = WorkspaceListing.From(KernelJson("{ 'entries': [ { 'name': '实验数据.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\附录\\\\实验数据.docx', " +
+                    "'directory': false, 'gitState': 'clean', 'ahead': 0, 'behind': 0, " +
+                    "'view': { 'badge': '', 'tone': 'normal', 'tooltip': 'C:\\\\稿件\\\\毕业设计\\\\附录\\\\实验数据.docx\\n状态：与最新提交一致' } } ] }"));
+                Func<WorkspaceListing> top = () => WorkspaceListing.From(KernelJson("{ 'truncated': true, 'limit': 500, 'total': 520, 'entries': [ " +
+                    "{ 'name': '附录', 'path': 'C:\\\\稿件\\\\毕业设计\\\\附录', 'directory': true }, " +
+                    "{ 'name': '论文.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\论文.docx', 'directory': false, 'gitState': 'changed', 'ahead': 1, 'behind': 0, " +
+                    "  'view': { 'badge': '● ↑1', 'tone': 'dirty', 'tooltip': 'C:\\\\稿件\\\\毕业设计\\\\论文.docx\\n状态：有未提交修改\\n领先远程 1 个版本' } }, " +
+                    "{ 'name': '草稿.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\草稿.docx', 'directory': false, 'gitState': 'untracked', 'ahead': 0, 'behind': 0, " +
+                    "  'view': { 'badge': '未提交', 'tone': 'muted', 'tooltip': 'C:\\\\稿件\\\\毕业设计\\\\草稿.docx\\n状态：尚未纳入版本' } } ]" +
+                    (inProject ? ", " + project : "") + " }"));
                 var tabs = new[]
                 {
                     new WorkspaceTab(@"C:\稿件\毕业设计\论文.docx", true),
@@ -1221,22 +1283,7 @@ namespace WordGit
                 };
                 var callbacks = new WorkspaceHost
                 {
-                    ReadFolder = folder => folder == @"C:\稿件\毕业设计\附录" ? new WorkspaceListing
-                    {
-                        Entries = new[] { new WorkspaceEntry { Name = "实验数据.docx", Path = @"C:\稿件\毕业设计\附录\实验数据.docx", GitState = "clean" } }
-                    } : new WorkspaceListing
-                    {
-                        Entries = new[]
-                        {
-                            new WorkspaceEntry { Name = "附录", Path = @"C:\稿件\毕业设计\附录", Directory = true },
-                            new WorkspaceEntry { Name = "论文.docx", Path = @"C:\稿件\毕业设计\论文.docx", GitState = "changed", Ahead = 1 },
-                            new WorkspaceEntry { Name = "草稿.docx", Path = @"C:\稿件\毕业设计\草稿.docx", GitState = "untracked" },
-                        },
-                        Truncated = true,
-                        Limit = 500,
-                        Total = 520,
-                        Project = projectSummary
-                    },
+                    ReadFolder = folder => folder == @"C:\稿件\毕业设计\附录" ? appendix : top(),
                     ReadTabs = () => tabs,
                     ActiveFile = () => @"C:\稿件\毕业设计\论文.docx",
                     OpenFile = (p, r) => { },
@@ -1266,6 +1313,16 @@ namespace WordGit
                 var projectButton = Named<Button>(pane, "projectOverview");
                 if (!projectButton.Visible)
                     throw new InvalidOperationException("Workspace project bar should be visible inside a WordGit project");
+                var projectLine = Named<Label>(pane, "projectStatus");
+                Func<string, TreeNode> fileNode = name => tree.Nodes[0].Nodes.Cast<TreeNode>()
+                    .Single(node => node.Tag is WorkspaceEntry && ((WorkspaceEntry)node.Tag).Name == name);
+                var paper = fileNode("论文.docx");
+                var draftNode = fileNode("草稿.docx");
+                if (projectLine.Text != "WordGit 项目 · 已关联远程 · 1 份待关联" || projectLine.ForeColor != PaneTheme.Light.DirtyInk ||
+                    paper.Text != "论文.docx  ● ↑1" || paper.ForeColor != PaneTheme.Light.DirtyInk ||
+                    paper.ToolTipText != "C:\\稿件\\毕业设计\\论文.docx\n状态：有未提交修改\n领先远程 1 个版本" ||
+                    draftNode.Text != "草稿.docx  未提交" || draftNode.ForeColor != PaneTheme.Light.MutedInk)
+                    throw new InvalidOperationException("Workspace pane did not show the kernel's badges, tooltips and tones");
                 if (Descendants(pane).OfType<Button>().Any(b => b.Name == "currentFolder" || b.Text == "↑"))
                     throw new InvalidOperationException("Toolbar should not contain redundant current-folder or up buttons");
                 // Activating the parent entry goes up, activating a subfolder enters it, activating root is a no-op.
@@ -1302,7 +1359,7 @@ namespace WordGit
                 finally { PaneTheme.Override = PaneTheme.Light; pane.RefreshTheme(); }
 
                 // Non-project folder hides the project bar completely (Scheme A).
-                projectSummary = null;
+                inProject = false;
                 host.Show();
                 pane.ReloadTreeInPlace();
                 PumpUntil(() => tree.Nodes[0].Nodes.Count == 5 && !projectButton.Visible);
@@ -1385,6 +1442,8 @@ namespace WordGit
                 {
                     if (((Button)dialog.AcceptButton).Enabled || dialog.BasisPicker.SelectedIndex != 0)
                         throw new InvalidOperationException("The submission basis must not default to a commit");
+                    if ((string)dialog.BasisPicker.Items[4] != items[3].Label)
+                        throw new InvalidOperationException("The submission basis list did not show the kernel's revision label");
                     Render(dialog, Path.Combine(output, "returned-draft-empty.png"));
                     dialog.FilePath.Text = file;
                     var saveDraft = Named<Button>(dialog, "saveReviewOnly");
@@ -1428,16 +1487,16 @@ namespace WordGit
             finally { File.Delete(file); }
         }
 
-        // The kernel's "no Git" error leads to the download offer; the dialog's choices are found by
+        // The kernel's git_missing code leads to the download offer; the dialog's choices are found by
         // their stable control names.
         private static void VerifyGitSetupDialog()
         {
-            if (!GitSetup.IsMissingGit(new ServiceException("找不到 Git。请在 WordGit 中点击「安装 Git」自动下载", "invalid")) ||
-                !GitSetup.IsMissingGit(new InvalidOperationException("外层", new ServiceException("无法启动 git，请确认已安装 Git。", "invalid"))) ||
-                GitSetup.IsMissingGit(new InvalidOperationException("Git 操作失败：fatal: bad object")))
-                throw new InvalidOperationException("Missing-Git detection is wrong");
-            if (!(Diagnostics.ActionableHint(null, "找不到 Git。") ?? "").Contains("安装 / 修复 Git"))
-                throw new InvalidOperationException("Missing-Git hint does not point to the installer");
+            Func<string, ServiceException> kernelError = json => ServiceException.FromResponse(KernelJson(json), 400);
+            var missing = kernelError("{ 'error': '找不到 Git。', 'kind': 'invalid', 'code': 'git_missing', 'hint': '重新执行这项操作，并在提示中选择「自动下载」安装 MinGit。' }");
+            if (!GitSetup.IsMissingGit(missing) || !GitSetup.IsMissingGit(new InvalidOperationException("外层", missing)) ||
+                GitSetup.IsMissingGit(kernelError("{ 'error': '找不到 Git 历史中的版本', 'kind': 'invalid', 'code': 'invalid', 'hint': null }")) ||
+                GitSetup.IsMissingGit(new InvalidOperationException("找不到 Git。")))
+                throw new InvalidOperationException("Missing-Git detection must follow the kernel's error code only");
             using (var dialog = new GitSetupDialog("这项操作需要 Git。"))
             {
                 dialog.Show();
@@ -1614,10 +1673,64 @@ namespace WordGit
             Application.DoEvents();
         }
 
+        // A history entry as the kernel sends it, with its display fields (shortId, dateText, label, meta).
         private static Revision RevisionFor(string id, string[] parents, DateTimeOffset date, string title, params string[] refs)
         {
-            return new Revision { Id = id, Parents = parents, References = refs, Author = "测试作者", Date = date,
-                Subject = title, Message = title + "\r\n\r\n保留原稿排版并记录关键修改。" };
+            var dateText = date.ToString("yyyy-MM-dd HH:mm");
+            var revision = Revision.From(KernelJson("{ 'id': '" + id + "', 'author': '测试作者', 'date': '" + date.ToString("o") + "', " +
+                "'subject': '" + title + "', 'shortId': '" + id.Substring(0, 8) + "', 'dateText': '" + dateText + "', " +
+                "'label': '" + id.Substring(0, 8) + " · " + dateText + " · " + title + "', " +
+                "'meta': '" + id.Substring(0, 8) + " · 测试作者 · " + dateText + "' }"));
+            revision.Parents = parents;
+            revision.References = refs;
+            revision.Message = title + "\r\n\r\n保留原稿排版并记录关键修改。";
+            return revision;
+        }
+
+        // Kernel JSON written with single quotes (none of the fixtures contains one).
+        private static Dictionary<string, object> KernelJson(string json)
+        {
+            return Json.Parse(json.Replace('\'', '"'));
+        }
+
+        // Fixture lines exactly as crates/wordgit/src/views.rs writes them.
+        private const string UnlinkedRemote = "{ 'label': '尚未关联远程仓库', 'tone': 'muted', 'tooltip': '尚未关联远程仓库' }";
+        private const string LinkedRemote = "{ 'label': '项目「论文」 · origin/main · 领先 2 / 落后 1', 'tone': 'normal', " +
+            "'tooltip': '项目内所有稿件共用这个远程仓库。\\nhttps://github.com/owner/paper.git\\norigin/main · 领先 2 / 落后 1\\n同步数量以最近一次获取为准。' }";
+        private const string MainAndReview = "[ { 'value': '', 'label': '全部分支' }, { 'value': 'main', 'label': 'main' }, { 'value': 'review', 'label': 'review' } ]";
+        private const string CommitLine = "{ 'label': '提交版本', 'tooltip': '保存当前文档，并提交到当前分支。' }";
+        private const string FinishLine = "{ 'label': '完成合并', 'tooltip': '处理完剩余修订后，确认并提交合并结果。' }";
+
+        // The `view` of a status response for the pane.
+        private static StatusView PaneView(string branch, string remote = UnlinkedRemote, string filter = MainAndReview, bool merging = false)
+        {
+            return StatusView.From(KernelJson("{ 'pendingMerge': " + (merging ? "true" : "false") + ", " +
+                "'branch': { 'label': '" + branch + "', 'tone': 'normal', 'tooltip': '" + branch + "' }, " +
+                "'remote': " + remote + ", 'commit': " + (merging ? FinishLine : CommitLine) + ", 'branchFilter': " + filter + " }"));
+        }
+
+        // workingState and workingView of a status response; Unsaved is the same for every state.
+        private static WorkingView WorkingFor(string state, string label, string tone)
+        {
+            return WorkingView.From(KernelJson("{ 'workingState': '" + state + "', 'workingView': { " +
+                "'saved': { 'label': '" + label + "', 'tone': '" + tone + "', 'tooltip': '" + label + "' }, " +
+                "'unsaved': { 'label': '有未保存修改', 'tone': 'dirty', 'tooltip': '有未保存修改' } } }"));
+        }
+
+        private static readonly WorkingView CleanCopy = WorkingFor("clean", "与最新提交一致", "clean");
+        private static readonly WorkingView ChangedCopy = WorkingFor("changed", "有未提交修改", "dirty");
+        private static readonly WorkingView NoCommitCopy = WorkingFor("noCommit", "尚无提交", "muted");
+
+        // Selects the branch filter entry whose kernel value is `value`.
+        private static void SelectBranch(ComboBox filter, string value)
+        {
+            filter.SelectedItem = filter.Items.Cast<BranchOption>().Single(option => option.Value == value);
+        }
+
+        private static string SelectedBranchValue(ComboBox filter)
+        {
+            var option = filter.SelectedItem as BranchOption;
+            return option == null ? null : option.Value;
         }
 
         private static IEnumerable<Control> Descendants(Control parent)

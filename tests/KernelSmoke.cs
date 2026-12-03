@@ -47,6 +47,32 @@ namespace WordGit
             }
         }
 
+        // The real kernel sends the display fields the add-in renders, and classifies errors.
+        private static void VerifyKernelViews(ServiceClient client, DocumentStatus status, string head)
+        {
+            var view = status.View;
+            Require(view != null && !view.PendingMerge && view.Branch.Label == "当前分支  " + status.Branch &&
+                view.Remote.Label == "尚未关联远程仓库" && view.Remote.Tone == "muted" && view.Commit.Label == "提交版本" &&
+                view.CommitDialog.Ok == "提交" && view.BranchFilter.Length == status.Branches.Length + 1 && view.BranchFilter[0].Branch == null,
+                "status 应返回侧栏视图模型");
+            Require(status.Working.Saved.Label == "与最新提交一致" && status.Working.Saved.Tone == "clean", "status 应返回工作稿文案");
+            var latest = status.History[0];
+            Require(latest.ShortId == head.Substring(0, 8) && latest.Meta == latest.ShortId + " · " + latest.Author + " · " + latest.DateText &&
+                latest.Label == latest.ShortId + " · " + latest.DateText + " · " + latest.Subject, "版本条目应带 shortId、dateText、label 与 meta");
+            var hint = ServiceClient.TryHint("System.IO.IOException: 文件正由另一进程使用，因此该进程无法访问此文件。");
+            Require(hint != null && hint.Code == "file_locked" && !String.IsNullOrEmpty(hint.Hint), "ui/hint 应识别文件占用");
+            try
+            {
+                client.Call("branch/create", ServiceClient.Args("document", status.Document, "name", "", "revision", head, "author", "小测试"));
+                Require(false, "空分支名应被内核拒绝");
+            }
+            catch (ServiceException error)
+            {
+                Require(error.Code != null, "内核错误应带错误码，实际为 " + error.Kind + "：" + error.Message);
+            }
+            Console.WriteLine("PASS: 内核返回侧栏文案、版本显示字段、错误码与排查建议。");
+        }
+
         private static string Describe(Exception error)
         {
             try
@@ -79,10 +105,13 @@ namespace WordGit
             Console.WriteLine("PASS: 内核退出后自动启动，原有提交可读取。");
 
             var workingCopy = new WorkingCopy(path, () => client.WorkingState(path));
-            Require(workingCopy.State() == WorkingCopyState.Clean, "保存前应与最新提交一致");
+            var clean = workingCopy.State();
+            Require(clean.State == "clean" && clean.Saved.Label == "与最新提交一致" && clean.Saved.Tone == "clean" &&
+                clean.Unsaved.Label == "有未保存修改", "保存前应与最新提交一致，且内核返回两种保存状态的文案");
             document.Content.InsertAfter("第二节 恢复与合并。\r");
             document.Save();
-            Require(workingCopy.State() == WorkingCopyState.Changed, "Word 保存后侧栏应识别未提交修改");
+            var changed = workingCopy.State();
+            Require(changed.State == "changed" && changed.Saved.Label == "有未提交修改", "Word 保存后侧栏应识别未提交修改");
             Console.WriteLine("PASS: Word 实际保存后识别出未提交修改。");
             var second = TestFiles.Snapshot((object)document);
             Require(!first.SequenceEqual(second), "第二次保存应改变文件内容");
@@ -92,6 +121,7 @@ namespace WordGit
             Require(status.History.Count == 2 && status.Head == head2, "历史应有两条提交且 HEAD 指向最新提交");
             Require(status.WorkingState == "clean", "刚提交后工作稿应与最新提交一致，实际为 " + status.WorkingState);
             Console.WriteLine("PASS: 第二次提交后工作稿与历史一致。");
+            VerifyKernelViews(client, status, head2);
 
             var preview = client.Call("version/preview", ServiceClient.Args("document", path, "revision", head1));
             var previewFile = Json.String(preview, "file");

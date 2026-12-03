@@ -90,8 +90,6 @@ namespace WordGit
         }
     }
 
-    internal enum WorkingCopyState { NoCommit, Unsaved, Changed, Clean }
-
     internal sealed class DocumentComment
     {
         public int Index, Page, ScopeStart;
@@ -140,21 +138,22 @@ namespace WordGit
         }
     }
 
+    // The kernel's working-copy lines of a saved file, read again only after the file changed on disk.
     internal sealed class WorkingCopy
     {
         private readonly string path;
-        private readonly Func<string> readState;
+        private readonly Func<WorkingView> readState;
         private DateTime modified, created;
         private long length = -1;
-        private WorkingCopyState cached;
+        private WorkingView cached;
 
-        public WorkingCopy(string path, Func<string> readState)
+        public WorkingCopy(string path, Func<WorkingView> readState)
         {
             this.path = path;
             this.readState = readState;
         }
 
-        public WorkingCopyState State()
+        public WorkingView State()
         {
             var file = new FileInfo(path);
             var size = file.Length;
@@ -164,9 +163,7 @@ namespace WordGit
                 return cached;
 
             // Capture the stamp before the service read so a save during that read is checked again.
-            var state = readState();
-            cached = state == "clean" ? WorkingCopyState.Clean :
-                state == "noCommit" ? WorkingCopyState.NoCommit : WorkingCopyState.Changed;
+            cached = readState();
             length = size;
             modified = lastWrite;
             created = creation;

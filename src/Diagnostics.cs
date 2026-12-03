@@ -28,43 +28,50 @@ namespace WordGit
             return scrubbed;
         }
 
+        // The kernel classifies every error (crates/wordgit/src/hints.rs): its own errors arrive as a
+        // ServiceException with code and hint, errors raised here are sent to ui/hint. The only rule
+        // kept here is "the kernel is unreachable", which the kernel cannot answer.
+        internal const string KernelUnreachableHint = "请关闭并重新打开 Word；若仍无法连接，请在「关于 WordGit」中复制诊断信息以排查原因。";
+
+        // Asks the kernel to classify a client-side message; replaceable by tests.
+        internal static Func<string, ErrorHint> HintSource = ServiceClient.TryHint;
+
         internal static string FormatUserError(Exception error)
         {
             if (error == null) return "发生未知错误。";
             var message = String.IsNullOrWhiteSpace(error.Message) ? error.GetType().Name : error.Message.Trim();
-            var hint = ActionableHint(error, message);
+            var hint = Hint(error, message);
             return String.IsNullOrEmpty(hint) ? message : message + Environment.NewLine + Environment.NewLine + "排查建议：" + hint;
         }
 
-        internal static string ActionableHint(Exception error, string message = null)
+        private static string Hint(Exception error, string message)
         {
-            var text = (message ?? (error == null ? "" : error.Message) ?? "") + " " +
-                (error == null || error.InnerException == null ? "" : error.InnerException.Message);
+            for (var current = error; current != null; current = current.InnerException)
+            {
+                var service = current as ServiceException;
+                if (service != null && service.Code != null) return service.Hint;
+            }
+            var text = message + (error.InnerException == null ? "" : " " + error.InnerException.Message);
+            if (IsKernelUnreachable(text)) return KernelUnreachableHint;
+            var hint = HintSource == null ? null : HintSource(ClientErrorText(error, message));
+            return hint == null ? null : hint.Hint;
+        }
+
+        internal static bool IsKernelUnreachable(string text)
+        {
+            return ContainsAny(text, "无法连接 WordGit 内核", "内核没有运行", "内核响应超时");
+        }
+
+        // What ui/hint classifies: type and message of the error and its causes. A Windows sharing or
+        // lock violation is named explicitly, since its localized text varies.
+        private static string ClientErrorText(Exception error, string message)
+        {
+            var text = new StringBuilder(error.GetType().FullName + ": " + message);
+            for (var inner = error.InnerException; inner != null; inner = inner.InnerException)
+                text.Append(" | " + inner.GetType().FullName + ": " + inner.Message);
             var hresult = error is IOException || error is COMException ? Marshal.GetHRForException(error) : 0;
-
-            if (hresult == unchecked((int)0x80070020) || hresult == unchecked((int)0x80070021) ||
-                ContainsAny(text, "正由另一进程使用", "另一个进程", "sharing violation", "无法替换", "被占用", "拒绝访问"))
-                return "请确认没有其他窗口、预览窗格或同步软件（如 OneDrive）正占用此文档，稍等 2 秒后重试。";
-
-            if (ContainsAny(text, "云文档", "://", "OneDrive", "SharePoint"))
-                return "请将云端文档「另存为」到本地文件夹，或在 OneDrive 中右键该文件选择「始终保留在此设备上」。";
-
-            if (ContainsAny(text, "无法连接 WordGit 内核", "内核没有运行", "内核响应超时"))
-                return "请关闭并重新打开 Word；若仍无法连接，请在「关于 WordGit」中复制诊断信息以排查原因。";
-
-            if (ContainsAny(text, "找不到 Git", "无法启动 git", "Git 未安装"))
-                return "点击「关于 WordGit」→「安装 / 修复 Git」自动下载 MinGit（约 50 MB），离线时可选择已下载的 MinGit 压缩包。";
-
-            if (ContainsAny(text, "等待 Git 登录"))
-                return "重新执行这项操作，并在弹出的 Git 登录窗口或浏览器中完成登录；登录窗口可能在其他窗口后面。";
-
-            if (ContainsAny(text, "超时", "timed out", "timeout"))
-                return "本次操作耗时较长，请稍后重试；若是远程仓库同步，请检查网络与代理设置。";
-
-            if (ContainsAny(text, "SSL", "TLS", "证书", "代理", "proxy", "无法解析", "无法连接远程", "HttpRequestException"))
-                return "请检查网络连接、系统代理或 VPN 设置，并确认远程地址与访问凭据有效。";
-
-            return null;
+            if (hresult == unchecked((int)0x80070020) || hresult == unchecked((int)0x80070021)) text.Append(" (sharing violation)");
+            return text.ToString();
         }
 
         internal static string BuildReport(ServiceInfo serviceInfo = null, string serviceError = null, string hostLabel = null)
