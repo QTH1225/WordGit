@@ -55,6 +55,7 @@ namespace WordGit
                     layout.Controls.Add(buttons, 0, 2);
                     dialog.Controls.Add(layout);
                     dialog.CancelButton = cancel;
+                    DialogLayout.UseCrispText(dialog);
                     var choice = dialog.ShowDialog(owner);
                     if (choice != DialogResult.Yes && choice != DialogResult.No) return null;
                     selected[i] = choice == DialogResult.Yes;

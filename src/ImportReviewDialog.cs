@@ -35,6 +35,7 @@ namespace WordGit
             Text = supportsTrackedMerge ? "WordGit · 返稿合并" : "WordGit · 保存返稿";
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
+            if (DialogLayout.AppIcon != null) Icon = DialogLayout.AppIcon;
             StartPosition = FormStartPosition.CenterParent;
             var width = DialogLayout.ScaleWidth(660, Font);
             ClientSize = new Size(width, 460);

@@ -204,6 +204,7 @@ namespace WordGit
             Controls.Add(layout);
             AcceptButton = current;
             CancelButton = cancel;
+            DialogLayout.UseCrispText(this);
         }
 
         private void Choose(WorkspaceCloseAction choice)

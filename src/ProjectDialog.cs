@@ -27,6 +27,7 @@ namespace WordGit
             Text = title;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
+            if (DialogLayout.AppIcon != null) Icon = DialogLayout.AppIcon;
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;
             MaximizeBox = false;

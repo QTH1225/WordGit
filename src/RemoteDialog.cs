@@ -105,6 +105,7 @@ namespace WordGit
             AcceptButton = accept;
             CancelButton = cancel;
             validate(this, EventArgs.Empty);
+            DialogLayout.UseCrispText(this);
             DialogLayout.FitContentHeight(this, layout, wrapWidth =>
             {
                 intro.MaximumSize = new Size(wrapWidth, 0);

@@ -70,6 +70,8 @@ try {
     foreach ($file in $files) { $resources += '/resource:' + (Join-Path $package $file.Path) + ',' + $file.Resource }
     $setup = Join-Path $package 'WordGit.Setup.exe'
     $setupSources = @((Join-Path $repoRoot 'packaging\Setup.cs'), (Join-Path $repoRoot 'packaging\InstallDisclaimer.cs'), $generated)
+    $setupIcon = Join-Path $repoRoot 'docs\assets\wordgit-logo.ico'
+    if (Test-Path -LiteralPath $setupIcon -PathType Leaf) { $options += ('/win32icon:' + $setupIcon) }
     & $compiler @options @resources /target:winexe ('/win32manifest:' + $setupManifest) ("/out:$setup") @setupSources
     if ($LASTEXITCODE -ne 0) { throw '安装程序构建失败。' }
     if ($Test) {

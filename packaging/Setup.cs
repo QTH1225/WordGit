@@ -153,6 +153,12 @@ namespace WordGitSetup
             Text = "WordGit 安装与维护";
             Font = SystemFonts.MessageBoxFont;
             AutoScaleMode = AutoScaleMode.Font;
+            try
+            {
+                var appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (appIcon != null) Icon = appIcon;
+            }
+            catch (Exception) { }
             ClientSize = new Size(610, 420);
             MinimumSize = new Size(560, 400);
             StartPosition = FormStartPosition.CenterScreen;

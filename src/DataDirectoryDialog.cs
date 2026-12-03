@@ -86,6 +86,7 @@ namespace WordGit
             Controls.Add(layout);
             CancelButton = close;
             ActiveControl = close;
+            DialogLayout.UseCrispText(this);
         }
 
         protected override void Dispose(bool disposing)

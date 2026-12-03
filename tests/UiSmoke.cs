@@ -172,6 +172,8 @@ namespace WordGit
             TextBox subject, body;
             using (var form = Dialogs.CommitForm("提交到「论文独创性声明.docx」 · main", "", out subject, out body))
             {
+                if (DialogLayout.AppIcon == null || !ReferenceEquals(form.Icon, DialogLayout.AppIcon))
+                    throw new InvalidOperationException("Commit dialog is missing the embedded WordGit brand icon");
                 var submit = Descendants(form).OfType<Button>().Single(button => button.Text == "提交");
                 if (submit.Enabled || subject.Multiline || !body.Multiline || !body.AcceptsReturn)
                     throw new InvalidOperationException("Commit title/body inputs are invalid");

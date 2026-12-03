@@ -135,6 +135,7 @@ namespace WordGit
             CancelButton = close;
             Controls.Add(layout);
             ActiveControl = close;
+            DialogLayout.UseCrispText(this);
         }
 
         internal static void ShowResult(IWin32Window owner, UpdateResult result, bool manual)

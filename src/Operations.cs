@@ -71,6 +71,7 @@ namespace WordGit
                 actions.Controls.Add(skip);
                 layout.Controls.Add(actions, 0, 2);
                 dialog.Controls.Add(layout);
+                DialogLayout.UseCrispText(dialog);
                 timer.Tick += (sender, args) => { if (Count == 0) dialog.Close(); };
                 timer.Start();
                 dialog.ShowDialog();

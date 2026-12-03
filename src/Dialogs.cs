@@ -12,9 +12,26 @@ namespace WordGit
     internal static class DialogLayout
     {
         private static readonly Font CachedUiFont = CreateUiFont();
+        private static readonly Icon CachedAppIcon = LoadAppIcon();
 
         // Matches Office Ribbon's crisp Windows UI typeface while honoring system font sizing.
         internal static Font UiFont { get { return CachedUiFont; } }
+
+        // Embedded multi-resolution WordGit logo icon used across all plugin dialogs.
+        internal static Icon AppIcon { get { return CachedAppIcon; } }
+
+        private static Icon LoadAppIcon()
+        {
+            try
+            {
+                using (var stream = typeof(DialogLayout).Assembly.GetManifestResourceStream("WordGit.AppIcon.ico"))
+                {
+                    if (stream == null) return null;
+                    return new Icon(stream);
+                }
+            }
+            catch (Exception) { return null; }
+        }
 
         private static Font CreateUiFont()
         {
@@ -34,9 +51,12 @@ namespace WordGit
         // WinForms inside a native COM host (WINWORD.EXE) defaults to legacy GDI+ text rendering
         // (UseCompatibleTextRendering = true), which renders Microsoft YaHei UI thin and blurry.
         // Switching controls to native GDI TextRenderer enables crisp ClearType subpixel rendering.
+        // Also applies the WordGit brand icon whenever called on a Form.
         internal static void UseCrispText(Control root)
         {
             if (root == null) return;
+            var form = root as Form;
+            if (form != null && AppIcon != null) form.Icon = AppIcon;
             var label = root as Label;
             if (label != null) label.UseCompatibleTextRendering = false;
             var button = root as ButtonBase;
@@ -218,6 +238,7 @@ namespace WordGit
                 row.Selected = true;
             }
             ShowSelection();
+            DialogLayout.UseCrispText(this);
         }
 
         private void AddVersionAction(FlowLayoutPanel panel, string label, HistoryAction action, HistoryAction? command)
@@ -403,6 +424,7 @@ namespace WordGit
             dialog.CancelButton = cancel;
             dialog.AcceptButton = accept;
             dialog.ActiveControl = field;
+            DialogLayout.UseCrispText(dialog);
             DialogLayout.FitContentHeight(dialog, layout, wrapWidth =>
             {
                 heading.Height = dialog.Font.Height + 10;
