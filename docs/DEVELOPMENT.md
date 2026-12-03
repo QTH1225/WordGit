@@ -120,3 +120,24 @@ WordGit.Connect 和 WordGit.HistoryPane 注册到当前用户的 COM 类和 Word
 仓库支持整包 document.docx、wordgit.meta 拆包格式、wordgit.snapshot 原始字节分块格式，读取实现只在 `crates/wordgit-core`。三种格式必须持续保留读取测试（`reads_retired_storage_formats`）；更换存储格式前，应验证真实旧仓库、混合格式、压缩前后取回，以及分支与提交关系。
 
 不要将用户 DOCX、repositories、sessions、恢复文件或本机环境信息放入发布包。
+
+## 官网与在线手册
+
+官方网站与在线使用手册位于 `website/`，基于 VitePress 构建，线上地址为 [https://qth1225.github.io/WordGit/](https://qth1225.github.io/WordGit/)。
+
+### 本地预览与构建
+
+```powershell
+cd website
+npm install
+npm run docs:dev     # 本地热更新预览（默认 http://localhost:5173/WordGit/）
+npm run docs:build   # 生产构建校验，产物输出至 website/.vitepress/dist/
+```
+
+### 自动发布流程
+
+GitHub Actions 工作流 `.github/workflows/docs.yml` 负责自动校验与发布：
+
+- **Pull Request**：修改 `website/**`、`.github/workflows/docs.yml` 或 `toolchains/.node-version` 时，自动执行 `npm ci` 与 `npm run docs:build` 检查构建与链接，不执行上线部署。
+- **推送到 `dev` / `main`**：构建完成后自动发布到 GitHub Pages（`github-pages` 环境）。
+- **手动触发**：可在仓库的 Actions → **Deploy Docs** 中点击 **Run workflow** 按需重新部署。

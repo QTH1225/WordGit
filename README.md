@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="https://qth1225.github.io/WordGit/"><strong>官网与在线手册</strong></a> ·
   <a href="#界面展示">界面展示</a> ·
   <a href="#安装与环境要求">下载安装</a> ·
   <a href="#快速上手">快速上手</a> ·
@@ -203,7 +204,8 @@ WordGit/
 │  ├─ DEVELOPMENT.md    构建、测试和开发说明
 │  ├─ WPS.md            WPS 文字加载项说明
 │  └─ RELEASING.md      打包、发布与验证记录
-├─ .github/             CI、CodeQL、PR 与 Issue 模板
+├─ website/             官方网站与在线使用手册（VitePress，自动部署至 GitHub Pages）
+├─ .github/             CI、CodeQL、Pages 自动部署、PR 与 Issue 模板
 ├─ scripts/
 │  ├─ build.ps1          编译内核与界面插件并运行测试
 │  ├─ package.ps1        打包 Windows EXE 和 ZIP
