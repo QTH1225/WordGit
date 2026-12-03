@@ -30,6 +30,7 @@ namespace WordGit
             for (var row = 0; row < layout.RowCount; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var directory = new TextBox
             {
+                Name = "dataDirectory",
                 AccessibleName = "数据目录", Text = current, ReadOnly = !canMove, BackColor = SystemColors.Window,
                 Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0)
             };
@@ -39,6 +40,7 @@ namespace WordGit
                 Size = new Size(33, directory.PreferredHeight + 6), Margin = new Padding(6, 0, 0, 0)
             };
             hints.SetToolTip(browse, "选择文件夹");
+            browse.Name = "browseDataDirectory";
             browse.Click += (sender, args) =>
             {
                 using (var picker = new FolderBrowserDialog
@@ -64,6 +66,7 @@ namespace WordGit
             var close = DialogLayout.Button("关闭");
             close.DialogResult = DialogResult.Cancel;
             var move = DialogLayout.Button("迁移历史");
+            move.Name = "moveDataDirectory";
             move.Enabled = false;
             directory.TextChanged += (sender, args) =>
             {

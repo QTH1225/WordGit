@@ -205,7 +205,7 @@ namespace WordGit
 
         internal void Attach()
         {
-            if (word == null || word.IsWpsHost) return;
+            if (word == null) return;
             closeTrigger = new WorkspaceCloseTrigger(QueueWindowClose);
             followTimer = new System.Windows.Forms.Timer { Interval = 120 };
             followTimer.Tick += Follow;
@@ -377,32 +377,7 @@ namespace WordGit
 
         private static WorkspaceListing ReadListing(string path)
         {
-            var response = ServiceClient.Connect().Call("workspace/list", ServiceClient.Args("folder", path));
-            var items = Json.Array(response, "entries")
-                .OfType<Dictionary<string, object>>().Select(item => new WorkspaceEntry
-                {
-                    Name = Json.String(item, "name"),
-                    Path = Json.String(item, "path"),
-                    Directory = Json.Bool(item, "directory"),
-                    GitState = Json.String(item, "gitState"),
-                    Ahead = Json.Int(item, "ahead"),
-                    Behind = Json.Int(item, "behind"),
-                }).ToArray();
-            var projectObj = Json.Object(response, "project");
-            var project = projectObj == null ? null : new WorkspaceProjectSummary
-            {
-                Root = Json.String(projectObj, "root"),
-                Url = Json.String(projectObj, "url"),
-                MissingCount = Json.Int(projectObj, "missingCount"),
-            };
-            return new WorkspaceListing
-            {
-                Entries = items,
-                Truncated = Json.Bool(response, "truncated"),
-                Limit = Json.Int(response, "limit"),
-                Total = Json.Int(response, "total"),
-                Project = project,
-            };
+            return ServiceClient.Connect().WorkspaceList(path);
         }
 
         private void Bind(string folder, object editor, string incomingDocument)

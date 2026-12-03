@@ -109,6 +109,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1 -T
 
 运行时源码分两层：`crates/wordgit-core` 是版本历史内核（Git 对象、分块快照、分支、返稿合并、远程同步、整理与崩溃恢复），`crates/wordgit` 把它包成本地 HTTP 服务并负责安装；`src/` 只剩 Word 界面、Word COM 与 `ServiceClient`/`ServiceModels` 两个适配层，`addin-wps/` 是 WPS 的 JS 加载项，安装维护程序位于 `packaging/Setup.cs`。Word 侧采用 .NET Framework COM 接口，无 VSTO 依赖。
 
+Word 加载项（`src/`）的结构：
+
+- `AddIn.cs` 的 `Connect` 只是 COM 入口：GUID、ProgID、DispId 与 Ribbon 回调名保持不变，回调转给下列类；它们共享一个 `AddInContext`（Word 对象、侧栏、操作跟踪、`Guard`/`RunInBackground`/`EnsureIdle`/`RefreshPane` 等），不用静态全局量。
+- `RibbonView`（标记与选项卡回调，标记本身在 `RibbonDefinition`）、`HistoryPaneHost`（每个窗口的提交图侧栏及其按钮动作）、`VersionWorkflow`（提交、版本选择、预览 / 对比 / 另存 / 恢复、改动摘要、分支新建 / 切换 / 删除）、`MergeCoordinator`（分支合并、两版合并、协作拉取、返稿合并、完成合并）、`RemoteWorkflow`（关联 / 克隆 / 获取 / 拉取 / 推送与项目）。
+- 所有内核请求都经 `ServiceClient` 的类型化方法，响应解析为 `ServiceModels.cs` 等处的模型（`X.From(...)`）；`ServiceClient` 之外不再直接调用 `Call`/`Args`。
+- 提交图只绘制内核返回的 `graph`（`CommitHistory` = `history` + `GraphRow`），C# 不再计算车道布局。
+- 只有一条 Word 路径：WPS 只用 `addin-wps/` 的 JS 加载项，安装程序会清除早期注册给 WPS 的 COM 加载项，C# 中不再有 WPS 宿主分支。
+- 界面测试（`tests/UiSmoke.cs` 等）按控件 `Name` 查找控件、通过 internal 成员驱动，不依赖中文文案，也不反射私有成员。
+
 服务只监听 `127.0.0.1`，端口与 48 位十六进制口令写在 `%LOCALAPPDATA%\WordGit\service.json`（退出即删除）。除 `/api/v1/ping` 外所有请求都要带 `x-wordgit-token`，并校验 `Host` 与 `Origin`，因此浏览器页面无法借用本机服务。加载项启动时读取该文件；口令对不上会提示重启编辑器。
 
 WordGit.Connect 和 WordGit.HistoryPane 注册到当前用户的 COM 类和 Word 加载项项下，安装器根据 WINWORD.EXE 的实际架构选择 32/64 位注册表视图。CLSID 与 ProgID 同时写在源码属性和 scripts/install.ps1 开头的变量中，安装测试会核对两者一致。卸载不处理历史仓库或审阅稿。内核用 `HKCU\...\Run` 的 `WordGit` 值登录自启，WPS 加载项由 `wordgit install --addin` 写入 `jsaddons` 与 `publish.xml`。
@@ -188,7 +197,7 @@ Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分
 
 替换：JS `flows.js` 的 `revisionChoices`、`graph.js` 中的 `meta`、`pick.html` 的短号；C# `ImportReviewDialog` 的 `BasisPicker` 文本（与 `label` 完全一致）、`HistoryPane.Metadata`（侧栏原用 `MM-dd HH:mm` 与双空格分隔，统一为 `meta`）、`Dialogs` 的哈希与时间列（`shortId`、`dateText`）、`Revision.ToString`。
 
-提交图布局早已由内核返回：`graph[i]` 与 `history[i]` 一一对应，形如 `{ "node", "node_color", "columns", "is_head", "edges": [ { "from", "to", "color", "start", "end" } ] }`（注意是 snake_case）。`node`、`from`、`to` 为车道序号，`columns` 为本行车道数，`color`/`node_color` 为颜色序号（界面按自身调色板取模），`start`/`end` 为半行单位的纵向锚点（0 行顶、1 行中即节点、2 行底）。分支筛选后调用 `history` 得到同样的 `history` 与 `graph`。替换 C# `CommitGraph.Layout`（`Dialogs`、`HistoryPane` 中调用处），布局算法与它一致。
+提交图布局早已由内核返回：`graph[i]` 与 `history[i]` 一一对应，形如 `{ "node", "node_color", "columns", "is_head", "edges": [ { "from", "to", "color", "start", "end" } ] }`（注意是 snake_case）。`node`、`from`、`to` 为车道序号，`columns` 为本行车道数，`color`/`node_color` 为颜色序号（界面按自身调色板取模），`start`/`end` 为半行单位的纵向锚点（0 行顶、1 行中即节点、2 行底）。分支筛选后调用 `history` 得到同样的 `history` 与 `graph`。C# 已改为只绘制这份布局（`CommitHistory`/`GraphRow.From`），原 `CommitGraph.Layout` 已删除。
 
 ### 项目管理器（`workspace/list`）
 

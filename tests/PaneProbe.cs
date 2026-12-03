@@ -33,7 +33,7 @@ namespace WordGit
                     {
                         DocumentPath = "侧栏测试稿.docx", HistoryPath = "侧栏测试稿.docx",
                         Branch = "main", Head = "0123456", Branches = new string[0],
-                        InitialHistory = new List<Revision>(), IsSaved = () => true,
+                        InitialHistory = CommitHistory.Empty, IsSaved = () => true,
                         WorkingState = () => WorkingCopyState.Clean
                     };
                 }, (path, action, revision, other) => { });

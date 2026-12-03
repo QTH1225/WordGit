@@ -1,20 +1,61 @@
 using System.Collections.Generic;
-using System.Linq;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace WordGit
 {
+    // One row of the commit graph lane layout. The kernel computes the layout
+    // (crates/wordgit-core/src/graph.rs) and returns it next to the history; the add-in only paints it.
     internal sealed class GraphRow
     {
         public int Node, NodeColor, Columns;
         public bool IsHead;
         public readonly List<GraphEdge> Edges = new List<GraphEdge>();
+
+        // A lone node, used when the kernel sent fewer rows than revisions.
+        internal static GraphRow Single(bool isHead)
+        {
+            return new GraphRow { Columns = 1, IsHead = isHead };
+        }
+
+        // The kernel serializes the layout in snake_case.
+        internal static GraphRow From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            var row = new GraphRow
+            {
+                Node = Json.Int(value, "node"),
+                NodeColor = Json.Int(value, "node_color"),
+                Columns = System.Math.Max(1, Json.Int(value, "columns")),
+                IsHead = Json.Bool(value, "is_head"),
+            };
+            foreach (var item in Json.Array(value, "edges"))
+            {
+                var edge = item as Dictionary<string, object>;
+                if (edge == null) continue;
+                row.Edges.Add(new GraphEdge(Json.Int(edge, "from"), Json.Int(edge, "to"), Json.Int(edge, "color"),
+                    Json.Int(edge, "start"), Json.Int(edge, "end")));
+            }
+            return row;
+        }
+
+        internal static List<GraphRow> List(Dictionary<string, object> value, string key)
+        {
+            var items = Json.Array(value, key);
+            var result = new List<GraphRow>(items.Length);
+            foreach (var item in items)
+            {
+                var row = From(item as Dictionary<string, object>);
+                if (row != null) result.Add(row);
+            }
+            return result;
+        }
     }
 
     internal sealed class GraphEdge
     {
+        // Lanes are columns; Start and End are vertical anchors in half-row units: 0 top, 1 node, 2 bottom.
         public readonly int From, To, Color, Start, End;
         public GraphEdge(int from, int to, int color, int start, int end)
         { From = from; To = to; Color = color; Start = start; End = end; }
@@ -78,59 +119,6 @@ namespace WordGit
             }
             finally { args.Graphics.Restore(saved); }
             args.Handled = true;
-        }
-
-        private sealed class Lane
-        {
-            public string Id;
-            public int Color;
-        }
-
-        public static List<GraphRow> Layout(IList<Revision> revisions, string head)
-        {
-            var result = new List<GraphRow>();
-            var remaining = new HashSet<string>(revisions.Select(revision => revision.Id));
-            var lanes = new List<Lane>();
-            var nextColor = 0;
-            foreach (var revision in revisions)
-            {
-                remaining.Remove(revision.Id);
-                var incoming = lanes.ToList();
-                var nodeIndex = lanes.FindIndex(lane => lane.Id == revision.Id);
-                var active = nodeIndex >= 0;
-                if (!active)
-                {
-                    nodeIndex = lanes.Count;
-                    lanes.Add(new Lane { Id = revision.Id, Color = nextColor++ });
-                }
-                var node = lanes[nodeIndex];
-                var row = new GraphRow { Node = nodeIndex, NodeColor = node.Color, IsHead = revision.Id == head };
-                var parents = revision.Parents.Where(remaining.Contains).Distinct().ToArray();
-                lanes.RemoveAt(nodeIndex);
-                for (var index = 0; index < parents.Length; index++)
-                {
-                    var parent = parents[index];
-                    if (lanes.Any(lane => lane.Id == parent)) continue;
-                    var insertAt = System.Math.Min(nodeIndex + index, lanes.Count);
-                    lanes.Insert(insertAt, new Lane { Id = parent, Color = index == 0 ? node.Color : nextColor++ });
-                }
-                var positions = new Dictionary<Lane, int>();
-                for (var index = 0; index < lanes.Count; index++) positions[lanes[index]] = index;
-                for (var index = 0; index < incoming.Count; index++)
-                {
-                    var lane = incoming[index];
-                    if (lane == node) row.Edges.Add(new GraphEdge(index, nodeIndex, lane.Color, 0, 1));
-                    else row.Edges.Add(new GraphEdge(index, positions[lane], lane.Color, 0, 2));
-                }
-                foreach (var parent in parents)
-                {
-                    var index = positions[lanes.Find(lane => lane.Id == parent)];
-                    row.Edges.Add(new GraphEdge(nodeIndex, index, lanes[index].Color, 1, 2));
-                }
-                row.Columns = System.Math.Max(nodeIndex + 1, System.Math.Max(incoming.Count, lanes.Count));
-                result.Add(row);
-            }
-            return result;
         }
     }
 }

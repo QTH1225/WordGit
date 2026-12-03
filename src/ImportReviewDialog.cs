@@ -29,10 +29,12 @@ namespace WordGit
         private readonly Button saveOnly = DialogLayout.Button("仅保存为分支");
         private readonly List<Label> fieldLabels = new List<Label>();
 
-        internal ImportReviewDialog(string originalPath, List<Revision> revisions, string currentBranch, string[] branches, bool supportsTrackedMerge = true)
+        internal ImportReviewDialog(string originalPath, List<Revision> revisions, string currentBranch, string[] branches)
         {
+            merge.Name = "createMergeDraft";
+            saveOnly.Name = "saveReviewOnly";
             this.originalPath = Path.GetFullPath(originalPath);
-            Text = supportsTrackedMerge ? "WordGit · 返稿合并" : "WordGit · 保存返稿";
+            Text = "WordGit · 返稿合并";
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             if (DialogLayout.AppIcon != null) Icon = DialogLayout.AppIcon;
@@ -73,27 +75,26 @@ namespace WordGit
                     revision.Date.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + " · " + revision.Subject);
             BasisPicker.SelectedIndex = 0;
             layout.Controls.Add(Field("送审版本", BasisPicker), 0, 1);
-            var target = new TextBox { Text = currentBranch, Dock = DockStyle.Fill, ReadOnly = true, AccessibleName = "合入分支" };
-            if (supportsTrackedMerge) layout.Controls.Add(Field("合入分支", target), 0, 2);
+            var target = new TextBox { Name = "targetBranch", Text = currentBranch, Dock = DockStyle.Fill, ReadOnly = true, AccessibleName = "合入分支" };
+            layout.Controls.Add(Field("合入分支", target), 0, 2);
             var defaultBranch = "review-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
             BranchName.Text = defaultBranch;
             for (var suffix = 2; ReferenceText.Conflict(BranchName.Text, branches) != null; suffix++)
                 BranchName.Text = defaultBranch + "-" + suffix;
-            if (supportsTrackedMerge) layout.Controls.Add(SaveOriginal, 0, 3);
+            layout.Controls.Add(SaveOriginal, 0, 3);
             var branchRow = Field("返稿分支", BranchName);
             var reviewerRow = Field("返稿来源", Reviewer);
             layout.Controls.Add(branchRow, 0, 4);
             layout.Controls.Add(reviewerRow, 0, 5);
-            var note = DialogLayout.Label(supportsTrackedMerge ? "原始返稿保留在提交图中。当前稿需要提交时，会使用这里选好的返稿和送审版本继续。"
-                : "当前 WPS 文字支持将原始返稿保存为分支，可在提交图中预览或对比。自动生成修订合并稿暂不可用。");
+            var note = DialogLayout.Label("原始返稿保留在提交图中。当前稿需要提交时，会使用这里选好的返稿和送审版本继续。");
             layout.Controls.Add(note, 0, 6);
-            var historical = new LinkLabel { Text = "合并两个历史版本…", AutoSize = true, Margin = new Padding(0, 4, 0, 0),
+            var historical = new LinkLabel { Name = "historicalMerge", Text = "合并两个历史版本…", AutoSize = true, Margin = new Padding(0, 4, 0, 0),
                 Enabled = revisions.Count >= 2 };
             historical.Click += (sender, args) => {
                 ChooseHistoricalMerge = true;
                 DialogResult = DialogResult.OK;
             };
-            if (supportsTrackedMerge) outer.Controls.Add(historical, 0, 1);
+            outer.Controls.Add(historical, 0, 1);
             var buttons = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
@@ -130,11 +131,11 @@ namespace WordGit
             BranchName.TextChanged += validate;
             Reviewer.TextChanged += validate;
             SaveOriginal.CheckedChanged += validate;
-            if (supportsTrackedMerge) buttons.Controls.Add(merge);
+            buttons.Controls.Add(merge);
             buttons.Controls.Add(saveOnly);
             buttons.Controls.Add(cancel);
             outer.Controls.Add(buttons, 0, 2);
-            AcceptButton = supportsTrackedMerge ? merge : saveOnly;
+            AcceptButton = merge;
             CancelButton = cancel;
 
             var fitting = false;
@@ -153,7 +154,7 @@ namespace WordGit
                     layout.PerformLayout();
                     outer.PerformLayout();
                     var formHeight = Math.Max(layout.Height, layout.GetPreferredSize(new Size(wrapWidth, 0)).Height);
-                    var extraHeight = (supportsTrackedMerge ? historical.PreferredHeight + historical.Margin.Vertical : 0) +
+                    var extraHeight = historical.PreferredHeight + historical.Margin.Vertical +
                         Math.Max(buttons.Height, buttons.GetPreferredSize(new Size(wrapWidth, 0)).Height) + buttons.Margin.Vertical;
                     var desiredClientHeight = outer.Padding.Vertical + formHeight + extraHeight + 10;
                     var chromeHeight = Math.Max(0, Height - ClientSize.Height);

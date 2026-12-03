@@ -177,22 +177,10 @@ namespace WordGit
     internal sealed partial class WordDocuments
     {
         private readonly dynamic word;
-        public bool IsWpsHost { get; private set; }
-
-        public bool SupportsTrackedMerge { get; private set; }
-
-        public void EnsureTrackedMergeSupported()
-        {
-            if (!SupportsTrackedMerge)
-                throw new InvalidOperationException("当前 WPS 文字暂不支持生成可保留双方修改的修订合并稿。可将返稿保存为独立分支，并对比历史版本。");
-        }
 
         public WordDocuments(object application)
         {
             word = application;
-            var path = (string)word.Path;
-            IsWpsHost = !String.IsNullOrEmpty(path) && File.Exists(Path.Combine(path, "wps.exe"));
-            SupportsTrackedMerge = !IsWpsHost;
         }
         public IWin32Window Owner
         {
@@ -453,18 +441,12 @@ namespace WordGit
 
         public object ReviewFiles(string original, string revised, bool merge, string author = null, bool collaboration = false)
         {
-            if (merge) EnsureTrackedMergeSupported();
             var folder = AppPaths.NewSession();
             var leftFile = Path.Combine(folder, "基准版本.docx");
             var rightFile = Path.Combine(folder, "修订版本.docx");
             CopyShared(original, leftFile);
             CopyShared(revised, rightFile);
             return ReviewStaged(folder, leftFile, rightFile, merge, author, collaboration);
-        }
-
-        public object ReviewPaths(string original, string revised, bool merge, string author = null)
-        {
-            return ReviewFiles(original, revised, merge, author);
         }
 
         /// Compares a revision the kernel already extracted with the unsaved or saved current draft.
@@ -552,12 +534,9 @@ namespace WordGit
         private void PrepareReviewInput(object value, bool merge)
         {
             dynamic document = value;
-            // Word needs active input windows on its isolated desktop. WPS works with hidden inputs.
-            if (!IsWpsHost)
-            {
-                document.Windows[1].Visible = true;
-                ActivateIfNeeded(value);
-            }
+            // Word needs active input windows on its isolated desktop.
+            document.Windows[1].Visible = true;
+            ActivateIfNeeded(value);
             if (!merge)
             {
                 document.TrackRevisions = false;
@@ -567,7 +546,6 @@ namespace WordGit
 
         public object ReviewBranchFiles(MergePlan plan)
         {
-            EnsureTrackedMergeSupported();
             if (plan.SubmittedBase != null)
                 return ReviewRepeatedReturn(plan);
             if (plan.BasisIsTarget)
@@ -805,7 +783,7 @@ namespace WordGit
             string message;
             try
             {
-                if (doc != null && !IsWpsHost)
+                if (doc != null)
                 {
                     reopenInBackground = keepActiveWindow && word.Windows.Count > 0 &&
                         !ReferenceEquals((object)word.ActiveDocument, (object)doc);

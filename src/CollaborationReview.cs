@@ -12,7 +12,8 @@ namespace WordGit
         internal string File;
         internal List<DocumentReviewItem> Marks;
         internal List<CollaborationComment> Comments;
-        internal Dictionary<string, object>[] Conflicts, Decisions;
+        internal CollaborationConflict[] Conflicts;
+        internal CollaborationDecision[] Decisions;
 
         internal bool[] Choose(IWin32Window owner)
         {
@@ -28,7 +29,7 @@ namespace WordGit
                     layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                     layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
                     layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                    var original = Json.String(Conflicts[i], "original");
+                    var original = Conflicts[i].Original;
                     var heading = String.IsNullOrWhiteSpace(original) ? "双方修改了同一处。请选择这一处要保留的版本。" :
                         "双方修改了同一处 · 原文「" + Preview(original) + "」";
                     layout.Controls.Add(DialogLayout.Label(heading), 0, 0);
@@ -38,13 +39,13 @@ namespace WordGit
                     choices.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                     choices.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
                     var labels = new[] { "本地版本", "远端版本" };
-                    var keys = new[] { "local", "remote" };
+                    var sides = new[] { Conflicts[i].Local, Conflicts[i].Remote };
                     for (var j = 0; j < 2; j++)
                     {
                         choices.Controls.Add(DialogLayout.Label(labels[j]), j, 0);
                         choices.Controls.Add(new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true,
                             ScrollBars = ScrollBars.Vertical, AccessibleName = labels[j],
-                            Text = (Json.String(Conflicts[i], keys[j]) ?? "").Replace("\r", Environment.NewLine) }, j, 1);
+                            Text = (sides[j] ?? "").Replace("\r", Environment.NewLine) }, j, 1);
                     }
                     layout.Controls.Add(choices, 0, 1);
                     var buttons = DialogLayout.Buttons(true);
@@ -85,9 +86,8 @@ namespace WordGit
             var local = ReadCollaborationDiff(plan.Basis, plan.Target, "本地", null);
             var remote = ReadCollaborationDiff(plan.Basis, plan.Incoming, plan.IncomingAuthor, null);
             var comparison = ReadCollaborationDiff(plan.Target, plan.Incoming, plan.IncomingAuthor, stagingFile);
-            var answer = ServiceClient.Connect().Call("merge/collaboration", ServiceClient.Args(
-                "local", CollaborationMarks(local), "remote", CollaborationMarks(remote),
-                "comparison", CollaborationMarks(comparison)));
+            var answer = ServiceClient.Connect().CollaborationPlan(CollaborationMarks(local), CollaborationMarks(remote),
+                CollaborationMarks(comparison));
             var comments = ReadCollaborationComments(plan.Target);
             var incoming = ReadCollaborationComments(plan.Incoming);
             var matched = new HashSet<int>();
@@ -99,8 +99,7 @@ namespace WordGit
                 else { matched.Add(comments.Count); comments.Add(comment); }
             }
             return new CollaborationReview { File = stagingFile, Marks = comparison, Comments = comments,
-                Conflicts = Json.Array(answer, "conflicts").Cast<Dictionary<string, object>>().ToArray(),
-                Decisions = Json.Array(answer, "decisions").Cast<Dictionary<string, object>>().ToArray() };
+                Conflicts = answer.Conflicts, Decisions = answer.Decisions };
         }
 
         private List<DocumentReviewItem> ReadCollaborationDiff(string basis, string revised, string author, string file)
@@ -115,11 +114,11 @@ namespace WordGit
             finally { CloseReviewInput(doc); }
         }
 
-        private static object[] CollaborationMarks(IEnumerable<DocumentReviewItem> marks)
+        private static CollaborationMark[] CollaborationMarks(IEnumerable<DocumentReviewItem> marks)
         {
-            return marks.Select(mark => (object)new Dictionary<string, object> {
-                { "story", mark.StoryType + ":" + mark.StoryIndex }, { "kind", mark.RevisionType },
-                { "start", mark.ScopeStart }, { "end", mark.ScopeEnd }, { "text", mark.RangeText }
+            return marks.Select(mark => new CollaborationMark {
+                Story = mark.StoryType + ":" + mark.StoryIndex, Kind = mark.RevisionType,
+                Start = mark.ScopeStart, End = mark.ScopeEnd, Text = mark.RangeText
             }).ToArray();
         }
 
@@ -139,7 +138,8 @@ namespace WordGit
                     .ThenByDescending(i => reloaded[i].Index))
                 {
                     var decision = review.Decisions[position];
-                    var accept = decision.ContainsKey("conflict") ? selected[Convert.ToInt32(decision["conflict"])] : Json.Bool(decision, "incoming");
+                    if (decision == null) throw new InvalidOperationException("合并选择不完整，请重新拉取。");
+                    var accept = decision.Conflict.HasValue ? selected[decision.Conflict.Value] : decision.Incoming;
                     ResolveReviewItem((object)doc, reloaded[position], accept);
                 }
                 if (ReviewItems((object)doc).Any(item => !item.IsComment))

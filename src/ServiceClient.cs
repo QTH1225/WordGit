@@ -27,6 +27,9 @@ namespace WordGit
         internal bool IsCancelled { get { return Kind == "cancelled"; } }
     }
 
+    // Remote synchronisation of one document's current branch.
+    internal enum RemoteSync { Fetch, Pull, Push }
+
     // The local WordGit core: a 127.0.0.1 HTTP service. The add-in starts it on
     // demand, reads the shared service.json, and retries a call once after a
     // restart (the service rotates its token every time it starts).
@@ -139,9 +142,9 @@ namespace WordGit
             return Json.Strings(Call("notices", Args()), "notices");
         }
 
-        internal List<Revision> History(string document, string branch)
+        internal CommitHistory History(string document, string branch)
         {
-            return Revision.List(Call("history", Args("document", document, "branch", branch)), "history");
+            return CommitHistory.From(Call("history", Args("document", document, "branch", branch)));
         }
 
         internal CommitResult Commit(string document, string message, string author, string expectedHead, string expectedBranch = null)
@@ -247,9 +250,10 @@ namespace WordGit
             return Json.String(Call("remote/link", Args("document", document, "url", url, "branch", branch, "operation", operation)), "message");
         }
 
-        internal PullResult SyncRemote(string kind, string document, string operation)
+        internal PullResult SyncRemote(RemoteSync kind, string document, string operation)
         {
-            return PullResult.From(Call(kind, Args("document", document, "operation", operation)));
+            var endpoint = kind == RemoteSync.Push ? "remote/push" : kind == RemoteSync.Pull ? "remote/pull" : "remote/fetch";
+            return PullResult.From(Call(endpoint, Args("document", document, "operation", operation)));
         }
 
         internal CloneResult CloneProject(string url, string branch, string folder, string operation)
@@ -273,9 +277,30 @@ namespace WordGit
             return Json.String(Call("project/relink", Args("folder", folder, "id", id, "target", target)), "message");
         }
 
-        internal string ProjectSync(string endpoint, string folder, string operation)
+        // Fetch or push every document of a project, or receive the documents others added.
+        internal string ProjectSync(ProjectAction action, string folder, string operation)
         {
+            var endpoint = action == ProjectAction.Fetch ? "project/fetch" : action == ProjectAction.Push ? "project/push" : "project/receive";
             return Json.String(Call(endpoint, Args("folder", folder, "operation", operation)), "message");
+        }
+
+        internal WorkspaceListing WorkspaceList(string folder)
+        {
+            return WorkspaceListing.From(Call("workspace/list", Args("folder", folder)));
+        }
+
+        // Pairs the tracked changes of both sides of a collaboration pull and finds the conflicts.
+        internal CollaborationPlan CollaborationPlan(CollaborationMark[] local, CollaborationMark[] remote, CollaborationMark[] comparison)
+        {
+            return WordGit.CollaborationPlan.From(Call("merge/collaboration", Args(
+                "local", Marks(local), "remote", Marks(remote), "comparison", Marks(comparison))));
+        }
+
+        private static object[] Marks(CollaborationMark[] marks)
+        {
+            var result = new object[marks.Length];
+            for (var index = 0; index < marks.Length; index++) result[index] = marks[index].ToJson();
+            return result;
         }
 
         internal DataDirectoryResult ChangeDataDirectory(string directory)

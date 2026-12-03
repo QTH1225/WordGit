@@ -2,10 +2,10 @@ using System;
 
 namespace WordGit
 {
-    // Ribbon XML layout for Word (native Office imageMso icons) and WPS (embedded PNG callbacks).
+    // Ribbon XML layout for Word, with native Office imageMso icons. WPS uses its own JS add-in (addin-wps/).
     internal static class RibbonDefinition
     {
-        internal static string Markup(bool nativeIcons)
+        internal static string Markup()
         {
             // Keep 2-3 character captions on one line; break every 4-character caption evenly after the 2nd character.
             var markup = @"<customUI xmlns=""http://schemas.microsoft.com/office/2006/01/customui"">
@@ -46,7 +46,7 @@ namespace WordGit
   </group>
 </tab></tabs></ribbon></customUI>"
                 .Replace("{WordGitVersion}", AppInfo.DisplayVersion);
-            return nativeIcons ? markup : RibbonIcons.ForWps(markup);
+            return markup;
         }
     }
 }

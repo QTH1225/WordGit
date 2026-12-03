@@ -61,6 +61,7 @@ namespace WordGit
             title.Font = new Font(Font.FontFamily, 19, FontStyle.Bold);
             title.Margin = new Padding(0, 0, 14, 0);
             var version = DialogLayout.Label("版本 " + AppInfo.DisplayVersion);
+            version.Name = "aboutVersion";
             version.Anchor = AnchorStyles.Left;
             version.ForeColor = SystemColors.GrayText;
             version.Margin = new Padding(0);
@@ -92,6 +93,7 @@ namespace WordGit
             supportTools.Margin = new Padding(0, 6, 0, 0);
             supportTools.WrapContents = true;
             copyDiagnosticsButton.Name = "copyDiagnostics";
+            checkButton.Name = "checkUpdates";
             copyDiagnosticsButton.Click += (sender, args) => CopyDiagnostics();
             openLogsButton.Name = "openLogs";
             openLogsButton.Click += (sender, args) => Diagnostics.OpenLogDirectory(this);

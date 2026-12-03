@@ -33,6 +33,35 @@ namespace WordGit
         internal int Limit;
         internal int Total;
         internal WorkspaceProjectSummary Project;
+
+        // A workspace/list response.
+        internal static WorkspaceListing From(Dictionary<string, object> value)
+        {
+            var items = Json.Array(value, "entries")
+                .OfType<Dictionary<string, object>>().Select(item => new WorkspaceEntry
+                {
+                    Name = Json.String(item, "name"),
+                    Path = Json.String(item, "path"),
+                    Directory = Json.Bool(item, "directory"),
+                    GitState = Json.String(item, "gitState"),
+                    Ahead = Json.Int(item, "ahead"),
+                    Behind = Json.Int(item, "behind"),
+                }).ToArray();
+            var project = Json.Object(value, "project");
+            return new WorkspaceListing
+            {
+                Entries = items,
+                Truncated = Json.Bool(value, "truncated"),
+                Limit = Json.Int(value, "limit"),
+                Total = Json.Int(value, "total"),
+                Project = project == null ? null : new WorkspaceProjectSummary
+                {
+                    Root = Json.String(project, "root"),
+                    Url = Json.String(project, "url"),
+                    MissingCount = Json.Int(project, "missingCount"),
+                },
+            };
+        }
     }
 
     internal sealed class WorkspaceHost
@@ -93,13 +122,13 @@ namespace WordGit
     public sealed class WorkspacePane : UserControl
     {
         internal const string ProgId = "WordGit.WorkspacePane";
-        private readonly Button choose = new Button { Text = "打开文件夹", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button refresh = new Button { Text = "刷新", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button copyPath = new Button { Text = "复制", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
-        private readonly Button add = new Button { Text = "打开文件…", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button projectAction = new Button { Text = "项目概览", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(6, 0, 0, 0) };
+        private readonly Button choose = new Button { Name = "chooseFolder", Text = "打开文件夹", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        private readonly Button refresh = new Button { Name = "refreshTree", Text = "刷新", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        private readonly Button copyPath = new Button { Name = "copyPath", Text = "复制", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
+        private readonly Button add = new Button { Name = "openFile", Text = "打开文件…", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        private readonly Button projectAction = new Button { Name = "projectOverview", Text = "项目概览", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(6, 0, 0, 0) };
         private readonly Label pathCaption = new Label { Text = "当前文件夹", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 5, 0) };
-        private readonly TextBox pathBox = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Margin = new Padding(0) };
+        private readonly TextBox pathBox = new TextBox { Name = "folderPath", Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Margin = new Padding(0) };
         private readonly TableLayoutPanel pathBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 2, 0, 2) };
         private readonly Label projectStatus = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly TableLayoutPanel projectBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 2, 0, 4), Visible = false };
@@ -444,6 +473,23 @@ namespace WordGit
             Activate(args.Node);
         }
 
+        // The right-click menu as it would open over this node.
+        internal ContextMenuStrip TreeMenuFor(TreeNode node, System.ComponentModel.CancelEventArgs args)
+        {
+            CancelPendingToggle();
+            contextTreeNode = node;
+            PopulateTreeMenu(treeOptions, args);
+            return treeOptions;
+        }
+
+        // A single click on a folder toggles it once the double-click interval has passed; this
+        // runs that delayed toggle immediately.
+        internal void ToggleAfterClick(TreeNode node)
+        {
+            pendingToggleNode = node;
+            OnClickToggleTick(null, EventArgs.Empty);
+        }
+
         private void PopulateTreeMenu(object sender, System.ComponentModel.CancelEventArgs args)
         {
             treeOptions.Items.Clear();
@@ -459,7 +505,7 @@ namespace WordGit
             {
                 if (node.Parent != null)
                 {
-                    treeOptions.Items.Add("进入此文件夹", null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); });
+                    treeOptions.Items.Add("进入此文件夹", null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); }).Name = "enterFolder";
                     treeOptions.Items.Add(node.IsExpanded ? "收起文件夹" : "展开文件夹", null, (s, e) => { if (node.TreeView == tree) node.Toggle(); });
                     treeOptions.Items.Add(new ToolStripSeparator());
                 }
@@ -756,7 +802,7 @@ namespace WordGit
             }
         }
 
-        private void Activate(TreeNode node)
+        internal void Activate(TreeNode node)
         {
             CancelPendingToggle();
             var item = node == null ? null : node.Tag as WorkspaceEntry;

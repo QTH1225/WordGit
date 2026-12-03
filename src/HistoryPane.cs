@@ -14,8 +14,8 @@ namespace WordGit
     {
         public string DocumentPath, HistoryPath, Branch, Head;
         public string[] Branches;
-        public Func<string, List<Revision>> Load;
-        public List<Revision> InitialHistory;
+        public Func<string, CommitHistory> Load;
+        public CommitHistory InitialHistory;
         public Func<WorkingCopyState> WorkingState;
         public Func<bool> IsSaved;
         public Func<List<DocumentReviewItem>> LoadReviewItems;
@@ -44,24 +44,25 @@ namespace WordGit
         private bool statusIsError;
         private bool remoteLinked;
 
-        private readonly Label branch = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly Label filename = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly Label working = new Label { AutoSize = true, TextAlign = ContentAlignment.MiddleRight };
-        private readonly Label status = new Label { AutoSize = true, Margin = new Padding(0, 5, 0, 0), Visible = false };
+        // Controls carry stable Names (tests and accessibility tools find them without their captions).
+        private readonly Label branch = new Label { Name = "paneBranch", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly Label filename = new Label { Name = "paneDocument", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly Label working = new Label { Name = "paneWorkingState", AutoSize = true, TextAlign = ContentAlignment.MiddleRight };
+        private readonly Label status = new Label { Name = "paneStatus", AutoSize = true, Margin = new Padding(0, 5, 0, 0), Visible = false };
         private readonly Label commitsHeading = new Label { Text = "提交记录", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly ThemedComboBox filter = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 126, AccessibleName = "筛选分支" };
-        private readonly Button compareLatest = new Button { Text = "对比最新提交" };
+        private readonly ThemedComboBox filter = new ThemedComboBox { Name = "branchFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 126, AccessibleName = "筛选分支" };
+        private readonly Button compareLatest = new Button { Name = "compareLatest", Text = "对比最新提交" };
         private readonly Timer workingTimer = new Timer { Interval = 1200 };
         private readonly Timer reloadFallback = new Timer { Interval = 700 };
         private bool reloadPending;
         private int reloadPendingGeneration;
-        private readonly Button commit = new Button { Text = "提交版本" };
-        private readonly Button importReview = new Button { Text = "返稿合并" };
-        private readonly Label remoteStatus = new Label { AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "远程同步状态" };
-        private readonly Button linkRemote = new Button { Text = "关联" };
-        private readonly Button fetchRemote = new Button { Text = "获取" };
-        private readonly Button pullRemote = new Button { Text = "拉取" };
-        private readonly Button pushRemote = new Button { Text = "推送" };
+        private readonly Button commit = new Button { Name = "commit", Text = "提交版本" };
+        private readonly Button importReview = new Button { Name = "importReview", Text = "返稿合并" };
+        private readonly Label remoteStatus = new Label { Name = "remoteStatus", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "远程同步状态" };
+        private readonly Button linkRemote = new Button { Name = "linkRemote", Text = "关联" };
+        private readonly Button fetchRemote = new Button { Name = "fetchRemote", Text = "获取" };
+        private readonly Button pullRemote = new Button { Name = "pullRemote", Text = "拉取" };
+        private readonly Button pushRemote = new Button { Name = "pushRemote", Text = "推送" };
         private readonly TableLayoutPanel topPanel;
         private readonly TableLayoutPanel remoteCard;
         private readonly TableLayoutPanel remoteHeaderRow;
@@ -70,16 +71,16 @@ namespace WordGit
         private readonly TableLayoutPanel commentLayout;
         private readonly Panel commentsFrame;
         private readonly Panel graphFrame;
-        private readonly Button preview = new Button { Text = "预览" };
-        private readonly Button compare = new Button { Text = "对比当前稿" };
+        private readonly Button preview = new Button { Name = "preview", Text = "预览" };
+        private readonly Button compare = new Button { Name = "compare", Text = "对比当前稿" };
         private readonly ToolTip hints = new ToolTip();
         private readonly Panel reviewChevron = new Panel { Width = 14, Height = 20, Margin = new Padding(0, 0, 3, 0), Cursor = Cursors.Hand };
-        private readonly Label commentsTitle = new Label { Text = "批注与修订", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand };
+        private readonly Label commentsTitle = new Label { Name = "reviewTitle", Text = "批注与修订", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand };
         private readonly Label reviewExpandHint = new Label { Text = "展开", AutoSize = true, TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand };
-        private readonly Button refresh = new Button { Text = "刷新" };
-        private readonly Button acceptRevision = new Button { Text = "接受" };
-        private readonly Button rejectRevision = new Button { Text = "拒绝" };
-        private readonly Label reviewStatus = new Label { AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly Button refresh = new Button { Name = "refresh", Text = "刷新" };
+        private readonly Button acceptRevision = new Button { Name = "acceptRevision", Text = "接受" };
+        private readonly Button rejectRevision = new Button { Name = "rejectRevision", Text = "拒绝" };
+        private readonly Label reviewStatus = new Label { Name = "reviewStatus", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private bool resolvingRevision;
         private bool reviewItemsCurrent;
         private int remainingRevisions;
@@ -89,10 +90,11 @@ namespace WordGit
         private bool splitterDragging;
         private bool reviewSplitterUserSet;
         private int lastReviewHeight;
-        private readonly ThemedComboBox reviewFilter = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed,
+        private readonly ThemedComboBox reviewFilter = new ThemedComboBox { Name = "reviewFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed,
             Width = 72, AccessibleName = "筛选批注与修订", Visible = false };
         private readonly ListBox comments = new ListBox
         {
+            Name = "reviewList",
             Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false,
             BorderStyle = BorderStyle.None, AccessibleName = "批注与修订列表"
         };
@@ -113,6 +115,7 @@ namespace WordGit
         private readonly ContextMenuStrip commitMenu = new ContextMenuStrip();
         private readonly DataGridView graph = new DataGridView
         {
+            Name = "commitGraph",
             Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
             CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, ColumnHeadersVisible = false,
             RowHeadersVisible = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
@@ -133,7 +136,7 @@ namespace WordGit
         private Action<string, HistoryAction, string, string> openVersion;
         private HistoryPaneData data;
         private List<Revision> revisions = new List<Revision>();
-        private List<GraphRow> rows = new List<GraphRow>();
+        private CommitHistory commits = CommitHistory.Empty;
         private bool updating;
         private readonly UserPreferenceChangedEventHandler themePreferenceHandler;
 
@@ -989,6 +992,14 @@ namespace WordGit
             loadAsync = null;
         }
 
+        // Runs the next timer tick that compares the review signature (the forced full reload
+        // stays on its own cadence), without waiting ~5 s for the timer.
+        internal void PollReviewSignatureNow()
+        {
+            commentPoll = SignatureTicks - 1;
+            PollReviewItems();
+        }
+
         private void PollReviewItems()
         {
             ++commentPoll;
@@ -1072,7 +1083,7 @@ namespace WordGit
                 data = null;
                 branch.Text = "当前分支  —";
                 filename.Text = "";
-                ShowGraph(new List<Revision>(), new string[0]);
+                ShowGraph(CommitHistory.Empty, new string[0]);
                 graphError = error.Message;
                 UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
@@ -1367,14 +1378,14 @@ namespace WordGit
                 var entries = loadAsync == null ? request.Load(selectedBranch) :
                     await Task.Run(() => request.Load(selectedBranch));
                 if (IsDisposed || Disposing || generation != graphGeneration || data != request) return;
-                ShowGraph(entries, keep ?? new string[0]);
+                ShowGraph(entries ?? CommitHistory.Empty, keep ?? new string[0]);
                 hints.SetToolTip(status, null);
             }
             catch (Exception error)
             {
                 if (IsDisposed || Disposing || generation != graphGeneration || data != request) return;
                 AppPaths.LogError("history graph: " + error);
-                ShowGraph(new List<Revision>(), new string[0]);
+                ShowGraph(CommitHistory.Empty, new string[0]);
                 graphError = error.Message;
                 UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
@@ -1390,17 +1401,19 @@ namespace WordGit
             }
         }
 
-        private void ShowGraph(List<Revision> entries, string[] keep)
+        // The kernel lays out the lanes; the pane only sizes the graph column and paints the rows.
+        private void ShowGraph(CommitHistory history, string[] keep)
         {
             updating = true;
             try
             {
                 graph.RowCount = 0;
+                commits = history;
+                var entries = history.Revisions;
                 revisions = entries;
-                rows = CommitGraph.Layout(entries, data == null ? null : data.Head);
                 using (var graphics = CreateGraphics())
                 {
-                    var lanes = rows.Select(row => row.Columns).DefaultIfEmpty(1).Max();
+                    var lanes = history.Lanes;
                     graph.Columns[0].Width = Math.Max(30, (int)Math.Ceiling((15 + 14 * lanes) * graphics.DpiX / 96));
                 }
                 graph.RowCount = entries.Count;
@@ -1437,10 +1450,10 @@ namespace WordGit
 
         private void PaintRow(object sender, DataGridViewCellPaintingEventArgs args)
         {
-            if (args.RowIndex < 0 || args.RowIndex >= rows.Count) return;
+            if (args.RowIndex < 0 || args.RowIndex >= revisions.Count) return;
             if (args.ColumnIndex == 0)
             {
-                CommitGraph.Paint(args, rows[args.RowIndex], 14, theme.IsDark);
+                CommitGraph.Paint(args, commits.Row(args.RowIndex), 14, theme.IsDark);
                 return;
             }
             args.PaintBackground(args.ClipBounds, true);

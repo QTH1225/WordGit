@@ -31,50 +31,52 @@ namespace WordGit
                     RevisionFor(three, new[] { four }, day.AddMinutes(-8), "导师审阅版", "review"),
                     RevisionFor(four, new string[0], day.AddHours(-1), "初稿", "v0.1")
                 };
+                var graph = KernelGraph(items);
+                VerifyKernelGraph(graph);
                 VerifyCommitDialog(args[0]);
                 VerifyDialogPlacement();
                 VerifyWorkspaceCloseDialog(args[0]);
                 VerifyDataDirectoryDialog(args[0]);
-                using (var history = new HistoryDialog("论文独创性声明.docx", items, true, one, "main",
-                    new[] { "main", "review" }, branch => branch == "review" ? new List<Revision> { items[2], items[3] } : items))
+                using (var history = new HistoryDialog("论文独创性声明.docx", graph, true, one, "main",
+                    new[] { "main", "review" }, branch => branch == "review" ? Linear(items[2], items[3]) : graph))
                 {
                     Render(history, Path.Combine(args[0], "history-graph.png"));
                     history.Size = history.MinimumSize;
                     Render(history, Path.Combine(args[0], "history-graph-min.png"));
                     var grid = Descendants(history).OfType<DataGridView>().Single();
                     grid.Rows[2].Selected = true;
-                    var buttons = Descendants(history).OfType<Button>().ToArray();
-                    if (buttons.Single(button => button.Text == "打开预览").Enabled || !buttons.Single(button => button.Text == "对比版本").Enabled)
+                    if (Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.Preview)).Enabled ||
+                        !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.Compare)).Enabled)
                         throw new InvalidOperationException("Invalid actions for multi-selection");
                     var filter = Descendants(history).OfType<ComboBox>().Single();
                     filter.SelectedItem = "review";
-                    if (grid.RowCount != 2 || !buttons.Single(button => button.Text == "切换分支").Enabled ||
-                        !buttons.Single(button => button.Text == "合并分支…").Enabled)
+                    if (grid.RowCount != 2 || !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.SwitchBranch)).Enabled ||
+                        !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.MergeBranch)).Enabled)
                         throw new InvalidOperationException("Invalid filtered branch state");
                     Render(history, Path.Combine(args[0], "history-branch-min.png"));
                 }
                 VerifyRibbon();
                 VerifyAiSettingsAndDiffDialogs(args[0]);
-                VerifyRemoteUi(args[0], items);
-                VerifyImportReview(args[0], items);
+                VerifyRemoteUi(args[0], items, graph);
+                VerifyImportReview(args[0], items, graph);
                 VerifyAboutDialog(args[0]);
                 VerifyGitSetupDialog();
                 VerifyUpdateDialog(args[0]);
                 VerifyBackgroundOperationCancel();
-                VerifyHistoryPane(args[0], items, one, three);
+                VerifyHistoryPane(args[0], items, graph, one, three);
                 VerifySavedWorkingCopy();
                 VerifyRevisionActions(args[0]);
-                VerifyAsyncHistoryPane(args[0], items);
-                VerifyPaneReuse(items);
+                VerifyAsyncHistoryPane(args[0], graph);
+                VerifyPaneReuse(graph);
                 VerifyPaneDocking();
                 VerifyMergeDraftPane(args[0], one, three);
-                using (var compare = new HistoryDialog("论文独创性声明.docx", items, true, one, command: HistoryAction.Compare))
+                using (var compare = new HistoryDialog("论文独创性声明.docx", graph, true, one, command: HistoryAction.Compare))
                 {
                     compare.Size = compare.MinimumSize;
                     Render(compare, Path.Combine(args[0], "compare-picker.png"));
                     var grid = Descendants(compare).OfType<DataGridView>().Single();
                     var button = (Button)compare.AcceptButton;
-                    if (!grid.MultiSelect || button.Text != "对比版本" || Descendants(compare).OfType<Button>().Count() != 2)
+                    if (!grid.MultiSelect || button.Name != HistoryDialog.ButtonName(HistoryAction.Compare) || Descendants(compare).OfType<Button>().Count() != 2)
                         throw new InvalidOperationException("Compare entry should show only its own action and Cancel");
                     compare.Show();
                     grid.Rows[2].Selected = true;
@@ -83,7 +85,7 @@ namespace WordGit
                         compare.Basis.Id != three || compare.Other.Id != one)
                         throw new InvalidOperationException("Compare entry did not return the two chosen revisions");
                 }
-                using (var create = new HistoryDialog("论文独创性声明.docx", items, true, three, command: HistoryAction.CreateBranch))
+                using (var create = new HistoryDialog("论文独创性声明.docx", graph, true, three, command: HistoryAction.CreateBranch))
                 {
                     create.Show();
                     var grid = Descendants(create).OfType<DataGridView>().Single();
@@ -101,7 +103,7 @@ namespace WordGit
                     if ((string)branchChoice.SelectedItem != "review" || ((Button)picker.AcceptButton).Text != "生成修订稿")
                         throw new InvalidOperationException("Invalid branch merge picker");
                 }
-                Console.WriteLine("PASS: Ribbon XML and callbacks, focused version and branch pickers, history pane, graph selection, default and minimum-size layouts.");
+                Console.WriteLine("PASS: Ribbon XML and callbacks, focused version and branch pickers, history pane, kernel graph rows, graph selection, default and minimum-size layouts.");
             }
             catch (Exception error)
             {
@@ -119,7 +121,7 @@ namespace WordGit
                 Application.DoEvents();
                 var check = Descendants(dialog).OfType<CheckBox>().Single();
                 VerifyWorkspaceCloseControls(dialog);
-                if (check.Checked || ((Button)dialog.AcceptButton).Text != "关闭当前选项卡")
+                if (check.Checked || ((Button)dialog.AcceptButton).Name != "closeCurrentTab")
                     throw new InvalidOperationException("Window close must start with a fresh checkbox and a current-tab default");
                 ((Button)dialog.AcceptButton).PerformClick();
                 if (dialog.DialogResult != DialogResult.OK || dialog.Choice != WorkspaceCloseAction.Current || dialog.Remember)
@@ -129,7 +131,7 @@ namespace WordGit
             {
                 dialog.Show();
                 Descendants(dialog).OfType<CheckBox>().Single().Checked = true;
-                Descendants(dialog).OfType<Button>().Single(button => button.Text == "关闭全部选项卡").PerformClick();
+                Named<Button>(dialog, "closeAllTabs").PerformClick();
                 if (dialog.DialogResult != DialogResult.OK || dialog.Choice != WorkspaceCloseAction.All || !dialog.Remember)
                     throw new InvalidOperationException("The all-tabs choice should carry the checked remember option");
             }
@@ -175,7 +177,7 @@ namespace WordGit
             {
                 if (DialogLayout.AppIcon == null || !ReferenceEquals(form.Icon, DialogLayout.AppIcon))
                     throw new InvalidOperationException("Commit dialog is missing the embedded WordGit brand icon");
-                var submit = Descendants(form).OfType<Button>().Single(button => button.Text == "提交");
+                var submit = Named<Button>(form, "commitAccept");
                 if (submit.Enabled || subject.Multiline || !body.Multiline || !body.AcceptsReturn)
                     throw new InvalidOperationException("Commit title/body inputs are invalid");
                 body.Text = "补充试验条件。";
@@ -220,8 +222,8 @@ namespace WordGit
                 VerifyNoOverlap(form);
                 form.Show();
                 Application.DoEvents();
-                var generate = Descendants(form).OfType<Button>().Single(button => button.Name == "generateCommitMessage");
-                var settings = Descendants(form).OfType<Button>().Single(button => button.Name == "aiSettings");
+                var generate = Named<Button>(form, "generateCommitMessage");
+                var settings = Named<Button>(form, "aiSettings");
                 if (!generate.Visible || !settings.Visible)
                     throw new InvalidOperationException("AI commit assistant buttons are not visible");
                 generate.PerformClick();
@@ -265,12 +267,12 @@ namespace WordGit
                 }
                 dialog.Show();
                 Application.DoEvents();
-                var keyBox = Descendants(dialog).OfType<TextBox>().Single(box => box.AccessibleName == "API Key");
-                var showCheck = Descendants(dialog).OfType<CheckBox>().Single(box => box.Text == "显示");
+                var keyBox = Named<TextBox>(dialog, "apiKey");
+                var showCheck = Named<CheckBox>(dialog, "showApiKey");
                 if (!keyBox.UseSystemPasswordChar) throw new InvalidOperationException("API Key must be masked by default");
                 showCheck.Checked = true;
                 if (keyBox.UseSystemPasswordChar) throw new InvalidOperationException("Show key checkbox did not reveal the API Key");
-                Descendants(dialog).OfType<Button>().Single(button => button.Text == "清除配置").PerformClick();
+                Named<Button>(dialog, "clearAiSettings").PerformClick();
                 if (dialog.DialogResult != DialogResult.OK || !dialog.Cleared)
                     throw new InvalidOperationException("Clear AI configuration button did not mark settings cleared");
             }
@@ -297,9 +299,9 @@ namespace WordGit
             {
                 Render(dialog, Path.Combine(output, "data-directory-dialog.png"));
                 VerifyNoOverlap(dialog);
-                var directory = Descendants(dialog).OfType<TextBox>().Single();
-                var browse = Descendants(dialog).OfType<Button>().Single(button => button.AccessibleName == "选择文件夹");
-                var move = Descendants(dialog).OfType<Button>().Single(button => button.Text == "迁移历史");
+                var directory = Named<TextBox>(dialog, "dataDirectory");
+                var browse = Named<Button>(dialog, "browseDataDirectory");
+                var move = Named<Button>(dialog, "moveDataDirectory");
                 if (directory.Text != path || directory.ReadOnly || directory.BackColor != SystemColors.Window ||
                     directory.ClientSize.Height < directory.Font.Height || !browse.Enabled || browse.Left <= directory.Right ||
                     move.Enabled || dialog.SelectedDirectory != null ||
@@ -318,9 +320,9 @@ namespace WordGit
             }
             using (var dialog = new DataDirectoryDialog(path, false))
             {
-                var directory = Descendants(dialog).OfType<TextBox>().Single();
+                var directory = Named<TextBox>(dialog, "dataDirectory");
                 if (directory.Text != path || !directory.ReadOnly ||
-                    Descendants(dialog).OfType<Button>().Single(button => button.AccessibleName == "选择文件夹").Enabled)
+                    Named<Button>(dialog, "browseDataDirectory").Enabled)
                     throw new InvalidOperationException("A busy WordGit must still display the current directory");
             }
         }
@@ -355,13 +357,13 @@ namespace WordGit
                 owner.Show();
                 var gate = new System.Threading.Tasks.TaskCompletionSource<string>();
                 Dialogs.ShowBackgroundOperation(owner, "居中测试", () => gate.Task);
-                var dialog = Application.OpenForms.Cast<Form>().Single(form => form.Text == "WordGit · 居中测试");
+                var dialog = Application.OpenForms.Cast<Form>().Single(form => form.Name == "backgroundOperation");
                 Application.DoEvents();
                 var expected = DialogPlacement.CenteredBounds(dialog.Size, owner.Bounds, Screen.FromControl(owner).WorkingArea);
                 if (Math.Abs(dialog.Left - expected.Left) > 2 || Math.Abs(dialog.Top - expected.Top) > 2)
                     throw new InvalidOperationException("The modeless status dialog was not centered on its document owner");
                 gate.SetResult("完成。");
-                PumpUntil(() => Descendants(dialog).OfType<Button>().Single(button => button.Text == "关闭").Enabled);
+                PumpUntil(() => Named<Button>(dialog, "operationClose").Enabled);
                 dialog.Close();
             }
             var clipped = DialogPlacement.CenteredBounds(new Size(460, 220), new Rectangle(-3000, -900, 500, 300),
@@ -370,7 +372,7 @@ namespace WordGit
                 throw new InvalidOperationException("The centered dialog escaped its monitor");
         }
 
-        private static void VerifyHistoryPane(string output, List<Revision> items, string mainTip, string reviewTip)
+        private static void VerifyHistoryPane(string output, List<Revision> items, CommitHistory graph, string mainTip, string reviewTip)
         {
             var current = "main";
             var state = WorkingCopyState.Clean;
@@ -383,7 +385,7 @@ namespace WordGit
                 {
                     DocumentPath = @"C:\test\论文.docx", HistoryPath = @"C:\test\论文.docx", Branch = current,
                     Head = current == "main" ? mainTip : reviewTip, Branches = new[] { "main", "review" },
-                    Load = filter => filter == "review" ? new List<Revision> { items[2], items[3] } : items,
+                    Load = filter => filter == "review" ? Linear(items[2], items[3]) : graph,
                     WorkingState = () => state,
                     LoadReviewItems = () => new List<DocumentReviewItem> {
                         DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 2, Author = "导师", Text = "请补充试验条件。", ScopeStart = 12 }),
@@ -399,9 +401,9 @@ namespace WordGit
                     selected.Add(action + ":" + first + ":" + second);
                 });
                 pane.Reload();
-                var commentList = Descendants(pane).OfType<ListBox>().Single();
+                var commentList = Named<ListBox>(pane, "reviewList");
                 if (commentList.Items.Count != 5) throw new InvalidOperationException("Review list is incomplete");
-                var reviewFilter = Descendants(pane).OfType<ComboBox>().Single(box => box.AccessibleName == "筛选批注与修订");
+                var reviewFilter = Named<ComboBox>(pane, "reviewFilter");
                 reviewFilter.SelectedItem = "修订";
                 if (commentList.Items.Count != 3) throw new InvalidOperationException("Revision filter is incomplete");
                 commentList.SelectedIndex = 0;
@@ -419,12 +421,12 @@ namespace WordGit
                     throw new InvalidOperationException("The history pane should not display the author footer");
                 if (Descendants(pane).OfType<SplitContainer>().Single().Panel1Collapsed)
                     throw new InvalidOperationException("Review section should auto-expand when items are present");
-                if (Descendants(pane).OfType<Button>().Any(button => new[] { "获取", "拉取", "推送" }.Contains(button.Text) && button.Visible))
+                if (new[] { "fetchRemote", "pullRemote", "pushRemote" }.Any(name => Named<Button>(pane, name).Visible))
                     throw new InvalidOperationException("Unlinked remote should collapse sync buttons to one row");
-                var grid = Descendants(pane).OfType<DataGridView>().Single();
-                var filterBox = Descendants(pane).OfType<ComboBox>().Single(box => box.AccessibleName == "筛选分支");
-                var preview = Descendants(pane).OfType<Button>().Single(button => button.Text == "预览");
-                var compare = Descendants(pane).OfType<Button>().Single(button => button.Text == "对比当前稿");
+                var grid = Named<DataGridView>(pane, "commitGraph");
+                var filterBox = Named<ComboBox>(pane, "branchFilter");
+                var preview = Named<Button>(pane, "preview");
+                var compare = Named<Button>(pane, "compare");
                 host.Opacity = 0;
                 host.Show();
                 preview.PerformClick();
@@ -433,32 +435,34 @@ namespace WordGit
                 if (preview.Enabled || compare.Text != "对比所选版本" ||
                     !selected.SequenceEqual(new[] { "Preview:" + mainTip + ":", "Compare:" + reviewTip + ":" + mainTip }))
                     throw new InvalidOperationException("History pane sent the wrong revisions");
+                var branchLabel = Named<Label>(pane, "paneBranch");
+                var workingLabel = Named<Label>(pane, "paneWorkingState");
                 filterBox.SelectedItem = "review";
-                if (grid.RowCount != 2 || Descendants(pane).OfType<Label>().All(label => label.Text != "当前分支  main"))
+                if (grid.RowCount != 2 || branchLabel.Text != "当前分支  main")
                     throw new InvalidOperationException("Branch filtering changed the current branch");
-                var compareLatest = Descendants(pane).OfType<Button>().Single(button => button.Text == "对比最新提交");
+                var compareLatest = Named<Button>(pane, "compareLatest");
                 compareLatest.PerformClick();
                 if (selected.Last() != "CompareLatest::")
                     throw new InvalidOperationException("Latest comparison must ignore the selected row and filter");
-                var commit = Descendants(pane).OfType<Button>().Single(button => button.Text == "提交版本");
+                var commit = Named<Button>(pane, "commit");
                 commit.PerformClick();
                 if (!commit.Enabled || selected.Last() != "Commit::")
                     throw new InvalidOperationException("Pane commit must target its current document and branch");
-                var import = Descendants(pane).OfType<Button>().Single(button => button.Text == "返稿合并");
+                var import = Named<Button>(pane, "importReview");
                 import.PerformClick();
                 if (!import.Enabled || selected.Last() != "ImportReview::")
                     throw new InvalidOperationException("Pane review import did not target its document");
                 state = WorkingCopyState.Unsaved;
                 pane.UpdateWorkingState();
-                if (Descendants(pane).OfType<Label>().All(label => label.Text != "有未保存修改"))
+                if (workingLabel.Text != "有未保存修改")
                     throw new InvalidOperationException("Unsaved status was not displayed");
                 state = WorkingCopyState.Changed;
                 pane.UpdateWorkingState();
-                if (Descendants(pane).OfType<Label>().All(label => label.Text != "有未提交修改"))
+                if (workingLabel.Text != "有未提交修改")
                     throw new InvalidOperationException("Uncommitted status was not displayed");
                 current = "review";
                 pane.Reload();
-                if ((string)filterBox.SelectedItem != "review" || Descendants(pane).OfType<Label>().All(label => label.Text != "当前分支  review"))
+                if ((string)filterBox.SelectedItem != "review" || branchLabel.Text != "当前分支  review")
                     throw new InvalidOperationException("History pane did not refresh the current branch");
                 host.ClientSize = new Size(300, 440);
                 Render(host, Path.Combine(output, "history-pane-narrow.png"));
@@ -494,7 +498,7 @@ namespace WordGit
                 {
                     DocumentPath = @"C:\test\独立备忘.docx", HistoryPath = @"C:\test\独立备忘.docx",
                     Branch = "main", Head = null, Branches = new string[0], ProjectName = "项目外文件",
-                    Load = filter => new List<Revision>(), WorkingState = () => WorkingCopyState.NoCommit,
+                    Load = filter => CommitHistory.Empty, WorkingState = () => WorkingCopyState.NoCommit,
                     LoadReviewItems = () => new List<DocumentReviewItem>()
                 }, (path, action, first, second) => { });
                 pane.Reload();
@@ -528,7 +532,7 @@ namespace WordGit
                     {
                         DocumentPath = @"C:\test\论文.docx", HistoryPath = @"C:\test\论文.docx",
                         Branch = "main", Head = mainTip, Branches = new[] { "main", "review" },
-                        Load = filter => items, WorkingState = () => WorkingCopyState.Changed,
+                        Load = filter => graph, WorkingState = () => WorkingCopyState.Changed,
                         Remote = new RemoteState { Url = "https://github.com/owner/paper.git", RemoteBranch = "main", RemoteTip = reviewTip, LocalTip = mainTip, Ahead = 2, Behind = 1 },
                         LoadReviewItems = () => new List<DocumentReviewItem> {
                             DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 2, Author = "导师", Text = "请补充试验条件。", ScopeStart = 12 }),
@@ -544,11 +548,11 @@ namespace WordGit
             finally { PaneTheme.Override = PaneTheme.Light; }
         }
 
-        private static HistoryPaneData AsyncPaneData(List<Revision> items, string branch)
+        private static HistoryPaneData AsyncPaneData(CommitHistory items, string branch)
         {
             return new HistoryPaneData {
                 DocumentPath = @"C:\test\异步稿件.docx", HistoryPath = @"C:\test\异步稿件.docx",
-                Branch = branch, Head = items[0].Id, Branches = new[] { "main", "review" },
+                Branch = branch, Head = items.Revisions[0].Id, Branches = new[] { "main", "review" },
                 Load = filter => items, WorkingState = () => WorkingCopyState.Clean,
                 LoadReviewItems = () => new List<DocumentReviewItem>()
             };
@@ -565,7 +569,7 @@ namespace WordGit
             if (!complete()) throw new InvalidOperationException("Asynchronous pane check timed out at line " + line);
         }
 
-        private static void VerifyAsyncHistoryPane(string output, List<Revision> items)
+        private static void VerifyAsyncHistoryPane(string output, CommitHistory items)
         {
             var uiThread = System.Threading.Thread.CurrentThread.ManagedThreadId;
             var metadata = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
@@ -587,12 +591,13 @@ namespace WordGit
                 var pending = pane.ReloadAsync();
                 var dispatchMs = clock.ElapsedMilliseconds;
                 PumpUntil(() => ticks > 0);
-                var frame = Descendants(pane).Single(control => control.AccessibleName == "WordGit 正在加载");
+                var frame = Descendants(pane).OfType<PaneLoadingFrame>().Single();
                 if (!frame.Visible || frame.Bounds != pane.ClientRectangle)
                     throw new InvalidOperationException("The initial loading surface did not cover the pane");
                 Render(host, Path.Combine(output, "history-loading.png"));
                 host.Show();
-                if (pending.IsCompleted || Descendants(pane).OfType<Button>().Single(button => button.Text == "提交版本").Enabled)
+                var commit = Named<Button>(pane, "commit");
+                if (pending.IsCompleted || commit.Enabled)
                     throw new InvalidOperationException("The pane did not remain responsive while metadata was pending");
 
                 var saved = true;
@@ -626,9 +631,8 @@ namespace WordGit
                 pending.GetAwaiter().GetResult();
                 saved = false;
                 workingRelease.Set();
-                PumpUntil(() => Descendants(pane).OfType<Label>().Any(label => label.Text == "有未保存修改"));
-                if (frame.Visible || Descendants(pane).OfType<DataGridView>().Single().RowCount != items.Count ||
-                    !Descendants(pane).OfType<Button>().Single(button => button.Text == "提交版本").Enabled)
+                PumpUntil(() => Named<Label>(pane, "paneWorkingState").Text == "有未保存修改");
+                if (frame.Visible || Named<DataGridView>(pane, "commitGraph").RowCount != items.Count || !commit.Enabled)
                     throw new InvalidOperationException("The asynchronous pane did not apply its result");
 
                 host.ClientSize = new Size(300, 520);
@@ -652,7 +656,7 @@ namespace WordGit
                 stale.SetResult(AsyncPaneData(items, "main"));
                 PumpUntil(() => older.IsCompleted);
                 older.GetAwaiter().GetResult();
-                if (!Descendants(pane).OfType<Label>().Any(label => label.Text == "当前分支  review"))
+                if (Named<Label>(pane, "paneBranch").Text != "当前分支  review")
                     throw new InvalidOperationException("An older request replaced the newest branch");
 
                 var failed = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
@@ -662,7 +666,7 @@ namespace WordGit
                 failed.SetException(new IOException("读取失败测试"));
                 PumpUntil(() => failedLoad.IsCompleted);
                 failedLoad.GetAwaiter().GetResult();
-                if (frame.Visible || !Descendants(pane).OfType<Label>().Any(label => label.Text == "读取失败测试"))
+                if (frame.Visible || Named<Label>(pane, "paneStatus").Text != "读取失败测试")
                     throw new InvalidOperationException("A failed request left the loading cover stuck");
 
                 var closing = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
@@ -697,7 +701,7 @@ namespace WordGit
             finally { File.Delete(path); }
         }
 
-        private static void VerifyPaneReuse(List<Revision> items)
+        private static void VerifyPaneReuse(CommitHistory items)
         {
             using (var host = new Form { ClientSize = new Size(420, 720), Opacity = 0, ShowInTaskbar = false })
             {
@@ -724,11 +728,11 @@ namespace WordGit
                     var data = AsyncPaneData(items, "main");
                     data.InitialHistory = items;
                     result.SetResult(data);
-                    var submit = Descendants(pane).OfType<Button>().Single(button => button.Text == "提交版本");
+                    var submit = Named<Button>(pane, "commit");
                     PumpUntil(() => !frame.Visible && submit.Enabled);
-                    var filter = Descendants(pane).OfType<ComboBox>().Single(box => box.Items.Contains("review"));
+                    var filter = Named<ComboBox>(pane, "branchFilter");
                     filter.SelectedItem = "review";
-                    var preview = Descendants(pane).OfType<Button>().Single(button => button.Text == "预览");
+                    var preview = Named<Button>(pane, "preview");
                     PumpUntil(() => preview.Enabled);
                     var grid = Descendants(pane).OfType<DataGridView>().Single();
                     grid.CurrentCell = grid.Rows[2].Cells[1];
@@ -819,9 +823,8 @@ namespace WordGit
                 application.ActiveWindow = originalWindow;
                 application.Windows = new List<PaneTestWindow> { originalWindow, draftWindow };
 
-                const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                 var connect = new Connect();
-                typeof(Connect).GetField("application", fields).SetValue(connect, (object)application);
+                connect.Context.App = application;
                 var factory = new PaneTestFactory(host);
                 connect.CTPFactoryAvailable(factory);
                 Array custom = null;
@@ -830,7 +833,7 @@ namespace WordGit
                     // The core owns the sidecar now; the add-in only reads it through status.
                     File.WriteAllLines(resultPath + ".wordgit", new[] { original, head, "main", "review", sourceTip });
                     draft.FullName = resultPath;
-                    typeof(Connect).GetMethod("ShowMergePane", fields).Invoke(connect, new object[] { draft });
+                    connect.Merges.ShowMergePane(draft);
                     if (factory.Creates != 1 || !factory.Pane.Visible || !factory.Pane.Control.CanReuse(resultPath) ||
                         !File.ReadAllLines(resultPath + ".wordgit").SequenceEqual(new[] { original, head, "main", "review", sourceTip }))
                         throw new InvalidOperationException("The saved merge draft did not get its own visible review pane");
@@ -868,7 +871,7 @@ namespace WordGit
                 host.Controls.Add(pane);
                 pane.Bind(() => new HistoryPaneData {
                     DocumentPath = @"C:\test\审阅.docx", HistoryPath = @"C:\test\审阅.docx", Branch = "main",
-                    Branches = new string[0], Load = branch => new List<Revision>(), WorkingState = () => WorkingCopyState.Unsaved,
+                    Branches = new string[0], Load = branch => CommitHistory.Empty, WorkingState = () => WorkingCopyState.Unsaved,
                     LoadReviewItems = () => {
                         if (failReviewRead) throw new NullReferenceException("模拟 Word 读取修订时返回空对象");
                         return pending.ToList();
@@ -896,17 +899,17 @@ namespace WordGit
                 });
                 host.Show();
                 pane.Reload();
-                var finish = Descendants(pane).OfType<Button>().Single(button => button.Text == "完成合并");
-                var labels = Descendants(pane).OfType<Label>().ToList();
-                var reviewFilter = Descendants(pane).OfType<ComboBox>().Single(box => box.AccessibleName == "筛选批注与修订");
+                var finish = Named<Button>(pane, "commit");
+                var reviewTitle = Named<Label>(pane, "reviewTitle");
+                var reviewFilter = Named<ComboBox>(pane, "reviewFilter");
                 reviewFilter.SelectedItem = "批注";
-                if (finish.Enabled || labels.All(label => label.Text != "剩余修订 3 条 · 批注 1") ||
-                    labels.All(label => label.Text != "合入分支  main"))
+                if (finish.Enabled || finish.Text != "完成合并" || reviewTitle.Text != "剩余修订 3 条 · 批注 1" ||
+                    Named<Label>(pane, "paneBranch").Text != "合入分支  main")
                     throw new InvalidOperationException("Filtering comments hid the pending revisions or enabled merge");
                 reviewFilter.SelectedItem = "全部";
-                var list = Descendants(pane).OfType<ListBox>().Single();
-                var acceptButton = Descendants(pane).OfType<Button>().Single(button => button.Text == "接受");
-                var rejectButton = Descendants(pane).OfType<Button>().Single(button => button.Text == "拒绝");
+                var list = Named<ListBox>(pane, "reviewList");
+                var acceptButton = Named<Button>(pane, "acceptRevision");
+                var rejectButton = Named<Button>(pane, "rejectRevision");
                 list.SelectedIndex = 0;
                 if (acceptButton.Enabled || rejectButton.Enabled) throw new InvalidOperationException("A comment can be resolved as a revision");
                 list.SelectedIndex = 1;
@@ -915,7 +918,7 @@ namespace WordGit
                 host.Show();
                 acceptButton.PerformClick();
                 if (decisions.Single() != "accept:新增方法" || navigated.Last() != "重复段落" || list.SelectedIndex != 1 ||
-                    labels.All(label => label.Text != "剩余修订 2 条 · 批注 1") || finish.Enabled)
+                    reviewTitle.Text != "剩余修订 2 条 · 批注 1" || finish.Enabled)
                     throw new InvalidOperationException("Accept did not update the remaining count or advance to the next revision");
                 fail = true;
                 var navigationCount = navigated.Count;
@@ -928,22 +931,17 @@ namespace WordGit
                     throw new InvalidOperationException("Reject did not advance to the next revision");
                 acceptButton.PerformClick();
                 if (pending.Count != 1 || list.SelectedIndex != -1 || acceptButton.Enabled || rejectButton.Enabled ||
-                    Descendants(pane).OfType<Label>().All(label => label.Text != "修订已全部处理。"))
+                    Named<Label>(pane, "reviewStatus").Text != "修订已全部处理。")
                     throw new InvalidOperationException("Finished revisions left an enabled action or lost a comment");
-                if (!finish.Enabled || labels.All(label => label.Text != "剩余修订 0 条 · 批注 1"))
+                if (!finish.Enabled || reviewTitle.Text != "剩余修订 0 条 · 批注 1")
                     throw new InvalidOperationException("Remaining comments should not block a finished merge");
-                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-                var poll = typeof(HistoryPane).GetMethod("PollReviewItems", flags);
-                Action refreshReview = () => {
-                    typeof(HistoryPane).GetField("commentPoll", flags).SetValue(pane, 3);
-                    poll.Invoke(pane, null);
-                };
-                var commitGraph = Descendants(pane).OfType<DataGridView>().Single();
+                Action refreshReview = pane.PollReviewSignatureNow;
+                var commitGraph = Named<DataGridView>(pane, "commitGraph");
                 signature = "changed";
                 failReviewRead = true;
                 refreshReview();
                 if (finish.Enabled || list.Enabled || list.Items.Count != 1 || !commitGraph.Enabled ||
-                    labels.All(label => label.Text != "批注与修订 · 稍后重试"))
+                    reviewTitle.Text != "批注与修订 · 稍后重试")
                     throw new InvalidOperationException("A failed timed revision read escaped, cleared the pane or enabled an unsafe merge");
                 failReviewRead = false;
                 failReviewSignature = true;
@@ -953,7 +951,7 @@ namespace WordGit
                 failReviewSignature = false;
                 refreshReview();
                 if (!finish.Enabled || !list.Enabled || list.Items.Count != 1 ||
-                    labels.All(label => label.Text != "剩余修订 0 条 · 批注 1"))
+                    reviewTitle.Text != "剩余修订 0 条 · 批注 1")
                     throw new InvalidOperationException("The next successful poll did not restore the review list or its actions");
                 Console.WriteLine("PASS: the commit pane survives null objects during timed review reads and recovers on the next poll.");
                 nativeCount = 1;
@@ -985,7 +983,7 @@ namespace WordGit
                 if (acceptButton.Enabled || rejectButton.Enabled) throw new InvalidOperationException("Read-only review actions are enabled");
                 host.ClientSize = new Size(300, 440);
                 Render(host, Path.Combine(output, "revision-actions-narrow.png"));
-                var graph = Descendants(pane).OfType<DataGridView>().Single();
+                var graph = Named<DataGridView>(pane, "commitGraph");
                 if (graph.Height < pane.Font.Height + 8) throw new InvalidOperationException("Review actions hid the commit graph");
                 merging = false;
                 pane.Reload();
@@ -996,16 +994,15 @@ namespace WordGit
 
         private static void VerifyRibbon()
         {
-            VerifyRibbonMarkup(Connect.RibbonMarkup(true), true);
-            VerifyRibbonMarkup(Connect.RibbonMarkup(false), false);
+            VerifyRibbonMarkup(RibbonView.Markup());
             var connect = new Connect();
-            if (connect.GetCustomUI("Microsoft.Word.Document") != Connect.RibbonMarkup(true))
-                throw new InvalidOperationException("Ribbon without a host must default to native icons");
+            if (connect.GetCustomUI("Microsoft.Word.Document") != RibbonView.Markup())
+                throw new InvalidOperationException("Ribbon without a host must return the Word markup");
             if (!connect.OnWordGitTabShown(null))
                 throw new InvalidOperationException("Ribbon tab callback must keep WordGitAbout enabled");
         }
 
-        private static void VerifyRibbonMarkup(string markup, bool nativeIcons)
+        private static void VerifyRibbonMarkup(string markup)
         {
             var ribbon = new System.Xml.XmlDocument();
             ribbon.LoadXml(markup);
@@ -1045,23 +1042,22 @@ namespace WordGit
             }
             foreach (var pair in new[]
                 {
-                    new { Id = "WordGitHistory", Word = "ViewOutlineView", Wps = "FileProperties" },
-                    new { Id = "WordGitPreview", Word = "FilePrintPreview", Wps = "FileOpen" },
-                    new { Id = "WordGitCreateBranch", Word = "FileNew", Wps = "FileSaveAs" },
-                    new { Id = "WordGitSwitchBranch", Word = "WindowSwitchWindowsMenuWord", Wps = "Refresh" },
-                    new { Id = "WordGitMergeBranch", Word = "ReviewAcceptChange", Wps = "HyperlinkInsert" },
-                    new { Id = "WordGitDeleteBranch", Word = "ReviewRejectChange", Wps = "Delete" },
-                    new { Id = "WordGitCompare", Word = "ReviewCompareMenu", Wps = "Copy" }
+                    new { Id = "WordGitHistory", Icon = "ViewOutlineView" },
+                    new { Id = "WordGitPreview", Icon = "FilePrintPreview" },
+                    new { Id = "WordGitCreateBranch", Icon = "FileNew" },
+                    new { Id = "WordGitSwitchBranch", Icon = "WindowSwitchWindowsMenuWord" },
+                    new { Id = "WordGitMergeBranch", Icon = "ReviewAcceptChange" },
+                    new { Id = "WordGitDeleteBranch", Icon = "ReviewRejectChange" },
+                    new { Id = "WordGitCompare", Icon = "ReviewCompareMenu" }
                 })
             {
                 var button = buttons.Single(item => item.GetAttribute("id") == pair.Id);
-                var expected = nativeIcons ? pair.Word : pair.Wps;
-                if (button.GetAttribute("imageMso") != expected)
+                if (button.GetAttribute("imageMso") != pair.Icon)
                     throw new InvalidOperationException("Wrong native icon for " + pair.Id);
             }
         }
 
-        private static void VerifyRemoteUi(string output, List<Revision> items)
+        private static void VerifyRemoteUi(string output, List<Revision> items, CommitHistory graph)
         {
             foreach (var clone in new[] { false, true })
             using (var dialog = new RemoteDialog(clone, clone ? null : "https://github.com/owner/paper.git", "main", clone ? null : "毕业设计"))
@@ -1101,7 +1097,7 @@ namespace WordGit
             var data = new HistoryPaneData {
                 DocumentPath = @"C:\test\当前稿.docx", HistoryPath = @"C:\test\当前稿.docx", Branch = "main", Head = items[0].Id,
                 Branches = new[] { "main", ReferenceText.RemotePrefix + "main" },
-                Load = filter => { lastFilter = filter; return filter == null ? items : items.Take(2).ToList(); },
+                Load = filter => { lastFilter = filter; return filter == null ? graph : Linear(items[0], items[1]); },
                 WorkingState = () => WorkingCopyState.Clean,
                 LoadReviewItems = () => new List<DocumentReviewItem>(),
                 Remote = new RemoteState { Url = "https://github.com/owner/paper.git", RemoteBranch = "main", RemoteTip = items[2].Id, LocalTip = items[0].Id, Ahead = 2, Behind = 1 }
@@ -1113,23 +1109,23 @@ namespace WordGit
                 pane.Bind(() => data, (path, action, first, second) => actions.Add(action));
                 pane.Reload();
                 Render(host, Path.Combine(output, "remote-history-pane.png"));
-                if (!Descendants(pane).OfType<Label>().Any(label => label.Text.Contains("领先 2 / 落后 1")))
+                if (!Named<Label>(pane, "remoteStatus").Text.Contains("领先 2 / 落后 1"))
                     throw new InvalidOperationException("Remote synchronization state is missing");
                 host.Show();
-                foreach (var label in new[] { "获取", "拉取", "推送" })
-                    Descendants(pane).OfType<Button>().Single(button => button.Text == label).PerformClick();
+                foreach (var name in new[] { "fetchRemote", "pullRemote", "pushRemote" })
+                    Named<Button>(pane, name).PerformClick();
                 if (!actions.SequenceEqual(new[] { HistoryAction.FetchRemote, HistoryAction.PullRemote, HistoryAction.PushRemote }))
                     throw new InvalidOperationException("Remote buttons sent the wrong actions");
-                var filter = Descendants(pane).OfType<ComboBox>().Single(box => box.AccessibleName == "筛选分支");
+                var filter = Named<ComboBox>(pane, "branchFilter");
                 filter.SelectedItem = ReferenceText.RemotePrefix + "main";
-                if (lastFilter != ReferenceText.RemotePrefix + "main" || Descendants(pane).OfType<DataGridView>().Single().RowCount != 2)
+                if (lastFilter != ReferenceText.RemotePrefix + "main" || Named<DataGridView>(pane, "commitGraph").RowCount != 2)
                     throw new InvalidOperationException("Remote branch view did not load its own history");
                 host.ClientSize = new Size(300, 520);
                 Render(host, Path.Combine(output, "remote-history-narrow.png"));
                 data.DocumentPath = @"C:\test\合并稿.docx";
                 pane.Reload();
-                if (Descendants(pane).OfType<Button>().Any(button =>
-                    new[] { "关联", "获取", "拉取", "推送" }.Contains(button.Text) && button.Enabled))
+                if (new[] { "linkRemote", "fetchRemote", "pullRemote", "pushRemote" }.Any(name =>
+                    Named<Button>(pane, name).Enabled))
                     throw new InvalidOperationException("Unfinished review can synchronize as the source document");
             }
         }
@@ -1179,13 +1175,13 @@ namespace WordGit
                 if (list.Items.Count != 4 || list.Items[0].SubItems[3].Text != "领先 1 / 落后 0" || list.Items[1].SubItems[3].Text != "尚未推送" ||
                     list.Items[2].Tag != null || (string)list.Items[3].Tag != @"C:\稿件\毕业设计\附录\草稿.docx")
                     throw new InvalidOperationException("Project overview lists the wrong documents");
-                var buttons = Descendants(dialog).OfType<Button>().ToDictionary(button => button.Text);
-                if (!buttons["获取全部"].Enabled || !buttons["推送全部"].Enabled || !buttons["获取新稿件"].Enabled ||
-                    buttons["打开所选"].Enabled || buttons["关联新路径…"].Enabled)
+                if (!Named<Button>(dialog, "projectFetch").Enabled || !Named<Button>(dialog, "projectPush").Enabled ||
+                    !Named<Button>(dialog, "projectReceive").Enabled ||
+                    Named<Button>(dialog, "projectOpen").Enabled || Named<Button>(dialog, "projectRelink").Enabled)
                     throw new InvalidOperationException("Project actions are enabled wrongly");
                 dialog.Show();
                 list.Items[1].Selected = true;
-                buttons["打开所选"].PerformClick();
+                Named<Button>(dialog, "projectOpen").PerformClick();
                 if (dialog.Action != ProjectAction.Open || dialog.SelectedDocument != @"C:\稿件\毕业设计\章节\第一章.docx")
                     throw new InvalidOperationException("Project overview opened the wrong document");
             }
@@ -1194,9 +1190,8 @@ namespace WordGit
             {
                 dialog.Show();
                 var list = dialog.Documents;
-                var buttons = Descendants(dialog).OfType<Button>().ToDictionary(button => button.Text);
                 list.Items[2].Selected = true;
-                if (buttons["打开所选"].Enabled || !buttons["关联新路径…"].Enabled)
+                if (Named<Button>(dialog, "projectOpen").Enabled || !Named<Button>(dialog, "projectRelink").Enabled)
                     throw new InvalidOperationException("Missing project file must enable relink and disable open");
             }
             VerifyWorkspacePane(output);
@@ -1262,41 +1257,36 @@ namespace WordGit
                 if (!tree.Nodes[0].IsExpanded || !tree.Nodes[0].Nodes[0].IsVisible ||
                     tree.Nodes[0].Nodes[0].Text != "..（上级目录）")
                     throw new InvalidOperationException("Workspace tree did not render the parent directory item");
-                var pathBox = Descendants(pane).OfType<TextBox>().Single(t => t.AccessibleName == "当前文件夹路径");
+                var pathBox = Named<TextBox>(pane, "folderPath");
                 if (pathBox.Text != @"C:\稿件\毕业设计" || !pathBox.ReadOnly)
                     throw new InvalidOperationException("Workspace path box did not show the full current folder path");
                 var list = Descendants(pane).OfType<ListBox>().Single();
                 if (list.Items.Count != 3 || !((WorkspaceTab)list.Items[1]).IsSection)
                     throw new InvalidOperationException("Workspace tabs did not render the history section divider");
-                var projectButton = Descendants(pane).OfType<Button>().Single(b => b.Text == "项目概览");
+                var projectButton = Named<Button>(pane, "projectOverview");
                 if (!projectButton.Visible)
                     throw new InvalidOperationException("Workspace project bar should be visible inside a WordGit project");
-                if (Descendants(pane).OfType<Button>().Any(b => b.Text == "当前文件夹" || b.Text == "↑"))
+                if (Descendants(pane).OfType<Button>().Any(b => b.Name == "currentFolder" || b.Text == "↑"))
                     throw new InvalidOperationException("Toolbar should not contain redundant current-folder or up buttons");
                 // Activating the parent entry goes up, activating a subfolder enters it, activating root is a no-op.
-                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-                var activate = typeof(WorkspacePane).GetMethod("Activate", flags);
                 var subFolderNode = tree.Nodes[0].Nodes[1];
-                activate.Invoke(pane, new object[] { tree.Nodes[0].Nodes[0] });
+                pane.Activate(tree.Nodes[0].Nodes[0]);
                 if (selectedFolders.LastOrDefault() != @"C:\稿件")
                     throw new InvalidOperationException("Activating parent tree node did not navigate to the parent directory");
-                activate.Invoke(pane, new object[] { subFolderNode });
+                pane.Activate(subFolderNode);
                 if (selectedFolders.LastOrDefault() != @"C:\稿件\毕业设计\附录")
                     throw new InvalidOperationException("Double-clicking subfolder node did not enter the subfolder");
                 var countBeforeRoot = selectedFolders.Count;
-                activate.Invoke(pane, new object[] { tree.Nodes[0] });
+                pane.Activate(tree.Nodes[0]);
                 if (selectedFolders.Count != countBeforeRoot)
                     throw new InvalidOperationException("Activating the root folder should not re-enter itself");
                 // Single-click toggle expands the subfolder in place.
-                typeof(WorkspacePane).GetField("pendingToggleNode", flags).SetValue(pane, subFolderNode);
-                typeof(WorkspacePane).GetMethod("OnClickToggleTick", flags).Invoke(pane, new object[] { null, EventArgs.Empty });
+                pane.ToggleAfterClick(subFolderNode);
                 PumpUntil(() => subFolderNode.IsExpanded && subFolderNode.Nodes.Count == 1 && subFolderNode.Nodes[0].Text == "实验数据.docx");
                 // Right-click menu on a subfolder offers entering it.
-                typeof(WorkspacePane).GetField("contextTreeNode", flags).SetValue(pane, subFolderNode);
-                var populateTreeMenu = typeof(WorkspacePane).GetMethod("PopulateTreeMenu", flags);
                 var cancelArgs = new System.ComponentModel.CancelEventArgs();
-                populateTreeMenu.Invoke(pane, new object[] { tree.ContextMenuStrip, cancelArgs });
-                if (cancelArgs.Cancel || tree.ContextMenuStrip.Items.Cast<ToolStripItem>().All(i => i.Text != "进入此文件夹"))
+                var contextMenu = pane.TreeMenuFor(subFolderNode, cancelArgs);
+                if (cancelArgs.Cancel || contextMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "enterFolder"))
                     throw new InvalidOperationException("Subfolder context menu did not include enter-folder item");
                 Render(host, Path.Combine(output, "workspace-pane.png"));
 
@@ -1371,9 +1361,9 @@ namespace WordGit
             Console.WriteLine("PASS: workspace tab MRU ordering, reopen append, adjacent close handoff, cap, remove, and clear.");
         }
 
-        private static void VerifyImportReview(string output, List<Revision> items)
+        private static void VerifyImportReview(string output, List<Revision> items, CommitHistory graph)
         {
-            using (var picker = new HistoryDialog("论文.docx", items, true, items[1].Id, command: HistoryAction.Merge))
+            using (var picker = new HistoryDialog("论文.docx", graph, true, items[1].Id, command: HistoryAction.Merge))
             {
                 picker.Show();
                 var grid = Descendants(picker).OfType<DataGridView>().Single();
@@ -1397,10 +1387,10 @@ namespace WordGit
                         throw new InvalidOperationException("The submission basis must not default to a commit");
                     Render(dialog, Path.Combine(output, "returned-draft-empty.png"));
                     dialog.FilePath.Text = file;
-                    var saveDraft = Descendants(dialog).OfType<Button>().Single(button => button.Text == "仅保存为分支");
+                    var saveDraft = Named<Button>(dialog, "saveReviewOnly");
                     if (((Button)dialog.AcceptButton).Enabled || saveDraft.Enabled)
                         throw new InvalidOperationException("Choosing only the return file enabled the workflow");
-                    var target = Descendants(dialog).OfType<TextBox>().Single(box => box.AccessibleName == "合入分支");
+                    var target = Named<TextBox>(dialog, "targetBranch");
                     if (!target.ReadOnly || target.Text != "main") throw new InvalidOperationException("The checked-out target branch is not visible");
                     dialog.BasisPicker.SelectedIndex = 4;
                     if (!dialog.BranchName.Text.StartsWith("review-", StringComparison.Ordinal))
@@ -1414,14 +1404,14 @@ namespace WordGit
                     if (!keep) dialog.BranchName.Text = "";
                     Render(dialog, Path.Combine(output, "返稿合并-" + mode + ".png"));
                     dialog.Show();
-                    var historical = Descendants(dialog).OfType<LinkLabel>().Single(link => link.Text == "合并两个历史版本…");
+                    var historical = Named<LinkLabel>(dialog, "historicalMerge");
                     var scroll = Descendants(dialog).OfType<Panel>().Single(panel => panel.AutoScroll);
                     var linkBounds = dialog.RectangleToClient(historical.Parent.RectangleToScreen(historical.Bounds));
                     var scrollBounds = dialog.RectangleToClient(scroll.Parent.RectangleToScreen(scroll.Bounds));
                     if (!historical.Visible || !dialog.ClientRectangle.Contains(linkBounds) || linkBounds.Top < scrollBounds.Bottom)
                         throw new InvalidOperationException("Historical merge link is clipped by the scrolling form");
-                    var merge = (Button)dialog.AcceptButton;
-                    var saveOnly = Descendants(dialog).OfType<Button>().Single(button => button.Text == "仅保存为分支");
+                    var merge = Named<Button>(dialog, "createMergeDraft");
+                    var saveOnly = Named<Button>(dialog, "saveReviewOnly");
                     if (dialog.BranchName.Visible != keep || !dialog.Reviewer.Visible || saveOnly.Visible != keep || !merge.Enabled)
                         throw new InvalidOperationException("Optional review branch settings did not follow the checkbox");
                     foreach (var button in Descendants(dialog).OfType<Button>().Where(button => button.Visible))
@@ -1454,9 +1444,9 @@ namespace WordGit
                 var names = Descendants(dialog).OfType<Button>().Select(button => button.Name).OrderBy(name => name).ToArray();
                 if (!names.SequenceEqual(new[] { "gitSetupCancel", "gitSetupDownload", "gitSetupLocal" }))
                     throw new InvalidOperationException("Git setup dialog has unexpected buttons: " + String.Join(",", names));
-                if (!Descendants(dialog).OfType<Label>().Single(label => label.Name == "gitSetupIntro").Text.StartsWith("这项操作需要 Git。"))
+                if (!Named<Label>(dialog, "gitSetupIntro").Text.StartsWith("这项操作需要 Git。"))
                     throw new InvalidOperationException("Git setup dialog lost the reason");
-                Descendants(dialog).OfType<Button>().Single(button => button.Name == "gitSetupDownload").PerformClick();
+                Named<Button>(dialog, "gitSetupDownload").PerformClick();
                 if (dialog.DialogResult != DialogResult.OK || dialog.Archive != null)
                     throw new InvalidOperationException("Choosing download did not close the dialog with no archive");
             }
@@ -1475,11 +1465,11 @@ namespace WordGit
                 if (!links.Select(link => (string)link.Tag).SequenceEqual(urls) ||
                     links.Any(link => link.Text.Contains("://")) || links.Single(link => (string)link.Tag == AppInfo.ProjectUrl).Text != "GitHub 仓库")
                     throw new InvalidOperationException("About dialog lost a named link or shows a raw URL");
-                var status = Descendants(dialog).OfType<Label>().Single(label => label.Name == "updateStatus");
+                var status = Named<Label>(dialog, "updateStatus");
                 VerifyAboutContent(dialog);
                 var aboutButtons = Descendants(dialog).OfType<Button>().ToList();
-                if (status.Visible || aboutButtons.Count != 5 || !aboutButtons.Any(button => button.Name == "installGit" && button.Text == "安装 / 修复 Git") ||
-                    !Descendants(dialog).OfType<Label>().Any(label => label.Text == "版本 " + AppInfo.DisplayVersion))
+                if (status.Visible || aboutButtons.Count != 5 || !aboutButtons.Any(button => button.Name == "installGit") ||
+                    Named<Label>(dialog, "aboutVersion").Text != "版本 " + AppInfo.DisplayVersion)
                     throw new InvalidOperationException("About overview has unexpected buttons or lacks the current version");
                 Render(dialog, Path.Combine(output, "about-dialog.png"));
                 var origFont = dialog.Font;
@@ -1499,7 +1489,7 @@ namespace WordGit
                     throw new InvalidOperationException("Copy diagnostics did not generate report or show status");
                 var running = dialog.CheckForUpdatesAsync();
                 var duplicate = dialog.CheckForUpdatesAsync();
-                var check = Descendants(dialog).OfType<Button>().Single(button => button.Text == "检查更新");
+                var check = Descendants(dialog).OfType<Button>().Single(button => button.Name == "checkUpdates");
                 if (calls != 1 || running.IsCompleted || check.Enabled || !status.Visible)
                     throw new InvalidOperationException("Update check blocked the UI or did not show progress");
                 pending.SetResult(new UpdateResult(UpdateState.Available,
@@ -1547,9 +1537,9 @@ namespace WordGit
                 Application.DoEvents();
                 var versions = Descendants(dialog).OfType<Label>().Single(label => label.Name == "releaseVersions");
                 var notes = Descendants(dialog).OfType<TextBox>().Single(box => box.Name == "releaseNotes");
-                var download = Descendants(dialog).OfType<Button>().Single(button => button.Text == "下载更新");
-                var later = Descendants(dialog).OfType<Button>().Single(button => button.Text == "稍后提醒");
-                var skip = Descendants(dialog).OfType<Button>().Single(button => button.Text == "忽略此版本");
+                var download = Descendants(dialog).OfType<Button>().Single(button => button.Name == "downloadUpdate");
+                var later = Descendants(dialog).OfType<Button>().Single(button => button.Name == "remindLater");
+                var skip = Descendants(dialog).OfType<Button>().Single(button => button.Name == "skipVersion");
                 if (versions.Text != result.Message || !notes.ReadOnly || !notes.Text.Contains("更新日志") ||
                     !download.Visible || !download.Enabled)
                     throw new InvalidOperationException("Update popup lacks version, notes or download");
@@ -1571,7 +1561,7 @@ namespace WordGit
                 dialog.Show();
                 Application.DoEvents();
                 VerifyNoOverlap(dialog);
-                var skip = Descendants(dialog).OfType<Button>().Single(button => button.Text == "忽略此版本");
+                var skip = Descendants(dialog).OfType<Button>().Single(button => button.Name == "skipVersion");
                 skip.PerformClick();
                 if (ignored != result.Version || dialog.Visible)
                     throw new InvalidOperationException("Ignore must save the offered version and close the window");
@@ -1599,9 +1589,9 @@ namespace WordGit
                 token.Register(() => gate.TrySetCanceled());
                 return gate.Task;
             }, () => finished++);
-            var dialog = Application.OpenForms.OfType<Form>().Last(form => form.Text == "WordGit · 取消测试");
-            var cancel = Descendants(dialog).OfType<Button>().Single(button => button.Text == "取消");
-            var close = Descendants(dialog).OfType<Button>().Single(button => button.Text == "关闭");
+            var dialog = Application.OpenForms.OfType<Form>().Last(form => form.Name == "backgroundOperation");
+            var cancel = Descendants(dialog).OfType<Button>().Single(button => button.Name == "operationCancel");
+            var close = Descendants(dialog).OfType<Button>().Single(button => button.Name == "operationClose");
             cancel.PerformClick();
             var deadline = DateTime.UtcNow.AddSeconds(5);
             while (!close.Enabled && DateTime.UtcNow < deadline) Application.DoEvents();
@@ -1612,11 +1602,11 @@ namespace WordGit
             Application.DoEvents();
 
             Dialogs.ShowBackgroundOperation(null, "普通测试", () => System.Threading.Tasks.Task.FromResult("完成。"));
-            var plain = Application.OpenForms.OfType<Form>().Last(form => form.Text == "WordGit · 普通测试");
-            if (Descendants(plain).OfType<Button>().Any(button => button.Text == "取消"))
+            var plain = Application.OpenForms.OfType<Form>().Last(form => form.Name == "backgroundOperation");
+            if (Descendants(plain).OfType<Button>().Any(button => button.Name == "operationCancel"))
                 throw new InvalidOperationException("Non-cancellable operation shows a cancel button");
             deadline = DateTime.UtcNow.AddSeconds(5);
-            var plainClose = Descendants(plain).OfType<Button>().Single(button => button.Text == "关闭");
+            var plainClose = Descendants(plain).OfType<Button>().Single(button => button.Name == "operationClose");
             while (!plainClose.Enabled && DateTime.UtcNow < deadline) Application.DoEvents();
             if (!plainClose.Enabled || !Descendants(plain).OfType<TextBox>().Single().Text.Contains("完成。"))
                 throw new InvalidOperationException("Background operation did not finish");
@@ -1637,6 +1627,67 @@ namespace WordGit
                 yield return child;
                 foreach (var nested in Descendants(child)) yield return nested;
             }
+        }
+
+        // Controls are found by their stable Name, never by their (Chinese) caption.
+        private static T Named<T>(Control root, string name) where T : Control
+        {
+            return Descendants(root).OfType<T>().Single(control => control.Name == name);
+        }
+
+        // The lane layout the kernel (crates/wordgit-core/src/graph.rs) returns for the four fixture
+        // revisions: the head merges two branches that both start from the root. Parsed from the
+        // service's snake_case JSON so the add-in's reader is exercised too.
+        private static CommitHistory KernelGraph(List<Revision> items)
+        {
+            const string json = @"{ ""graph"": [
+                { ""node"": 0, ""node_color"": 0, ""columns"": 2, ""is_head"": true, ""edges"": [
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 1, ""end"": 2 },
+                    { ""from"": 0, ""to"": 1, ""color"": 1, ""start"": 1, ""end"": 2 } ] },
+                { ""node"": 0, ""node_color"": 0, ""columns"": 2, ""is_head"": false, ""edges"": [
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 0, ""end"": 1 },
+                    { ""from"": 1, ""to"": 1, ""color"": 1, ""start"": 0, ""end"": 2 },
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 1, ""end"": 2 } ] },
+                { ""node"": 1, ""node_color"": 1, ""columns"": 2, ""is_head"": false, ""edges"": [
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 0, ""end"": 2 },
+                    { ""from"": 1, ""to"": 1, ""color"": 1, ""start"": 0, ""end"": 1 },
+                    { ""from"": 1, ""to"": 0, ""color"": 0, ""start"": 1, ""end"": 2 } ] },
+                { ""node"": 0, ""node_color"": 0, ""columns"": 1, ""is_head"": false, ""edges"": [
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 0, ""end"": 1 } ] }
+            ] }";
+            return new CommitHistory(items, GraphRow.List(Json.Parse(json), "graph"));
+        }
+
+        // The kernel's layout for a straight line of revisions: one lane, each row joining the next.
+        private static CommitHistory Linear(params Revision[] revisions)
+        {
+            var rows = new List<GraphRow>();
+            for (var index = 0; index < revisions.Length; index++)
+            {
+                var row = new GraphRow { Columns = 1, IsHead = index == 0 };
+                if (index > 0) row.Edges.Add(new GraphEdge(0, 0, 0, 0, 1));
+                if (index < revisions.Length - 1) row.Edges.Add(new GraphEdge(0, 0, 0, 1, 2));
+                rows.Add(row);
+            }
+            return new CommitHistory(revisions.ToList(), rows);
+        }
+
+        // The add-in paints the kernel rows as they are: same expectations as graph.rs's own test.
+        private static void VerifyKernelGraph(CommitHistory graph)
+        {
+            var rows = graph.Graph;
+            if (rows.Count != 4 || graph.Lanes != 2 || !rows[0].IsHead || rows[0].Columns != 2 ||
+                rows[1].Node != 0 || rows[2].Node != 1 || rows[2].NodeColor != 1 || rows[3].Node != 0 || rows[3].Columns != 1)
+                throw new InvalidOperationException("Kernel graph rows were not read as sent");
+            var joins = rows[2].Edges.Where(edge => edge.Start == 1).ToArray();
+            if (joins.Length != 1 || joins[0].To != 0 || joins[0].From != 1 || joins[0].End != 2)
+                throw new InvalidOperationException("A branch joining an existing lane lost its edge");
+            var missing = graph.Row(rows.Count);
+            if (missing.Columns != 1 || missing.Edges.Count != 0 || missing.IsHead)
+                throw new InvalidOperationException("A revision without a kernel row must draw as a lone node");
+            if (CommitHistory.Empty.Lanes != 1 || CommitHistory.Empty.Count != 0)
+                throw new InvalidOperationException("An empty history must still reserve one lane");
+            Console.WriteLine("PASS: kernel graph rows are parsed from snake_case JSON and painted without a local layout.");
         }
 
         private static void Render(Form form, string path)

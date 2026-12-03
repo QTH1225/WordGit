@@ -134,10 +134,15 @@ namespace WordGit
             var close = DialogLayout.Button("关闭");
             close.DialogResult = DialogResult.Cancel;
             var relink = DialogLayout.Button("关联新路径…");
+            relink.Name = "projectRelink";
             var open = DialogLayout.Button("打开所选");
+            open.Name = "projectOpen";
             var receive = DialogLayout.Button("获取新稿件");
+            receive.Name = "projectReceive";
             var push = DialogLayout.Button("推送全部");
+            push.Name = "projectPush";
             var fetch = DialogLayout.Button("获取全部");
+            fetch.Name = "projectFetch";
             fetch.Enabled = push.Enabled = linked;
             receive.Enabled = project.IncomingFiles.Any(file => !file.Blocked);
             Func<string> selected = () => documents.SelectedItems.Count == 1 ? documents.SelectedItems[0].Tag as string : null;

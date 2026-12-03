@@ -1,0 +1,253 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace WordGit
+{
+    // State and helpers shared by the Ribbon callbacks and the workflows behind them. Connect owns
+    // one instance for the lifetime of the add-in; Word's objects are set in OnConnection and
+    // cleared in OnDisconnection, the pane factory arrives through CTPFactoryAvailable.
+    internal sealed class AddInContext
+    {
+        private readonly List<string> startupNotices = new List<string>();
+        private Action<object, int?> paneShower;
+
+        internal readonly OperationTracker Operations = new OperationTracker();
+        internal dynamic App;
+        internal WordDocuments Word;
+        internal TaskPanes Panes;
+        internal WorkspaceController Workspace;
+        internal UpdateCoordinator Updates;
+
+        internal const string ReplacingStatus = "正在后台准备版本，完成后当前稿会重新打开。请暂时不要编辑当前稿。";
+
+        // Every repository operation lives in the Rust kernel; the add-in only calls its local
+        // service and drives Word's own compare and merge.
+        internal static ServiceClient Kernel { get { return ServiceClient.Connect(); } }
+
+        internal string Author { get { return (string)App.UserName; } }
+
+        // The history pane is shown by HistoryPaneHost; workflows reach it through the context.
+        internal void UsePaneShower(Action<object, int?> shower) { paneShower = shower; }
+
+        internal void ShowPane(object window, int? width = null) { paneShower(window, width); }
+
+        // Started in the background so Word's start-up is not delayed. The kernel finishes any
+        // replacement a crash interrupted and hands back the messages it produced.
+        internal void StartKernel()
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    var notices = Kernel.TakeNotices();
+                    if (notices.Length == 0) return;
+                    lock (startupNotices) startupNotices.AddRange(notices);
+                }
+                catch (Exception error) { AppPaths.LogError("start kernel: " + error); }
+            });
+        }
+
+        internal void ShowStartupNotices()
+        {
+            string[] pending;
+            lock (startupNotices)
+            {
+                if (startupNotices.Count == 0) return;
+                pending = startupNotices.ToArray();
+                startupNotices.Clear();
+            }
+            MessageBox.Show(String.Join(Environment.NewLine + Environment.NewLine, pending), "WordGit",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // Every Ribbon and pane callback enters here: errors become a message box plus a log entry,
+        // never an unhandled exception in Word's message loop.
+        internal void Guard(Action action, bool refreshPane = false)
+        {
+            if (Word == null) return;
+            UiThread.EnsureContext();
+            if (Updates != null) Updates.Request();
+            ShowStartupNotices();
+            string visiblePath = null;
+            try
+            {
+                if (refreshPane) visiblePath = VisiblePanePath();
+                action();
+            }
+            catch (Exception error)
+            {
+                AppPaths.LogError(error.ToString());
+                if (GitSetup.IsMissingGit(error))
+                {
+                    // No Git yet: offer the download instead of a dead-end message.
+                    try { GitSetup.Offer(Word.Owner, "这项操作需要 Git，但这台电脑上还没有可用的 Git。"); }
+                    catch (Exception offerError) { AppPaths.LogError("offer git: " + offerError); }
+                    return;
+                }
+                var message = Diagnostics.FormatUserError(error);
+                try { MessageBox.Show(Word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                catch (Exception) { MessageBox.Show(message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            }
+            finally
+            {
+                if (refreshPane) RefreshPane(visiblePath);
+            }
+        }
+
+        private static string Key(string historyPath) { return Path.GetFullPath(historyPath); }
+
+        // Runs an operation in the modeless progress dialog and marks the document busy until
+        // it ends; the busy mark is what OnBeginShutdown waits for.
+        internal void RunInBackground(string historyPath, string title, Func<CancellationToken, Task<string>> operation,
+            bool cancellable, Action finished = null, string initialStatus = null)
+        {
+            var key = Key(historyPath);
+            Operations.Begin(key, title);
+            Action done = () =>
+            {
+                Operations.End(key);
+                if (finished != null) finished();
+            };
+            try
+            {
+                if (cancellable) Dialogs.ShowBackgroundOperation(Word.Owner, title, operation, done, initialStatus);
+                else Dialogs.ShowBackgroundOperation(Word.Owner, title, () => operation(CancellationToken.None), done, initialStatus);
+            }
+            catch
+            {
+                Operations.End(key);
+                throw;
+            }
+        }
+
+        internal void EnsureIdle(string historyPath)
+        {
+            if (Operations.IsBusy(Key(historyPath)))
+                throw new InvalidOperationException("这份文档正在后台" + Operations.Describe() + "，请等待当前操作完成。");
+        }
+
+        // Long kernel operations are cancellable with an id the add-in can signal from the
+        // progress dialog; the token the dialog cancels is forwarded to the service.
+        internal static string NewOperation() { return Guid.NewGuid().ToString("N"); }
+
+        internal static void OnCancel(CancellationToken token, string operation)
+        {
+            if (token.CanBeCanceled)
+                token.Register(() =>
+                {
+                    try { ServiceClient.Connect().CancelOperation(operation); }
+                    catch (Exception error) { AppPaths.LogError("cancel " + operation + ": " + error); }
+                });
+        }
+
+        // The document whose history an action uses: a pending merge copy maps back to its
+        // original. Other files under WordGit's sessions folder are previews and have no history.
+        internal static string HistoryPath(string documentPath, PendingReview review)
+        {
+            if (review != null) return review.Original;
+            if (AppPaths.IsSessionFile(documentPath))
+                throw new InvalidOperationException("这是 WordGit 生成的临时预览或比较稿，没有自己的版本历史。如需保留，请先「另存为」到其他位置。");
+            return documentPath;
+        }
+
+        internal static void DiscardReviewOutput(string path)
+        {
+            foreach (var file in new[] { path, path + ".wordgit" })
+                try { File.Delete(file); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            try { Directory.Delete(Path.GetDirectoryName(path)); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        // The commit message dialog, with the kernel's change summary behind its suggestion button.
+        internal string AskCommitMessage(object document, string path, string title, string initial)
+        {
+            string snapshot = null;
+            if (document != null)
+            {
+                try
+                {
+                    if (!(bool)((dynamic)document).Saved)
+                    {
+                        var folder = Directory.CreateDirectory(
+                            Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
+                        snapshot = WordDocuments.CaptureComparisonSource(document, folder);
+                    }
+                }
+                catch (Exception error)
+                {
+                    AppPaths.LogError("capture diff snapshot: " + error.Message);
+                    snapshot = null;
+                }
+            }
+            var docName = Path.GetFileName(path);
+            var client = Kernel;
+            DiffSummary cached = null;
+            try
+            {
+                return Dialogs.Ask(Word.Owner, title, initial, false, async token =>
+                {
+                    if (cached == null)
+                        cached = await Task.Run(() => client.DiffSummary(path, null, snapshot), token);
+                    return await CommitAssistant.GenerateAsync(cached, docName, token);
+                });
+            }
+            finally
+            {
+                if (snapshot != null) DiscardReviewOutput(snapshot);
+            }
+        }
+
+        internal static IDisposable Busy() { return new WaitCursor(); }
+
+        private sealed class WaitCursor : IDisposable
+        {
+            private readonly Cursor previous = Cursor.Current;
+            public WaitCursor() { Cursor.Current = Cursors.WaitCursor; }
+            public void Dispose() { Cursor.Current = previous; }
+        }
+
+        internal string VisiblePanePath()
+        {
+            if (Panes == null || App.Windows.Count == 0) return null;
+            try { return Panes.VisiblePath(App.ActiveWindow); }
+            catch (COMException) { return null; }
+        }
+
+        internal void RefreshMergePanes(string originalPath, string draftPath)
+        {
+            if (Panes != null && !String.Equals(VisiblePanePath(), draftPath, StringComparison.OrdinalIgnoreCase))
+                Panes.RefreshDocument(draftPath);
+            RefreshPane(originalPath);
+        }
+
+        internal void RefreshPane(string previousPath)
+        {
+            if (Panes == null || App == null) return;
+            try
+            {
+                if (Workspace != null) Workspace.RefreshTreeInPlace();
+                if (App.Windows.Count == 0) return;
+                object window = App.ActiveWindow;
+                if (Panes.Refresh(window) || previousPath == null) return;
+                var currentPath = (string)((dynamic)window).Document.FullName;
+                if (String.Equals(previousPath, currentPath, StringComparison.OrdinalIgnoreCase)) ShowPane(window);
+            }
+            catch (COMException) { }
+            catch (InvalidComObjectException) { }
+        }
+
+        internal void Notice(string message)
+        {
+            if (message == null) return;
+            MessageBox.Show(Word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+}

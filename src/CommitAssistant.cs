@@ -407,8 +407,8 @@ namespace WordGit
         private readonly ComboBox presetPicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "服务预设" };
         private readonly TextBox baseUrlBox = new TextBox { Dock = DockStyle.Top, MaxLength = 400, AccessibleName = "接口地址" };
         private readonly TextBox modelBox = new TextBox { Dock = DockStyle.Top, MaxLength = 150, AccessibleName = "模型名称" };
-        private readonly TextBox apiKeyBox = new TextBox { Dock = DockStyle.Fill, MaxLength = 400, UseSystemPasswordChar = true, AccessibleName = "API Key" };
-        private readonly CheckBox showKey = new CheckBox { Text = "显示", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 3, 0, 0) };
+        private readonly TextBox apiKeyBox = new TextBox { Name = "apiKey", Dock = DockStyle.Fill, MaxLength = 400, UseSystemPasswordChar = true, AccessibleName = "API Key" };
+        private readonly CheckBox showKey = new CheckBox { Name = "showApiKey", Text = "显示", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 3, 0, 0) };
         private readonly ComboBox stylePicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "生成风格" };
         private bool applyingPreset;
 
@@ -486,6 +486,7 @@ namespace WordGit
             actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
             var clearButton = DialogLayout.Button("清除配置");
+            clearButton.Name = "clearAiSettings";
             clearButton.Margin = new Padding(0, 0, 8, 4);
             clearButton.Click += (sender, args) =>
             {

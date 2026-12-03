@@ -122,6 +122,46 @@ namespace WordGit
         }
     }
 
+    // Revisions in display order with the kernel's lane layout, one graph row per revision.
+    internal sealed class CommitHistory
+    {
+        internal readonly List<Revision> Revisions;
+        internal readonly List<GraphRow> Graph;
+
+        internal CommitHistory(List<Revision> revisions, List<GraphRow> graph)
+        {
+            Revisions = revisions ?? new List<Revision>();
+            Graph = graph ?? new List<GraphRow>();
+        }
+
+        internal static CommitHistory Empty { get { return new CommitHistory(null, null); } }
+
+        internal int Count { get { return Revisions.Count; } }
+
+        internal int Lanes
+        {
+            get
+            {
+                var lanes = 1;
+                for (var index = 0; index < Revisions.Count; index++) lanes = Math.Max(lanes, Row(index).Columns);
+                return lanes;
+            }
+        }
+
+        // A missing row (an older kernel or a shorter list) draws as a lone node.
+        internal GraphRow Row(int index)
+        {
+            if (index >= 0 && index < Graph.Count) return Graph[index];
+            return GraphRow.Single(false);
+        }
+
+        // Reads the history and graph keys of a status or history response.
+        internal static CommitHistory From(Dictionary<string, object> value)
+        {
+            return new CommitHistory(Revision.List(value, "history"), GraphRow.List(value, "graph"));
+        }
+    }
+
     internal sealed class ReviewImport
     {
         public string Id, Reference;
@@ -218,15 +258,20 @@ namespace WordGit
         internal bool Session;
         internal string[] Branches;
         internal List<Revision> History;
+        internal List<GraphRow> Graph;
         internal PendingReview Review;
         internal RemoteState Remote;
         internal ProjectInfo Project;
+
+        // The history with its kernel lane layout, as the pane and the history dialog draw it.
+        internal CommitHistory Commits { get { return new CommitHistory(History, Graph); } }
 
         internal static DocumentStatus From(Dictionary<string, object> value)
         {
             var history = Revision.List(value, "history");
             return new DocumentStatus
             {
+                Graph = GraphRow.List(value, "graph"),
                 Document = Json.String(value, "document"),
                 Session = Json.Bool(value, "session"),
                 HistoryPath = Json.String(value, "historyPath"),
@@ -578,6 +623,77 @@ namespace WordGit
                 SuggestedSubject = Json.String(value, "suggestedSubject") ?? "",
                 SuggestedBody = Json.String(value, "suggestedBody") ?? "",
             };
+        }
+    }
+
+    // One tracked change sent to merge/collaboration: its story, Word revision type, range and text.
+    internal sealed class CollaborationMark
+    {
+        public string Story, Text;
+        public int Kind, Start, End;
+
+        internal Dictionary<string, object> ToJson()
+        {
+            return new Dictionary<string, object> {
+                { "story", Story }, { "kind", Kind }, { "start", Start }, { "end", End }, { "text", Text }
+            };
+        }
+    }
+
+    // A place both sides changed; the user keeps one of the two descriptions.
+    internal sealed class CollaborationConflict
+    {
+        public string Original, Local, Remote;
+
+        internal static CollaborationConflict From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            return new CollaborationConflict
+            {
+                Original = Json.String(value, "original"),
+                Local = Json.String(value, "local"),
+                Remote = Json.String(value, "remote"),
+            };
+        }
+    }
+
+    // What to do with one comparison mark: follow a conflict choice, or accept / reject the incoming side.
+    internal sealed class CollaborationDecision
+    {
+        public int? Conflict;
+        public bool Incoming;
+
+        internal static CollaborationDecision From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            return new CollaborationDecision
+            {
+                Conflict = value.ContainsKey("conflict") ? (int?)Json.Int(value, "conflict") : null,
+                Incoming = Json.Bool(value, "incoming"),
+            };
+        }
+    }
+
+    internal sealed class CollaborationPlan
+    {
+        public CollaborationConflict[] Conflicts = new CollaborationConflict[0];
+        public CollaborationDecision[] Decisions = new CollaborationDecision[0];
+
+        internal static CollaborationPlan From(Dictionary<string, object> value)
+        {
+            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回协作合并计划。");
+            var conflicts = Json.Array(value, "conflicts");
+            var decisions = Json.Array(value, "decisions");
+            var plan = new CollaborationPlan
+            {
+                Conflicts = new CollaborationConflict[conflicts.Length],
+                Decisions = new CollaborationDecision[decisions.Length],
+            };
+            for (var index = 0; index < conflicts.Length; index++)
+                plan.Conflicts[index] = CollaborationConflict.From(conflicts[index] as Dictionary<string, object>);
+            for (var index = 0; index < decisions.Length; index++)
+                plan.Decisions[index] = CollaborationDecision.From(decisions[index] as Dictionary<string, object>);
+            return plan;
         }
     }
 

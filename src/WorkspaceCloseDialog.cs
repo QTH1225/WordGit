@@ -191,7 +191,9 @@ namespace WordGit
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             actions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var all = DialogLayout.Button("关闭全部选项卡");
+            all.Name = "closeAllTabs";
             var current = DialogLayout.Button("关闭当前选项卡");
+            current.Name = "closeCurrentTab";
             var cancel = DialogLayout.Button("取消");
             all.Click += (sender, args) => Choose(WorkspaceCloseAction.All);
             current.Click += (sender, args) => Choose(WorkspaceCloseAction.Current);

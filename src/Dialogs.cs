@@ -144,24 +144,25 @@ namespace WordGit
         private readonly TextBox details = new TextBox { ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, TabStop = false };
         private readonly Dictionary<HistoryAction, Button> buttons = new Dictionary<HistoryAction, Button>();
         private List<Revision> revisions;
-        private List<GraphRow> rows;
-        private readonly List<Revision> allRevisions;
-        private readonly string head;
+        private CommitHistory commits;
+        private readonly CommitHistory allCommits;
         private readonly string branch;
-        private readonly Func<string, List<Revision>> loadBranch;
+        private readonly Func<string, CommitHistory> loadBranch;
         private readonly ComboBox branchFilter = new ComboBox { Name = "branchFilter", DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
         public HistoryAction Action { get; private set; }
         public Revision Basis { get; private set; }
         public Revision Other { get; private set; }
         public string SelectedBranch { get { return branchFilter.SelectedIndex > 0 ? (string)branchFilter.SelectedItem : null; } }
 
-        public HistoryDialog(string name, List<Revision> revisions, bool allowRestore, string head, string branch = "main",
-            string[] branches = null, Func<string, List<Revision>> loadBranch = null, HistoryAction? command = null)
+        // Buttons are named "history" + the action they complete, e.g. historyCompare.
+        internal static string ButtonName(HistoryAction action) { return "history" + action; }
+
+        public HistoryDialog(string name, CommitHistory versions, bool allowRestore, string head, string branch = "main",
+            string[] branches = null, Func<string, CommitHistory> loadBranch = null, HistoryAction? command = null)
         {
-            this.revisions = revisions;
-            allRevisions = revisions;
-            rows = CommitGraph.Layout(revisions, head);
-            this.head = head;
+            commits = versions ?? CommitHistory.Empty;
+            allCommits = commits;
+            revisions = commits.Revisions;
             this.branch = branch;
             this.loadBranch = loadBranch;
             Text = "WordGit · 提交图";
@@ -271,11 +272,11 @@ namespace WordGit
         private void FilterGraph()
         {
             var selected = SelectedBranch;
-            var filtered = selected == null || loadBranch == null ? allRevisions : loadBranch(selected);
+            var filtered = selected == null || loadBranch == null ? allCommits : loadBranch(selected) ?? CommitHistory.Empty;
             history.ClearSelection();
             history.RowCount = 0;
-            revisions = filtered;
-            rows = CommitGraph.Layout(revisions, head);
+            commits = filtered;
+            revisions = filtered.Revisions;
             history.RowCount = revisions.Count;
             if (revisions.Count > 0) history.Rows[0].Selected = true;
             history.Invalidate();
@@ -297,7 +298,7 @@ namespace WordGit
             history.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             history.Margin = new Padding(0);
             history.RowTemplate.Height = Math.Max(28, Font.Height + 14);
-            Column("提交图", Math.Max(64, 19 * rows.Select(row => row.Columns).DefaultIfEmpty(1).Max() + 16));
+            Column("提交图", Math.Max(64, 19 * commits.Lanes + 16));
             Column("提交说明", 220).AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             Column("哈希", 90);
             Column("作者", 105);
@@ -333,12 +334,13 @@ namespace WordGit
 
         private void PaintGraph(object sender, DataGridViewCellPaintingEventArgs args)
         {
-            if (args.RowIndex >= 0 && args.ColumnIndex == 0) CommitGraph.Paint(args, rows[args.RowIndex], 18);
+            if (args.RowIndex >= 0 && args.ColumnIndex == 0) CommitGraph.Paint(args, commits.Row(args.RowIndex), 18);
         }
 
         private void Add(FlowLayoutPanel panel, string label, HistoryAction action)
         {
             var button = DialogLayout.Button(label);
+            button.Name = ButtonName(action);
             button.Click += (sender, args) => Complete(action);
             buttons.Add(action, button);
             panel.Controls.Add(button);
@@ -544,6 +546,7 @@ namespace WordGit
             var cancel = DialogLayout.Button("取消");
             cancel.DialogResult = DialogResult.Cancel;
             var commit = DialogLayout.Button(branchName ? "创建" : "提交");
+            commit.Name = "commitAccept";
             commit.DialogResult = DialogResult.OK;
             commit.Enabled = !String.IsNullOrWhiteSpace(input.Text);
             actions.Controls.Add(cancel);
@@ -678,6 +681,7 @@ namespace WordGit
         {
             var dialog = new Form
             {
+                Name = "backgroundOperation",
                 Text = "WordGit · " + title,
                 StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
                 ControlBox = false, ShowInTaskbar = false,
@@ -692,6 +696,7 @@ namespace WordGit
             dialog.Controls.Add(layout);
             var status = new TextBox
             {
+                Name = "operationStatus",
                 Text = initialStatus ?? "正在后台处理，可继续编辑正文。", Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,
                 Dock = DockStyle.Fill, BackColor = SystemColors.Control, ForeColor = SystemColors.ControlText,
                 ScrollBars = ScrollBars.Vertical, TabStop = false
@@ -701,9 +706,11 @@ namespace WordGit
             layout.Controls.Add(progress, 0, 1);
             var actions = DialogLayout.Buttons(true);
             var close = DialogLayout.Button("关闭");
+            close.Name = "operationClose";
             close.Enabled = false;
             close.Click += (sender, args) => dialog.Close();
             var cancel = DialogLayout.Button("取消");
+            cancel.Name = "operationCancel";
             cancel.Click += (sender, args) =>
             {
                 cancel.Enabled = false;

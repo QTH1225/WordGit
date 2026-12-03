@@ -107,9 +107,11 @@ namespace WordGit
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var close = DialogLayout.Button("稍后提醒");
+            close.Name = "remindLater";
             close.Anchor = AnchorStyles.Right;
             close.Click += (sender, args) => Close();
             var skip = DialogLayout.Button("忽略此版本");
+            skip.Name = "skipVersion";
             skip.Anchor = AnchorStyles.Left;
             skip.AccessibleDescription = "暂不提醒这个版本，等到有更高版本时再提醒。";
             skip.Click += (sender, args) =>
@@ -119,6 +121,7 @@ namespace WordGit
             };
             var download = DialogLayout.Button(result.DownloadUrl.StartsWith(AppInfo.ReleasesUrl + "/download/", StringComparison.Ordinal)
                 ? "下载更新" : "打开发布页");
+            download.Name = "downloadUpdate";
             download.Anchor = AnchorStyles.Right;
             download.Margin = new Padding(0, 0, 0, 4);
             download.FlatStyle = FlatStyle.Flat;
