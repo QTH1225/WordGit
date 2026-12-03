@@ -644,7 +644,7 @@ impl Repo {
     /// A project's documents share one lock, so one operation runs on the project at a time.
     pub fn lock(&self) -> Result<FileLock> {
         std::fs::create_dir_all(&self.root)?;
-        fsutil::try_lock(&self.root.join("wordgit.lock"))?
+        fsutil::lock_within(&self.root.join("wordgit.lock"), std::time::Duration::from_secs(2))?
             .ok_or_else(|| Error::invalid("另一处 WordGit 正在处理这个文档或其所在项目，请稍后重试。"))
     }
 
