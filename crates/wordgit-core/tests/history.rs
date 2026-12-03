@@ -104,6 +104,21 @@ fn commits_branches_and_history() {
     assert_eq!(log[0].author, "李四");
     assert_eq!(log[0].parents, vec![first.clone()]);
     assert!(log[0].references.iter().any(|r| r.contains("main")));
+    // Display strings: the local author date as `yyyy-MM-dd HH:mm`, and the labels built from it.
+    let date = &log[0].date_text;
+    assert_eq!(date.len(), 16, "{date}");
+    assert!(date.chars().enumerate().all(|(i, c)| match i {
+        4 | 7 => c == '-',
+        10 => c == ' ',
+        13 => c == ':',
+        _ => c.is_ascii_digit(),
+    }), "{date}");
+    assert_eq!(log[0].short_id, &second[..8]);
+    assert_eq!(log[0].label, format!("{} · {date} · 第二版", &second[..8]));
+    assert_eq!(log[0].meta, format!("{} · 李四 · {date}", &second[..8]));
+    let json = serde_json::to_value(&log[0]).unwrap();
+    assert_eq!(json["shortId"], &second[..8]);
+    assert_eq!(json["dateText"], date.as_str());
 
     // Stale expectations are refused.
     assert!(repo.commit_file(&document, "过期", "x", Some(&first), None, None, None).is_err());

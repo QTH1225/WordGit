@@ -13,9 +13,11 @@
 
 mod collaboration;
 mod data_directory;
+mod hints;
 mod install;
 mod ops;
 mod service;
+mod views;
 
 use ops::Context;
 use serde_json::{json, Value};
@@ -328,6 +330,7 @@ pub fn dispatch(ctx: &Context, endpoint: &str, body: Value) -> Result<Value, Str
         "project/push" => ctx.project_push(&parse(body)?),
         "project/receive" => ctx.project_receive(&parse(body)?),
         "project/clone" => ctx.project_clone(&parse(body)?),
+        "ui/hint" => Ok(hints::ui_hint(&parse(body)?)),
         other => return Err(format!("未知操作：{other}")),
     };
     result.map_err(|e| e.to_string())

@@ -350,9 +350,7 @@ impl Git {
                         LoginState::Waiting => last_activity.store(now, Ordering::SeqCst),
                         LoginState::TooLong => {
                             tree.kill();
-                            return Err(Error::Timeout(
-                                "等待 Git 登录超过 15 分钟，已停止。请重新操作，并在弹出的窗口或浏览器中完成登录。".into(),
-                            ));
+                            return Err(Error::Timeout(LOGIN_TIMEOUT_MESSAGE.into()));
                         }
                         LoginState::None => {}
                     }
@@ -376,9 +374,7 @@ impl Git {
                 if message.chars().count() > 1600 {
                     message = message.chars().rev().take(1600).collect::<Vec<_>>().into_iter().rev().collect();
                 }
-                return Err(Error::invalid(format!(
-                    "远程 Git 操作未完成。推送被拒绝时请先获取并拉取；认证失败时请完成 Git 登录或凭据配置。\n{message}"
-                )));
+                return Err(Error::invalid(format!("{REMOTE_FAILED_PREFIX}\n{message}")));
             }
             Ok(())
         })
@@ -500,6 +496,12 @@ pub fn is_progress_line(line: &str) -> bool {
         line.strip_prefix(word).is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric() && c != '_'))
     })
 }
+
+/// The timeout message when the user did not finish signing in; clients classify it by equality.
+pub const LOGIN_TIMEOUT_MESSAGE: &str = "等待 Git 登录超过 15 分钟，已停止。请重新操作，并在弹出的窗口或浏览器中完成登录。";
+
+/// First line of every failed network operation; Git's own explanation follows on the next lines.
+pub const REMOTE_FAILED_PREFIX: &str = "远程 Git 操作未完成。推送被拒绝时请先获取并拉取；认证失败时请完成 Git 登录或凭据配置。";
 
 /// Milliseconds of silence after which a network operation checks for a sign-in window.
 const LOGIN_PROBE_AFTER_MS: u64 = 2_000;

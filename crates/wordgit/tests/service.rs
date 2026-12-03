@@ -185,14 +185,20 @@ fn commit_branch_switch_round_trip() {
     let first_id = first.body["commit"].as_str().unwrap().to_string();
     let working = serde_json::json!({ "document": path, "workingOnly": true });
     let clean = api(&service, "status", working.clone());
-    assert_eq!(clean.body, serde_json::json!({ "workingState": "clean" }));
+    assert_eq!(clean.body["workingState"], "clean");
+    assert_eq!(clean.body["workingView"]["saved"], serde_json::json!({ "label": "与最新提交一致", "tone": "clean", "tooltip": "与最新提交一致" }));
+    assert_eq!(clean.body["workingView"]["unsaved"]["label"], "有未保存修改");
 
     std::fs::write(&document, docx("第二版")).unwrap();
     let changed = api(&service, "status", working);
-    assert_eq!(changed.body, serde_json::json!({ "workingState": "changed" }));
+    assert_eq!(changed.body["workingState"], "changed");
+    assert_eq!(changed.body["workingView"]["saved"]["tone"], "dirty");
     let stale = api(&service, "commit", serde_json::json!({ "document": path, "message": "x", "expectedHead": "0".repeat(40) }));
     assert_eq!(stale.status, 400);
     assert!(stale.body["error"].as_str().unwrap().contains("已变化"));
+    assert_eq!(stale.body["kind"], "invalid");
+    assert_eq!(stale.body["code"], "stale");
+    assert!(stale.body["hint"].is_null());
     let second = api(&service, "commit", serde_json::json!({ "document": path, "message": "第二版", "author": "测试" }));
     let second_id = second.body["commit"].as_str().unwrap().to_string();
 
@@ -212,6 +218,19 @@ fn commit_branch_switch_round_trip() {
     assert_eq!(status.body["branch"], "review");
     assert_eq!(status.body["workingState"], "clean");
     assert_eq!(status.body["graph"].as_array().unwrap().len(), 2);
+    // Display strings computed by the kernel.
+    let view = &status.body["view"];
+    assert_eq!(view["branch"]["label"], "当前分支  review");
+    assert_eq!(view["remote"]["label"], "尚未关联远程仓库");
+    assert_eq!(view["commit"]["label"], "提交版本");
+    assert_eq!(view["commitDialog"]["title"], "提交到「论文.docx」 · review");
+    assert_eq!(view["branchFilter"][0], serde_json::json!({ "value": "", "label": "全部分支" }));
+    let first = status.body["history"].as_array().unwrap().iter().find(|r| r["id"] == first_id.as_str()).unwrap();
+    let short = &first_id[..8];
+    let date = first["dateText"].as_str().unwrap();
+    assert_eq!(first["shortId"], short);
+    assert_eq!(first["label"], format!("{short} · {date} · 初稿"));
+    assert_eq!(first["meta"], format!("{short} · 测试 · {date}"));
 
     // Restore the second version onto review: commits the current draft first, then a new commit.
     let restore = api(&service, "version/restore", serde_json::json!({ "document": path, "revision": second_id, "author": "测试" }));
@@ -226,11 +245,40 @@ fn commit_branch_switch_round_trip() {
     assert_eq!(std::fs::read(&file).unwrap(), docx("第一版"));
     let preview_status = api(&service, "status", serde_json::json!({ "document": file.to_string_lossy() }));
     assert_eq!(preview_status.body["session"], true);
+    assert_eq!(preview_status.body["workingView"]["saved"]["label"], "临时预览或比较稿");
 
     // Malformed requests get a readable error.
     let bad = api(&service, "commit", serde_json::json!({ "message": "缺少文档" }));
     assert_eq!(bad.status, 400);
     assert!(bad.body["error"].as_str().unwrap().contains("请求格式错误"));
+    assert_eq!(bad.body["code"], "request");
+
+    // Errors carry a stable code and, where it helps, a hint.
+    let cloud = api(&service, "status", serde_json::json!({ "document": "https://d.docs.live.net/a/论文.docx" }));
+    assert_eq!(cloud.status, 400);
+    assert_eq!(cloud.body["kind"], "invalid");
+    assert_eq!(cloud.body["code"], "cloud_document");
+    assert!(cloud.body["hint"].as_str().unwrap().contains("另存为"));
+}
+
+#[test]
+fn error_hints_for_client_messages() {
+    use serde_json::json;
+    let service = start();
+    let locked = api(&service, "ui/hint", json!({ "message": "文件正由另一进程使用，因此该进程无法访问此文件。" }));
+    assert_eq!(locked.status, 200, "{:?}", locked.body);
+    assert_eq!(locked.body["code"], "file_locked");
+    assert!(locked.body["hint"].as_str().unwrap().contains("OneDrive"));
+    let network = api(&service, "ui/hint", json!({ "message": "HttpRequestException: 无法连接远程服务器" }));
+    assert_eq!(network.body["code"], "network");
+    let unknown = api(&service, "ui/hint", json!({ "message": "一切正常" }));
+    assert_eq!(unknown.body, json!({ "code": "unknown", "hint": null }));
+    assert_eq!(api(&service, "ui/hint", json!({})).body["code"], "unknown");
+    // The route is protected like every other call.
+    let refused = request(service.port, "POST", "/api/v1/ui/hint", &[("Content-Type", "application/json")], "{}");
+    assert_eq!(refused.status, 401);
+    assert_eq!(refused.body["code"], "unauthorized");
+    assert_eq!(refused.body["kind"], "forbidden");
 }
 
 #[test]
@@ -292,6 +340,16 @@ fn project_round_trip() {
     let files = overview.body["project"]["files"].as_array().unwrap();
     assert_eq!(files.len(), 2);
     assert!(files.iter().all(|f| f["workingState"] == "clean"), "{files:?}");
+    assert!(files.iter().all(|f| f["view"]["state"] == "与最新提交一致"), "{files:?}");
+    assert_eq!(overview.body["project"]["view"]["title"], "WordGit · 项目「项目」");
+    let listing = api(&service, "workspace/list", json!({ "folder": folder }));
+    assert_eq!(listing.status, 200, "{:?}", listing.body);
+    assert_eq!(listing.body["project"]["view"]["label"], "WordGit 项目 · 仅本地");
+    let row = listing.body["entries"].as_array().unwrap().iter().find(|e| e["name"] == "论文.docx").unwrap();
+    assert_eq!(row["view"]["tooltip"], format!("{}\n状态：与最新提交一致", thesis.display()));
+    let chapter_status = api(&service, "status", json!({ "document": chapter_path }));
+    assert_eq!(chapter_status.body["project"]["name"], "项目");
+    assert_eq!(chapter_status.body["view"]["remote"]["label"], "项目「项目」 · 尚未关联远程仓库");
     let push = api(&service, "project/push", json!({ "document": chapter_path }));
     assert_eq!(push.status, 400);
     assert!(push.body["error"].as_str().unwrap().contains("关联"));

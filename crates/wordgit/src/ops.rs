@@ -2,6 +2,7 @@
 //! blocking and independent of HTTP; the editor add-in drives the editor itself (open, compare,
 //! close, reopen) and asks these operations for everything that touches history or files.
 
+use crate::views;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -376,10 +377,6 @@ fn file_stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "文档".into())
 }
 
-fn folder_name(path: &Path) -> String {
-    path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
-}
-
 /// A saved local `.docx` the service can read.
 fn document_path(document: &str) -> Result<PathBuf> {
     if document.trim().is_empty() {
@@ -436,6 +433,7 @@ impl Opened {
             None => Value::Null,
             Some((project, resolved)) => json!({
                 "root": project.root(),
+                "name": views::folder_name(project.root()),
                 "path": resolved.file.path,
                 "fileId": resolved.file.id,
                 "registered": resolved.registered,
@@ -552,22 +550,37 @@ impl Context {
         json!({ "notices": notices })
     }
 
-    /// Everything the history pane needs for one document.
+    /// Everything the history pane needs for one document. `workingView` and `view` hold the
+    /// pane's display lines (see [`views`]).
     pub fn status(&self, request: &DocumentRequest) -> Result<Value> {
         let path = document_path(&request.document)?;
         let review = PendingReview::load(&self.paths, &path)?;
         if review.is_none() && self.paths.is_session_file(&path) {
-            return Ok(json!({ "document": path, "session": true }));
+            return Ok(json!({
+                "document": path, "session": true,
+                "workingView": views::session_working(), "view": views::session_status(),
+            }));
         }
         let opened = self.open(&request.document)?;
+        let pending_merge = opened.review.as_ref().is_some_and(PendingReview::is_pending_merge);
         if request.working_only {
             let head = opened.repo.head()?;
-            return Ok(json!({ "workingState": opened.working_state(head.as_deref())? }));
+            let working_state = opened.working_state(head.as_deref())?;
+            return Ok(json!({ "workingState": working_state, "workingView": views::working(working_state, pending_merge) }));
         }
         let view = opened.repo.read_view()?;
         let head = view.remote.local_tip.clone();
         let working_state = opened.working_state(head.as_deref())?;
         let graph = graph::layout(&view.history, head.as_deref());
+        let project_name = opened.project.as_ref().map(|(project, _)| views::folder_name(project.root()));
+        let display = views::status(
+            &view.remote.local_branch,
+            &view.branches,
+            &views::folder_name(&opened.history_path),
+            review.as_ref(),
+            &view.remote,
+            project_name.as_deref(),
+        );
         Ok(json!({
             "document": path,
             "session": false,
@@ -582,6 +595,8 @@ impl Context {
             "history": view.history,
             "graph": graph,
             "workingState": working_state,
+            "workingView": views::working(working_state, pending_merge),
+            "view": display,
         }))
     }
 
@@ -1189,7 +1204,7 @@ impl Context {
             opened.repo.fetch_remote(self.allow_local_remotes, cancel)
         })?;
         let linked = match &opened.project {
-            Some((project, _)) => format!("项目「{}」已关联仓库，项目内所有稿件共用它。获取不会覆盖当前稿。", folder_name(project.root())),
+            Some((project, _)) => format!("项目「{}」已关联仓库，项目内所有稿件共用它。获取不会覆盖当前稿。", views::folder_name(project.root())),
             None => "仓库已关联。获取不会覆盖当前稿。".into(),
         };
         Ok(json!({ "remote": state, "message": format!("{linked}\n{}", state.caption) }))
@@ -1354,6 +1369,7 @@ impl Context {
                             obj.insert("gitState".into(), json!(status.git_state));
                             obj.insert("ahead".into(), json!(status.ahead));
                             obj.insert("behind".into(), json!(status.behind));
+                            obj.insert("view".into(), views::workspace_file(&path, status));
                         }
                     }
                 }
@@ -1365,7 +1381,7 @@ impl Context {
             "truncated": truncated,
             "limit": DISPLAY_LIMIT,
             "total": total,
-            "project": project_info,
+            "project": project_info.as_ref().map(views::workspace_project),
         }))
     }
 
@@ -1436,12 +1452,12 @@ impl Context {
             message.push('\n');
             message.push_str(&notice);
         }
-        Ok(json!({ "message": message, "project": project.overview()? }))
+        Ok(json!({ "message": message, "project": views::project(&project.overview()?) }))
     }
 
     pub fn project_status(&self, request: &ProjectRequest) -> Result<Value> {
         let project = self.project_for(request)?;
-        Ok(json!({ "project": project.overview()? }))
+        Ok(json!({ "project": views::project(&project.overview()?) }))
     }
 
     /// Reassociates a missing project document record with a renamed/edited `.docx` in the project.
@@ -1461,7 +1477,7 @@ impl Context {
         Ok(json!({
             "message": message,
             "file": { "id": file.id, "path": file.path },
-            "project": project.overview()?,
+            "project": views::project(&project.overview()?),
         }))
     }
 
@@ -1482,7 +1498,7 @@ impl Context {
             "已获取项目的远程历史，本地稿件未变。\n{behind} 份稿件有远程新版本，{} 份是协作者新增的稿件。",
             overview.incoming.len()
         );
-        Ok(json!({ "message": message, "project": overview }))
+        Ok(json!({ "message": message, "project": views::project(&overview) }))
     }
 
     /// Pushes every document with new commits in one transfer.
@@ -1500,7 +1516,7 @@ impl Context {
         if !blocked.is_empty() {
             message.push_str(&format!("\n以下稿件在远程有新版本，请先打开该稿件拉取：{}。", blocked.join("、")));
         }
-        Ok(json!({ "message": message, "pushed": pushed, "blocked": blocked, "project": project.overview()? }))
+        Ok(json!({ "message": message, "pushed": pushed, "blocked": blocked, "project": views::project(&project.overview()?) }))
     }
 
     /// Writes documents collaborators added to the project into the folder.
@@ -1520,7 +1536,7 @@ impl Context {
             message.push('\n');
             message.push_str(&notice);
         }
-        Ok(json!({ "message": message, "documents": restored, "project": project.overview()? }))
+        Ok(json!({ "message": message, "documents": restored, "project": views::project(&project.overview()?) }))
     }
 
     /// Clones a remote into a folder: a whole project, or a standalone document.

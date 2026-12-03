@@ -109,7 +109,12 @@ mod tests {
             references: Vec::new(),
             subject: String::new(),
             message: String::new(),
+            short_id: String::new(),
+            date_text: String::new(),
+            label: String::new(),
+            meta: String::new(),
         }
+        .finish()
     }
 
     #[test]

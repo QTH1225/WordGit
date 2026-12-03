@@ -58,6 +58,26 @@ pub struct Revision {
     pub references: Vec<String>,
     pub subject: String,
     pub message: String,
+    /// First 8 characters of `id`.
+    #[serde(rename = "shortId")]
+    pub short_id: String,
+    /// Author date in the local time zone, `yyyy-MM-dd HH:mm`.
+    #[serde(rename = "dateText")]
+    pub date_text: String,
+    /// `shortId · dateText · subject`, as revision pickers list it.
+    pub label: String,
+    /// `shortId · author · dateText`, the second line of a graph row.
+    pub meta: String,
+}
+
+impl Revision {
+    /// Fills `short_id`, `label` and `meta` from the other fields.
+    pub fn finish(mut self) -> Self {
+        self.short_id = self.id.chars().take(8).collect();
+        self.label = format!("{} · {} · {}", self.short_id, self.date_text, self.subject);
+        self.meta = format!("{} · {} · {}", self.short_id, self.author, self.date_text);
+        self
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -797,11 +817,21 @@ impl Repo {
         if selectors.is_empty() {
             return Ok(Vec::new());
         }
+        // `%ad` with `format-local` is the author date in this computer's time zone, the zone the
+        // add-in runs in, so clients never convert dates themselves.
         let raw = self
             .invoke(
                 Some(format!("{}\n", selectors.join("\n")).as_bytes()),
                 None,
-                &["log", "--stdin", "--topo-order", "-z", "--format=%H%x00%P%x00%aI%x00%an%x00%s%x00%B", "--"],
+                &[
+                    "log",
+                    "--stdin",
+                    "--topo-order",
+                    "-z",
+                    "--date=format-local:%Y-%m-%d %H:%M",
+                    "--format=%H%x00%P%x00%aI%x00%ad%x00%an%x00%s%x00%B",
+                    "--",
+                ],
             )?
             .lenient_text()?;
         if raw.is_empty() {
@@ -810,22 +840,27 @@ impl Repo {
         let labels = self.labels(&refs)?;
         let raw = raw.strip_suffix('\0').unwrap_or(&raw);
         let fields: Vec<&str> = raw.split('\0').collect();
-        if !fields.len().is_multiple_of(6) {
+        if !fields.len().is_multiple_of(7) {
             return Err(Error::data("无法读取此仓库的版本历史。"));
         }
-        let mut revisions = Vec::with_capacity(fields.len() / 6);
-        for record in fields.chunks(6) {
+        let mut revisions = Vec::with_capacity(fields.len() / 7);
+        for record in fields.chunks(7) {
             // Records after the first start with the newline `log -z` puts between entries.
             let id = object_id(record[0].trim_start_matches('\n'))?;
-            revisions.push(Revision {
+            let revision = Revision {
                 parents: record[1].split(' ').filter(|p| !p.is_empty()).map(object_id).collect::<Result<_>>()?,
                 date: record[2].to_string(),
-                author: record[3].to_string(),
+                date_text: record[3].to_string(),
+                author: record[4].to_string(),
                 references: labels.get(&id).cloned().unwrap_or_default(),
-                subject: record[4].to_string(),
-                message: record[5].trim_end().to_string(),
+                subject: record[5].to_string(),
+                message: record[6].trim_end().to_string(),
                 id,
-            });
+                short_id: String::new(),
+                label: String::new(),
+                meta: String::new(),
+            };
+            revisions.push(revision.finish());
         }
         Ok(revisions)
     }

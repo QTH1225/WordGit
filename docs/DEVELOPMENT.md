@@ -122,3 +122,92 @@ Git 的查找顺序（`Git::locate`）：`WORDGIT_GIT` → 2.46 及以上的系�
 仓库支持整包 document.docx、wordgit.meta 拆包格式、wordgit.snapshot 原始字节分块格式，读取实现只在 `crates/wordgit-core`。三种格式必须持续保留读取测试（`reads_retired_storage_formats`）；更换存储格式前，应验证真实旧仓库、混合格式、压缩前后取回，以及分支与提交关系。
 
 不要将用户 DOCX、repositories、sessions、恢复文件或本机环境信息放入发布包。
+
+## 界面视图模型（内核 → 界面）
+
+Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分类、状态文案、色调和提示都由内核给出，实现在 `crates/wordgit/src/hints.rs`（错误码与排查建议）和 `crates/wordgit/src/views.rs`（文案）。下表字段均为新增，原有字段保持不变。只有依赖编辑器对象模型的状态（文档是否已保存、Word 进程内的修订与批注）留在界面判断。
+
+色调 `tone` 取值：`normal`、`muted`、`accent`、`clean`、`dirty`、`warning`、`error`，由界面映射到主题色（C# `StatusTone`/`PaneTheme`，WPS 的 CSS 类）。一行文案统一为 `{ "label", "tone", "tooltip" }`。
+
+### 错误码与排查建议
+
+所有错误响应为 `{ "error", "kind", "code", "hint" }`：`kind` 不变（`invalid`/`data`/`timeout`/`cancelled`/`io`/`request`/`forbidden`），`code` 是稳定的机器码，`hint` 是中文排查建议或 `null`。界面显示 `error`，`hint` 非空时追加“排查建议：”+`hint`。内核先按错误变体与来源分类（取消、登录等待超时、Windows 共享冲突 32/33、权限拒绝、远程 Git 失败只看 Git 输出），再按文本规则匹配，最后退回 `kind`。
+
+| `code` | 含义 | 有 `hint` |
+|---|---|---|
+| `file_locked` | 文档被其他程序占用、拒绝访问 | 是 |
+| `cloud_document` | 云文档、URL 路径、OneDrive/SharePoint | 是 |
+| `git_missing` | 找不到 Git（Windows 提示自动下载 MinGit，其他系统提示用包管理器安装） | 是 |
+| `login_timeout` | 等待 Git 登录超过 15 分钟 | 是 |
+| `auth_failed` | 远程认证失败（401/403、凭据、SSH 公钥） | 是 |
+| `push_rejected` | 推送被拒绝（远程有新版本） | 是 |
+| `timeout` | 其他超时 | 是 |
+| `network` | 网络、代理、证书、无法解析主机 | 是 |
+| `remote_failed` | 其他远程 Git 失败（消息已含说明） | 否 |
+| `busy` | 另一处 WordGit 正在处理、正在迁移数据目录 | 否 |
+| `stale` | 分支或历史已变化，需刷新后重试 | 否 |
+| `cancelled` | 用户取消 | 否 |
+| `request` / `forbidden` / `unauthorized` | 请求格式错误 / Host 或 Origin 不符 / 口令错误 | 否 |
+| `invalid` / `data` / `io` | 未命中规则时退回 `kind` | 否 |
+
+`POST /api/v1/ui/hint`，请求 `{ "message": "..." }`，返回 `{ "code", "hint" }`，用同一张规则表分类界面自身产生的错误（COM 共享冲突、OneDrive 路径、`HttpRequestException`、AI 接口的 `Failed to fetch` 等）；未命中时 `code` 为 `unknown`。命令行 `wordgit call ui/hint '{"message":"..."}'` 同样可用。
+
+替换：C# `Diagnostics.ActionableHint`、`Diagnostics.FormatUserError`（改用 `ServiceClient` 解析出的 `code`/`hint`，客户端异常调用 `ui/hint`）、`GitSetup.IsMissingGit`（改判 `code == "git_missing"`）；JS `core.js` 的 `WG.errorHint`、`WG.formatError`（`WG.call` 抛出的错误带上 `code`/`hint`）、`flows.js` 的 `WG.isMissingGit`。唯一保留在界面的规则是“连不上内核”：此时内核无法应答，C# 仍匹配“无法连接 WordGit 内核 / 内核没有运行 / 内核响应超时”提示重开 Word，WPS 仍对 `WG.serviceMissing()` 提示重启 WPS 或重新安装。
+
+### 文档状态（`status`）
+
+完整响应新增 `workingView`、`view`，`project` 新增 `name`（项目文件夹名，替换 `flows.js` 的 `WG.projectName` 与 C# `ProjectInfo.Name`）：
+
+```json
+"workingView": {
+  "saved":   { "label": "与最新提交一致", "tone": "clean", "tooltip": "与最新提交一致" },
+  "unsaved": { "label": "有未保存修改",   "tone": "dirty", "tooltip": "有未保存修改" }
+},
+"view": {
+  "pendingMerge": false,
+  "branch": { "label": "当前分支  main", "tone": "normal", "tooltip": "当前分支  main" },
+  "remote": { "label": "项目「论文」 · origin/main · 领先 1 / 落后 0", "tone": "normal",
+              "tooltip": "项目内所有稿件共用这个远程仓库。\n<url>\norigin/main · 领先 1 / 落后 0\n同步数量以最近一次获取为准。" },
+  "commit": { "label": "提交版本", "tooltip": "保存当前文档，并提交到当前分支。" },
+  "commitDialog": { "title": "提交到「论文.docx」 · main", "defaultMessage": "", "ok": "提交" },
+  "branchFilter": [ { "value": "", "label": "全部分支" }, { "value": "main", "label": "main" },
+                    { "value": "refs/remotes/origin/main", "label": "远程 origin/main" } ]
+}
+```
+
+- `workingView` 的唯一界面规则：编辑器报告文档未保存时显示 `unsaved`，否则显示 `saved`。`saved` 依次为：待完成的合并稿“合并审阅稿”(dirty)、`noCommit`“尚无提交”(muted)、`clean`“与最新提交一致”(clean)，其余（`changed`、`review`）“有未提交修改”(dirty)。`workingOnly: true` 的轻量请求也返回 `workingView`。“未打开文档”“正在检查修改…”“无法读取文档状态 / 暂无法读取修改状态”(error) 属于请求前后的界面状态，仍由界面显示。
+- 合并稿（`view.pendingMerge` 为 true）时：`branch` 为“合入分支  <目标分支>”，`commit` 为“完成合并 / 处理完剩余修订后，确认并提交合并结果。”，`commitDialog` 为 `{ "title": "完成合并到「<原稿文件名>」 · <分支>", "defaultMessage": "合并审阅稿", "ok": "完成合并" }`。
+- 临时预览或比较稿（`session: true`）只返回 `workingView`（两种状态都是“临时预览或比较稿”，muted）与 `view: { "pendingMerge": false, "branch": { "label": "当前分支  —", ... } }`。
+- 未关联远程时 `remote` 为 `{ "label": "尚未关联远程仓库", "tone": "muted", "tooltip": "尚未关联远程仓库" }`（有项目时前缀“项目「名」 · ”，提示首行同上）。
+
+替换：C# `HistoryPane.UpdateWorkingState` 的 switch、`HistoryPane` 加载后设置 `branch.Text`/`remoteStatus`/`commit.Text`/过滤列表的代码、`ServiceModels.RemoteState.Caption`（内核早已返回 `remote.caption`）、`AddIn` 提交时拼接的对话框标题与默认说明；JS `pane.js` 的 `showStatus`、`showBranches`、`updateButtons` 中的提交按钮文案、`flows.js` 的 `WG.commit` 对话框标题与默认值。
+
+### 版本条目（`status`、`history` 的 `history[]`）
+
+每个条目新增 `shortId`（前 8 位）、`dateText`（本机时区作者时间 `yyyy-MM-dd HH:mm`，由 Git `format-local` 生成，界面不再换算时区）、`label`（`shortId · dateText · subject`，版本选择列表）、`meta`（`shortId · author · dateText`，提交图第二行）。原 `date` 仍是 ISO 8601，详情里需要秒和时区时（C# `Dialogs` 详情的 `yyyy-MM-dd HH:mm:ss zzz`）继续用它。
+
+替换：JS `flows.js` 的 `revisionChoices`、`graph.js` 中的 `meta`、`pick.html` 的短号；C# `ImportReviewDialog` 的 `BasisPicker` 文本（与 `label` 完全一致）、`HistoryPane.Metadata`（侧栏原用 `MM-dd HH:mm` 与双空格分隔，统一为 `meta`）、`Dialogs` 的哈希与时间列（`shortId`、`dateText`）、`Revision.ToString`。
+
+提交图布局早已由内核返回：`graph[i]` 与 `history[i]` 一一对应，形如 `{ "node", "node_color", "columns", "is_head", "edges": [ { "from", "to", "color", "start", "end" } ] }`（注意是 snake_case）。`node`、`from`、`to` 为车道序号，`columns` 为本行车道数，`color`/`node_color` 为颜色序号（界面按自身调色板取模），`start`/`end` 为半行单位的纵向锚点（0 行顶、1 行中即节点、2 行底）。分支筛选后调用 `history` 得到同样的 `history` 与 `graph`。替换 C# `CommitGraph.Layout`（`Dialogs`、`HistoryPane` 中调用处），布局算法与它一致。
+
+### 项目管理器（`workspace/list`）
+
+- 带 `gitState` 的 `.docx` 条目新增 `view: { "badge", "tone", "tooltip" }`。`badge` 为空格连接的“●”（changed）/“未提交”（untracked）/“尚无提交”（noCommit）、“↑n”、“↓n”，为空字符串时不显示；`tone`：changed 为 dirty，untracked/noCommit 为 muted，其余 normal；`tooltip` 为路径加“状态：有未提交修改 / 尚未纳入版本 / 尚无提交 / 与最新提交一致”及“领先远程 n 个版本”“落后远程 n 个版本”各一行。
+- `project` 新增 `view`：`label` 为“WordGit 项目 · 已关联远程 / 仅本地”，有失联稿件时再加“ · n 份待关联”；`tone` 有失联为 warning，否则 accent；`tooltip` 为“项目目录：<root>”，有远程时再加一行“远程：<url>”。
+- 替换：C# `WorkspacePane.EntryNode` 的状态分支与 `WorkspacePane` 设置 `projectStatus` 的代码；JS `workspace.html` 的 `fileRow` 状态分支与 `updateProjectBar`。按钮文字“项目概览”、文件夹节点提示等纯界面文本不变。
+
+### 项目概览（`project/status`、`create`、`relink`、`fetch`、`push`、`receive` 的 `project`）
+
+- `project.view`：`{ "name", "title": "WordGit · 项目「name」", "folder": "项目文件夹：<root>", "remote": "远程仓库：<url>" 或 "远程仓库：尚未关联（在任一稿件中点击「关联仓库」，项目内所有稿件共用）", "untracked": <行> }`，`untracked` 用于 `project.untracked` 中每个路径。
+- `files[].view` 与 `incoming[].view` 为一行 `{ "local", "remote", "state", "tone" }`：`local` 为“与最新提交一致 / 有未提交修改 / 文件不在原位置 / 尚无提交”；`remote` 为“尚未推送 / 没有共同历史 / 已同步 / 领先 a / 落后 b”，项目未关联远程或稿件尚无提交时为 `null`（C# 表格列显示“—”）；`state` 是单行合并文本（`local · remote`）；文件不在原位置为 warning。协作者新增的稿件 `local` 为“尚未获取 / 同名文件已存在”，`remote` 为“协作者新增”，`state` 为“协作者新增 · <local>”，muted；未提交稿件为“尚未提交”，muted。
+- 替换：C# `ProjectDialog.WorkingText`、`ProjectDialog.RemoteText`、`ForProject` 中的标题、两行说明与各列文本；JS `project.html` 的 `workingText`、`remoteText`、摘要与各行状态，`flows.js` 打开概览时拼接的对话框标题。
+
+### 协作冲突（`merge/collaboration`）
+
+`conflicts[]` 新增 `title`（“WordGit · 处理冲突 i / n”）与 `heading`（原文为空时“双方修改了同一处。请选择这一处要保留的版本。”，否则“双方修改了同一处 · 原文「…」”，原文空白折叠为单个空格、超过 60 个字符截断加“…”）。替换 C# `CollaborationReview.Choose` 的窗口标题与 `Preview`，JS `core.js` 的对话框标题与 `conflict.html` 的标题拼接。
+
+### 统一时的取舍
+
+两边不一致处按下列结论统一：排查建议取 C# 措辞（占用提示含“预览窗格”，云文档提示含 OneDrive“始终保留在此设备上”）；Git 缺失提示改为两边都适用的“重新执行操作并选择「自动下载」”，非 Windows 提示用包管理器安装；文本规则把云文档规则移到网络规则之后，避免远程错误里的 `https://` 被误判为云文档；“尚无提交”的文件提示补上 C# 有而 WPS 缺的“状态：尚无提交”；项目远程列未关联时为 `null`（WPS 原为空串，C# 为“—”）；合并稿的工作状态采用 WPS 的“合并审阅稿”（C# 原显示“有未提交修改”）；侧栏远程提示合并两边内容（地址、同步说明与“同步数量以最近一次获取为准。”）；分支筛选的远程分支采用 WPS 的“远程 origin/x”（C# 原显示完整引用名）；版本时间统一为 `yyyy-MM-dd HH:mm`。
+
+界面仍自行处理的显示：依赖编辑器对象模型的批注 / 修订列表与“已接受，定位下一条”等审阅状态，文档保存与只读判断，加载中、未打开文档等请求外状态，主题色与图标，以及“连不上内核”的提示。

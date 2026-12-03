@@ -5,7 +5,7 @@
 //! random token on every call except `ping`. The token lives in `service.json`, readable only by
 //! the user; the add-in reads it through WPS's file API, which ordinary web pages do not have.
 
-use crate::{data_directory, ops::{self, Context}};
+use crate::{data_directory, hints, ops::{self, Context}};
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -86,6 +86,8 @@ struct DataDirectoryRequest {
     directory: PathBuf,
 }
 
+/// `{ error, kind, code, hint }`: `kind` is the error variant, `code` and `hint` come from the
+/// shared rule table (see [`hints`]).
 fn error_response(error: &Error) -> Response {
     let status = match error {
         Error::Invalid(_) => StatusCode::BAD_REQUEST,
@@ -94,7 +96,9 @@ fn error_response(error: &Error) -> Response {
         Error::Cancelled => StatusCode::CONFLICT,
         Error::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    (status, Json(json!({ "error": error.to_string(), "kind": error.kind() }))).into_response()
+    let classified = hints::classify(error);
+    let body = json!({ "error": error.to_string(), "kind": error.kind(), "code": classified.code, "hint": classified.hint });
+    (status, Json(body)).into_response()
 }
 
 /// Runs a blocking operation off the async runtime.
@@ -106,7 +110,10 @@ where
     let request: T = match serde_json::from_value(body) {
         Ok(request) => request,
         Err(error) => {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("请求格式错误：{error}"), "kind": "request" })))
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("请求格式错误：{error}"), "kind": "request", "code": "request", "hint": null })),
+            )
                 .into_response()
         }
     };
@@ -168,6 +175,13 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/plan/cancel",
             post(|State(state): State<AppState>, Json(body): Json<ops::PlanRequest>| async move {
                 match state.read() { Ok(running) => Json(running.ctx.cancel_plan(&body)).into_response(), Err(error) => error_response(&error) }
+            }),
+        )
+        .route(
+            "/api/v1/ui/hint",
+            post(|Json(body): Json<Value>| async move {
+                let request: hints::HintRequest = serde_json::from_value(body).unwrap_or_default();
+                Json(hints::ui_hint(&request))
             }),
         )
         .route(
@@ -239,20 +253,20 @@ fn cors(headers: &mut HeaderMap, origin: Option<&HeaderValue>) {
     }
 }
 
-fn refuse(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({ "error": message, "kind": "forbidden" }))).into_response()
+fn refuse(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(json!({ "error": message, "kind": "forbidden", "code": code, "hint": null }))).into_response()
 }
 
 async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     let expected = [format!("127.0.0.1:{}", state.port), format!("localhost:{}", state.port)];
     if !expected.iter().any(|e| e.eq_ignore_ascii_case(host)) {
-        return refuse(StatusCode::MISDIRECTED_REQUEST, "unexpected host");
+        return refuse(StatusCode::MISDIRECTED_REQUEST, "forbidden", "unexpected host");
     }
     let origin = request.headers().get(header::ORIGIN).cloned();
     if let Some(origin) = &origin {
         if !origin_allowed(origin.to_str().unwrap_or("")) {
-            return refuse(StatusCode::FORBIDDEN, "origin not allowed");
+            return refuse(StatusCode::FORBIDDEN, "forbidden", "origin not allowed");
         }
     }
     if request.method() == Method::OPTIONS {
@@ -270,7 +284,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
     let mut response = if public || token_ok {
         next.run(request).await
     } else {
-        refuse(StatusCode::UNAUTHORIZED, "WordGit 服务口令不正确，请重新启动编辑器。")
+        refuse(StatusCode::UNAUTHORIZED, "unauthorized", "WordGit 服务口令不正确，请重新启动编辑器。")
     };
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     cors(response.headers_mut(), origin.as_ref());

@@ -240,12 +240,18 @@ pub fn plan(request: &CollaborationRequest) -> Result<Value> {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let conflicts: Vec<_> = conflicts.iter().map(|conflict| json!({
-        "local": description(&conflict.local, &local),
-        "remote": description(&conflict.remote, &remote),
-        "original": conflict.local.iter().filter_map(|&i| (!local[i].before.is_empty()).then_some(local[i].before.as_str()))
-            .collect::<Vec<_>>().join("\n"),
-    })).collect();
+    let total = conflicts.len();
+    let conflicts: Vec<_> = conflicts.iter().enumerate().map(|(index, conflict)| {
+        let original = conflict.local.iter().filter_map(|&i| (!local[i].before.is_empty()).then_some(local[i].before.as_str()))
+            .collect::<Vec<_>>().join("\n");
+        json!({
+            "local": description(&conflict.local, &local),
+            "remote": description(&conflict.remote, &remote),
+            "title": crate::views::conflict_title(index, total),
+            "heading": crate::views::conflict_heading(&original),
+            "original": original,
+        })
+    }).collect();
     Ok(json!({ "conflicts": conflicts, "decisions": decisions }))
 }
 
@@ -283,7 +289,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             result["conflicts"],
-            json!([{"local":"2","remote":"5","original":"0"}])
+            json!([{"local":"2","remote":"5","original":"0","title":"WordGit · 处理冲突 1 / 1","heading":"双方修改了同一处 · 原文「0」"}])
         );
         assert_eq!(
             result["decisions"],
