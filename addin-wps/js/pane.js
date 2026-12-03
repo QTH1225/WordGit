@@ -26,9 +26,14 @@ window.onerror = function (message, source, line) {
         }
     }
 
+    // Status lines, tones and button labels come from the kernel (`status.workingView`, `status.view`);
+    // tones map to the pane's CSS classes, the rest keep the default colour.
+    var STATE_CLASSES = { clean: "state-clean", dirty: "state-dirty", error: "state-error" };
+
+    function display() { return status && status.view || null; }
+
     function pendingMerge() {
-        var review = status && status.review;
-        return !!(review && (review.source_branch || review.apply_to_original || review.record_only_merge));
+        return !!(display() && display().pendingMerge);
     }
 
     function setReviewExpanded(expanded) {
@@ -77,8 +82,9 @@ window.onerror = function (message, source, line) {
         ids = ids || (graphView ? graphView.selected() : []);
         $("accept").disabled = $("reject").disabled = !reviewAction;
         $("filter").disabled = !reviewReady;
-        $("commit").textContent = merging ? "完成合并" : "提交版本";
-        $("commit").title = merging ? "处理完剩余修订后，确认并提交合并结果。" : "保存当前文档，并提交到当前分支。";
+        var commitView = display() && display().commit;
+        $("commit").textContent = commitView ? commitView.label : "提交版本";
+        $("commit").title = commitView ? commitView.tooltip : "";
         $("commit").disabled = !ready || view.readOnly || (merging && (!reviewReady || resolving || remaining > 0));
         $("compareLatest").disabled = !ready || !status.head;
         $("importReview").disabled = !original || view.readOnly || !status.head;
@@ -216,46 +222,40 @@ window.onerror = function (message, source, line) {
     }
 
     function showStatus(view) {
-        var review = status && status.review, remote = status && status.remote;
-        var branch = pendingMerge() ? "合入分支  " + review.branch :
-            status && !status.session ? "当前分支  " + status.branch : "当前分支 —";
+        var lines = display();
+        var branch = lines ? lines.branch.label : "当前分支 —";
         $("branch").textContent = $("branch").title = branch;
         var location = status && status.historyPath || view.path || view.name || "";
         $("file").textContent = location.replace(/^.*[\\/]/, "");
         $("file").title = location;
+        // Only the editor knows whether the document is saved: it picks `saved` or `unsaved`.
+        // States before or around the request (no document, loading, failed) stay local.
         var working = $("state");
-        var stateClass = "";
-        if (!view.doc) working.textContent = "未打开文档";
-        else if (view.error) { working.textContent = view.error; stateClass = "state-error"; }
-        else if (status && status.session) working.textContent = "临时预览或比较稿";
-        else if (loading) working.textContent = "正在检查修改…";
-        else if (!status) { working.textContent = "无法读取文档状态"; stateClass = "state-error"; }
-        else if (!view.saved) { working.textContent = "有未保存修改"; stateClass = "state-dirty"; }
-        else if (pendingMerge()) { working.textContent = "合并审阅稿"; stateClass = "state-dirty"; }
-        else if (status.workingState === "noCommit") working.textContent = "尚无提交";
-        else if (status.workingState === "clean") { working.textContent = "与最新提交一致"; stateClass = "state-clean"; }
-        else { working.textContent = "有未提交修改"; stateClass = "state-dirty"; }
-        working.className = "pane-state pane-ellipsis" + (stateClass ? " " + stateClass : "");
-        working.title = working.textContent;
+        var line = null, text = "", tone = "";
+        if (!view.doc) text = "未打开文档";
+        else if (view.error) { text = view.error; tone = "error"; }
+        else if (status && status.workingView && (status.session || !loading)) line = status.workingView[view.saved ? "saved" : "unsaved"];
+        else if (loading) text = "正在检查修改…";
+        else { text = "无法读取文档状态"; tone = "error"; }
+        if (line) tone = line.tone;
+        working.textContent = line ? line.label : text;
+        working.className = "pane-state pane-ellipsis" + (STATE_CLASSES[tone] ? " " + STATE_CLASSES[tone] : "");
+        working.title = line ? line.tooltip : text;
 
-        var linked = !!(remote && remote.linked);
-        var caption = linked ? remote.caption : "尚未关联远程仓库";
-        var project = status && status.project ? "项目「" + WG.projectName(status.project.root) + "」 · " : "";
-        $("remoteCaption").textContent = project + caption;
-        $("remoteCaption").classList.toggle("linked", linked);
-        $("remoteCaption").title = (project ? "项目内所有稿件共用这个远程仓库。\n" : "") +
-            (remote && remote.url ? remote.url + "\n" + (remote.caption || "") : caption);
+        var remote = lines && lines.remote;
+        $("remoteCaption").textContent = remote ? remote.label : "尚未关联远程仓库";
+        $("remoteCaption").classList.toggle("linked", !!remote && remote.tone !== "muted");
+        $("remoteCaption").title = remote ? remote.tooltip : "尚未关联远程仓库";
     }
 
     function showBranches(rememberedBranch) {
         var filter = $("branchFilter");
         var selected = rememberedBranch == null ? filter.value : rememberedBranch;
-        var branches = status && status.branches || [];
-        filter.innerHTML = '<option value="">全部分支</option>' + branches.map(function (branch) {
-            return '<option value="' + WG.escape(branch) + '">' +
-                WG.escape(branch.replace(/^refs\/remotes\//, "远程 ")) + "</option>";
+        var options = display() && display().branchFilter || [{ value: "", label: "全部分支" }];
+        filter.innerHTML = options.map(function (option) {
+            return '<option value="' + WG.escape(option.value) + '">' + WG.escape(option.label) + "</option>";
         }).join("");
-        if (branches.indexOf(selected) >= 0) filter.value = selected;
+        if (options.some(function (option) { return option.value === selected; })) filter.value = selected;
     }
 
     async function fetchGraph(view, keep) {
@@ -321,8 +321,6 @@ window.onerror = function (message, source, line) {
             if (view.key !== currentDocument().key) { reloadQueued = true; return; }
             if (remembered) $("graph").scrollTop = remembered.scroll;
             loadItems(view);
-            app.PluginStorage.setItem("wordgit.pane.rendered", JSON.stringify({ commits: (status.history || []).length,
-                branch: status.branch, at: Date.now() }));
         } catch (error) {
             status = null;
             showBranches();
@@ -336,6 +334,12 @@ window.onerror = function (message, source, line) {
                 observedSave = active.saved;
                 showStatus(active);
                 updateButtons(active);
+                // What the pane shows, for the end-to-end test (addin-wps/test/e2e.js).
+                if (status && !status.session) app.PluginStorage.setItem("wordgit.pane.rendered", JSON.stringify({
+                    commits: (status.history || []).length, branch: status.branch, at: Date.now(),
+                    branchLine: $("branch").textContent, state: $("state").textContent,
+                    remote: $("remoteCaption").textContent, commit: $("commit").textContent
+                }));
             } else reloadQueued = true;
             if (reloadQueued) { reloadQueued = false; setTimeout(load, 0); }
         }

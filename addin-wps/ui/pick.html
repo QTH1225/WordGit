@@ -27,7 +27,7 @@
             onSelect: function (ids) {
                 ok.disabled = data.requireTwo ? ids.length !== 2 : ids.length === 0;
                 var last = byId[ids[ids.length - 1]];
-                document.getElementById("detail").textContent = last ? WordGit.shortId(last.id) + " · " + last.author + "\n" + last.message : "";
+                document.getElementById("detail").textContent = last ? last.shortId + " · " + last.author + "\n" + last.message : "";
             },
             onOpen: function () { if (!ok.disabled) ok.click(); }
         });

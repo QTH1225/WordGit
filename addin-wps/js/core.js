@@ -33,36 +33,27 @@
         return String(error.message || error.description || error);
     };
 
-    WG.errorHint = function (message) {
-        var text = String(message || "");
-        if (/正由另一进程使用|另一个进程|sharing violation|无法替换|被占用|拒绝访问/i.test(text)) {
-            return "请确认没有其他窗口或同步软件（如 OneDrive）占用此文档，稍等 2 秒后重试。";
+    // Error codes and troubleshooting hints come from the kernel (crates/wordgit/src/hints.rs):
+    // `WG.call` keeps `code`/`hint` of an error response on the thrown error, and errors raised
+    // here (WPS COM failures, file paths, fetch failures) are classified through `ui/hint`. The
+    // only rule kept locally is "the kernel is unreachable", which the kernel cannot answer.
+    var UNREACHABLE_HINT = "请重启 WPS 或重新运行安装程序；也可在「关于 WordGit」中复制诊断信息。";
+
+    // { code, hint } of an error; `hint` is "" when there is nothing to add.
+    WG.errorDetails = async function (error) {
+        if (error && error.code) return { code: error.code, hint: error.hint || "" };
+        try {
+            var result = await WG.call("ui/hint", { message: WG.errorText(error) }, { timeout: 1500 });
+            return { code: result.code || "unknown", hint: result.hint || "" };
+        } catch (e) {
+            return { code: "unknown", hint: "" }; // best effort: show the message alone
         }
-        if (/云文档|:\/\/|OneDrive|SharePoint/i.test(text)) {
-            return "请先将云端文档「另存为」到本地文件夹，再使用 WordGit。";
-        }
-        if (/没有连接到 WordGit 服务|无法连接 WordGit/.test(text)) {
-            return "请重启 WPS 或重新运行安装程序；也可在「关于 WordGit」中复制诊断信息。";
-        }
-        if (/找不到 Git|无法启动 git|Git 未安装/i.test(text)) {
-            return "再次执行操作时选择「自动下载」安装 MinGit（约 50 MB）；离线时可选择已下载的 MinGit 压缩包，或在安装目录运行 bin\\wordgit.exe git install。";
-        }
-        if (/等待 Git 登录/.test(text)) {
-            return "重新执行这项操作，并在弹出的 Git 登录窗口或浏览器中完成登录；登录窗口可能在其他窗口后面。";
-        }
-        if (/超时|timeout|timed out/i.test(text)) {
-            return "操作耗时较长，请稍后重试；如为远程同步，请检查网络与代理设置。";
-        }
-        if (/SSL|TLS|证书|代理|proxy|无法连接远程|Failed to fetch/i.test(text)) {
-            return "请检查网络连接、代理设置以及远程访问凭据。";
-        }
-        return "";
     };
 
-    WG.formatError = function (error) {
+    WG.formatError = async function (error) {
         var text = WG.errorText(error);
-        var hint = WG.errorHint(text);
-        return hint ? text + "\n\n排查建议：" + hint : text;
+        var details = await WG.errorDetails(error);
+        return details.hint ? text + "\n\n排查建议：" + details.hint : text;
     };
 
     WG.scrubSecrets = function (text) {
@@ -306,29 +297,48 @@
     }
 
     WG.serviceMissing = function () {
-        return new Error("没有连接到 WordGit 服务。请确认已运行安装程序（wordgit install），" +
+        var error = new Error("没有连接到 WordGit 服务。请确认已运行安装程序（wordgit install），" +
             "或在终端执行 wordgit serve 后重试。");
+        error.code = "unreachable";
+        error.hint = UNREACHABLE_HINT;
+        return error;
     };
 
-    WG.call = async function (endpoint, body) {
+    // POST to the service. Error responses `{ error, kind, code, hint }` become an Error carrying
+    // `kind`, `code` and `hint`. `options.timeout` (ms) aborts a request that takes too long.
+    WG.call = async function (endpoint, body, options) {
+        var timeout = options && options.timeout;
         for (var attempt = 0; attempt < 2; attempt++) {
             if (!service || attempt > 0) service = loadServiceInfo();
             if (!service) throw WG.serviceMissing();
-            var response;
+            var controller = timeout && global.AbortController ? new AbortController() : null;
+            var timer = controller ? setTimeout(function () { controller.abort(); }, timeout) : null;
+            var response, data = {};
             try {
-                response = await fetch(service.base + "/api/v1/" + endpoint, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", "X-WordGit-Token": service.token },
-                    body: JSON.stringify(body || {})
-                });
-            } catch (e) {
-                if (attempt === 0) continue; // the service may have restarted with a new port/token
-                throw WG.serviceMissing();
+                try {
+                    response = await fetch(service.base + "/api/v1/" + endpoint, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json", "X-WordGit-Token": service.token },
+                        body: JSON.stringify(body || {}),
+                        signal: controller ? controller.signal : undefined
+                    });
+                } catch (e) {
+                    if (controller && controller.signal.aborted) throw WG.serviceMissing();
+                    if (attempt === 0) continue; // the service may have restarted with a new port/token
+                    throw WG.serviceMissing();
+                }
+                if (response.status === 401 && attempt === 0) continue;
+                try { data = await response.json(); } catch (e) { data = {}; }
+            } finally {
+                if (timer) clearTimeout(timer);
             }
-            if (response.status === 401 && attempt === 0) continue;
-            var data = {};
-            try { data = await response.json(); } catch (e) { data = {}; }
-            if (!response.ok) throw new Error(data.error || ("WordGit 服务返回错误 " + response.status));
+            if (!response.ok) {
+                var error = new Error(data.error || ("WordGit 服务返回错误 " + response.status));
+                error.kind = data.kind || null;
+                error.code = data.code || null;
+                error.hint = data.hint || null;
+                throw error;
+            }
             return data;
         }
         throw WG.serviceMissing();
@@ -682,8 +692,8 @@
             var decisions = await WG.call("merge/collaboration", { local: local, remote: remote, comparison: marks });
             var choices = [];
             for (var i = 0; i < decisions.conflicts.length; i++) {
-                var choice = await WG.dialog("conflict", "WordGit · 处理冲突 " + (i + 1) + " / " + decisions.conflicts.length,
-                    620, 365, decisions.conflicts[i]);
+                // `title` and `heading` of each conflict come from the kernel.
+                var choice = await WG.dialog("conflict", decisions.conflicts[i].title, 620, 365, decisions.conflicts[i]);
                 if (choice !== "local" && choice !== "remote") return null;
                 choices.push(choice);
             }
@@ -837,8 +847,6 @@
         return WG.dialog("ask", title, 540, height, options || {});
     };
 
-    WG.shortId = function (id) { return id ? String(id).substring(0, 8) : ""; };
-
     // Native file chooser through the WPS object model (a web <input type=file> hides the path).
     // Returns the chosen path, or null when cancelled or unavailable.
     WG.pickFile = function (title, save, initial, extensions) {
@@ -868,13 +876,6 @@
             if (dialog.Show() === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
         } catch (e) { /* fall back to typing the path */ }
         return null;
-    };
-
-    WG.formatDate = function (iso) {
-        var date = new Date(iso);
-        if (isNaN(date.getTime())) return iso || "";
-        function pad(n) { return (n < 10 ? "0" : "") + n; }
-        return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) + " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
     };
 
     WG.escape = function (text) {

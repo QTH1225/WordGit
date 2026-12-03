@@ -38,6 +38,13 @@
 
     function text(doc) { return String(doc.Content.Text); }
 
+    // The error a promise rejects with (null when it resolves).
+    async function failure(promise) {
+        try { await promise; return null; } catch (error) { return error; }
+    }
+
+    function name(path) { return String(path).replace(/^.*[\\/]/, ""); }
+
     async function newDocument(path, content) {
         var doc = WG.app().Documents.Add();
         await WG.settle(50);
@@ -78,12 +85,58 @@
             var path = WG.localPath(doc, false);
             var status = await WG.call("status", { document: path });
             check(status.workingState === "noCommit", "初始状态应为无提交，实际 " + status.workingState);
+            check(status.workingView.saved.label === "尚无提交" && status.workingView.saved.tone === "muted", "无提交的状态行");
+            check(status.workingView.unsaved.label === "有未保存修改" && status.workingView.unsaved.tone === "dirty", "未保存的状态行");
             var result = await WG.call("commit", { document: path, message: "初稿", author: "端到端" });
             check(result.commit, "应创建提交");
+            check(typeof result.message === "string" && result.message.length > 0, "提交结果应带说明文字");
             ids.v1 = result.commit;
             status = await WG.call("status", { document: path });
             check(status.workingState === "clean" && status.head === ids.v1, "提交后应一致");
             return result.message;
+        });
+
+        await step("status.view", async function () {
+            var status = await WG.call("status", { document: docPath });
+            var view = status.view;
+            check(status.workingView.saved.label === "与最新提交一致" && status.workingView.saved.tone === "clean", "一致的状态行");
+            check(view.pendingMerge === false, "不是合并稿");
+            check(view.branch.label === "当前分支  main", "分支行：" + view.branch.label);
+            check(view.remote.label === "尚未关联远程仓库" && view.remote.tone === "muted", "远程行：" + view.remote.label);
+            check(view.commit.label === "提交版本", "提交按钮：" + view.commit.label);
+            check(view.commitDialog.title === "提交到「" + name(docPath) + "」 · main" && view.commitDialog.ok === "提交", "提交对话框：" + view.commitDialog.title);
+            check(view.branchFilter[0].value === "" && view.branchFilter[0].label === "全部分支", "分支筛选首项");
+            var entry = status.history[0];
+            check(entry.shortId === entry.id.substring(0, 8), "shortId");
+            check(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(entry.dateText), "dateText：" + entry.dateText);
+            check(entry.label === entry.shortId + " · " + entry.dateText + " · 初稿", "label：" + entry.label);
+            check(entry.meta === entry.shortId + " · 端到端 · " + entry.dateText, "meta：" + entry.meta);
+            // The graph renders `meta` as-is, escaped (graph.js is not part of the hidden main page).
+            if (!WG.renderGraph) await new Promise(function (resolve, reject) {
+                var script = document.createElement("script");
+                script.src = "js/graph.js";
+                script.onload = resolve;
+                script.onerror = function () { reject(new Error("无法加载 js/graph.js")); };
+                document.head.appendChild(script);
+            });
+            var box = document.createElement("div");
+            WG.renderGraph(box, status.history, status.graph, status.head, { pane: true });
+            check(box.querySelector(".meta").textContent === entry.meta, "提交图第二行应为 meta");
+            return { branch: view.branch.label, label: entry.label };
+        });
+
+        await step("errors.hint", async function () {
+            var stale = await failure(WG.call("commit", { document: docPath, message: "过期", author: "端到端", expectedHead: "0000000" }));
+            check(stale && stale.code === "stale" && stale.kind === "invalid", "内核错误应带 code：" + (stale && stale.code));
+            check(await WG.formatError(stale) === stale.message, "stale 没有排查建议");
+            var locked = await WG.formatError(new Error("文件正由另一进程使用，无法访问。"));
+            check(locked.indexOf("\n\n排查建议：请确认没有其他窗口") > 0, "客户端错误应经 ui/hint 得到建议：" + locked);
+            var unknown = await WG.errorDetails(new Error("普通的提示"));
+            check(unknown.code === "unknown" && unknown.hint === "", "未命中规则");
+            var missing = await WG.formatError(WG.serviceMissing());
+            check(missing.indexOf("排查建议：请重启 WPS") > 0, "连不上内核的提示留在本地");
+            check(WG.isMissingGit({ code: "git_missing" }) && !WG.isMissingGit(stale), "isMissingGit 按 code 判断");
+            return { stale: stale.code, locked: locked.split("\n").pop() };
         });
 
         await step("commit.second", async function () {
@@ -149,6 +202,9 @@
             check(revisions > 0, "合并稿应有修订");
             var status = await WG.call("status", { document: plan.draft });
             check(status.review && status.review.source_branch === "review", "合并稿应关联原稿");
+            check(status.view.pendingMerge === true && status.view.branch.label === "合入分支  main", "合并稿的分支行：" + status.view.branch.label);
+            check(status.view.commit.label === "完成合并" && status.view.commitDialog.ok === "完成合并", "合并稿的提交按钮");
+            check(status.workingView.saved.label === "合并审阅稿" && status.workingView.saved.tone === "dirty", "合并稿的状态行");
             // The reference document listing main's own changes is open too; close it unsaved.
             var docs = [];
             for (var i = 1; i <= app.Documents.Count; i++) docs.push(app.Documents.Item(i));
@@ -248,6 +304,9 @@
             check(linked.remote.linked, "应已关联");
             var pushed = await WG.call("remote/push", { document: docPath, operation: "e2e-push" });
             check(pushed.remote.ahead === 0 && pushed.remote.behind === 0, "推送后应同步");
+            var remoteLine = (await WG.call("status", { document: docPath })).view.remote;
+            check(remoteLine.tone === "normal" && remoteLine.label === pushed.remote.caption, "远程行：" + remoteLine.label);
+            check(remoteLine.tooltip.indexOf(shared) >= 0 && /同步数量以最近一次获取为准。$/.test(remoteLine.tooltip), "远程提示：" + remoteLine.tooltip);
             return pushed.remote.caption;
         });
 
@@ -289,23 +348,80 @@
             var result = await WG.call("remote/pull", { document: docPath, operation: "e2e-pull2" });
             check(result.action === "merge", "双方都有修改应生成合并稿，实际 " + result.action);
             var plan = await WG.call("merge/branch", { document: docPath, source: result.source });
-            await WG.buildMergeDraft(plan, "main");
+            // Both sides appended a paragraph: the collaboration review asks once. Answer the
+            // dialog here (keep the remote side) and check it got the kernel's title and heading.
+            var showDialog = WG.dialog, asked = [];
+            WG.dialog = function (page, title, width, height, data) {
+                if (page !== "conflict") return showDialog.apply(this, arguments);
+                asked.push({ title: title, heading: data.heading });
+                return Promise.resolve("remote");
+            };
+            try { await WG.buildMergeDraft(plan, "main"); }
+            finally { WG.dialog = showDialog; }
             var draft = WG.findDocument(plan.draft);
-            check(draft && draft.Revisions.Count > 0, "拉取合并稿应有修订");
-            return { revisions: draft.Revisions.Count };
+            check(draft, "应打开拉取合并稿");
+            check(asked.length === 1 && asked[0].title === "WordGit · 处理冲突 1 / 1" && /^双方修改了同一处/.test(asked[0].heading),
+                "冲突对话框：" + JSON.stringify(asked));
+            check(text(draft).indexOf("协作者第二次修改") >= 0 && text(draft).indexOf("作者本地修改") < 0, "应保留远端的一处");
+            return { asked: asked };
         });
 
         await step("ui.pane", async function () {
             var pane = WG.showPane();
-            // The pane renders asynchronously; wait until it has loaded the document's history.
-            var rendered = false;
-            for (var i = 0; i < 40 && !rendered; i++) {
+            // The pane renders asynchronously; wait until it shows the active merge draft with the
+            // kernel's lines (`view.branch`, `view.commit`, `workingView`).
+            var shown = null;
+            for (var i = 0; i < 40; i++) {
                 await WG.settle(250);
-                rendered = !!WG.app().PluginStorage.getItem("wordgit.pane.rendered");
+                try { shown = JSON.parse(WG.app().PluginStorage.getItem("wordgit.pane.rendered") || "null"); } catch (e) { shown = null; }
+                if (shown && /^合入分支/.test(shown.branchLine || "")) break;
             }
             check(pane.Visible, "侧栏应可见");
-            check(rendered, "侧栏应在 10 秒内完成渲染：" + (WG.app().PluginStorage.getItem("wordgit.pane.error") || "无脚本错误"));
-            return { id: pane.ID, rendered: WG.app().PluginStorage.getItem("wordgit.pane.rendered") };
+            check(shown, "侧栏应在 10 秒内完成渲染：" + (WG.app().PluginStorage.getItem("wordgit.pane.error") || "无脚本错误"));
+            check(shown.branchLine === "合入分支  main", "侧栏分支行：" + shown.branchLine);
+            check(shown.commit === "完成合并", "侧栏提交按钮：" + shown.commit);
+            check(shown.state === "合并审阅稿" || shown.state === "有未保存修改", "侧栏状态行：" + shown.state);
+            return { id: pane.ID, rendered: shown };
+        });
+
+        await step("ui.conflict-text", async function () {
+            function edit(kind, start, end, value) { return { index: 0, story: "1:0", kind: kind, start: start, end: end, text: value }; }
+            var plan = await WG.call("merge/collaboration", {
+                local: [edit(1, 5, 6, "A"), edit(2, 21, 22, "0"), edit(1, 22, 23, "2")],
+                remote: [edit(1, 10, 11, "B"), edit(2, 21, 22, "0"), edit(1, 22, 23, "5")],
+                comparison: [edit(2, 5, 6, "A"), edit(1, 11, 12, "B"), edit(2, 22, 23, "2"), edit(1, 23, 24, "5")]
+            });
+            var conflict = plan.conflicts[0];
+            check(conflict.title === "WordGit · 处理冲突 1 / 1", "冲突标题：" + conflict.title);
+            check(conflict.heading === "双方修改了同一处 · 原文「0」", "冲突说明：" + conflict.heading);
+            return conflict;
+        });
+
+        await step("ui.project-views", async function () {
+            var folder = HOME + "/项目";
+            var path = folder + "/章节.docx";
+            var chapter = await newDocument(path, "项目稿件");
+            await WG.call("commit", { document: path, message: "章节初稿", author: "端到端" });
+            await WG.call("project/create", { folder: folder });
+            var listed = await WG.call("workspace/list", { folder: folder });
+            check(listed.project && listed.project.view.label === "WordGit 项目 · 仅本地" && listed.project.view.tone === "accent",
+                "项目栏：" + JSON.stringify(listed.project && listed.project.view));
+            var entry = listed.entries.find(function (item) { return item.name === "章节.docx"; });
+            check(entry && entry.view.badge === "" && entry.view.tone === "normal" && /状态：与最新提交一致$/.test(entry.view.tooltip),
+                "干净稿件：" + JSON.stringify(entry && entry.view));
+            await setText(chapter, "项目稿件，已修改。");
+            entry = (await WG.call("workspace/list", { folder: folder })).entries.find(function (item) { return item.name === "章节.docx"; });
+            check(entry.view.badge === "●" && entry.view.tone === "dirty", "修改后的稿件：" + JSON.stringify(entry.view));
+            var overview = (await WG.call("project/status", { folder: folder })).project;
+            check(overview.view.title === "WordGit · 项目「项目」", "概览标题：" + overview.view.title);
+            check(overview.view.folder === "项目文件夹：" + overview.root, "概览文件夹行");
+            check(/^远程仓库：尚未关联/.test(overview.view.remote), "概览远程行：" + overview.view.remote);
+            check(overview.files[0].view.state === "有未提交修改" && overview.files[0].view.remote === null, "概览行：" + JSON.stringify(overview.files[0].view));
+            var status = await WG.call("status", { document: path });
+            check(status.project && status.project.name === "项目", "status.project.name");
+            check(/^项目「项目」 · /.test(status.view.remote.label), "项目稿件的远程行：" + status.view.remote.label);
+            await WG.close(chapter);
+            return { bar: listed.project.view.label, row: overview.files[0].view.state };
         });
     }
 

@@ -58,16 +58,6 @@
         $("cancel").onclick = function () { finish(null); };
         document.addEventListener("keydown", function (e) { if (e.key === "Escape") finish(null); });
 
-        function workingText(state) {
-            return { clean: "与最新提交一致", changed: "有未提交修改", missing: "文件不在原位置" }[state] || "尚无提交";
-        }
-        function remoteText(remote) {
-            if (!remote || !remote.local_tip) return "";
-            if (!remote.remote_tip) return "尚未推送";
-            if (remote.unrelated) return "没有共同历史";
-            if (!remote.ahead && !remote.behind) return "已同步";
-            return "领先 " + remote.ahead + " / 落后 " + remote.behind;
-        }
         function absolute(root, path) {
             var separator = root.indexOf("\\") >= 0 ? "\\" : "/";
             return root.replace(/[\\/]$/, "") + separator + path.split("/").join(separator);
@@ -103,24 +93,26 @@
                 $("cancel").hidden = false;
             }
             showOverviewMode();
-            $("summary").textContent = "项目文件夹：" + project.root + "\n远程仓库：" +
-                (linked ? project.url : "尚未关联（在任一稿件中点击「关联仓库」，项目内所有稿件共用）");
+            // Summary lines and each row's state text and tone come from the kernel (`project.view`, `view`).
+            var display = project.view || {};
+            $("summary").textContent = display.folder + "\n" + display.remote;
             $("summary").style.whiteSpace = "pre-wrap";
             var selected = null;
             var selectedMissing = null;
             var list = $("documents");
-            function add(path, branch, state, target, options) {
+            var TONE_CLASSES = { muted: " other", warning: " missing" };
+            function add(path, branch, view, target, options) {
                 options = options || {};
                 var item = document.createElement("div");
                 var selectable = !!(target || options.missing);
-                item.className = "item" + (options.other ? " other" : "") + (options.missing ? " missing" : "") + (selectable ? "" : " disabled");
+                item.className = "item" + (TONE_CLASSES[view.tone] || "") + (selectable ? "" : " disabled");
                 item.setAttribute("role", "option");
                 item.title = path;
                 item.innerHTML = '<span class="path"></span><span class="tag branch"></span><span class="state"></span>';
                 item.children[0].textContent = path;
                 item.children[1].textContent = branch || "";
                 item.children[1].hidden = !branch;
-                item.children[2].textContent = state;
+                item.children[2].textContent = view.state;
                 if (selectable) {
                     item.onclick = function () {
                         Array.prototype.forEach.call(list.children, function (c) { c.classList.remove("selected"); });
@@ -135,17 +127,14 @@
                 list.appendChild(item);
             }
             (project.files || []).forEach(function (file) {
-                var state = workingText(file.workingState);
-                var remote = linked ? remoteText(file.remote) : "";
                 var missing = file.workingState === "missing" ? file : null;
-                add(file.path, file.branch, remote ? state + " · " + remote : state,
-                    missing ? null : absolute(project.root, file.path), { missing: missing });
+                add(file.path, file.branch, file.view, missing ? null : absolute(project.root, file.path), { missing: missing });
             });
             (project.incoming || []).forEach(function (file) {
-                add(file.path, "", file.blocked ? "协作者新增 · 同名文件已存在" : "协作者新增 · 尚未获取", null, { other: true });
+                add(file.path, "", file.view, null);
             });
             (project.untracked || []).forEach(function (path) {
-                add(path, "", "尚未提交", absolute(project.root, path), { other: true });
+                add(path, "", display.untracked, absolute(project.root, path));
             });
 
             var relinkTarget = null;

@@ -5,6 +5,7 @@
     <link rel="stylesheet" href="style.css">
     <script src="../js/version.js"></script>
     <script src="../js/core.js"></script>
+    <script src="../js/updates.js"></script>
 </head>
 <body class="dialog">
     <div class="grow">
@@ -13,44 +14,104 @@
         <p id="service" class="message"></p>
         <p>作者：QTH1225 · GPL-3.0-only</p>
         <p class="muted">项目主页：https://github.com/QTH1225/WordGit</p>
-        <p id="diagStatus" class="ai-note"></p>
+        <label><input type="checkbox" id="beta"> 接收 Beta 更新提醒</label>
+        <div class="buttons" style="justify-content:flex-start; margin-top:10px">
+            <button id="copyDiag">复制诊断信息</button>
+            <button id="openLogs">打开日志目录</button>
+            <button id="installGit" hidden>安装 / 修复 Git</button>
+        </div>
+        <p id="diagStatus" class="ai-note message"></p>
     </div>
     <div class="buttons">
-        <button id="copyDiag" style="margin-right:auto">复制诊断信息</button>
         <button id="updates">检查更新</button>
         <button id="ok" class="primary">关闭</button>
     </div>
     <script>
         var data = WordGit.dialogData();
-        document.getElementById("version").textContent = window.WORDGIT_VERSION || "";
-        var service = document.getElementById("service");
+        var $ = function (id) { return document.getElementById(id); };
+        var statusEl = $("diagStatus");
+        $("version").textContent = window.WORDGIT_VERSION || "";
+        var service = $("service");
         if (data.info) {
             service.textContent = "本地服务：已连接（" + data.info.version + "，" + data.info.os + "）\n数据目录：" + (data.info.dataDirectory || data.info.home);
         } else {
             service.className = "error";
             service.textContent = "本地服务：未连接。" + (data.error || "");
         }
-        document.getElementById("copyDiag").onclick = async function () {
+
+        async function copyText(text) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+                return;
+            }
+            var area = document.createElement("textarea");
+            area.value = text;
+            document.body.appendChild(area);
+            area.select();
+            document.execCommand("copy");
+            document.body.removeChild(area);
+        }
+
+        $("copyDiag").onclick = async function () {
             var report = data.diagnostics || WordGit.buildDiagnosticReport(data.info, data.error);
-            var statusEl = document.getElementById("diagStatus");
             try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(report);
-                } else {
-                    var area = document.createElement("textarea");
-                    area.value = report;
-                    document.body.appendChild(area);
-                    area.select();
-                    document.execCommand("copy");
-                    document.body.removeChild(area);
-                }
+                await copyText(report);
                 statusEl.textContent = "已复制脱敏诊断信息到剪贴板，可直接粘贴到问题反馈中。";
             } catch (e) {
-                statusEl.textContent = "复制失败：" + WordGit.errorText(e);
+                statusEl.textContent = "未能写入剪贴板，请点击「打开日志目录」手动查看日志。";
             }
         };
-        document.getElementById("updates").onclick = function () { WordGit.finishDialog("updates"); };
-        document.getElementById("ok").onclick = function () { WordGit.finishDialog(true); };
+
+        // The kernel logs to <home>/logs/wordgit.log (crates/wordgit-core/src/paths.rs).
+        function logFolder() {
+            var home = String(data.info && data.info.home || "").replace(/[\\/]+$/, "");
+            if (!home) return "";
+            return home + (home.indexOf("\\") >= 0 ? "\\" : "/") + "logs";
+        }
+        $("openLogs").disabled = !logFolder();
+        $("openLogs").onclick = async function () {
+            var folder = logFolder();
+            if (!folder) return;
+            var files = window.wps && window.wps.FileSystem;
+            try {
+                if (files && !files.Exists(folder)) {
+                    statusEl.textContent = "还没有日志（尚未记录过错误）。日志目录：\n" + folder;
+                    return;
+                }
+            } catch (e) { /* try to open it anyway */ }
+            // OAAssist.ShellExecute hands the folder to the system file manager (Explorer, xdg-open,
+            // Finder). Newer WPS builds may ignore it without an error (docs/RUST_PLAN.md), so the
+            // path is also copied and shown.
+            var opened = false;
+            try {
+                WordGit.app().OAAssist.ShellExecute(folder);
+                opened = true;
+            } catch (e) { opened = false; }
+            var copied = false;
+            try { await copyText(folder); copied = true; } catch (e) { copied = false; }
+            statusEl.textContent = (opened ? "已请求系统打开日志目录；如未打开，" : "WPS 无法直接打开文件夹，") +
+                (copied ? "路径已复制到剪贴板：\n" : "请手动打开：\n") + folder;
+        };
+
+        // Only Windows downloads MinGit; elsewhere Git comes from the system package manager.
+        $("installGit").hidden = !data.gitDownloadable;
+        $("installGit").onclick = function () { WordGit.finishDialog("git"); };
+
+        var beta = $("beta");
+        beta.checked = WordGit.updatePreferences().beta;
+        beta.onchange = function () {
+            try {
+                WordGit.setUpdateBeta(beta.checked);
+                statusEl.textContent = beta.checked ? "将同时提醒 Beta 版本。" : "只提醒正式版本。";
+            } catch (error) {
+                beta.checked = !beta.checked;
+                statusEl.textContent = WordGit.errorText(error);
+            }
+        };
+
+        $("updates").onclick = function () { WordGit.finishDialog("updates"); };
+        $("ok").onclick = function () { WordGit.finishDialog(true); };
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape") WordGit.finishDialog(true); });
     </script>
 </body>
 </html>

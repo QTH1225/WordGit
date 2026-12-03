@@ -48,7 +48,7 @@
         var height = options.pane ? 61 : 46;
         container.innerHTML = history.map(function (revision, index) {
             var tags = references(revision, options.pane);
-            var meta = WG.shortId(revision.id) + " · " + WG.escape(revision.author) + " · " + WG.formatDate(revision.date);
+            var meta = WG.escape(revision.meta); // `shortId · author · dateText` from the kernel
             var caption = options.pane ? '<div class="meta">' + meta + '</div><div class="refs">' + tags + '</div>' :
                 '<div class="meta">' + tags + meta + '</div>';
             var row = graph[index] || { columns: 1, node: 0, node_color: 0, is_head: revision.id === head };

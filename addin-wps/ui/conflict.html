@@ -12,7 +12,7 @@
     </style>
 </head>
 <body class="dialog">
-    <p id="base" class="hint">双方修改了同一处。请选择这一处要保留的版本。</p>
+    <p id="base" class="hint"></p>
     <div class="versions grow">
         <section><strong>本地版本</strong><pre id="local"></pre></section>
         <section><strong>远端版本</strong><pre id="remote"></pre></section>
@@ -24,9 +24,7 @@
     </div>
     <script>
         var data = WordGit.dialogData();
-        var original = (data.original || "").trim().replace(/\s+/g, " ");
-        if (original) document.getElementById("base").textContent = "双方修改了同一处 · 原文「" +
-            (original.length > 60 ? original.slice(0, 60) + "…" : original) + "」";
+        document.getElementById("base").textContent = data.heading || "";
         document.getElementById("local").textContent = data.local || "";
         document.getElementById("remote").textContent = data.remote || "";
         document.getElementById("take-local").onclick = function () { WordGit.finishDialog("local"); };

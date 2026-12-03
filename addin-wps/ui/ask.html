@@ -147,7 +147,7 @@
                     }
                     aiStatus.textContent = result.note || "";
                 } catch (err) {
-                    errorBox.textContent = WordGit.formatError(err);
+                    errorBox.textContent = await WordGit.formatError(err);
                     aiStatus.textContent = "";
                 } finally {
                     aiGenerate.disabled = false;

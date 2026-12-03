@@ -104,6 +104,8 @@ Linux WPS 端到端测试在 Docker 中运行，见 [docker/wps-linux/README.md]
 PROBE_MODE=e2e docker compose -f docker/wps-linux/compose.yaml up -d
 ```
 
-它在真实的 WPS 个人版中载入加载项，依次执行提交、预览、对比、分支切换、分支合并、恢复、另存、返稿导入与合并、关联、推送、克隆、快进拉取、分叉拉取和侧栏渲染，结果写入 `docker/wps-linux/out/e2e-report.jsonl`。
+它在真实的 WPS 个人版中载入加载项，依次执行提交、预览、对比、分支切换、分支合并、恢复、另存、返稿导入与合并、关联、推送、克隆、快进拉取、分叉拉取和侧栏渲染，并核对加载项显示的内核视图模型（状态行、版本标签、错误码与排查建议、冲突标题、项目栏与概览），结果写入 `docker/wps-linux/out/e2e-report.jsonl`。
 
 编写加载项时注意：WPS 默认的整合窗口模式下，在一次同步执行中连续打开、关闭多个文档会让 WPS 崩溃；文档操作之间一律 `await` 让出事件循环（`addin-wps/js/core.js` 的 `WG.open` / `WG.close` 已经这样做）。
+
+加载项只渲染内核给出的文案（字段见 [DEVELOPMENT.md](DEVELOPMENT.md) 的「界面视图模型」）：内核字符串是纯文本，拼进 HTML 前一律经 `WG.escape`，或用 `textContent` 赋值；色调 `tone` 映射到已有 CSS 类。新增界面文案时先看内核是否已给出，避免与 Word 版各写一份。

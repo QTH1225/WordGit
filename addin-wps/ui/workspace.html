@@ -184,20 +184,21 @@ header button { margin: 0; padding: 4px 7px; }
         icon.setAttribute("aria-hidden", "true");
         return icon;
     }
+    // Line, badge, tone and tooltip text come from the kernel (`project.view`, `entries[].view`);
+    // tones map to the existing CSS classes.
     function updateProjectBar(project) {
         currentProject = project || null;
         var bar = at("project-bar");
-        if (!root || !currentProject) { bar.hidden = true; return; }
+        if (!root || !currentProject || !currentProject.view) { bar.hidden = true; return; }
         bar.hidden = false;
         var label = at("project-status");
-        var action = at("project-action");
-        var text = "WordGit 项目 · " + (currentProject.url ? "已关联远程" : "仅本地");
-        if (currentProject.missingCount > 0) text += " · " + currentProject.missingCount + " 份待关联";
-        label.textContent = text;
-        label.className = currentProject.missingCount > 0 ? "warn" : "linked";
-        label.title = "项目目录：" + currentProject.root + (currentProject.url ? "\n远程：" + currentProject.url : "");
-        action.textContent = "项目概览";
+        var view = currentProject.view;
+        label.textContent = view.label;
+        label.className = view.tone === "warning" ? "warn" : "linked";
+        label.title = view.tooltip;
+        at("project-action").textContent = "项目概览";
     }
+    var BADGE_CLASSES = { dirty: "changed", muted: "untracked" };
     function fileRow(name, path, current, isHistory, entry) {
         var row = document.createElement("button");
         row.type = "button";
@@ -209,32 +210,14 @@ header button { margin: 0; padding: 4px 7px; }
         label.textContent = name;
         row.appendChild(fileIcon(path, false));
         row.appendChild(label);
-        if (entry && entry.gitState) {
-            var parts = [];
-            var badgeClass = "git-badge";
-            if (entry.gitState === "changed") {
-                row.classList.add("changed");
-                badgeClass += " changed";
-                parts.push("●");
-                tooltip += "\n状态：有未提交修改";
-            } else if (entry.gitState === "untracked") {
-                row.classList.add("untracked");
-                badgeClass += " untracked";
-                parts.push("未提交");
-                tooltip += "\n状态：尚未纳入版本";
-            } else if (entry.gitState === "noCommit") {
-                row.classList.add("untracked");
-                badgeClass += " untracked";
-                parts.push("尚无提交");
-            } else if (entry.gitState === "clean") {
-                tooltip += "\n状态：与最新提交一致";
-            }
-            if (entry.ahead > 0) { parts.push("↑" + entry.ahead); tooltip += "\n领先远程 " + entry.ahead + " 个版本"; }
-            if (entry.behind > 0) { parts.push("↓" + entry.behind); tooltip += "\n落后远程 " + entry.behind + " 个版本"; }
-            if (parts.length) {
+        if (entry && entry.view) {
+            var tone = BADGE_CLASSES[entry.view.tone];
+            if (tone) row.classList.add(tone);
+            tooltip = entry.view.tooltip || path;
+            if (entry.view.badge) {
                 var gitBadge = document.createElement("span");
-                gitBadge.className = badgeClass;
-                gitBadge.textContent = parts.join(" ");
+                gitBadge.className = "git-badge" + (tone ? " " + tone : "");
+                gitBadge.textContent = entry.view.badge;
                 row.appendChild(gitBadge);
             }
         }

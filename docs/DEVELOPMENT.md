@@ -215,6 +215,20 @@ Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分
 
 `conflicts[]` 新增 `title`（“WordGit · 处理冲突 i / n”）与 `heading`（原文为空时“双方修改了同一处。请选择这一处要保留的版本。”，否则“双方修改了同一处 · 原文「…」”，原文空白折叠为单个空格、超过 60 个字符截断加“…”）。替换 C# `CollaborationReview.Choose` 的窗口标题与 `Preview`，JS `core.js` 的对话框标题与 `conflict.html` 的标题拼接。
 
+### WPS 加载项的使用位置
+
+| 字段 | 使用者（`addin-wps/`） |
+|---|---|
+| 错误 `code`/`hint`、`ui/hint` | `core.js` 的 `WG.call`（错误对象带 `kind`/`code`/`hint`）、`WG.errorDetails`/`WG.formatError`（异步；无 `code` 的客户端错误以 1.5 秒超时调用 `ui/hint`）；`flows.js` 的 `WG.isMissingGit`。“连不上内核”由 `WG.serviceMissing()` 本地给出 `code: "unreachable"` 与提示 |
+| `workingView`、`view.branch`/`remote`/`commit`/`branchFilter`/`pendingMerge` | `pane.js` 的 `showStatus`、`showBranches`、`updateButtons`；`tone` 映射到 `state-clean`/`state-dirty`/`state-error` 与 `#remoteCaption.linked` |
+| `view.commitDialog` | `flows.js` 的 `WG.commit` |
+| `history[]` 的 `label`/`meta`/`shortId` | `flows.js` 的 `revisionChoices`（`import.html`）与新建分支 / 变更摘要标题，`graph.js` 第二行，`pick.html` 详情 |
+| `project.name`、`project.view`（`project/*`） | `flows.js` 的关联仓库对话框与概览标题，`project.html` 的摘要两行与各行 `view.state`（`tone`：muted→`.other`，warning→`.missing`） |
+| `workspace/list` 的 `entries[].view`、`project.view` | `workspace.html` 的 `fileRow`、`updateProjectBar` |
+| `conflicts[].title`/`heading` | `core.js` 的 `WG.buildCollaborationReview`、`conflict.html` |
+
+`addin-wps/test/e2e.js` 在真实 WPS 中逐项核对上述字段。
+
 ### 统一时的取舍
 
 两边不一致处按下列结论统一：排查建议取 C# 措辞（占用提示含“预览窗格”，云文档提示含 OneDrive“始终保留在此设备上”）；Git 缺失提示改为两边都适用的“重新执行操作并选择「自动下载」”，非 Windows 提示用包管理器安装；文本规则把云文档规则移到网络规则之后，避免远程错误里的 `https://` 被误判为云文档；“尚无提交”的文件提示补上 C# 有而 WPS 缺的“状态：尚无提交”；项目远程列未关联时为 `null`（WPS 原为空串，C# 为“—”）；合并稿的工作状态采用 WPS 的“合并审阅稿”（C# 原显示“有未提交修改”）；侧栏远程提示合并两边内容（地址、同步说明与“同步数量以最近一次获取为准。”）；分支筛选的远程分支采用 WPS 的“远程 origin/x”（C# 原显示完整引用名）；版本时间统一为 `yyyy-MM-dd HH:mm`。

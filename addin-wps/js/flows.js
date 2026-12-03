@@ -19,20 +19,19 @@
             if (message) await WG.notify(message, "WordGit · " + title);
         } catch (error) {
             WG.touch();
-            var text = WG.errorText(error);
-            if (WG.isMissingGit(text)) {
+            if (WG.isMissingGit(error)) {
                 busy = null;
                 await WG.offerGit("这项操作需要 Git，但这台电脑上还没有可用的 Git。");
                 return;
             }
-            await WG.notify(WG.formatError(error), "WordGit · " + title);
+            await WG.notify(await WG.formatError(error), "WordGit · " + title);
         } finally {
             busy = null;
         }
     };
 
-    WG.isMissingGit = function (text) {
-        return /找不到 Git|无法启动 git/i.test(String(text || ""));
+    WG.isMissingGit = function (error) {
+        return !!error && error.code === "git_missing";
     };
 
     // Downloads the pinned MinGit through the kernel (domestic mirrors first, SHA-256 checked), or
@@ -60,7 +59,7 @@
                 });
             await WG.notify(result.message || "Git 已安装。", "WordGit · 安装 Git");
         } catch (error) {
-            await WG.notify(WG.formatError(error), "WordGit · 安装 Git");
+            await WG.notify(await WG.formatError(error), "WordGit · 安装 Git");
         }
     };
 
@@ -100,10 +99,17 @@
         if (status.review) throw new Error("请在原文档中" + action + "。");
     }
 
+    // Picker entries; `label` (`shortId · dateText · subject`) comes from the kernel.
     function revisionChoices(status) {
         return (status.history || []).map(function (r) {
-            return { id: r.id, label: WG.shortId(r.id) + " · " + WG.formatDate(r.date) + " · " + r.subject, author: r.author };
+            return { id: r.id, label: r.label, author: r.author };
         });
+    }
+
+    // The short id the kernel gave this revision (a revision outside the listed history keeps its id).
+    function shortIdOf(status, id) {
+        var found = (status.history || []).find(function (r) { return r.id === id; });
+        return found ? found.shortId : String(id || "");
     }
 
     // Opens the revision picker; resolves to { revision, other } or null.
@@ -137,10 +143,11 @@
                 } catch (e) { snapshot = null; }
             }
             var answer;
+            var dialog = ctx.status.view.commitDialog; // title, default message and button from the kernel
             try {
-                answer = await WG.ask((finishing ? "完成合并到「" : "提交到「") + target + "」 · " + ctx.status.branch, {
-                    label: "提交标题", detailLabel: "详细内容（可选）", value: finishing ? "合并审阅稿" : "", multiline: true,
-                    ok: finishing ? "完成合并" : "提交", diffDocument: ctx.path, diffSnapshot: snapshot, documentName: target
+                answer = await WG.ask(dialog.title, {
+                    label: "提交标题", detailLabel: "详细内容（可选）", value: dialog.defaultMessage || "", multiline: true,
+                    ok: dialog.ok, diffDocument: ctx.path, diffSnapshot: snapshot, documentName: target
                 });
             } finally {
                 if (snapshot) WG.removeComparisonSnapshot(snapshot);
@@ -153,15 +160,19 @@
         });
     };
 
+    // Shown in a dialog with 「复制摘要」, like Word's DiffSummaryDialog.
     WG.diffSummary = function (revision) {
         return WG.run("变更摘要", async function () {
             var ctx = await currentStatus(false);
             requireHead(ctx.status);
             var summary = await WG.call("version/diff-summary", { document: ctx.path, revision: revision || null });
-            var lines = [];
-            if (summary.suggestedSubject) lines.push("摘要标题：" + summary.suggestedSubject);
-            if (summary.diffText) lines.push(summary.diffText);
-            return lines.join("\n\n") || "没有检测到内容改动。";
+            var name = String(ctx.status.historyPath || ctx.path).replace(/^.*[\\/]/, "");
+            await WG.dialog("summary", "WordGit · 变更摘要", 640, 440, {
+                title: name + " · 提交 " + shortIdOf(ctx.status, revision || ctx.status.head),
+                subtitle: summary.suggestedSubject ? "建议标题：" + summary.suggestedSubject : "无实质内容差异",
+                text: summary.diffText || "没有检测到改动。"
+            });
+            return null;
         });
     };
 
@@ -309,7 +320,7 @@
                 if (!picked) return null;
                 revision = picked.revision;
             }
-            var answer = await WG.ask("从 " + WG.shortId(revision) + " 新建分支", { label: "分支名称", value: "", ok: "新建" });
+            var answer = await WG.ask("从 " + shortIdOf(ctx.status, revision) + " 新建分支", { label: "分支名称", value: "", ok: "新建" });
             if (!answer) return null;
             var result = await WG.call("branch/create", { document: ctx.path, name: answer.value, revision: revision });
             return result.message;
@@ -474,12 +485,6 @@
             "建议改用 HTTPS 或 SSH 地址。仅在可信的内网中使用 HTTP。是否仍然继续？", "WordGit · 明文连接", "继续");
     }
 
-    function projectName(root) {
-        var name = String(root || "").replace(/[\\/]+$/, "").replace(/^.*[\\/]/, "");
-        return name || String(root || "");
-    }
-    WG.projectName = projectName;
-
     WG.linkRemote = function () {
         return WG.run("关联仓库", async function () {
             var ctx = await currentStatus(false);
@@ -487,7 +492,7 @@
             var remote = ctx.status.remote || {};
             var project = ctx.status.project;
             var options = await WG.dialog("remote", project ? "WordGit · 关联项目仓库" : "WordGit · 关联远程仓库", 580, 440, {
-                clone: false, url: remote.url || "", branch: remote.remote_branch || "main", project: project ? projectName(project.root) : null
+                clone: false, url: remote.url || "", branch: remote.remote_branch || "main", project: project ? project.name : null
             });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
             var result = await WG.withProgress("关联远程仓库", "正在关联并获取远程历史…", function (operation) {
@@ -511,7 +516,7 @@
     };
 
     async function handleProjectOverview(overview) {
-        var action = await WG.dialog("project", "WordGit · 项目「" + projectName(overview.root) + "」", 700, 480, { mode: "overview", project: overview });
+        var action = await WG.dialog("project", overview.view.title, 700, 480, { mode: "overview", project: overview });
         if (!action) return null;
         if (action.action === "open") {
             var existing = WG.findDocument(action.document);
@@ -624,11 +629,15 @@
 
     WG.about = function () {
         return WG.run("关于", async function () {
-            var info = null, error = null;
+            var info = null, error = null, git = null;
             try { info = await WG.call("info", {}); } catch (e) { error = WG.errorText(e); }
+            if (info) try { git = await WG.call("git/status", {}); } catch (e) { git = null; }
             var report = WG.buildDiagnosticReport(info, error);
-            var choice = await WG.dialog("about", "WordGit", 480, 360, { info: info, error: error, diagnostics: report });
+            var choice = await WG.dialog("about", "WordGit", 520, 430, {
+                info: info, error: error, diagnostics: report, gitDownloadable: !!(git && git.downloadable)
+            });
             if (choice === "updates") return WG.showUpdates();
+            if (choice === "git") await WG.offerGit();
             return null;
         });
     };
