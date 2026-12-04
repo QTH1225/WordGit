@@ -1,0 +1,455 @@
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+
+type TabId = 'graph' | 'ai' | 'merge'
+const activeTab = ref<TabId>('graph')
+const selectedHash = ref('08d0383')
+
+const tabs: { id: TabId; label: string }[] = [
+  { id: 'graph', label: '提交图' },
+  { id: 'ai', label: 'AI 摘要' },
+  { id: 'merge', label: '返稿合并' },
+]
+
+const commits = [
+  {
+    hash: '08d0383',
+    branch: 'main',
+    title: '合并导师一审返稿并更新实验图',
+    meta: '今天 14:20 · 2 个父提交',
+    detail: '已合入 review/mentor 的 9 条修订，更新图 3 与表 2 数据标注。',
+    kind: 'merge',
+  },
+  {
+    hash: '6cc1b79',
+    branch: '',
+    title: '补充第 3 章边界条件与公式推导',
+    meta: '昨天 21:05 · +14 段 / ~3 表',
+    detail: '第 3.2 节新增收敛边界推导，第 4.1 节修正对照组采样频率。',
+    kind: 'normal',
+  },
+  {
+    hash: '35c3618',
+    branch: 'review/mentor',
+    title: '文档初始化',
+    meta: '3 天前 · 6 章 / 48 段',
+    detail: '首次提交自动汇总：包含摘要、研究背景、方法推导与实验结论。',
+    kind: 'root',
+  },
+]
+
+const selectedCommit = computed(
+  () => commits.find((c) => c.hash === selectedHash.value) ?? commits[0]
+)
+
+const mergeItems = [
+  { type: '批注', author: '张老师', page: '第 4 页', text: '此处公式 (3.2) 的符号建议与表 2 保持一致' },
+  { type: '插入', author: '张老师', page: '第 6 页', text: '补充了收敛阶误差分析与对照组采样频率说明' },
+  { type: '删除', author: '张老师', page: '第 9 页', text: '精简重复背景叙述，直接衔接实验结果' },
+]
+</script>
+
+<template>
+  <div class="wg-hero-panel" aria-label="WordGit 核心功能交互示意">
+    <div class="wg-hero-bar">
+      <div class="wg-hero-title">
+        <span class="wg-hero-dot" />
+        <span class="wg-hero-doc">毕业论文.docx</span>
+        <span class="wg-hero-pill">main</span>
+      </div>
+      <div class="wg-hero-tabs" role="tablist">
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === tab.id"
+          class="wg-hero-tab"
+          :class="{ active: activeTab === tab.id }"
+          @click="activeTab = tab.id"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="activeTab === 'graph'" class="wg-hero-body">
+      <div class="wg-hero-subbar">
+        <span>点击任意提交查看变更摘要</span>
+        <span class="wg-hero-sync">已同步 origin/main</span>
+      </div>
+      <div class="wg-commit-list">
+        <button
+          v-for="item in commits"
+          :key="item.hash"
+          type="button"
+          class="wg-commit-row"
+          :class="{ selected: item.hash === selectedHash }"
+          @click="selectedHash = item.hash"
+        >
+          <div class="wg-commit-left">
+            <span class="wg-node" :class="item.kind" />
+            <div class="wg-commit-text">
+              <div class="wg-commit-title">
+                <span>{{ item.title }}</span>
+                <span v-if="item.branch" class="wg-ref-tag">{{ item.branch }}</span>
+              </div>
+              <div class="wg-commit-meta">{{ item.meta }}</div>
+            </div>
+          </div>
+          <code class="wg-hash">{{ item.hash }}</code>
+        </button>
+      </div>
+      <div class="wg-hero-detail">
+        <span class="wg-detail-label">变更摘要</span>
+        <span>{{ selectedCommit.detail }}</span>
+      </div>
+    </div>
+
+    <div v-else-if="activeTab === 'ai'" class="wg-hero-body">
+      <div class="wg-hero-subbar">
+        <span>自动摘要 · 语义差异分析</span>
+        <span class="wg-hero-sync">离线可用 / 支持大模型</span>
+      </div>
+      <div class="wg-ai-box">
+        <div class="wg-ai-label">提交标题</div>
+        <div class="wg-ai-input">补充第 3 章边界条件并修正图 2 标注</div>
+        <div class="wg-ai-label">详细内容</div>
+        <ul class="wg-ai-bullets">
+          <li>第 3.2 节：新增初值收敛边界推导（+4 段，+2 公式）</li>
+          <li>第 4.1 节：更新实验对照组表格数据与单位标注</li>
+          <li>摘要：精简结论表述，统一术语缩写</li>
+        </ul>
+      </div>
+      <div class="wg-hero-detail">
+        <span>支持 DeepSeek / 通义千问 / 智谱 GLM / OpenAI / 本地 Ollama</span>
+      </div>
+    </div>
+
+    <div v-else class="wg-hero-body">
+      <div class="wg-hero-subbar">
+        <span>批注与修订 · 基准 6cc1b79</span>
+        <span class="wg-hero-sync">保留原始返稿分支</span>
+      </div>
+      <div class="wg-merge-list">
+        <div v-for="entry in mergeItems" :key="entry.page + entry.type" class="wg-merge-row">
+          <div class="wg-merge-head">
+            <span class="wg-ref-tag">{{ entry.type }}</span>
+            <span class="wg-merge-who">{{ entry.author }} · {{ entry.page }}</span>
+          </div>
+          <div class="wg-merge-desc">{{ entry.text }}</div>
+        </div>
+      </div>
+      <div class="wg-hero-detail">
+        <span>原生嵌入侧栏：点击跳转正文、逐条接受或拒绝、确认后写回原稿</span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.wg-hero-panel {
+  width: 100%;
+  border: 1px solid var(--wg-border);
+  border-radius: 10px;
+  background: var(--wg-card-bg);
+  overflow: hidden;
+  text-align: left;
+}
+
+.wg-hero-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--wg-border);
+  background: var(--wg-card-subtle);
+}
+
+.wg-hero-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.wg-hero-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--wg-dot-active);
+  flex-shrink: 0;
+}
+
+.wg-hero-doc {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wg-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wg-hero-pill {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--wg-border);
+  background: var(--wg-badge-bg);
+  color: var(--wg-badge-fg);
+}
+
+.wg-hero-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--wg-border);
+  background: var(--wg-card-bg);
+  flex-shrink: 0;
+}
+
+.wg-hero-tab {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: var(--wg-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.wg-hero-tab:hover {
+  color: var(--wg-text);
+}
+
+.wg-hero-tab.active {
+  background: var(--vp-button-brand-bg);
+  color: var(--vp-button-brand-text);
+  font-weight: 500;
+}
+
+.wg-hero-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wg-hero-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--wg-muted);
+}
+
+.wg-hero-sync {
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--wg-border);
+  background: var(--wg-card-subtle);
+  color: var(--wg-text);
+}
+
+.wg-commit-list,
+.wg-merge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wg-commit-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border: 1px solid var(--wg-border);
+  border-radius: 7px;
+  background: var(--wg-card-subtle);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.wg-commit-row:hover {
+  border-color: var(--wg-border-strong);
+}
+
+.wg-commit-row.selected {
+  border-color: var(--wg-text);
+  background: var(--wg-card-bg);
+}
+
+.wg-commit-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.wg-node {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  margin-top: 5px;
+  flex-shrink: 0;
+  background: var(--wg-dot-muted);
+}
+
+.wg-node.merge {
+  background: var(--wg-dot-active);
+}
+
+.wg-node.normal {
+  background: var(--wg-dot-ok);
+}
+
+.wg-commit-text {
+  min-width: 0;
+}
+
+.wg-commit-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--wg-text);
+  line-height: 1.4;
+}
+
+.wg-commit-meta {
+  font-size: 11.5px;
+  color: var(--wg-muted);
+  margin-top: 2px;
+}
+
+.wg-ref-tag {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--wg-border);
+  background: var(--wg-card-bg);
+  color: var(--wg-text);
+}
+
+.wg-hash {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11.5px;
+  color: var(--wg-muted);
+  flex-shrink: 0;
+}
+
+.wg-ai-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--wg-border);
+  border-radius: 7px;
+  background: var(--wg-card-subtle);
+}
+
+.wg-ai-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wg-muted);
+}
+
+.wg-ai-input {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wg-text);
+  padding: 6px 9px;
+  border: 1px solid var(--wg-border);
+  border-radius: 6px;
+  background: var(--wg-card-bg);
+}
+
+.wg-ai-bullets {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--wg-text);
+}
+
+.wg-merge-row {
+  padding: 8px 10px;
+  border: 1px solid var(--wg-border);
+  border-radius: 7px;
+  background: var(--wg-card-subtle);
+}
+
+.wg-merge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.wg-merge-who {
+  font-size: 11.5px;
+  color: var(--wg-muted);
+}
+
+.wg-merge-desc {
+  font-size: 12.5px;
+  color: var(--wg-text);
+  line-height: 1.5;
+}
+
+.wg-hero-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--wg-border);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--wg-muted);
+}
+
+@media (max-width: 480px) {
+  .wg-hero-bar {
+    padding: 10px 12px;
+  }
+
+  .wg-hero-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .wg-hero-tab {
+    text-align: center;
+    padding: 4px 6px;
+  }
+
+  .wg-hero-body {
+    padding: 10px 12px 12px;
+  }
+}
+
+.wg-detail-label {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--wg-border);
+  background: var(--wg-badge-bg);
+  color: var(--wg-text);
+  flex-shrink: 0;
+}
+</style>

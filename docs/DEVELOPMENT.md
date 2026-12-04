@@ -283,3 +283,24 @@ Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分
 - 所有 WPS 页面在 `core.js` 之前加载 `js/strings.js`（`core.js` 加载时就用到文字），隐藏主页 `index.html` 还加载 `js/ribbon-buttons.js`。
 
 迁移时两边措辞不同的按“对两种编辑器都成立”的写法统一（如功能区提示去掉“在 Word 中”、改用“修订合并稿”；对比按钮选两版时统一为“对比所选版本”）。仍留在各自源码的重复文字：诊断报告的行首（两边报告格式不同）、“请在 Word / WPS 的「审阅」中处理剩余修订。”（宿主名不同）、“正在…，请等待当前操作完成。”（句子不同）。
+
+## 官网与在线手册
+
+官方网站与在线使用手册位于 `website/`，基于 VitePress 构建，线上地址为 [https://qth1225.github.io/WordGit/](https://qth1225.github.io/WordGit/)。
+
+### 本地预览与构建
+
+```powershell
+cd website
+npm install
+npm run docs:dev     # 本地热更新预览（默认 http://localhost:5173/WordGit/）
+npm run docs:build   # 生产构建校验，产物输出至 website/.vitepress/dist/
+```
+
+### 自动发布流程
+
+GitHub Actions 工作流 `.github/workflows/docs.yml` 负责自动校验与发布：
+
+- **Pull Request**：修改 `website/**`、`.github/workflows/docs.yml` 或 `toolchains/.node-version` 时，自动执行 `npm ci` 与 `npm run docs:build` 检查构建与链接，不执行上线部署。
+- **推送到 `dev` / `main`**：构建完成后自动发布到 GitHub Pages（`github-pages` 环境）。
+- **手动触发**：可在仓库的 Actions → **Deploy Docs** 中点击 **Run workflow** 按需重新部署。
