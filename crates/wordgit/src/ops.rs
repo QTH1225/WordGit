@@ -487,6 +487,7 @@ impl Context {
             "home": self.paths.root,
             "dataDirectory": self.paths.data_directory(),
             "sessions": self.paths.sessions(),
+            "logDirectory": self.paths.log_file().parent(),
             "git": self.git_info(),
         })
     }
@@ -518,6 +519,7 @@ impl Context {
         info["pinnedVersion"] = json!(pin.version);
         info["pinnedFile"] = json!(pin.file);
         info["pinnedInstalled"] = json!(wordgit_core::mingit::pinned_installed(&self.paths.root));
+        views::git(&mut info);
         info
     }
 
@@ -663,7 +665,11 @@ impl Context {
         let head = opened.repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?;
         let branches: Vec<String> =
             opened.repo.branches(Some(&head))?.into_iter().filter(|b| !b.eq_ignore_ascii_case(&branch)).collect();
-        Ok(json!({ "branches": branches, "current": branch }))
+        let items = branches
+            .iter()
+            .map(|name| Ok(views::deletable_branch(name, opened.repo.branch_tip(name)?.as_deref(), &branch)))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(json!({ "branches": branches, "current": branch, "items": items }))
     }
 
     pub fn delete_branch(&self, request: &BranchRequest) -> Result<Value> {
@@ -734,6 +740,13 @@ impl Context {
         }
 
         let opened = self.open(&request.document)?;
+        let document_name = views::folder_name(&opened.history_path);
+        let with_view = |summary: diff::DiffSummary, revision: Option<&str>| -> Result<Value> {
+            let view = views::diff_summary(&document_name, revision, &summary.suggested_subject, &summary.diff_text);
+            let mut value = serde_json::to_value(summary).map_err(|_| Error::data("无法序列化变更摘要。"))?;
+            value["view"] = view;
+            Ok(value)
+        };
         if let Some(revision) = request.revision.as_deref().filter(|r| !r.trim().is_empty()) {
             let revision = object_id(revision.trim())?;
             let temp = TempDir(self.paths.new_session()?);
@@ -749,7 +762,7 @@ impl Context {
                 None => None,
             };
             let summary = diff::diff_files(left.as_deref(), &right, false)?;
-            return serde_json::to_value(summary).map_err(|_| Error::data("无法序列化变更摘要。"));
+            return with_view(summary, Some(&revision));
         }
 
         let snapshot = match request.current_snapshot.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -779,7 +792,7 @@ impl Context {
                 }
             }
         };
-        serde_json::to_value(summary).map_err(|_| Error::data("无法序列化变更摘要。"))
+        with_view(summary, None)
     }
 
     /// Prepares switching the working copy to another branch.
@@ -1742,10 +1755,15 @@ mod tests {
             .unwrap();
         let rev2 = c2["commit"].as_str().unwrap().to_string();
         let hist = ctx
-            .diff_summary(&DiffSummaryRequest { document: doc_str.clone(), revision: Some(rev2), current_snapshot: None })
+            .diff_summary(&DiffSummaryRequest { document: doc_str.clone(), revision: Some(rev2.clone()), current_snapshot: None })
             .unwrap();
         assert_eq!(hist["modifiedParagraphs"], json!(1));
         assert_eq!(hist["addedParagraphs"], json!(1));
+        assert_eq!(hist["view"]["title"], "WordGit · 变更摘要");
+        assert_eq!(hist["view"]["heading"], format!("paper.docx · 提交 {}", &rev2[..8]));
+        assert_eq!(hist["view"]["subtitle"], format!("建议标题：{}", hist["suggestedSubject"].as_str().unwrap()));
+        assert_eq!(hist["view"]["text"], hist["diffText"]);
+        assert_eq!(clean["view"]["heading"], "paper.docx · 当前稿");
 
         // 4. Reject snapshot outside sessions folder
         let outside = root.join("outside.xml");

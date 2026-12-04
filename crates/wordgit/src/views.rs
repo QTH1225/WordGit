@@ -96,11 +96,21 @@ pub fn status(
         Some(review) => format!("合入分支  {}", review.branch),
         None => format!("当前分支  {branch}"),
     };
-    let (commit, dialog) = if merging.is_some() {
-        (
-            json!({ "label": "完成合并", "tooltip": "处理完剩余修订后，确认并提交合并结果。" }),
-            json!({ "title": format!("完成合并到「{document_name}」 · {branch}"), "defaultMessage": "合并审阅稿", "ok": "完成合并" }),
-        )
+    let (commit, dialog) = if let Some(review) = merging {
+        // A branch or returned-draft merge is written back to the original through
+        // `merge/finish`; a merge of two versions is committed like any draft.
+        let dialog = if review.source_branch.is_some() || review.apply_to_original {
+            let summary = match review.source_branch.as_deref() {
+                Some(source) if !source.starts_with(wordgit_core::history::REVIEW_ARCHIVE_PREFIX) => {
+                    format!("合并分支 {}", remote::reference_label(source))
+                }
+                _ => "合并返稿".to_string(),
+            };
+            json!({ "title": format!("确认合并到「{}」", review.branch), "defaultMessage": summary, "ok": "完成合并" })
+        } else {
+            json!({ "title": format!("完成合并到「{document_name}」 · {branch}"), "defaultMessage": "合并审阅稿", "ok": "完成合并" })
+        };
+        (json!({ "label": "完成合并", "tooltip": "处理完剩余修订后，确认并提交合并结果。" }), dialog)
     } else {
         (
             json!({ "label": "提交版本", "tooltip": "保存当前文档，并提交到当前分支。" }),
@@ -113,8 +123,77 @@ pub fn status(
         "remote": remote_line(remote_state, project),
         "commit": commit,
         "commitDialog": dialog,
+        "switchDialog": switch_dialog(branch),
         "branchFilter": branch_filter(branches),
     })
+}
+
+/// What switching branches asks when the draft has uncommitted edits: the confirmation, then
+/// the commit dialog for committing to the current `branch` first.
+pub fn switch_dialog(branch: &str) -> Value {
+    json!({
+        "confirm": format!("当前稿有未提交的修改。是否先提交到「{branch}」再切换？"),
+        "title": format!("切换前提交到「{branch}」"),
+        "defaultMessage": "切换前保存当前稿",
+        "ok": "提交",
+    })
+}
+
+// ---- change summary ---------------------------------------------------------------------------
+
+/// `view` of `version/diff-summary`: window title, the heading (`<file> · 提交 <short id>`, or
+/// `<file> · 当前稿` for the working draft), the suggested-subject line and the summary text.
+pub fn diff_summary(document_name: &str, revision: Option<&str>, subject: &str, text: &str) -> Value {
+    let heading = match revision {
+        Some(id) => format!("{document_name} · 提交 {}", short_id(id)),
+        None => format!("{document_name} · 当前稿"),
+    };
+    let subtitle = if subject.is_empty() { "无实质内容差异".to_string() } else { format!("建议标题：{subject}") };
+    let text = if text.is_empty() { "没有检测到改动。" } else { text };
+    json!({ "title": "WordGit · 变更摘要", "heading": heading, "subtitle": subtitle, "text": text })
+}
+
+fn short_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
+// ---- branches ---------------------------------------------------------------------------------
+
+/// An entry of `branch/deletable`: the branch, its tip and the confirmation before deleting it.
+pub fn deletable_branch(name: &str, tip: Option<&str>, current: &str) -> Value {
+    let mut confirm = format!("删除已合入「{current}」的分支「{name}」？");
+    if let Some(tip) = tip {
+        confirm.push_str(&format!("\n最后一次提交  {}。", short_id(tip)));
+    }
+    json!({ "name": name, "shortId": tip.map(short_id), "confirm": confirm })
+}
+
+// ---- Git ----------------------------------------------------------------------------------------
+
+/// Display fields of the Git in use (`git/status`, `info.git`): `sourceLabel`, `describe`
+/// (`2.47.1（系统已安装）`, `未找到（可下载 MinGit 2.47.1）`) and `summary` (`当前 Git：…`).
+pub fn git(info: &mut Value) {
+    let found = info["found"].as_bool().unwrap_or(false);
+    let source = info["source"].as_str().unwrap_or("");
+    let source_label = match source {
+        "bundled" => "WordGit 下载的 MinGit",
+        "explicit" => "WORDGIT_GIT 指定",
+        "system" => "系统已安装",
+        other => other,
+    }
+    .to_string();
+    let describe = if found {
+        let version = info["version"].as_str().filter(|v| !v.is_empty()).unwrap_or("未知版本");
+        format!("{version}（{source_label}）")
+    } else {
+        match info["pinnedVersion"].as_str().filter(|v| !v.is_empty() && info["downloadable"].as_bool() == Some(true)) {
+            Some(pinned) => format!("未找到（可下载 MinGit {pinned}）"),
+            None => "未找到".to_string(),
+        }
+    };
+    info["summary"] = json!(format!("当前 Git：{describe}"));
+    info["sourceLabel"] = json!(source_label);
+    info["describe"] = json!(describe);
 }
 
 // ---- workspace browser ------------------------------------------------------------------------
@@ -316,7 +395,25 @@ mod tests {
         assert_eq!(view["pendingMerge"], true);
         assert_eq!(view["branch"]["label"], "合入分支  main");
         assert_eq!(view["commit"]["label"], "完成合并");
-        assert_eq!(view["commitDialog"]["defaultMessage"], "合并审阅稿");
+        assert_eq!(
+            view["commitDialog"],
+            json!({ "title": "确认合并到「main」", "defaultMessage": "合并分支 review", "ok": "完成合并" })
+        );
+        let returned = PendingReview { source_branch: Some("refs/wordgit/reviews/x".into()), ..review.clone() };
+        let view_returned = status("main", &branches, "论文.docx", Some(&returned), &linked, None);
+        assert_eq!(view_returned["commitDialog"]["defaultMessage"], "合并返稿");
+        let remote_merge = PendingReview { source_branch: Some(format!("{REMOTE_PREFIX}main")), ..review.clone() };
+        let view_remote = status("main", &branches, "论文.docx", Some(&remote_merge), &linked, None);
+        assert_eq!(view_remote["commitDialog"]["defaultMessage"], "合并分支 origin/main");
+        let two_versions = PendingReview { source_branch: None, record_only_merge: true, ..review.clone() };
+        let view_versions = status("main", &branches, "论文.docx", Some(&two_versions), &linked, None);
+        assert_eq!(view_versions["commitDialog"]["title"], "完成合并到「论文.docx」 · main");
+        assert_eq!(view_versions["commitDialog"]["defaultMessage"], "合并审阅稿");
+        assert_eq!(
+            view["switchDialog"],
+            json!({ "confirm": "当前稿有未提交的修改。是否先提交到「draft」再切换？", "title": "切换前提交到「draft」",
+                    "defaultMessage": "切换前保存当前稿", "ok": "提交" })
+        );
         assert_eq!(view["remote"]["label"], "项目「毕业论文」 · origin/main · 领先 1 / 落后 2");
         assert_eq!(view["remote"]["tone"], "normal");
         assert_eq!(
@@ -399,6 +496,38 @@ mod tests {
         let value = project(&local);
         assert_eq!(value["files"][1]["view"]["remote"], Value::Null);
         assert_eq!(value["view"]["remote"], "远程仓库：尚未关联（在任一稿件中点击「关联仓库」，项目内所有稿件共用）");
+    }
+
+    #[test]
+    fn summary_branch_and_git_text() {
+        let view = diff_summary("论文.docx", Some("0123456789abcdef"), "修订引言", "改了一段。");
+        assert_eq!(
+            view,
+            json!({ "title": "WordGit · 变更摘要", "heading": "论文.docx · 提交 01234567", "subtitle": "建议标题：修订引言", "text": "改了一段。" })
+        );
+        let empty = diff_summary("论文.docx", None, "", "");
+        assert_eq!(empty["heading"], "论文.docx · 当前稿");
+        assert_eq!(empty["subtitle"], "无实质内容差异");
+        assert_eq!(empty["text"], "没有检测到改动。");
+
+        let item = deletable_branch("review", Some("0123456789abcdef"), "main");
+        assert_eq!(item["shortId"], "01234567");
+        assert_eq!(item["confirm"], "删除已合入「main」的分支「review」？\n最后一次提交  01234567。");
+        assert_eq!(deletable_branch("x", None, "main")["confirm"], "删除已合入「main」的分支「x」？");
+
+        let mut found = json!({ "found": true, "version": "2.47.1", "source": "bundled", "downloadable": true, "pinnedVersion": "2.47.1" });
+        git(&mut found);
+        assert_eq!(found["describe"], "2.47.1（WordGit 下载的 MinGit）");
+        assert_eq!(found["summary"], "当前 Git：2.47.1（WordGit 下载的 MinGit）");
+        let mut missing = json!({ "found": false, "downloadable": true, "pinnedVersion": "2.47.1" });
+        git(&mut missing);
+        assert_eq!(missing["describe"], "未找到（可下载 MinGit 2.47.1）");
+        let mut missing_linux = json!({ "found": false, "downloadable": false, "pinnedVersion": "2.47.1" });
+        git(&mut missing_linux);
+        assert_eq!(missing_linux["describe"], "未找到");
+        let mut system = json!({ "found": true, "version": "", "source": "system" });
+        git(&mut system);
+        assert_eq!(system["describe"], "未知版本（系统已安装）");
     }
 
     #[test]
