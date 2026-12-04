@@ -3,16 +3,18 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
 </head>
 <body class="dialog">
     <p id="hint" class="hint"></p>
     <div id="list" class="list grow"></div>
     <div class="buttons">
-        <button id="cancel">取消</button>
+        <button id="cancel" data-text="common.cancel"></button>
         <button id="ok" class="primary" disabled>确定</button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData();
         var chosen = null, ok = document.getElementById("ok");
         document.getElementById("hint").textContent = data.hint || "";

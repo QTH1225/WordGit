@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <script src="../js/graph.js"></script>
 </head>
@@ -11,10 +12,11 @@
     <div id="graph" class="list grow"></div>
     <div id="detail" class="muted" style="margin-top:8px; min-height:38px; white-space:pre-wrap"></div>
     <div class="buttons">
-        <button id="cancel">取消</button>
+        <button id="cancel" data-text="common.cancel"></button>
         <button id="ok" class="primary" disabled>确定</button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData();
         var ok = document.getElementById("ok");
         document.getElementById("hint").textContent = data.hint || "";

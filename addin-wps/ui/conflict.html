@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <style>
         .versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-height: 0; }
@@ -14,15 +15,16 @@
 <body class="dialog">
     <p id="base" class="hint"></p>
     <div class="versions grow">
-        <section><strong>本地版本</strong><pre id="local"></pre></section>
-        <section><strong>远端版本</strong><pre id="remote"></pre></section>
+        <section><strong data-text="conflict.local"></strong><pre id="local"></pre></section>
+        <section><strong data-text="conflict.remote"></strong><pre id="remote"></pre></section>
     </div>
     <div class="buttons">
-        <button id="cancel">取消合并</button>
-        <button id="take-local">保留本地</button>
-        <button id="take-remote">保留远端</button>
+        <button id="cancel" data-text="conflict.cancel"></button>
+        <button id="take-local" data-text="conflict.keepLocal"></button>
+        <button id="take-remote" data-text="conflict.keepRemote"></button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData();
         document.getElementById("base").textContent = data.heading || "";
         document.getElementById("local").textContent = data.local || "";

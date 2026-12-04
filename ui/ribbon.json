@@ -1,0 +1,88 @@
+{
+  "$comment": "WordGit 功能区的唯一来源。改动后运行 node scripts/generate-ui.js，生成 src/RibbonMarkup.g.cs（Word）、addin-wps/ribbon.xml 与 addin-wps/js/ribbon-buttons.js（WPS）。label 中的 \n 是换行；Word 的 2-3 字标签由生成器加不换行连接符。word.onAction 是 Connect 的 COM 回调名，wps.action 是 WordGit（WG）上的函数名，wps.icon 是 addin-wps/images 下的 svg 文件名。",
+  "tab": { "id": "WordGitTab", "label": "WordGit" },
+  "groups": [
+    {
+      "id": "WordGitVersions",
+      "label": "本地提交",
+      "buttons": [
+        { "id": "WordGitCommit", "label": "提交\n版本", "supertip": "保存当前文档并创建本地提交。",
+          "word": { "imageMso": "FileSave", "onAction": "OnCommit" }, "wps": { "icon": "commit", "action": "commit" } },
+        { "id": "WordGitHistory", "label": "提交图", "supertip": "在右侧查看批注、修订、分支和提交记录，预览或对比历史版本。",
+          "word": { "imageMso": "ViewOutlineView", "onAction": "OnHistory" }, "wps": { "icon": "graph", "action": "showPane" } },
+        { "id": "WordGitPreview", "label": "预览\n版本", "supertip": "选一个历史版本，只读打开。",
+          "word": { "imageMso": "FilePrintPreview", "onAction": "OnPreview" }, "wps": { "icon": "preview", "action": "preview" } }
+      ]
+    },
+    {
+      "id": "WordGitBranches",
+      "label": "分支",
+      "buttons": [
+        { "id": "WordGitCreateBranch", "label": "新建\n分支", "supertip": "选择起始版本并输入新分支名称。",
+          "word": { "imageMso": "FileNew", "onAction": "OnCreateBranch" }, "wps": { "icon": "branch-new", "action": "createBranch" } },
+        { "id": "WordGitSwitchBranch", "label": "切换\n分支", "supertip": "将当前稿切换到另一个本地分支的版本。",
+          "word": { "imageMso": "WindowSwitchWindowsMenuWord", "onAction": "OnSwitchBranch" }, "wps": { "icon": "branch-switch", "action": "switchBranch" } },
+        { "id": "WordGitMergeBranch", "label": "合并\n分支", "supertip": "将所选分支合入当前分支，先审阅修订。",
+          "word": { "imageMso": "ReviewAcceptChange", "onAction": "OnMergeBranch" }, "wps": { "icon": "merge", "action": "mergeBranch" } },
+        { "id": "WordGitDeleteBranch", "label": "删除\n分支", "supertip": "删除已经合入当前分支的其他本地分支。",
+          "word": { "imageMso": "ReviewRejectChange", "onAction": "OnDeleteBranch" }, "wps": { "icon": "branch-delete", "action": "deleteBranch" } }
+      ]
+    },
+    {
+      "id": "WordGitReview",
+      "label": "比较与审阅",
+      "buttons": [
+        { "id": "WordGitImportReview", "label": "返稿\n合并", "supertip": "选择送审版本和返稿文件，生成修订合并稿，可选择将原始返稿保存为独立分支。",
+          "word": { "imageMso": "FileOpen", "onAction": "OnImportReview" }, "wps": { "icon": "review", "action": "importReview" } },
+        { "id": "WordGitCompare", "label": "对比\n版本", "supertip": "选一版与当前稿对比，或多选两版对比。",
+          "word": { "imageMso": "ReviewCompareMenu", "onAction": "OnCompare" }, "wps": { "icon": "compare", "action": "compareVersions" } }
+      ]
+    },
+    {
+      "id": "WordGitWorkspaceGroup",
+      "label": "项目管理",
+      "buttons": [
+        { "id": "WordGitWorkspace", "label": "项目\n管理", "supertip": "在左侧浏览项目目录和已打开的文档。",
+          "word": { "imageMso": "FileOpen", "onAction": "OnWorkspace" }, "wps": { "icon": "project", "action": "showWorkspacePane" } },
+        { "id": "WordGitProject", "label": "项目\n概览", "supertip": "设为 WordGit 项目，或查看稿件版本状态并同步整个项目。",
+          "word": { "imageMso": "TableSelect", "onAction": "OnProject" }, "wps": { "icon": "project", "action": "project" } }
+      ]
+    },
+    {
+      "id": "WordGitRemote",
+      "label": "远程协作",
+      "buttons": [
+        { "id": "WordGitLinkRemote", "label": "关联\n仓库", "supertip": "为当前稿件（在项目中时为整个项目）关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。",
+          "word": { "imageMso": "HyperlinkInsert", "onAction": "OnLinkRemote" }, "wps": { "icon": "link", "action": "linkRemote" } },
+        { "id": "WordGitCloneRemote", "label": "克隆\n仓库", "supertip": "把远程 WordGit 仓库克隆到所选文件夹：项目还原全部稿件和目录结构，单份稿件还原为一个 DOCX。",
+          "word": { "imageMso": "FileOpen", "onAction": "OnCloneRemote" }, "wps": { "icon": "clone", "action": "cloneRemote" } },
+        { "id": "WordGitFetchRemote", "label": "获取", "supertip": "下载远程提交和分支，不改动当前文档。",
+          "word": { "imageMso": "Refresh", "onAction": "OnFetchRemote" }, "wps": { "icon": "fetch", "action": "fetchRemote" } },
+        { "id": "WordGitPullRemote", "label": "拉取", "supertip": "获取后更新当前稿；双方有修改时生成修订合并稿。",
+          "word": { "imageMso": "FileOpen", "onAction": "OnPullRemote" }, "wps": { "icon": "pull", "action": "pullRemote" } },
+        { "id": "WordGitPushRemote", "label": "推送", "supertip": "推送当前分支已经提交的版本。服务器拒绝非快进更新时请先拉取。",
+          "word": { "imageMso": "FileSave", "onAction": "OnPushRemote" }, "wps": { "icon": "push", "action": "pushRemote" } }
+      ]
+    },
+    {
+      "id": "WordGitRetrieve",
+      "label": "取回版本",
+      "buttons": [
+        { "id": "WordGitExport", "label": "另存\n旧版", "supertip": "将所选版本另存为新的 DOCX 文档。",
+          "word": { "imageMso": "FileSaveAs", "onAction": "OnExport" }, "wps": { "icon": "export", "action": "exportVersion" } },
+        { "id": "WordGitRestore", "label": "恢复\n旧版", "supertip": "先保存当前稿，再恢复所选版本，并记录一次新提交。",
+          "word": { "imageMso": "Undo", "onAction": "OnRestore" }, "wps": { "icon": "restore", "action": "restoreVersion" } }
+      ]
+    },
+    {
+      "id": "WordGitInformation",
+      "label": "关于与更新",
+      "buttons": [
+        { "id": "WordGitDataDirectory", "label": "数据\n目录", "supertip": "查看或更改提交历史的存放目录。",
+          "word": { "imageMso": "FileOpen", "onAction": "OnDataDirectory" }, "wps": { "icon": "preview", "action": "dataDirectory" } },
+        { "id": "WordGitAbout", "label": "WordGit {version}", "supertip": "查看版本、检查更新、诊断信息、作者和项目链接。",
+          "word": { "imageMso": "FileProperties", "onAction": "OnAbout", "getEnabled": "OnWordGitTabShown" }, "wps": { "icon": "about", "action": "about" } }
+      ]
+    }
+  ]
+}

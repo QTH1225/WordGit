@@ -13,10 +13,10 @@ namespace WordGit
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private readonly Func<CancellationToken, Task<UpdateResult>> check;
         private readonly Func<string> buildDiagnostics;
-        private readonly Button checkButton = DialogLayout.Button("检查更新");
-        private readonly Button copyDiagnosticsButton = DialogLayout.Button("复制诊断信息");
-        private readonly Button openLogsButton = DialogLayout.Button("打开日志目录");
-        private readonly Button gitButton = DialogLayout.Button("安装 / 修复 Git");
+        private readonly Button checkButton = DialogLayout.Button(UiText.AboutCheckUpdates);
+        private readonly Button copyDiagnosticsButton = DialogLayout.Button(UiText.AboutCopyDiagnostics);
+        private readonly Button openLogsButton = DialogLayout.Button(UiText.AboutOpenLogs);
+        private readonly Button gitButton = DialogLayout.Button(UiText.AboutInstallGit);
         private readonly Label updateStatus = new Label
         {
             Name = "updateStatus", AccessibleName = "更新状态", AutoSize = true, Dock = DockStyle.Fill,
@@ -84,7 +84,7 @@ namespace WordGit
             links.Controls.Add(Link("反馈问题", AppInfo.IssuesUrl));
             layout.Controls.Add(links, 0, 2);
 
-            var beta = new CheckBox { Text = "接收 Beta 更新提醒", AutoSize = true,
+            var beta = new CheckBox { Text = UiText.AboutBetaUpdates, AutoSize = true,
                 Checked = UpdatePreferences.IncludeBeta, Margin = new Padding(0, 6, 0, 2) };
             beta.CheckedChanged += (sender, args) => UpdatePreferences.IncludeBeta = beta.Checked;
             layout.Controls.Add(beta, 0, 3);
@@ -108,7 +108,7 @@ namespace WordGit
 
             var actions = DialogLayout.Buttons(true);
             actions.WrapContents = true;
-            var close = DialogLayout.Button("关闭");
+            var close = DialogLayout.Button(UiText.CommonClose);
             close.Click += (sender, args) => Close();
             CancelButton = close;
             checkButton.Click += async (sender, args) => await CheckForUpdatesAsync();
@@ -136,13 +136,12 @@ namespace WordGit
             wrap();
         }
 
-        // Current Git as the running kernel reports it, shown above the install choices.
+        // Current Git as the running kernel reports it ("当前 Git：…"), shown above the install choices.
         private static string GitSummary()
         {
             string serviceError;
             var info = ServiceClient.TryReadRunningInfo(out serviceError);
-            if (info == null || info.Git == null) return null;
-            return "当前 Git：" + info.Git.Describe();
+            return info == null || info.Git == null ? null : info.Git.Summary;
         }
 
         internal string CopyDiagnostics()
@@ -151,11 +150,11 @@ namespace WordGit
             try
             {
                 Clipboard.SetText(report);
-                updateStatus.Text = "已复制脱敏诊断信息到剪贴板，可直接粘贴到问题反馈中。";
+                updateStatus.Text = UiText.AboutDiagnosticsCopied;
             }
             catch (ExternalException)
             {
-                updateStatus.Text = "未能写入剪贴板，请点击「打开日志目录」手动查看日志。";
+                updateStatus.Text = UiText.AboutClipboardFailed;
             }
             updateStatus.Visible = true;
             return report;
@@ -174,7 +173,7 @@ namespace WordGit
             if (checking || IsDisposed || Disposing) return;
             checking = true;
             checkButton.Enabled = false;
-            updateStatus.Text = "正在检查更新…";
+            updateStatus.Text = UiText.UpdateChecking;
             updateStatus.Visible = true;
             try
             {

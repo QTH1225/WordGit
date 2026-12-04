@@ -3,33 +3,36 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
 </head>
 <body class="dialog">
     <div class="grow">
-        <div class="field"><label>返稿文件</label>
-            <div class="row"><input id="file" type="text" placeholder="收到的 .docx 返稿路径"><button id="browse">选择文件…</button></div></div>
-        <div class="field"><label>送审版本</label><select id="basis"></select></div>
-        <div class="field"><label>合入分支</label><input id="target" type="text" readonly></div>
-        <label class="row" style="margin:10px 0 4px"><input id="keep" type="checkbox" checked> 在分支列表显示原始返稿</label>
+        <div class="field"><label data-text="import.file"></label>
+            <div class="row"><input id="file" type="text" placeholder="收到的 .docx 返稿路径"><button id="browse" data-text="import.browse"></button></div></div>
+        <div class="field"><label data-text="import.basis"></label><select id="basis"></select></div>
+        <div class="field"><label data-text="import.target"></label><input id="target" type="text" readonly></div>
+        <label class="row" style="margin:10px 0 4px"><input id="keep" type="checkbox" checked> <span data-text="import.keep"></span></label>
         <div id="branchFields">
-            <div class="field"><label>返稿分支</label><input id="branch" type="text"></div>
+            <div class="field"><label data-text="import.branch"></label><input id="branch" type="text"></div>
         </div>
-        <div class="field"><label>返稿来源</label><input id="reviewer" type="text" value="老师返稿"></div>
-        <p class="hint">原始返稿保留在提交图中。当前稿需要提交时，会使用已选返稿和送审版本继续。</p>
-        <a id="historical">合并两个历史版本…</a>
+        <div class="field"><label data-text="import.reviewerLabel"></label><input id="reviewer" type="text"></div>
+        <p class="hint" data-text="import.note"></p>
+        <a id="historical" data-text="import.historical"></a>
         <div id="error" class="error"></div>
     </div>
     <div class="buttons">
-        <button id="cancel">取消</button>
-        <button id="saveOnly">仅保存为分支</button>
-        <button id="merge" class="primary">生成合并稿</button>
+        <button id="cancel" data-text="common.cancel"></button>
+        <button id="saveOnly" data-text="import.saveOnly"></button>
+        <button id="merge" class="primary" data-text="import.merge"></button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData();
         var $ = function (id) { return document.getElementById(id); };
+        $("reviewer").value = WordGit.T("import.reviewer");
         $("target").value = data.branch || "";
-        $("basis").innerHTML = '<option value="">请选择实际发出的送审版本</option>' + (data.history || []).map(function (r) {
+        $("basis").innerHTML = '<option value="">' + WordGit.escape(WordGit.T("import.basisPrompt")) + '</option>' + (data.history || []).map(function (r) {
             return '<option value="' + r.id + '">' + WordGit.escape(r.label) + "</option>";
         }).join("");
         function pad(n) { return (n < 10 ? "0" : "") + n; }
@@ -66,8 +69,8 @@
         };
         function complete(createMergeDraft) {
             var file = $("file").value.trim();
-            if (!/\.docx$/i.test(file)) { $("error").textContent = "请选择已经保存的 .docx 返稿。"; return; }
-            if (WordGit.samePath(file, data.document)) { $("error").textContent = "请选择收到的返稿文件。"; return; }
+            if (!/\.docx$/i.test(file)) { $("error").textContent = WordGit.T("import.needDocx"); return; }
+            if (WordGit.samePath(file, data.document)) { $("error").textContent = WordGit.T("import.needReturned"); return; }
             var keep = $("keep").checked;
             var branch = keep ? $("branch").value.trim() : null;
             WordGit.finishDialog({ file: file, basis: $("basis").value, branch: branch,

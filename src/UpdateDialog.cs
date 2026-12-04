@@ -72,7 +72,7 @@ namespace WordGit
         {
             var ignore = ignoreRelease ?? UpdatePreferences.Ignore;
             Version = result.Version;
-            Text = "WordGit · 发现新版本";
+            Text = UiText.UpdateFoundTitle;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             ShowInTaskbar = false;
@@ -91,8 +91,8 @@ namespace WordGit
             versions.Name = "releaseVersions";
             versions.Margin = new Padding(0, 0, 0, 12);
             layout.Controls.Add(versions, 0, 0);
-            layout.Controls.Add(DialogLayout.Label("更新日志"), 0, 1);
-            var notes = new TextBox { Name = "releaseNotes", AccessibleName = "更新日志",
+            layout.Controls.Add(DialogLayout.Label(UiText.UpdateNotes), 0, 1);
+            var notes = new TextBox { Name = "releaseNotes", AccessibleName = UiText.UpdateNotes,
                 Multiline = true, ReadOnly = true, TabStop = false, ScrollBars = ScrollBars.Vertical,
                 Text = result.Notes.Replace("\r\n", "\n").Replace("\n", Environment.NewLine),
                 Dock = DockStyle.Fill, Margin = new Padding(0, 5, 0, 8), BackColor = SystemColors.Window };
@@ -106,21 +106,21 @@ namespace WordGit
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var close = DialogLayout.Button("稍后提醒");
+            var close = DialogLayout.Button(UiText.UpdateLater);
             close.Name = "remindLater";
             close.Anchor = AnchorStyles.Right;
             close.Click += (sender, args) => Close();
-            var skip = DialogLayout.Button("忽略此版本");
+            var skip = DialogLayout.Button(UiText.UpdateIgnore);
             skip.Name = "skipVersion";
             skip.Anchor = AnchorStyles.Left;
-            skip.AccessibleDescription = "暂不提醒这个版本，等到有更高版本时再提醒。";
+            skip.AccessibleDescription = UiText.UpdateIgnoreTip;
             skip.Click += (sender, args) =>
             {
                 if (ignore(Version)) Close();
-                else MessageBox.Show(this, "无法保存忽略设置，请稍后再试。", "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else MessageBox.Show(this, UiText.UpdateIgnoreFailed, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             };
             var download = DialogLayout.Button(result.DownloadUrl.StartsWith(AppInfo.ReleasesUrl + "/download/", StringComparison.Ordinal)
-                ? "下载更新" : "打开发布页");
+                ? UiText.UpdateDownload : UiText.UpdateOpenReleases);
             download.Name = "downloadUpdate";
             download.Anchor = AnchorStyles.Right;
             download.Margin = new Padding(0, 0, 0, 4);

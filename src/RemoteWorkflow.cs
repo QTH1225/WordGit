@@ -40,7 +40,7 @@ namespace WordGit
             }
             UiThread.EnsureContext();
             var operation = AddInContext.NewOperation();
-            context.RunInBackground(historyPath, "关联远程仓库", async token => {
+            context.RunInBackground(historyPath, UiText.RemoteLinkProgress, async token => {
                 AddInContext.OnCancel(token, operation);
                 return await Task.Run(() => Kernel.LinkRemote(path, options.Url, options.Branch, operation)) ?? "仓库已关联。";
             }, true, () => context.RefreshPane(historyPath));
@@ -78,7 +78,7 @@ namespace WordGit
             if (status.Review != null) throw new InvalidOperationException("请在原稿中获取、拉取或推送；先完成或关闭当前合并审阅稿。");
             var historyPath = AddInContext.HistoryPath(path, null);
             context.EnsureIdle(historyPath);
-            if (status.Remote == null || status.Remote.Url == null) throw new InvalidOperationException("请先点击「关联仓库」。");
+            if (status.Remote == null || status.Remote.Url == null) throw new InvalidOperationException(UiText.RemoteLinkFirst);
             var head = status.Head;
             if (operation != RemoteSync.Fetch && head == null) throw new InvalidOperationException("请先提交当前稿，或使用「克隆仓库」。");
             var title = operation == RemoteSync.Push ? "推送当前分支" : operation == RemoteSync.Pull ? "拉取远程版本" : "获取远程历史";
@@ -151,7 +151,7 @@ namespace WordGit
                 folder = dialog.SelectedFolder;
             }
             context.EnsureIdle(operationKey);
-            context.RunInBackground(operationKey, "设为项目", token => Task.Run(() =>
+            context.RunInBackground(operationKey, UiText.ProjectCreate, token => Task.Run(() =>
                 Kernel.ProjectCreate(folder) ?? "已设为项目。"),
                 false, () => context.RefreshPane(context.VisiblePanePath()), "正在创建项目并并入已有历史……");
         }
@@ -183,7 +183,7 @@ namespace WordGit
                 context.Notice(message ?? "已关联新路径。");
                 return;
             }
-            var title = action == ProjectAction.Fetch ? "获取整个项目" : action == ProjectAction.Push ? "推送整个项目" : "获取新稿件";
+            var title = action == ProjectAction.Fetch ? "获取整个项目" : action == ProjectAction.Push ? "推送整个项目" : UiText.ProjectReceive;
             context.EnsureIdle(overview.Root);
             var operation = AddInContext.NewOperation();
             context.RunInBackground(overview.Root, title, async token => {

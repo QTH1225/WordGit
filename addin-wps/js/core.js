@@ -78,6 +78,8 @@
             "平台：" + ((global.navigator && global.navigator.platform) || "unknown"),
             "本地服务：" + (info ? "已连接 v" + info.version + " (" + info.os + "/" + info.arch + ")" : "未连接（" + WG.scrubSecrets(error || "") + "）"),
             "数据目录：" + (info ? WG.scrubSecrets(info.dataDirectory || info.home || "") : "未知"),
+            "Git：" + (info && info.git ? info.git.describe || "" : "未知"),
+            "日志目录：" + (info && info.logDirectory ? WG.scrubSecrets(info.logDirectory) : "未知"),
             "AI 摘要：" + (WG.isAiConfigured(ai) ? "已配置（模型：" + ai.model + "）" : "未配置（本地规则摘要）")
         ];
         try {
@@ -93,11 +95,11 @@
 
     WG.aiPresets = [
         { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-        { name: "通义千问 (Qwen)", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
-        { name: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
+        { name: WG.T("ai.presetQwen"), baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+        { name: WG.T("ai.presetGlm"), baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
         { name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-        { name: "Ollama（本地离线）", baseUrl: "http://localhost:11434/v1", model: "qwen2.5:7b" },
-        { name: "自定义 OpenAI 兼容接口", baseUrl: "", model: "" }
+        { name: WG.T("ai.presetOllama"), baseUrl: "http://localhost:11434/v1", model: "qwen2.5:7b" },
+        { name: WG.T("ai.presetCustom"), baseUrl: "", model: "" }
     ];
 
     WG.isLocalAiUrl = function (url) {
@@ -147,7 +149,7 @@
         for (var i = 0; i < lines.length; i++) {
             if (lines[i].trim()) { first = i; break; }
         }
-        if (first < 0) throw new Error("AI 返回的提交说明为空。");
+        if (first < 0) throw new Error(WG.T("ai.emptyResult"));
         var subject = lines[first].trim()
             .replace(/^(?:提交标题|标题|Subject|Commit\s*Message)\s*[:：]\s*/i, "")
             .replace(/^#+\s*/, "")
@@ -164,27 +166,23 @@
             currentSnapshot: snapshotPath || null
         });
         if (diff.unchanged) {
-            return { diff: diff, subject: "", detail: "", note: "当前文档与最新提交一致，没有可摘要的改动。" };
+            return { diff: diff, subject: "", detail: "", note: WG.T("ai.unchanged") };
         }
         var initialCommit = !diff.hasHead;
         var cfg = WG.aiSettings();
         if (!WG.isAiConfigured(cfg)) {
             return {
                 diff: diff,
-                subject: initialCommit ? "文档初始化" : (diff.suggestedSubject || ""),
+                subject: initialCommit ? WG.T("ai.initialSubject") : (diff.suggestedSubject || ""),
                 detail: diff.suggestedBody || "",
-                note: "已按本地改动生成；点击「AI 设置」可接入大模型。"
+                note: WG.T("ai.localNote")
             };
         }
         var base = cfg.baseUrl.replace(/\/+$/, "");
         var endpoint = /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
         var concise = !initialCommit && cfg.style === "concise";
-        var systemPrompt = initialCommit
-            ? "你是 Word 文档版本管理助手。当前为文档的首次提交。第一行提交标题固定写「文档初始化」；空一行后，用 2-4 条以「- 」开头的简短中文要点，结合提供的目录结构与正文节选概括现有文档的主题与核心内容。不要编造未出现的内容。"
-            : (concise
-                ? "你是 Word 文档版本管理助手。请根据提供的文档改动摘要，只输出一行简洁准确的中文提交标题（不超过 30 字，不要加引号、句号或前缀），不要编造未出现的修改。"
-                : "你是 Word 文档版本管理助手。请根据提供的文档改动摘要，生成简洁准确的中文提交说明。第一行为提交标题（不超过 30 字，不要加引号或前缀）；若有实质内容变化，空一行后用 2-4 条「- 」开头的简短要点说明核心改动。不要编造未出现的修改。");
-        var userPrompt = (documentName ? "文档：" + documentName + "\n" : "") + (diff.diffText || "");
+        var systemPrompt = WG.T(initialCommit ? "ai.promptInitial" : (concise ? "ai.promptConcise" : "ai.promptDetailed"));
+        var userPrompt = (documentName ? WG.T("ai.documentLine", documentName) + "\n" : "") + (diff.diffText || "");
         var headers = { "Content-Type": "application/json" };
         if (cfg.apiKey) headers["Authorization"] = "Bearer " + cfg.apiKey;
         var response = await fetch(endpoint, {
@@ -204,18 +202,19 @@
         try { data = await response.json(); } catch (e) { data = {}; }
         if (!response.ok) {
             var errMsg = (data && data.error && data.error.message) || data.error || ("HTTP " + response.status);
-            throw new Error("AI 接口错误：" + errMsg);
+            throw new Error(WG.T("ai.apiError", errMsg));
         }
         var content = data && data.choices && data.choices[0] &&
             ((data.choices[0].message && data.choices[0].message.content) || data.choices[0].text);
-        if (!content) throw new Error("AI 接口未返回有效文本。");
+        if (!content) throw new Error(WG.T("ai.noText"));
         var parsed = parseAiCommitText(content, concise);
         if (initialCommit) {
-            if (!parsed.detail && parsed.subject && parsed.subject !== "文档初始化") parsed.detail = "- " + parsed.subject;
-            parsed.subject = "文档初始化";
+            var initial = WG.T("ai.initialSubject");
+            if (!parsed.detail && parsed.subject && parsed.subject !== initial) parsed.detail = "- " + parsed.subject;
+            parsed.subject = initial;
             if (!parsed.detail) parsed.detail = diff.suggestedBody || "";
         }
-        return { diff: diff, subject: parsed.subject, detail: parsed.detail, note: "已由 " + cfg.model + " 生成，可编辑后提交。" };
+        return { diff: diff, subject: parsed.subject, detail: parsed.detail, note: WG.T("ai.generatedBy", cfg.model) };
     };
 
     WG.settle = function (ms) {
@@ -369,7 +368,7 @@
     WG.saveDocument = function (doc) {
         var path = WG.localPath(doc, true);
         if (!doc.Saved) {
-            if (doc.ReadOnly) throw new Error("文档是只读的，当前修改无法保存。请先另存为 .docx。");
+            if (doc.ReadOnly) throw new Error(WG.T("document.readOnlySave"));
             doc.Save();
         }
         if (!doc.Saved) throw new Error("文档尚未保存成功，未创建提交。");
@@ -621,7 +620,7 @@
             if (next <= scope.Start || next >= limit) break;
             cursor = doc.Range(next, limit);
         }
-        if (matches.length !== 1) throw new Error("无法准确定位「" + note.author + "」的批注原文，合并稿未生成。");
+        if (matches.length !== 1) throw new Error(WG.T("conflict.commentNotFound", note.author));
         return matches[0];
     }
 
@@ -682,7 +681,7 @@
     WG.buildCollaborationReview = async function (plan) {
         var doc = null;
         var author = plan.incomingAuthor;
-        var local = await collaborationDiff(plan.basis, plan.target, "本地");
+        var local = await collaborationDiff(plan.basis, plan.target, WG.T("conflict.localAuthor"));
         var remote = await collaborationDiff(plan.basis, plan.incoming, author);
         var localNotes = await collaborationComments(plan.target);
         var remoteNotes = await collaborationComments(plan.incoming);
@@ -706,7 +705,7 @@
                 var accept = decision.conflict == null ? decision.incoming : choices[decision.conflict] === "remote";
                 if (accept) revision.Accept(); else revision.Reject();
             }
-            if (doc.Revisions.Count !== 0) throw new Error("编辑器仍有未处理的修订，主稿保持原样。");
+            if (doc.Revisions.Count !== 0) throw new Error(WG.T("conflict.unresolved"));
             restoreCollaborationComments(doc, localNotes, remoteNotes);
             var result = doc;
             doc = null;
@@ -721,9 +720,14 @@
 
     // ---- review items (comments and revisions) -----------------------------------------------
 
-    var KINDS = { 1: "新增", 2: "删除", 3: "格式", 4: "格式", 5: "域变更", 6: "冲突", 7: "冲突", 8: "格式", 9: "替换",
-        10: "格式", 11: "格式", 12: "格式", 13: "格式", 14: "移出", 15: "移入", 16: "新增单元格", 17: "删除单元格",
-        18: "单元格变更", 19: "单元格变更", 20: "冲突", 21: "冲突" };
+    // Revision.Type -> kind; the names are shared with Word (ui/strings.zh.json `revision.*`).
+    var KIND_KEYS = { 1: "added", 2: "deleted", 3: "format", 4: "format", 5: "field", 6: "conflict", 7: "conflict", 8: "format",
+        9: "replaced", 10: "format", 11: "format", 12: "format", 13: "format", 14: "movedFrom", 15: "movedTo", 16: "cellAdded",
+        17: "cellDeleted", 18: "cellChanged", 19: "cellChanged", 20: "conflict", 21: "conflict" };
+
+    function kindOf(type) {
+        return KIND_KEYS[type] ? WG.T("revision." + KIND_KEYS[type]) : WG.T("review.revision");
+    }
 
     function pageOf(range) {
         try { return range.Information(3); } catch (e) { return 0; }
@@ -739,7 +743,7 @@
             }
             var text = "";
             try { text = String(comment.Range.Text).trim(); } catch (e) { text = ""; }
-            items.push({ comment: true, index: c, kind: "批注", author: String(comment.Author || ""),
+            items.push({ comment: true, index: c, kind: WG.T("review.comment"), author: String(comment.Author || ""),
                 text: text, page: pageOf(comment.Scope), start: comment.Scope.Start });
         }
         var revisions = doc.Revisions;
@@ -750,8 +754,8 @@
             var format = "";
             try { format = String(revision.FormatDescription || ""); } catch (e) { format = ""; }
             var description = format ? format + "\n" + body : body;
-            items.push({ comment: false, index: r, type: revision.Type, kind: KINDS[revision.Type] || "修订",
-                author: String(revision.Author || ""), text: description.trim() || "段落、空白或结构变更",
+            items.push({ comment: false, index: r, type: revision.Type, kind: kindOf(revision.Type),
+                author: String(revision.Author || ""), text: description.trim() || WG.T("revision.structural"),
                 rangeText: body, page: pageOf(range), start: range.Start, end: range.End });
         }
         items.sort(function (a, b) { return a.start - b.start; });
@@ -776,7 +780,7 @@
                 revision.Range.Start === item.start && String(revision.Range.Text || "") === item.rangeText)
                 return revision;
         }
-        throw new Error("修订已更新，请刷新批注与修订列表。");
+        throw new Error(WG.T("revision.stale"));
     }
 
     WG.goToItem = function (doc, item) {
@@ -787,7 +791,7 @@
     };
 
     WG.resolveItem = function (doc, item, accept) {
-        if (doc.ReadOnly) throw new Error("当前文档为只读，无法处理修订。");
+        if (doc.ReadOnly) throw new Error(WG.T("revision.readOnly"));
         var revision = findRevision(doc, item);
         if (accept) revision.Accept(); else revision.Reject();
     };

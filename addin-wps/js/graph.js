@@ -41,7 +41,7 @@
         }).slice(0, 2);
         container.onclick = container.ondblclick = container.onkeydown = null;
         if (!history.length) {
-            container.innerHTML = '<div class="empty">' + WG.escape(options.empty || "提交版本后，历史会显示在这里。") + "</div>";
+            container.innerHTML = '<div class="empty">' + WG.escape(options.empty || WG.T("pane.empty")) + "</div>";
             return { selected: function () { return []; } };
         }
         var columns = options.pane ? Math.max.apply(null, graph.map(function (row) { return row.columns; }).concat(1)) : 0;

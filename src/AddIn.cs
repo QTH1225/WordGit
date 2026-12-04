@@ -30,6 +30,8 @@ namespace WordGit
         string GetCustomUI([MarshalAs(UnmanagedType.BStr)] string ribbonId);
     }
 
+    // Ribbon callbacks (ui/ribbon.json names them). DispIds stay fixed and are never reused: 7
+    // (OnMergeReview) and 14 (OnCheckUpdates) belonged to callbacks without a button and were removed.
     [ComVisible(true), Guid("C899209F-FEEC-43D3-A795-8CBA4C979E96"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
     public interface IWordGitActions
     {
@@ -39,13 +41,11 @@ namespace WordGit
         [DispId(4)] void OnCompare([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(5)] void OnExport([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(6)] void OnRestore([MarshalAs(UnmanagedType.IDispatch)] object control);
-        [DispId(7)] void OnMergeReview([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(8)] void OnCreateBranch([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(9)] void OnSwitchBranch([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(10)] void OnMergeBranch([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(11)] void OnDeleteBranch([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(13)] void OnAbout([MarshalAs(UnmanagedType.IDispatch)] object control);
-        [DispId(14)] void OnCheckUpdates([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(15)] void OnImportReview([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(16)] void OnLinkRemote([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(17)] void OnCloneRemote([MarshalAs(UnmanagedType.IDispatch)] object control);
@@ -143,7 +143,6 @@ namespace WordGit
         public void OnCompare(object control) { versions.OpenHistory(HistoryAction.Compare); }
         public void OnExport(object control) { versions.OpenHistory(HistoryAction.Export); }
         public void OnRestore(object control) { versions.OpenHistory(HistoryAction.Restore); }
-        public void OnMergeReview(object control) { OnImportReview(control); }
         public void OnCreateBranch(object control) { versions.OpenHistory(HistoryAction.CreateBranch); }
         public void OnSwitchBranch(object control) { versions.OpenHistory(HistoryAction.SwitchBranch); }
         public void OnMergeBranch(object control) { versions.OpenHistory(HistoryAction.MergeBranch); }
@@ -151,11 +150,6 @@ namespace WordGit
         public void OnImportReview(object control) { versions.OpenHistory(HistoryAction.ImportReview); }
 
         public void OnAbout(object control) { context.Guard(() => AboutDialog.ShowWindow(context.Word.Owner, false)); }
-        public void OnCheckUpdates(object control)
-        {
-            if (context.Updates != null) context.Updates.Stop();
-            context.Guard(() => AboutDialog.ShowWindow(context.Word.Owner, true));
-        }
         public void OnDataDirectory(object control) { context.Guard(versions.ShowDataDirectory); }
 
         public void OnLinkRemote(object control) { context.Guard(remotes.LinkRemote); }

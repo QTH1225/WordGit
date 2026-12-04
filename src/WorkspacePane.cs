@@ -127,12 +127,12 @@ namespace WordGit
     public sealed class WorkspacePane : UserControl
     {
         internal const string ProgId = "WordGit.WorkspacePane";
-        private readonly Button choose = new Button { Name = "chooseFolder", Text = "打开文件夹", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button refresh = new Button { Name = "refreshTree", Text = "刷新", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button copyPath = new Button { Name = "copyPath", Text = "复制", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
-        private readonly Button add = new Button { Name = "openFile", Text = "打开文件…", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button projectAction = new Button { Name = "projectOverview", Text = "项目概览", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(6, 0, 0, 0) };
-        private readonly Label pathCaption = new Label { Text = "当前文件夹", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 5, 0) };
+        private readonly Button choose = new Button { Name = "chooseFolder", Text = UiText.WorkspaceChooseFolder, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        private readonly Button refresh = new Button { Name = "refreshTree", Text = UiText.CommonRefresh, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        private readonly Button copyPath = new Button { Name = "copyPath", Text = UiText.WorkspaceCopy, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
+        private readonly Button add = new Button { Name = "openFile", Text = UiText.WorkspaceOpenFile, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        private readonly Button projectAction = new Button { Name = "projectOverview", Text = UiText.ProjectOverview, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(6, 0, 0, 0) };
+        private readonly Label pathCaption = new Label { Text = UiText.WorkspaceCurrentFolder, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 5, 0) };
         private readonly TextBox pathBox = new TextBox { Name = "folderPath", Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Margin = new Padding(0) };
         private readonly TableLayoutPanel pathBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 2, 0, 2) };
         private readonly Label projectStatus = new Label { Name = "projectStatus", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
@@ -215,20 +215,20 @@ namespace WordGit
             split.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             split.RowStyles.Add(new RowStyle(SizeType.Percent, 34));
             split.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            split.Controls.Add(Toolbar("项目文件", choose, refresh), 0, 0);
+            split.Controls.Add(Toolbar(UiText.WorkspaceFiles, choose, refresh), 0, 0);
             split.Controls.Add(pathBar, 0, 1);
             split.Controls.Add(projectBar, 0, 2);
             split.Controls.Add(treeFrame, 0, 3);
-            split.Controls.Add(Toolbar("文档标签", add), 0, 4);
+            split.Controls.Add(Toolbar(UiText.WorkspaceTabs, add), 0, 4);
             split.Controls.Add(outsideFrame, 0, 5);
             split.Controls.Add(status, 0, 6);
             Controls.Add(split);
 
-            pathBox.AccessibleName = "当前文件夹路径";
-            copyPath.AccessibleName = "复制当前文件夹路径";
+            pathBox.AccessibleName = UiText.WorkspacePathName;
+            copyPath.AccessibleName = UiText.WorkspaceCopyPathName;
             tips.SetToolTip(copyPath, "复制当前文件夹完整路径");
             tree.AccessibleName = "项目文件树";
-            outside.AccessibleName = "文档标签";
+            outside.AccessibleName = UiText.WorkspaceTabs;
             outside.AccessibleDescription = "回车打开所选文件，Delete 关闭所选文档，右键定位文件夹或管理历史记录。";
             tabOptions.Opening += PopulateTabMenu;
             outside.ContextMenuStrip = tabOptions;
@@ -397,7 +397,7 @@ namespace WordGit
 
         private void CopyCurrentPath()
         {
-            CopyPath(root, "已复制当前文件夹路径。");
+            CopyPath(root, UiText.WorkspacePathCopied);
         }
 
         private void CopyPath(string path, string notice)
@@ -408,7 +408,7 @@ namespace WordGit
                 Clipboard.SetText(path);
                 status.Text = notice;
             }
-            catch (ExternalException error) { status.Text = "复制失败：" + error.Message; }
+            catch (ExternalException error) { status.Text = UiText.Format(UiText.WorkspaceCopyFailed, error.Message); }
         }
 
         private void CancelPendingToggle()
@@ -501,22 +501,22 @@ namespace WordGit
             if (item == null || host == null) { args.Cancel = true; return; }
             if (item.ParentLink)
             {
-                treeOptions.Items.Add("返回上级文件夹", null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); });
+                treeOptions.Items.Add(UiText.WorkspaceUp, null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); });
                 return;
             }
             if (item.Directory)
             {
                 if (node.Parent != null)
                 {
-                    treeOptions.Items.Add("进入此文件夹", null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); }).Name = "enterFolder";
-                    treeOptions.Items.Add(node.IsExpanded ? "收起文件夹" : "展开文件夹", null, (s, e) => { if (node.TreeView == tree) node.Toggle(); });
+                    treeOptions.Items.Add(UiText.WorkspaceEnter, null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); }).Name = "enterFolder";
+                    treeOptions.Items.Add(node.IsExpanded ? UiText.WorkspaceCollapse : UiText.WorkspaceExpand, null, (s, e) => { if (node.TreeView == tree) node.Toggle(); });
                     treeOptions.Items.Add(new ToolStripSeparator());
                 }
-                treeOptions.Items.Add("复制路径", null, (s, e) => CopyPath(item.Path, "已复制文件夹路径。"));
+                treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFolderCopied));
                 return;
             }
             treeOptions.Items.Add("打开文件", null, (s, e) => { if (host.OpenFile != null) host.OpenFile(item.Path, root); });
-            treeOptions.Items.Add("复制路径", null, (s, e) => CopyPath(item.Path, "已复制文件路径。"));
+            treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, "已复制文件路径。"));
         }
 
         private static string ParentFolder(string path)
@@ -596,7 +596,7 @@ namespace WordGit
             projectBar.Visible = true;
             projectStatus.Text = summary.View.Label;
             projectStatus.ForeColor = theme.ToneInk(summary.View.Tone);
-            projectAction.Text = "项目概览";
+            projectAction.Text = UiText.ProjectOverview;
             tips.SetToolTip(projectStatus, summary.View.Tooltip);
         }
 
@@ -606,9 +606,9 @@ namespace WordGit
             contextTreeNode = null;
             tree.Nodes.Clear();
             var hasRoot = !String.IsNullOrEmpty(root);
-            pathBox.Text = hasRoot ? root : "尚未选择文件夹";
+            pathBox.Text = hasRoot ? root : UiText.WorkspaceNoFolder;
             pathBox.ForeColor = hasRoot ? theme.Ink : theme.MutedInk;
-            tips.SetToolTip(pathBox, hasRoot ? root : "点击「打开文件夹」选择目录");
+            tips.SetToolTip(pathBox, hasRoot ? root : UiText.WorkspaceChooseHint);
             status.Text = "";
             refresh.Enabled = hasRoot;
             copyPath.Enabled = hasRoot;
@@ -647,17 +647,17 @@ namespace WordGit
         private TreeNode FolderNode(string name, string path, bool isRoot = false)
         {
             var node = EntryNode(new WorkspaceEntry { Name = name, Path = path, Directory = true });
-            if (!isRoot) node.ToolTipText = path + "\n单击展开，双击进入";
+            if (!isRoot) node.ToolTipText = UiText.Format(UiText.WorkspaceFolderTip, path);
             node.Nodes.Add(new TreeNode("展开以查看") { ImageKey = WorkspaceIcons.Other, SelectedImageKey = WorkspaceIcons.Other });
             return node;
         }
 
         private TreeNode ParentNode(string parentPath)
         {
-            return new TreeNode("..（上级目录）")
+            return new TreeNode(UiText.WorkspaceParent)
             {
                 Tag = new WorkspaceEntry { Name = "..", Path = parentPath, Directory = true, ParentLink = true },
-                ToolTipText = "双击返回上级文件夹：" + parentPath,
+                ToolTipText = UiText.Format(UiText.WorkspaceParentTip, parentPath),
                 ImageKey = WorkspaceIcons.Folder,
                 SelectedImageKey = WorkspaceIcons.Folder,
                 ForeColor = theme.MutedInk
@@ -710,7 +710,7 @@ namespace WordGit
                 return;
             }
             node.Nodes[0].Tag = false;
-            node.Nodes[0].Text = "正在加载…";
+            node.Nodes[0].Text = UiText.WorkspaceLoading;
             Task.Run(() =>
             {
                 try
@@ -753,7 +753,7 @@ namespace WordGit
                 if (listing.Truncated)
                 {
                     var limit = listing.Limit > 0 ? listing.Limit : listing.Entries.Length;
-                    node.Nodes.Add(new TreeNode("仅显示前 " + limit + " 项（其余已省略）")
+                    node.Nodes.Add(new TreeNode(UiText.Format(UiText.WorkspaceTruncated, limit))
                     {
                         Tag = false,
                         ForeColor = theme.MutedInk,
@@ -813,7 +813,7 @@ namespace WordGit
                 var name = Path.GetFileName(target.Path);
                 if (target.CanClose)
                 {
-                    tabOptions.Items.Add("关闭 " + name, null, (s, e) => CloseExternal(target));
+                    tabOptions.Items.Add(UiText.Format(UiText.WorkspaceCloseTab, name), null, (s, e) => CloseExternal(target));
                 }
                 else if (target.History)
                 {
@@ -868,7 +868,7 @@ namespace WordGit
                     tooltip = item.Path;
                     if (TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
                     {
-                        if (item.CanClose) tooltip = "关闭 " + Path.GetFileName(item.Path);
+                        if (item.CanClose) tooltip = UiText.Format(UiText.WorkspaceCloseTab, Path.GetFileName(item.Path));
                         else if (item.History) tooltip = "历史文件 · 点击重新打开（右键可移除）";
                     }
                 }

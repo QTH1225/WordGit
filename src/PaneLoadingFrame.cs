@@ -91,13 +91,13 @@ namespace WordGit
                 graphics.FillRectangle(strip, reviewStrip);
                 graphics.DrawLine(border, 0, y, ClientSize.Width, y);
                 graphics.DrawLine(border, 0, reviewStrip.Bottom, ClientSize.Width, reviewStrip.Bottom);
-                TextRenderer.DrawText(graphics, "▸ 批注与修订", Font,
+                TextRenderer.DrawText(graphics, "▸ " + UiText.PaneReview, Font,
                     new Rectangle(padding, y, width, 28), theme.MutedInk,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
                 y = reviewStrip.Bottom + 8;
 
                 // Commit graph skeleton
-                TextRenderer.DrawText(graphics, "提交记录", heading,
+                TextRenderer.DrawText(graphics, UiText.PaneCommits, heading,
                     new Rectangle(padding, y, width, Font.Height + 6), theme.Ink,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
                 y += Font.Height + 12;

@@ -95,7 +95,7 @@ namespace WordGit
                 if (git == null) report.AppendLine("Git：内核未报告（旧版内核）");
                 else
                 {
-                    report.AppendLine("Git：" + git.Describe());
+                    report.AppendLine("Git：" + git.Describe);
                     if (git.Found) report.AppendLine("Git 路径：" + ScrubSecrets(git.Path));
                     else if (!String.IsNullOrWhiteSpace(git.Error)) report.AppendLine("Git 查找结果：" + ScrubSecrets(git.Error));
                     if (git.Downloadable)
@@ -144,9 +144,18 @@ namespace WordGit
             catch (UnauthorizedAccessException) { return "（无权限读取日志）"; }
         }
 
+        // The running kernel reports where it logs (info.logDirectory); the add-in's own log sits in
+        // the same folder, which is used when the kernel is not running.
+        internal static string LogDirectory()
+        {
+            string serviceError;
+            var info = ServiceClient.TryReadRunningInfo(out serviceError);
+            return info != null && !String.IsNullOrEmpty(info.LogDirectory) ? info.LogDirectory : Path.GetDirectoryName(AppPaths.LogFile);
+        }
+
         internal static void OpenLogDirectory(IWin32Window owner)
         {
-            var folder = Path.GetDirectoryName(AppPaths.LogFile);
+            var folder = LogDirectory();
             try
             {
                 Directory.CreateDirectory(folder);

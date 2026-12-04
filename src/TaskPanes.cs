@@ -38,7 +38,7 @@ namespace WordGit
             object workspace;
             if (!workspaces.TryGetValue(handle, out workspace))
             {
-                workspace = factory.CreateCTP(WorkspacePane.ProgId, "项目管理", window);
+                workspace = factory.CreateCTP(WorkspacePane.ProgId, UiText.WorkspaceTitle, window);
                 try
                 {
                     dynamic native = workspace;
@@ -141,7 +141,7 @@ namespace WordGit
             Pane pane;
             if (!panes.TryGetValue(handle, out pane))
             {
-                dynamic native = factory.CreateCTP(HistoryPane.ProgId, "提交与审阅", window);
+                dynamic native = factory.CreateCTP(HistoryPane.ProgId, UiText.PaneTitle, window);
                 try
                 {
                     // Keep the host from exposing an unpainted pane while the control is built.

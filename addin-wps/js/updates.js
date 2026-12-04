@@ -34,10 +34,10 @@
 
     function selectRelease(releases, current, beta, platform) {
         var installed = version(current);
-        if (!installed) return { message: "当前版本号无法识别。" };
+        if (!installed) return { message: WG.T("update.badVersion") };
         if (!Array.isArray(releases) || releases.some(function (entry) {
             return !entry || typeof entry.draft !== "boolean" || typeof entry.prerelease !== "boolean";
-        })) return { message: "GitHub 返回的数据无法识别。" };
+        })) return { message: WG.T("update.badData") };
 
         var latest, selected;
         releases.forEach(function (entry) {
@@ -48,10 +48,10 @@
                 selected = entry;
             }
         });
-        if (!latest) return { message: "当前渠道暂无可用版本。" };
+        if (!latest) return { message: WG.T("update.noRelease") };
         var order = compare(latest, installed);
-        if (order < 0) return { message: "当前版本高于此渠道的最新版本（" + latest.text + "）。" };
-        if (!order) return { message: "当前已是最新版（" + latest.text + "）。" };
+        if (order < 0) return { message: WG.T("update.localNewer", latest.text) };
+        if (!order) return { message: WG.T("update.current", latest.text) };
         var name = assetName(latest.text, platform);
         var available = name && Array.isArray(selected.assets) && selected.assets.some(function (asset) {
             return asset && asset.name === name && asset.state === "uploaded";
@@ -59,7 +59,7 @@
         var notes = typeof selected.body === "string" ? selected.body.trim() : "";
         return {
             version: latest.text,
-            notes: notes.length > 24000 ? notes.slice(0, 24000) + "\n…" : notes || "此版本未填写更新日志。",
+            notes: notes.length > 24000 ? notes.slice(0, 24000) + "\n…" : notes || WG.T("update.noNotes"),
             url: available ? releasesUrl + "/download/" + selected.tag_name + "/" + name : releasesUrl + "/tag/" + selected.tag_name,
             direct: !!available
         };
@@ -103,14 +103,14 @@
         try {
             var response = await global.fetch(api, { credentials: "omit", redirect: "error", signal: controller.signal });
             if (response.status === 403 || response.status === 429)
-                return { message: "GitHub 暂时限制了更新查询，请稍后重试。" };
-            if (response.status === 404) return { message: "当前渠道暂无可用版本。" };
-            if (!response.ok) return { message: "检查更新失败（HTTP " + response.status + "）。" };
+                return { message: WG.T("update.rateLimited") };
+            if (response.status === 404) return { message: WG.T("update.noRelease") };
+            if (!response.ok) return { message: WG.T("update.httpFailed", response.status) };
             var data = await response.text();
-            if (data.length > 1024 * 1024) return { message: "GitHub 返回的数据无法识别。" };
+            if (data.length > 1024 * 1024) return { message: WG.T("update.badData") };
             return selectRelease(JSON.parse(data), global.WORDGIT_VERSION, beta, global.navigator.platform);
         } catch (error) {
-            return { message: controller.signal.aborted ? "检查更新超时，请稍后重试。" : "无法读取 GitHub 更新，请稍后重试。" };
+            return { message: controller.signal.aborted ? WG.T("update.timeout") : "无法读取 GitHub 更新，请稍后重试。" };
         } finally {
             clearTimeout(timer);
         }
@@ -132,7 +132,7 @@
         if (dialogOpen) return;
         dialogOpen = true;
         try {
-            await WG.dialog("update", result ? "WordGit · 发现新版本" : "WordGit · 检查更新", 540, 410, { result: result }, false);
+            await WG.dialog("update", result ? WG.T("update.foundTitle") : "WordGit · 检查更新", 540, 410, { result: result }, false);
         } finally {
             dialogOpen = false;
         }

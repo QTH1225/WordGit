@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
     <script src="../js/version.js"></script>
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <script src="../js/updates.js"></script>
 </head>
@@ -14,19 +15,20 @@
         <p id="service" class="message"></p>
         <p>作者：QTH1225 · GPL-3.0-only</p>
         <p class="muted">项目主页：https://github.com/QTH1225/WordGit</p>
-        <label><input type="checkbox" id="beta"> 接收 Beta 更新提醒</label>
+        <label><input type="checkbox" id="beta"> <span data-text="about.betaUpdates"></span></label>
         <div class="buttons" style="justify-content:flex-start; margin-top:10px">
-            <button id="copyDiag">复制诊断信息</button>
-            <button id="openLogs">打开日志目录</button>
-            <button id="installGit" hidden>安装 / 修复 Git</button>
+            <button id="copyDiag" data-text="about.copyDiagnostics"></button>
+            <button id="openLogs" data-text="about.openLogs"></button>
+            <button id="installGit" data-text="about.installGit" hidden></button>
         </div>
         <p id="diagStatus" class="ai-note message"></p>
     </div>
     <div class="buttons">
-        <button id="updates">检查更新</button>
-        <button id="ok" class="primary">关闭</button>
+        <button id="updates" data-text="about.checkUpdates"></button>
+        <button id="ok" class="primary" data-text="common.close"></button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData();
         var $ = function (id) { return document.getElementById(id); };
         var statusEl = $("diagStatus");
@@ -56,17 +58,15 @@
             var report = data.diagnostics || WordGit.buildDiagnosticReport(data.info, data.error);
             try {
                 await copyText(report);
-                statusEl.textContent = "已复制脱敏诊断信息到剪贴板，可直接粘贴到问题反馈中。";
+                statusEl.textContent = WordGit.T("about.diagnosticsCopied");
             } catch (e) {
-                statusEl.textContent = "未能写入剪贴板，请点击「打开日志目录」手动查看日志。";
+                statusEl.textContent = WordGit.T("about.clipboardFailed");
             }
         };
 
-        // The kernel logs to <home>/logs/wordgit.log (crates/wordgit-core/src/paths.rs).
+        // The kernel reports where it logs (info.logDirectory).
         function logFolder() {
-            var home = String(data.info && data.info.home || "").replace(/[\\/]+$/, "");
-            if (!home) return "";
-            return home + (home.indexOf("\\") >= 0 ? "\\" : "/") + "logs";
+            return String(data.info && data.info.logDirectory || "");
         }
         $("openLogs").disabled = !logFolder();
         $("openLogs").onclick = async function () {

@@ -21,6 +21,8 @@ namespace WordGit
 
         private static ServiceClient Kernel { get { return AddInContext.Kernel; } }
 
+        private const string NoCommitInfo = "WordGit 内核没有返回提交信息，请刷新后重试。";
+
         private WordDocuments Word { get { return context.Word; } }
 
         // Ribbon entry: the version picker, focused on one action when a command is given.
@@ -46,14 +48,14 @@ namespace WordGit
                 throw new InvalidOperationException("审阅期间原文档的历史已更新。请先比较最新版本，再重新合并。");
             var finishingMerge = review != null && review.IsPendingMerge;
             if (finishingMerge) MergeCoordinator.CheckReviewComplete(document);
+            var dialog = status.View == null ? null : status.View.CommitDialog;
+            if (dialog == null) throw new InvalidOperationException(NoCommitInfo);
             if (review != null && (review.SourceBranch != null || review.ApplyToOriginal))
             {
-                merges.FinishWorkingCopyMerge(document, path, review);
+                merges.FinishWorkingCopyMerge(document, path, review, dialog);
                 return;
             }
             var target = Path.GetFileName(historyPath);
-            var dialog = status.View == null ? null : status.View.CommitDialog;
-            if (dialog == null) throw new InvalidOperationException("WordGit 内核没有返回提交信息，请刷新后重试。");
             var message = context.AskCommitMessage(document, path, dialog.Title, dialog.DefaultMessage, dialog.Ok);
             if (message == null) return;
             WordDocuments.SaveDocument(document);
@@ -79,7 +81,7 @@ namespace WordGit
             var historyPath = AddInContext.HistoryPath(activePath, review);
             var branch = status.Branch;
             var activeTip = status.Head;
-            if (activeTip == null) { context.Notice("还没有版本，请先点击「提交版本」。"); return false; }
+            if (activeTip == null) { context.Notice(UiText.HistoryNoCommit); return false; }
             var branches = status.Branches ?? new string[0];
             var filename = Path.GetFileName(historyPath);
             var deleting = command == HistoryAction.DeleteBranch;
@@ -97,14 +99,15 @@ namespace WordGit
             HistoryAction action;
             Revision basis = null, other = null;
             string selectedBranch;
+            DeletableBranch[] deletable = null;
             if (chooseBranch)
             {
-                var alternatives = (deleting ? client.DeletableBranches(activePath) : branches)
+                if (deleting) deletable = client.DeletableBranches(activePath);
+                var alternatives = (deleting ? deletable.Select(item => item.Name).ToArray() : branches)
                     .Where(name => !String.Equals(name, branch, StringComparison.OrdinalIgnoreCase)).ToArray();
                 if (alternatives.Length == 0)
                 {
-                    context.Notice(deleting ? "没有可以删除的分支。这里仅列出已合入当前分支的其他分支。"
-                        : "当前只有「" + branch + "」分支。请先新建分支。");
+                    context.Notice(deleting ? UiText.BranchNoneDeletable : UiText.Format(UiText.BranchOnlyOne, branch));
                     return false;
                 }
                 action = command.Value;
@@ -135,13 +138,13 @@ namespace WordGit
                     CreateBranch(activePath, basis.Id);
                     return true;
                 case HistoryAction.SwitchBranch:
-                    SwitchBranch(document, activePath, branch, selectedBranch);
+                    SwitchBranch(document, activePath, selectedBranch);
                     break;
                 case HistoryAction.MergeBranch:
                     merges.MergeBranch(document, activePath, historyPath, selectedBranch);
                     break;
                 case HistoryAction.DeleteBranch:
-                    DeleteBranch(client, activePath, branch, selectedBranch);
+                    DeleteBranch(client, activePath, deletable.First(item => item.Name == selectedBranch));
                     break;
                 case HistoryAction.Preview:
                     using (AddInContext.Busy()) PreviewVersion(activePath, basis.Id);
@@ -176,8 +179,7 @@ namespace WordGit
         {
             DiffSummary summary;
             using (AddInContext.Busy()) summary = Kernel.DiffSummary(path, revision);
-            var label = Path.GetFileName(path) + " · 提交 " + revision.Substring(0, Math.Min(8, revision.Length));
-            using (var dialog = new DiffSummaryDialog(label, summary))
+            using (var dialog = new DiffSummaryDialog(summary))
                 dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
         }
 
@@ -190,7 +192,7 @@ namespace WordGit
             var current = other == null ? WordDocuments.CaptureComparisonSource(document, AppPaths.NewSession()) : null;
             try
             {
-                context.RunInBackground(path, "对比版本", async token =>
+                context.RunInBackground(path, UiText.ActionCompare, async token =>
                 {
                     try
                     {
@@ -221,31 +223,25 @@ namespace WordGit
         // Returns false when the user cancelled the name prompt.
         internal bool CreateBranch(string path, string revision)
         {
-            var name = Dialogs.Ask(Word.Owner, "从 " + revision.Substring(0, 8) + " 新建分支", "", true);
+            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.BranchCreateFrom, revision.Substring(0, 8)), "", true);
             if (name == null) return false;
             using (AddInContext.Busy())
                 context.Notice(Kernel.CreateBranch(path, name, revision, context.Author));
             return true;
         }
 
-        private void DeleteBranch(ServiceClient client, string path, string current, string target)
+        // The confirmation, naming the branch's last commit, comes from branch/deletable.
+        private void DeleteBranch(ServiceClient client, string path, DeletableBranch target)
         {
-            var status = client.Status(path);
-            foreach (var item in status.History)
-            {
-                if (!item.References.Any(reference => ReferenceText.Label(reference) == target)) continue;
-                if (MessageBox.Show(Word.Owner, "删除已合入「" + current + "」的分支「" + target + "」？\n最后一次提交  " +
-                    item.ShortId + "。", "WordGit · 删除分支", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                break;
-            }
+            if (MessageBox.Show(Word.Owner, target.Confirm, UiText.BranchDeleteTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             using (AddInContext.Busy())
-                context.Notice(client.DeleteBranch(path, target, context.Author));
+                context.Notice(client.DeleteBranch(path, target.Name, context.Author));
         }
 
         internal void RestoreVersion(object document, string path, string revision)
         {
-            if (MessageBox.Show(Word.Owner, "先存下当前稿，再将所选旧版恢复到原文件，并创建一次新提交。是否继续？", "WordGit",
+            if (MessageBox.Show(Word.Owner, UiText.VersionRestoreConfirm, "WordGit",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             WordDocuments.EnsureRestorable(document);
             WordDocuments.SaveDocument(document);
@@ -260,16 +256,20 @@ namespace WordGit
             }, false, () => context.RefreshPane(path), AddInContext.ReplacingStatus);
         }
 
-        private void SwitchBranch(object document, string path, string from, string target)
+        private void SwitchBranch(object document, string path, string target)
         {
             WordDocuments.EnsureReplaceable(path);
             string message = null;
-            if (!(bool)((dynamic)document).Saved || Kernel.Status(path).WorkingState == "changed")
+            var status = Kernel.Status(path);
+            if (!(bool)((dynamic)document).Saved || status.WorkingState == "changed")
             {
-                var answer = MessageBox.Show(Word.Owner, "当前稿有未提交的修改。是否先提交到「" + from + "」再切换？",
+                // The question and the commit dialog come from the kernel (status.view.switchDialog).
+                var dialog = status.View == null ? null : status.View.SwitchDialog;
+                if (dialog == null) throw new InvalidOperationException(NoCommitInfo);
+                var answer = MessageBox.Show(Word.Owner, dialog.Confirm,
                     "WordGit", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer != DialogResult.Yes) return;
-                message = context.AskCommitMessage(document, path, "切换前提交到「" + from + "」", "切换前保存当前稿");
+                message = context.AskCommitMessage(document, path, dialog.Title, dialog.DefaultMessage, dialog.Ok);
                 if (message == null) return;
                 WordDocuments.SaveDocument(document);
             }
@@ -301,7 +301,7 @@ namespace WordGit
                 {
                     var result = Kernel.ChangeDataDirectory(target);
                     return result.Message + Environment.NewLine + result.DataDirectory;
-                }), false, () => context.RefreshPane(context.VisiblePanePath()), "正在复制并校验提交历史……");
+                }), false, () => context.RefreshPane(context.VisiblePanePath()), UiText.DataDirectoryMoving);
         }
     }
 }

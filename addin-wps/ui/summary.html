@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <style>
         #title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -12,13 +13,14 @@
 <body class="dialog">
     <h3 id="title"></h3>
     <p id="subtitle" class="hint"></p>
-    <textarea id="text" readonly aria-label="变更摘要内容"></textarea>
+    <textarea id="text" readonly data-text-aria="summary.contentName"></textarea>
     <div class="buttons">
-        <button id="close">关闭</button>
-        <button id="copy" class="primary">复制摘要</button>
+        <button id="close" data-text="common.close"></button>
+        <button id="copy" class="primary" data-text="summary.copy"></button>
     </div>
     <script>
         // Mirrors Word's DiffSummaryDialog: heading, suggested subject and the read-only summary.
+        WordGit.applyText();
         var data = WordGit.dialogData(), $ = function (id) { return document.getElementById(id); };
         $("title").textContent = $("title").title = data.title || "";
         $("subtitle").textContent = data.subtitle || "";
@@ -31,7 +33,7 @@
                     $("text").select();
                     if (!document.execCommand("copy")) throw new Error("copy");
                 }
-                $("copy").textContent = "已复制";
+                $("copy").textContent = WordGit.T("summary.copied");
             } catch (e) {
                 $("text").focus();
                 $("text").select();

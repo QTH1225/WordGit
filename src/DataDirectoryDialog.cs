@@ -13,7 +13,7 @@ namespace WordGit
 
         internal DataDirectoryDialog(string current, bool canMove)
         {
-            Text = "WordGit · 数据目录";
+            Text = UiText.DataDirectoryTitle;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(580, 116);
@@ -31,7 +31,7 @@ namespace WordGit
             var directory = new TextBox
             {
                 Name = "dataDirectory",
-                AccessibleName = "数据目录", Text = current, ReadOnly = !canMove, BackColor = SystemColors.Window,
+                AccessibleName = UiText.DataDirectoryLabel, Text = current, ReadOnly = !canMove, BackColor = SystemColors.Window,
                 Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0)
             };
             var browse = new Button
@@ -45,7 +45,7 @@ namespace WordGit
             {
                 using (var picker = new FolderBrowserDialog
                 {
-                    Description = "选择 WordGit 数据目录",
+                    Description = UiText.DataDirectoryPick,
                     SelectedPath = current
                 })
                     if (picker.ShowDialog(this) == DialogResult.OK) directory.Text = picker.SelectedPath;
@@ -63,9 +63,9 @@ namespace WordGit
                 : "当前操作完成后即可更改目录。"), 0, 1);
 
             var buttons = DialogLayout.Buttons(true);
-            var close = DialogLayout.Button("关闭");
+            var close = DialogLayout.Button(UiText.CommonClose);
             close.DialogResult = DialogResult.Cancel;
-            var move = DialogLayout.Button("迁移历史");
+            var move = DialogLayout.Button(UiText.DataDirectoryMove);
             move.Name = "moveDataDirectory";
             move.Enabled = false;
             directory.TextChanged += (sender, args) =>

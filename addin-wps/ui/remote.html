@@ -3,39 +3,39 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
 </head>
 <body class="dialog">
     <div class="grow">
         <p id="hint" class="hint"></p>
         <div class="field"><label>仓库地址</label><input id="url" type="text" placeholder="https://git.example.com/用户/仓库.git 或 git@gitee.com:用户/仓库.git"></div>
-        <div class="field"><label id="branchLabel">远程分支</label><input id="branch" type="text" value="main"></div>
-        <div id="folderField" class="field" style="display:none"><label>克隆到文件夹</label>
-            <div class="row"><input id="folder" type="text"><button id="browse">选择…</button></div></div>
+        <div class="field"><label id="branchLabel" data-text="remote.branch"></label><input id="branch" type="text" value="main"></div>
+        <div id="folderField" class="field" style="display:none"><label data-text="remote.folder"></label>
+            <div class="row"><input id="folder" type="text"><button id="browse" data-text="common.choose"></button></div></div>
         <div id="error" class="error"></div>
     </div>
     <div class="buttons">
-        <button id="cancel">取消</button>
+        <button id="cancel" data-text="common.cancel"></button>
         <button id="ok" class="primary">确定</button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData();
         var $ = function (id) { return document.getElementById(id); };
         $("url").value = data.url || "";
         $("branch").value = data.branch || "main";
         if (data.clone) {
-            $("hint").textContent = "项目仓库会在所选文件夹中还原全部稿件和目录结构；单份稿件的仓库会还原为其中的一份 DOCX。不会覆盖已有文件或历史。" +
-                "HTTPS 首次连接会使用 Git 的凭据管理；SSH 使用已配置的密钥。";
-            $("branchLabel").textContent = "远程分支（项目中各稿件有此分支时用它，否则用 main）";
+            $("hint").textContent = WordGit.T("remote.cloneNote") + WordGit.T("remote.cloneLogin");
+            $("branchLabel").textContent = WordGit.T("remote.branchClone");
             $("folderField").style.display = "grid";
             var home = WordGit.homePath();
             $("folder").value = home ? home.replace(/[\\/]$/, "") + (home.indexOf("\\") >= 0 ? "\\" : "/") + "协作项目" : "";
-            $("ok").textContent = "克隆";
+            $("ok").textContent = WordGit.T("remote.clone");
         } else {
-            $("hint").textContent = (data.project ? "项目「" + data.project + "」内的所有稿件共用这个远程仓库。" :
-                "一份稿件关联一个远程仓库：GitHub、Gitee 或自建的 Gitea / GitLab。") +
-                "首次上传请选择空仓库。关联后先获取远程历史，推送由你另外点击。";
-            $("ok").textContent = "关联并获取";
+            $("hint").textContent = (data.project ? WordGit.T("remote.projectIntro", data.project) : WordGit.T("remote.documentIntro")) +
+                WordGit.T("remote.linkNote");
+            $("ok").textContent = WordGit.T("remote.linkFetch");
         }
         $("browse").onclick = function () {
             var path = WordGit.pickFolder("选择克隆到的文件夹", $("folder").value);

@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <style>
         .folder-row { display: flex; align-items: center; gap: 8px; }
@@ -20,19 +21,19 @@
 </head>
 <body class="dialog">
     <div id="create" hidden>
-        <p class="hint">当前稿件不在 WordGit 项目中。选择要设为项目的文件夹：</p>
+        <p class="hint" data-text="project.createIntro"></p>
         <div class="folder-row">
-            <input type="text" id="folder" aria-label="项目文件夹">
-            <button id="browse">选择…</button>
+            <input type="text" id="folder" data-text-aria="project.folder">
+            <button id="browse" data-text="common.choose"></button>
         </div>
-        <p class="hint" style="margin-top:12px">文件夹（含子文件夹）中的所有 .docx 共用一个历史仓库和一个远程仓库，各自保留独立的分支与版本。已有的单稿件历史会并入项目，提交不变。</p>
-        <p class="hint">移动或重命名项目内的稿件不会丢失历史；项目文件夹中会生成一个名为 .wordgit 的小文件，请勿删除。</p>
+        <p class="hint" style="margin-top:12px" data-text="project.createNote"></p>
+        <p class="hint" data-text="project.createNoteMove"></p>
         <div id="error" class="error"></div>
     </div>
     <div id="overview" class="grow" hidden style="flex-direction:column">
         <p id="summary" class="hint"></p>
-        <div id="documents" class="list grow" role="listbox" aria-label="项目稿件"></div>
-        <p class="hint" style="margin:8px 0 0">首次提交后，新稿件自动纳入项目。若稿件改名且修改后显示「文件不在原位置」，可选中它点击「关联新路径…」接续历史。</p>
+        <div id="documents" class="list grow" role="listbox" data-text-aria="project.documents"></div>
+        <p class="hint" style="margin:8px 0 0" data-text="project.overviewNote"></p>
     </div>
     <div id="relink-panel" class="grow" hidden>
         <p id="relink-hint" class="hint"></p>
@@ -40,18 +41,19 @@
         <div id="relink-error" class="error"></div>
     </div>
     <div class="buttons">
-        <button id="cancel">关闭</button>
+        <button id="cancel" data-text="common.close"></button>
         <button id="relink-back" hidden>返回</button>
-        <button id="relink-browse" hidden>浏览其他 .docx…</button>
-        <button id="relink-ok" class="primary" hidden disabled>确认关联</button>
-        <button id="relink" hidden disabled>关联新路径…</button>
-        <button id="open" hidden disabled>打开所选</button>
-        <button id="receive" hidden>获取新稿件</button>
-        <button id="push" hidden>推送全部</button>
-        <button id="fetch" hidden>获取全部</button>
-        <button id="create-ok" class="primary" hidden>设为项目</button>
+        <button id="relink-browse" hidden data-text="project.relinkBrowse"></button>
+        <button id="relink-ok" class="primary" hidden disabled data-text="project.relinkOk"></button>
+        <button id="relink" hidden disabled data-text="project.relink"></button>
+        <button id="open" hidden disabled data-text="project.open"></button>
+        <button id="receive" hidden data-text="project.receive"></button>
+        <button id="push" hidden data-text="project.pushAll"></button>
+        <button id="fetch" hidden data-text="project.fetchAll"></button>
+        <button id="create-ok" class="primary" hidden data-text="project.create"></button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData();
         var $ = function (id) { return document.getElementById(id); };
         function finish(result) { WordGit.finishDialog(result); }
@@ -66,10 +68,10 @@
         if (data.mode === "create") {
             $("create").hidden = false;
             $("create-ok").hidden = false;
-            $("cancel").textContent = "取消";
+            $("cancel").textContent = WordGit.T("common.cancel");
             $("folder").value = data.folder || "";
             $("browse").onclick = function () {
-                var path = WordGit.pickFolder("选择要设为 WordGit 项目的文件夹", $("folder").value);
+                var path = WordGit.pickFolder(WordGit.T("project.pickFolder"), $("folder").value);
                 if (path) $("folder").value = path;
             };
             $("create-ok").onclick = function () {
@@ -141,7 +143,7 @@
             function openRelinkPicker(missing) {
                 var untracked = project.untracked || [];
                 if (!untracked.length) {
-                    var picked = WordGit.pickFile("选择改名或移动后的新稿件", false, project.root, "*.docx");
+                    var picked = WordGit.pickFile(WordGit.T("project.relinkPick"), false, project.root, "*.docx");
                     if (picked) finish({ action: "relink", id: missing.id, target: picked });
                     return;
                 }
@@ -153,7 +155,7 @@
                 relinkButtons.forEach(function (id) { $(id).hidden = false; });
                 $("cancel").hidden = true;
                 $("relink-error").textContent = "";
-                $("relink-hint").textContent = "为「" + missing.path + "」选择改名或移动后的新文档，以接续原有分支和提交历史：";
+                $("relink-hint").textContent = WordGit.T("project.relinkHint", missing.path);
                 var rlist = $("relink-list");
                 rlist.textContent = "";
                 relinkTarget = null;
@@ -182,7 +184,7 @@
             $("relink-back").onclick = showOverviewMode;
             $("relink-browse").onclick = function () {
                 if (!selectedMissing) return;
-                var picked = WordGit.pickFile("选择改名或移动后的新稿件", false, project.root, "*.docx");
+                var picked = WordGit.pickFile(WordGit.T("project.relinkPick"), false, project.root, "*.docx");
                 if (picked) finish({ action: "relink", id: selectedMissing.id, target: picked });
             };
             $("relink-ok").onclick = function () {

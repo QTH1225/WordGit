@@ -40,11 +40,11 @@ namespace WordGit
         internal static readonly AiPreset[] Presets = new[]
         {
             new AiPreset("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", true),
-            new AiPreset("通义千问 (Qwen)", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", true),
-            new AiPreset("智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", true),
+            new AiPreset(UiText.AiPresetQwen, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", true),
+            new AiPreset(UiText.AiPresetGlm, "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", true),
             new AiPreset("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", true),
-            new AiPreset("Ollama（本地离线）", "http://localhost:11434/v1", "qwen2.5:7b", false),
-            new AiPreset("自定义 OpenAI 兼容接口", "", "", true),
+            new AiPreset(UiText.AiPresetOllama, "http://localhost:11434/v1", "qwen2.5:7b", false),
+            new AiPreset(UiText.AiPresetCustom, "", "", true),
         };
 
         internal string BaseUrl { get; set; }
@@ -246,7 +246,7 @@ namespace WordGit
                     Subject = "",
                     Body = "",
                     UsedAi = false,
-                    StatusNote = "当前文档与最新提交完全一致，没有可摘要的改动。"
+                    StatusNote = UiText.AiUnchanged
                 };
             }
 
@@ -254,25 +254,21 @@ namespace WordGit
             {
                 return new CommitSuggestion
                 {
-                    Subject = !diff.HasHead ? "文档初始化" : (diff.SuggestedSubject ?? ""),
+                    Subject = !diff.HasHead ? UiText.AiInitialSubject : (diff.SuggestedSubject ?? ""),
                     Body = diff.SuggestedBody ?? "",
                     UsedAi = false,
-                    StatusNote = "已按本地改动生成；点击「AI 设置…」可接入大模型。"
+                    StatusNote = UiText.AiLocalNote
                 };
             }
 
             var endpoint = ResolveChatEndpoint(settings.BaseUrl);
             var initialCommit = !diff.HasHead;
             var concise = !initialCommit && settings.Style == "concise";
-            var systemPrompt = initialCommit
-                ? "你是 Word 文档版本管理助手。当前为文档的首次提交。第一行提交标题固定写「文档初始化」；空一行后，用 2-4 条以「- 」开头的简短中文要点，结合提供的目录结构与正文节选概括现有文档的主题与核心内容。不要编造未出现的内容。"
-                : (concise
-                    ? "你是 Word 文档版本管理助手。请根据提供的文档改动摘要，只输出一行简洁准确的中文提交标题（不超过 30 字，不要加引号、句号、Markdown 标记或任何前缀），不要编造未出现的修改。"
-                    : "你是 Word 文档版本管理助手。请根据提供的文档改动摘要，生成简洁准确的中文提交说明。第一行为提交标题（不超过 30 字，不要加引号、编号、Markdown 标记或「标题：」前缀）；若有实质内容变化，空一行后用 2-4 条以「- 」开头的简短要点概括关键修改。不要编造未出现的修改。");
+            var systemPrompt = initialCommit ? UiText.AiPromptInitial : (concise ? UiText.AiPromptConcise : UiText.AiPromptDetailed);
 
             var userPrompt = new StringBuilder();
             if (!String.IsNullOrWhiteSpace(documentName))
-                userPrompt.AppendLine("文档：" + documentName);
+                userPrompt.AppendLine(UiText.Format(UiText.AiDocumentLine, documentName));
             userPrompt.AppendLine(diff.DiffText ?? "");
 
             var payload = new Dictionary<string, object>
@@ -308,26 +304,26 @@ namespace WordGit
                         var apiError = ExtractApiError(parsed);
                         throw new InvalidOperationException(String.IsNullOrEmpty(apiError)
                             ? "AI 接口返回错误（HTTP " + (int)response.StatusCode + "）。请检查接口地址、模型名称与 API Key。"
-                            : "AI 接口错误：" + apiError);
+                            : UiText.Format(UiText.AiApiError, apiError));
                     }
 
                     var rawContent = ExtractChoiceContent(parsed);
                     if (String.IsNullOrWhiteSpace(rawContent))
-                        throw new InvalidOperationException("AI 接口未返回有效文本内容。");
+                        throw new InvalidOperationException(UiText.AiNoText);
 
                     var suggestion = ParseSuggestion(rawContent, concise);
                     if (initialCommit)
                     {
                         if (String.IsNullOrWhiteSpace(suggestion.Body) &&
                             !String.IsNullOrWhiteSpace(suggestion.Subject) &&
-                            suggestion.Subject != "文档初始化")
+                            suggestion.Subject != UiText.AiInitialSubject)
                             suggestion.Body = "- " + suggestion.Subject;
-                        suggestion.Subject = "文档初始化";
+                        suggestion.Subject = UiText.AiInitialSubject;
                         if (String.IsNullOrWhiteSpace(suggestion.Body))
                             suggestion.Body = diff.SuggestedBody ?? "";
                     }
                     suggestion.UsedAi = true;
-                    suggestion.StatusNote = "已由 " + settings.Model.Trim() + " 生成，可编辑后提交。";
+                    suggestion.StatusNote = UiText.Format(UiText.AiGeneratedBy, settings.Model.Trim());
                     return suggestion;
                 }
             }
@@ -362,7 +358,7 @@ namespace WordGit
                 if (!String.IsNullOrWhiteSpace(lines[i])) { firstIndex = i; break; }
             }
             if (firstIndex < 0)
-                throw new InvalidOperationException("AI 返回的提交说明为空。");
+                throw new InvalidOperationException(UiText.AiEmptyResult);
 
             var subject = lines[firstIndex].Trim();
             subject = TitlePrefixPattern.Replace(subject, "").Trim();
@@ -404,12 +400,12 @@ namespace WordGit
 
     internal sealed class AiSettingsDialog : Form
     {
-        private readonly ComboBox presetPicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "服务预设" };
-        private readonly TextBox baseUrlBox = new TextBox { Dock = DockStyle.Top, MaxLength = 400, AccessibleName = "接口地址" };
-        private readonly TextBox modelBox = new TextBox { Dock = DockStyle.Top, MaxLength = 150, AccessibleName = "模型名称" };
+        private readonly ComboBox presetPicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiPreset };
+        private readonly TextBox baseUrlBox = new TextBox { Dock = DockStyle.Top, MaxLength = 400, AccessibleName = UiText.AiBaseUrl };
+        private readonly TextBox modelBox = new TextBox { Dock = DockStyle.Top, MaxLength = 150, AccessibleName = UiText.AiModel };
         private readonly TextBox apiKeyBox = new TextBox { Name = "apiKey", Dock = DockStyle.Fill, MaxLength = 400, UseSystemPasswordChar = true, AccessibleName = "API Key" };
         private readonly CheckBox showKey = new CheckBox { Name = "showApiKey", Text = "显示", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 3, 0, 0) };
-        private readonly ComboBox stylePicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = "生成风格" };
+        private readonly ComboBox stylePicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiStyle };
         private bool applyingPreset;
 
         internal AiCommitSettings Settings { get; private set; }
@@ -441,7 +437,7 @@ namespace WordGit
             var intro = DialogLayout.Label("接入任意 OpenAI 兼容接口（DeepSeek、通义千问、智谱、OpenAI 或本地 Ollama），提交时自动根据文档改动生成中文说明。");
             layout.Controls.Add(intro, 0, 0);
 
-            layout.Controls.Add(DialogLayout.Label("服务预设"), 0, 1);
+            layout.Controls.Add(DialogLayout.Label(UiText.AiPreset), 0, 1);
             foreach (var preset in AiCommitSettings.Presets) presetPicker.Items.Add(preset);
             layout.Controls.Add(presetPicker, 0, 2);
 
@@ -449,7 +445,7 @@ namespace WordGit
             baseUrlBox.Text = current.BaseUrl ?? "";
             layout.Controls.Add(baseUrlBox, 0, 4);
 
-            layout.Controls.Add(DialogLayout.Label("模型名称"), 0, 5);
+            layout.Controls.Add(DialogLayout.Label(UiText.AiModel), 0, 5);
             modelBox.Text = current.Model ?? "";
             layout.Controls.Add(modelBox, 0, 6);
 
@@ -464,9 +460,9 @@ namespace WordGit
             keyRow.Controls.Add(showKey, 1, 0);
             layout.Controls.Add(keyRow, 0, 8);
 
-            layout.Controls.Add(DialogLayout.Label("生成风格"), 0, 9);
-            stylePicker.Items.Add("标题 + 简短要点（推荐）");
-            stylePicker.Items.Add("仅生成简洁标题");
+            layout.Controls.Add(DialogLayout.Label(UiText.AiStyle), 0, 9);
+            stylePicker.Items.Add(UiText.AiStyleDetailed);
+            stylePicker.Items.Add(UiText.AiStyleConcise);
             stylePicker.SelectedIndex = current.Style == "concise" ? 1 : 0;
             layout.Controls.Add(stylePicker, 0, 10);
 
@@ -485,7 +481,7 @@ namespace WordGit
             actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-            var clearButton = DialogLayout.Button("清除配置");
+            var clearButton = DialogLayout.Button(UiText.AiClear);
             clearButton.Name = "clearAiSettings";
             clearButton.Margin = new Padding(0, 0, 8, 4);
             clearButton.Click += (sender, args) =>
@@ -498,7 +494,7 @@ namespace WordGit
 
             var rightButtons = DialogLayout.Buttons(true);
             rightButtons.Margin = new Padding(0);
-            var cancel = DialogLayout.Button("取消");
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
             var save = DialogLayout.Button("保存");
             save.Click += (sender, args) => Accept();
@@ -591,9 +587,10 @@ namespace WordGit
 
     internal sealed class DiffSummaryDialog : Form
     {
-        internal DiffSummaryDialog(string title, DiffSummary summary)
+        // Renders the kernel's `view` of version/diff-summary: title, heading, suggested subject and text.
+        internal DiffSummaryDialog(DiffSummary summary)
         {
-            Text = "WordGit · 变更摘要";
+            Text = summary.Title;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterParent;
@@ -613,7 +610,8 @@ namespace WordGit
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(layout);
 
-            var heading = DialogLayout.Label(title);
+            var heading = DialogLayout.Label(summary.Heading);
+            heading.Name = "summaryHeading";
             heading.Font = new Font(Font, FontStyle.Bold);
             heading.AutoEllipsis = true;
             heading.AutoSize = false;
@@ -621,14 +619,14 @@ namespace WordGit
             heading.Height = Font.Height + 8;
             layout.Controls.Add(heading, 0, 0);
 
-            var subtitleText = summary == null ? "" :
-                (String.IsNullOrEmpty(summary.SuggestedSubject) ? "无实质内容差异" : "建议标题：" + summary.SuggestedSubject);
-            var subtitle = DialogLayout.Label(subtitleText);
+            var subtitle = DialogLayout.Label(summary.Subtitle);
+            subtitle.Name = "summarySubtitle";
             subtitle.ForeColor = SystemColors.GrayText;
             layout.Controls.Add(subtitle, 0, 1);
 
             var content = new TextBox
             {
+                Name = "summaryText",
                 ReadOnly = true,
                 Multiline = true,
                 WordWrap = true,
@@ -637,22 +635,21 @@ namespace WordGit
                 Dock = DockStyle.Fill,
                 BackColor = SystemColors.Window,
                 ForeColor = SystemColors.WindowText,
-                Text = (summary == null || String.IsNullOrEmpty(summary.DiffText) ? "没有检测到改动。" : summary.DiffText)
-                    .Replace("\r\n", "\n").Replace("\n", Environment.NewLine),
-                AccessibleName = "变更摘要内容"
+                Text = summary.Text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine),
+                AccessibleName = UiText.SummaryContentName
             };
             layout.Controls.Add(content, 0, 2);
 
             var actions = DialogLayout.Buttons(true);
-            var close = DialogLayout.Button("关闭");
+            var close = DialogLayout.Button(UiText.CommonClose);
             close.DialogResult = DialogResult.Cancel;
-            var copy = DialogLayout.Button("复制摘要");
+            var copy = DialogLayout.Button(UiText.SummaryCopy);
             copy.Click += (sender, args) =>
             {
                 try
                 {
                     Clipboard.SetText(content.Text);
-                    copy.Text = "已复制";
+                    copy.Text = UiText.SummaryCopied;
                 }
                 catch (ExternalException) { }
             };

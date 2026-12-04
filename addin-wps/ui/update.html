@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
     <script src="../js/version.js"></script>
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <script src="../js/updates.js"></script>
 </head>
@@ -13,17 +14,18 @@
     <div class="grow" style="margin-top: 4px">
         <div id="message" class="message" role="status"></div>
         <div id="log" hidden>
-            <h3>更新日志</h3>
+            <h3 data-text="update.notes"></h3>
             <div id="notes" class="message"></div>
         </div>
     </div>
     <div class="buttons update-actions">
-        <button id="ignore" title="等到有更高版本时再自动提醒" hidden>忽略此版本</button>
-        <button id="check">检查更新</button>
-        <button id="close">关闭</button>
-        <button id="download" class="primary" hidden>下载更新</button>
+        <button id="ignore" data-text="update.ignore" data-text-title="update.ignoreTip" hidden></button>
+        <button id="check" data-text="about.checkUpdates"></button>
+        <button id="close" data-text="common.close"></button>
+        <button id="download" class="primary" data-text="update.download" hidden></button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData(), $ = function (id) { return document.getElementById(id); };
         var message = $("message"), download = $("download"), ignore = $("ignore");
         var currentLink, currentVersion;
@@ -38,16 +40,16 @@
             $("notes").textContent = result.notes || "";
             currentVersion = result.version || null;
             ignore.hidden = !currentVersion;
-            $("close").textContent = currentVersion ? "稍后提醒" : "关闭";
+            $("close").textContent = WordGit.T(currentVersion ? "update.later" : "common.close");
             currentLink = WordGit.isUpdateLink(result.url) ? result.url : null;
             download.hidden = !currentLink;
-            download.textContent = result.direct ? "下载更新" : "打开发布页";
+            download.textContent = WordGit.T(result.direct ? "update.download" : "update.openReleases");
         }
 
         // The Beta channel is chosen on the about page (like Word's AboutDialog).
         async function check() {
             $("check").disabled = true;
-            render({ message: "正在检查更新…" });
+            render({ message: WordGit.T("update.checking") });
             try { render(await WordGit.checkUpdates(WordGit.updatePreferences().beta)); }
             finally { $("check").disabled = false; }
         }
@@ -60,7 +62,7 @@
                 WordGit.ignoreUpdate(currentVersion);
                 WordGit.finishDialog(false);
             } catch (error) {
-                message.textContent = "无法保存忽略设置，请稍后再试。";
+                message.textContent = WordGit.T("update.ignoreFailed");
             }
         };
         download.onclick = function () {

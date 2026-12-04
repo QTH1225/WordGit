@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux tasks run inside the development container (scripts/dev.ps1, scripts/dev.sh) and by CI.
-#   check    encoding check, WPS add-in checks, clippy, tests and the Linux package test
+#   check    encoding check, generated UI files, WPS add-in checks, clippy, tests and the Linux package test
 #   package  static x86_64 release package into dist/
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,6 +25,8 @@ case "${1:-}" in
     check)
         step 'PowerShell scripts are UTF-8 with BOM'
         check_powershell_encoding
+        step 'Generated ribbons and interface text are up to date'
+        node scripts/generate-ui.js --check
         step 'WPS add-in scripts parse'
         for f in addin-wps/js/*.js addin-wps/test/*.js; do node --check "$f"; done
         step 'WPS update tests'

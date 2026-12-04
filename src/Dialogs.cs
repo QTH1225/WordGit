@@ -213,7 +213,7 @@ namespace WordGit
             if (allowRestore && !command.HasValue)
             {
                 Add(branchBar, "从所选版本新建", HistoryAction.CreateBranch);
-                Add(branchBar, "切换分支", HistoryAction.SwitchBranch);
+                Add(branchBar, UiText.ActionSwitchBranch, HistoryAction.SwitchBranch);
                 Add(branchBar, "合并分支…", HistoryAction.MergeBranch);
             }
             layout.Controls.Add(branchBar, 0, 1);
@@ -225,14 +225,14 @@ namespace WordGit
             layout.Controls.Add(details, 0, 5);
             var actions = DialogLayout.Buttons(false);
             layout.Controls.Add(actions, 0, 6);
-            AddVersionAction(actions, "打开预览", HistoryAction.Preview, command);
-            AddVersionAction(actions, "对比版本", HistoryAction.Compare, command);
-            AddVersionAction(actions, "另存旧版", HistoryAction.Export, command);
+            AddVersionAction(actions, UiText.HistoryOpenPreview, HistoryAction.Preview, command);
+            AddVersionAction(actions, UiText.ActionCompare, HistoryAction.Compare, command);
+            AddVersionAction(actions, UiText.ActionExport, HistoryAction.Export, command);
             if (allowRestore) AddVersionAction(actions, "恢复为当前稿", HistoryAction.Restore, command);
-            if (allowRestore) AddVersionAction(actions, "返稿合并", HistoryAction.ImportReview, command);
-            if (command == HistoryAction.Merge) AddVersionAction(actions, "合并两版", HistoryAction.Merge, command);
-            if (command == HistoryAction.CreateBranch) AddVersionAction(actions, "新建分支", HistoryAction.CreateBranch, command);
-            var close = DialogLayout.Button(command.HasValue ? "取消" : "关闭");
+            if (allowRestore) AddVersionAction(actions, UiText.ActionImportReview, HistoryAction.ImportReview, command);
+            if (command == HistoryAction.Merge) AddVersionAction(actions, UiText.ActionMergeVersions, HistoryAction.Merge, command);
+            if (command == HistoryAction.CreateBranch) AddVersionAction(actions, UiText.ActionCreateBranch, HistoryAction.CreateBranch, command);
+            var close = DialogLayout.Button(command.HasValue ? UiText.CommonCancel : UiText.CommonClose);
             close.DialogResult = DialogResult.Cancel;
             actions.Controls.Add(close);
             CancelButton = close;
@@ -264,12 +264,12 @@ namespace WordGit
         {
             switch (command)
             {
-                case HistoryAction.Preview: return "选择要只读打开的版本。";
-                case HistoryAction.Compare: return "选一版与当前稿对比，或按 Ctrl 选两个历史版本对比。";
-                case HistoryAction.Export: return "选择要另存为新文档的版本。";
-                case HistoryAction.Restore: return "选择要恢复为当前稿的版本。";
-                case HistoryAction.CreateBranch: return "选择新分支的起始版本。";
-                case HistoryAction.Merge: return "按 Ctrl 选择两个历史版本，较早的一版作为基准。";
+                case HistoryAction.Preview: return UiText.HistoryHintPreview;
+                case HistoryAction.Compare: return UiText.Format(UiText.HistoryHintCompare, "Ctrl");
+                case HistoryAction.Export: return UiText.HistoryHintExport;
+                case HistoryAction.Restore: return UiText.HistoryHintRestore;
+                case HistoryAction.CreateBranch: return UiText.HistoryHintCreateBranch;
+                case HistoryAction.Merge: return UiText.Format(UiText.HistoryHintMerge, "Ctrl");
                 default: return "单击查看详情，Ctrl 选两版对比；双击只读打开历史版本。";
             }
         }
@@ -392,7 +392,7 @@ namespace WordGit
         {
             var merge = action == HistoryAction.MergeBranch;
             var delete = action == HistoryAction.DeleteBranch;
-            var caption = delete ? "删除分支" : (merge ? "合并分支" : "切换分支");
+            var caption = delete ? UiText.ActionDeleteBranch : (merge ? UiText.ActionMergeBranch : UiText.ActionSwitchBranch);
             var dialog = new Form { Text = "WordGit · " + caption, StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.Sizable, MaximizeBox = false, MinimizeBox = false,
                 Font = DialogLayout.UiFont, AutoScaleMode = AutoScaleMode.Font };
@@ -423,9 +423,9 @@ namespace WordGit
                     : "切换前会检查当前稿。\n如有未提交的修改，可先提交。"));
             layout.Controls.Add(hint, 0, 3);
             var actions = DialogLayout.Buttons(true);
-            var cancel = DialogLayout.Button("取消");
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
-            var accept = DialogLayout.Button(delete ? "下一步" : (merge ? "生成修订稿" : "切换"));
+            var accept = DialogLayout.Button(delete ? UiText.HistoryNext : (merge ? "生成修订稿" : UiText.HistorySwitch));
             accept.DialogResult = DialogResult.OK;
             actions.Controls.Add(cancel);
             actions.Controls.Add(accept);
@@ -453,7 +453,7 @@ namespace WordGit
             bool branchName = false, Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null,
             string accept = null)
         {
-            var dialog = new Form { Text = branchName ? "WordGit · 新建分支" : "WordGit · 提交版本",
+            var dialog = new Form { Text = "WordGit · " + (branchName ? UiText.ActionCreateBranch : UiText.PaneCommit),
                 StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.Sizable,
                 MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, KeyPreview = true,
                 Font = DialogLayout.UiFont, AutoScaleMode = AutoScaleMode.Font };
@@ -484,7 +484,7 @@ namespace WordGit
             heading.Dock = DockStyle.Fill;
             heading.Height = dialog.Font.Height + 8;
             layout.Controls.Add(heading, 0, 0);
-            var caption = branchName ? "分支名称" : "提交标题";
+            var caption = branchName ? UiText.BranchNameLabel : UiText.CommitSubjectLabel;
             Button generateButton = null;
             Button aiSettingsButton = null;
             if (!branchName && generate != null)
@@ -509,7 +509,7 @@ namespace WordGit
                 generateButton = new Button
                 {
                     Name = "generateCommitMessage",
-                    Text = AiCommitSettings.Load().IsConfigured ? "AI 生成" : "自动摘要",
+                    Text = AiCommitSettings.Load().IsConfigured ? UiText.CommitAiGenerate : UiText.CommitAutoSummary,
                     AutoSize = true, Padding = new Padding(6, 2, 6, 2), Margin = new Padding(0, 0, 6, 0),
                     AccessibleName = "根据文档改动生成提交说明"
                 };
@@ -537,10 +537,10 @@ namespace WordGit
             TextBox body = null;
             if (!branchName)
             {
-                layout.Controls.Add(DialogLayout.Label("详细内容（可选）"), 0, 3);
+                layout.Controls.Add(DialogLayout.Label(UiText.CommitDetailLabel), 0, 3);
                 body = new TextBox { Text = newline < 0 ? "" : message.Substring(newline + 1).TrimStart(),
                     Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical,
-                    MaxLength = 32000, AcceptsReturn = true, AccessibleName = "详细内容" };
+                    MaxLength = 32000, AcceptsReturn = true, AccessibleName = UiText.CommitDetailName };
                 layout.Controls.Add(body, 0, 4);
                 input.KeyDown += (sender, args) => {
                     if (args.KeyCode == Keys.Enter && !args.Control) { args.SuppressKeyPress = true; body.Focus(); }
@@ -552,7 +552,7 @@ namespace WordGit
             tip.Name = "commitTip";
             layout.Controls.Add(tip, 0, branchName ? 3 : 5);
             var actions = DialogLayout.Buttons(true);
-            var cancel = DialogLayout.Button("取消");
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
             var commit = DialogLayout.Button(accept ?? (branchName ? "创建" : "提交"));
             commit.Name = "commitAccept";
@@ -578,10 +578,8 @@ namespace WordGit
                         if (settingsDialog.ShowDialog(dialog) != DialogResult.OK) return;
                         if (settingsDialog.Cleared) AiCommitSettings.Clear();
                         else settingsDialog.Settings.Save();
-                        generateButton.Text = AiCommitSettings.Load().IsConfigured ? "AI 生成" : "自动摘要";
-                        tip.Text = AiCommitSettings.Load().IsConfigured
-                            ? "已保存 AI 配置，点击「AI 生成」即可自动总结改动。"
-                            : "已清除 AI 配置，将使用本地改动摘要。";
+                        generateButton.Text = AiCommitSettings.Load().IsConfigured ? UiText.CommitAiGenerate : UiText.CommitAutoSummary;
+                        tip.Text = AiCommitSettings.Load().IsConfigured ? UiText.CommitAiSaved : UiText.CommitAiCleared;
                     }
                 };
                 generateButton.Click += async (sender, args) =>
@@ -591,8 +589,8 @@ namespace WordGit
                     var previousLabel = generateButton.Text;
                     generateButton.Enabled = false;
                     aiSettingsButton.Enabled = false;
-                    generateButton.Text = "生成中…";
-                    tip.Text = "正在分析与上次提交的改动…";
+                    generateButton.Text = UiText.CommitGenerating;
+                    tip.Text = UiText.CommitAnalyzing;
                     try
                     {
                         var suggestion = await generate(cancellation.Token);
@@ -617,7 +615,8 @@ namespace WordGit
                         generating = false;
                         if (!dialog.IsDisposed)
                         {
-                            generateButton.Text = AiCommitSettings.Load().IsConfigured ? "AI 生成" : previousLabel == "生成中…" ? "自动摘要" : previousLabel;
+                            generateButton.Text = AiCommitSettings.Load().IsConfigured ? UiText.CommitAiGenerate
+                                : previousLabel == UiText.CommitGenerating ? UiText.CommitAutoSummary : previousLabel;
                             generateButton.Enabled = true;
                             aiSettingsButton.Enabled = true;
                         }
@@ -714,16 +713,16 @@ namespace WordGit
             var progress = new ProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Height = 14 };
             layout.Controls.Add(progress, 0, 1);
             var actions = DialogLayout.Buttons(true);
-            var close = DialogLayout.Button("关闭");
+            var close = DialogLayout.Button(UiText.CommonClose);
             close.Name = "operationClose";
             close.Enabled = false;
             close.Click += (sender, args) => dialog.Close();
-            var cancel = DialogLayout.Button("取消");
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.Name = "operationCancel";
             cancel.Click += (sender, args) =>
             {
                 cancel.Enabled = false;
-                status.Text = "正在取消…";
+                status.Text = UiText.ProgressCancelling;
                 cancellation.Cancel();
             };
             actions.Controls.Add(close);

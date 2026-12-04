@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
 </head>
 <body class="dialog">
@@ -10,22 +11,22 @@
         <div class="ai-bar">
             <label id="label" class="hint" style="margin:0"></label>
             <div id="aiActions" class="ai-actions" style="display:none">
-                <button id="aiGenerate" type="button" class="small">自动摘要</button>
+                <button id="aiGenerate" type="button" class="small" data-text="commit.autoSummary"></button>
                 <button id="aiToggle" type="button" class="small">AI 设置</button>
             </div>
         </div>
         <input id="value" type="text">
         <div id="aiPanel" class="ai-panel" style="display:none">
             <div class="field">
-                <label>服务预设</label>
+                <label data-text="ai.preset"></label>
                 <select id="aiPreset"></select>
             </div>
             <div class="field">
-                <label>接口地址</label>
+                <label data-text="ai.baseUrl"></label>
                 <input id="aiBaseUrl" type="text" placeholder="https://api.deepseek.com/v1">
             </div>
             <div class="field">
-                <label>模型名称</label>
+                <label data-text="ai.model"></label>
                 <input id="aiModel" type="text" placeholder="deepseek-chat">
             </div>
             <div class="field">
@@ -33,14 +34,14 @@
                 <input id="aiKey" type="password" placeholder="本地 Ollama 可留空">
             </div>
             <div class="field">
-                <label>生成风格</label>
+                <label data-text="ai.style"></label>
                 <select id="aiStyle">
-                    <option value="detailed">标题 + 简短要点（推荐）</option>
-                    <option value="concise">仅简洁标题</option>
+                    <option value="detailed" data-text="ai.styleDetailed"></option>
+                    <option value="concise" data-text="ai.styleConcise"></option>
                 </select>
             </div>
             <div class="row end" style="margin-top:8px">
-                <button id="aiClear" type="button" class="small">清除配置</button>
+                <button id="aiClear" type="button" class="small" data-text="ai.clear"></button>
                 <button id="aiSave" type="button" class="small primary">保存设置</button>
             </div>
             <div class="ai-note">仅在点击生成时发送精简变动文本；使用本地 Ollama 可完全离线。</div>
@@ -53,10 +54,11 @@
         <div id="error" class="error"></div>
     </div>
     <div class="buttons">
-        <button id="cancel">取消</button>
+        <button id="cancel" data-text="common.cancel"></button>
         <button id="ok" class="primary">确定</button>
     </div>
     <script>
+        WordGit.applyText();
         var data = WordGit.dialogData();
         var value = document.getElementById("value"), detail = document.getElementById("detail");
         var aiStatus = document.getElementById("aiStatus"), errorBox = document.getElementById("error");
@@ -64,7 +66,7 @@
         value.value = data.value || "";
         if (data.multiline) {
             document.getElementById("detailBox").style.display = "block";
-            document.getElementById("detailLabel").textContent = data.detailLabel || "详细内容";
+            document.getElementById("detailLabel").textContent = data.detailLabel || WordGit.T("commit.detailName");
         }
         if (data.ok) document.getElementById("ok").textContent = data.ok;
 
@@ -90,7 +92,7 @@
 
             function refreshAiUi() {
                 var cfg = WordGit.aiSettings();
-                aiGenerate.textContent = WordGit.isAiConfigured(cfg) ? "AI 生成" : "自动摘要";
+                aiGenerate.textContent = WordGit.T(WordGit.isAiConfigured(cfg) ? "commit.aiGenerate" : "commit.autoSummary");
                 aiBaseUrl.value = cfg.baseUrl;
                 aiModel.value = cfg.model;
                 aiKey.value = cfg.apiKey;
@@ -121,21 +123,21 @@
                 WordGit.saveAiSettings({ baseUrl: url, model: model, apiKey: key, style: aiStyle.value });
                 aiPanel.style.display = "none";
                 refreshAiUi();
-                aiStatus.textContent = "已保存 AI 配置，点击「AI 生成」即可自动总结改动。";
+                aiStatus.textContent = WordGit.T("commit.aiSaved");
             };
             document.getElementById("aiClear").onclick = function () {
                 WordGit.clearAiSettings();
                 errorBox.textContent = "";
                 aiPanel.style.display = "none";
                 refreshAiUi();
-                aiStatus.textContent = "已清除 AI 配置，将使用本地改动摘要。";
+                aiStatus.textContent = WordGit.T("commit.aiCleared");
             };
             aiGenerate.onclick = async function () {
                 errorBox.textContent = "";
                 aiGenerate.disabled = true;
                 aiToggle.disabled = true;
-                aiGenerate.textContent = "生成中…";
-                aiStatus.textContent = "正在分析与上次提交的改动…";
+                aiGenerate.textContent = WordGit.T("commit.generating");
+                aiStatus.textContent = WordGit.T("commit.analyzing");
                 try {
                     var result = await WordGit.generateCommitMessage(data.diffDocument, data.diffSnapshot, data.documentName, cachedDiff);
                     cachedDiff = result.diff;

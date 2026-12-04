@@ -83,7 +83,7 @@ window.onerror = function (message, source, line) {
         $("accept").disabled = $("reject").disabled = !reviewAction;
         $("filter").disabled = !reviewReady;
         var commitView = display() && display().commit;
-        $("commit").textContent = commitView ? commitView.label : "提交版本";
+        $("commit").textContent = commitView ? commitView.label : WG.T("pane.commit");
         $("commit").title = commitView ? commitView.tooltip : "";
         $("commit").disabled = !ready || view.readOnly || (merging && (!reviewReady || resolving || remaining > 0));
         $("compareLatest").disabled = !ready || !status.head;
@@ -95,12 +95,12 @@ window.onerror = function (message, source, line) {
         $("branchFilter").disabled = !ready || !status.branches.length;
         $("preview").disabled = !ready || graphLoading || ids.length !== 1;
         $("compare").disabled = !ready || graphLoading || !ids.length;
-        $("compare").textContent = ids.length === 2 ? "对比两版" : "对比当前稿";
+        $("compare").textContent = WG.T(ids.length === 2 ? "pane.compareSelected" : "pane.compareCurrent");
         var hint = $("historyStatus");
-        var hintText = graphError || (loading || graphLoading ? "正在读取提交记录…" :
+        var hintText = graphError || (loading || graphLoading ? WG.T("pane.loadingCommits") :
             visibleHistory.length === 0 ? "" :
             ids.length === 2 ? "已选中两版，可以对比。" :
-            visibleHistory.length + " 条提交 · 双击预览 · 右键更多");
+            WG.T("pane.count", visibleHistory.length));
         hint.textContent = hintText;
         hint.classList.toggle("error", !!graphError);
         hint.hidden = !hintText;
@@ -120,16 +120,16 @@ window.onerror = function (message, source, line) {
         var position = list.scrollTop;
         var revisions = items.filter(function (entry) { return !entry.comment; }).length;
         var comments = items.length - revisions;
-        $("reviewTitle").textContent = !reviewReady && view.doc ? "批注与修订 · 稍后重试" :
-            pendingMerge() ? "剩余修订 " + remaining + " 条 · 批注 " + comments : "批注 " + comments + " · 修订 " + revisions;
+        $("reviewTitle").textContent = !reviewReady && view.doc ? WG.T("pane.reviewRetry") :
+            pendingMerge() ? WG.T("pane.reviewMerging", remaining, comments) : WG.T("pane.reviewCounts", comments, revisions);
         list.setAttribute("aria-busy", view.doc && !reviewReady ? "true" : "false");
         if (!shown.length) {
             list.innerHTML = '<div class="empty">' + (!view.doc ? "请先打开文档" :
-                !reviewReady ? "正在读取批注与修订…" : "没有" + $("filter").selectedOptions[0].text.replace("全部", "批注或修订")) + "</div>";
+                !reviewReady ? WG.T("pane.loadingReview") : "没有" + $("filter").selectedOptions[0].text.replace(WG.T("pane.filterAll"), "批注或修订")) + "</div>";
         } else {
             list.innerHTML = shown.map(function (item) {
                 var index = items.indexOf(item), selected = item === selectedItem;
-                var detail = [item.author || "未知", item.page > 0 ? "第 " + item.page + " 页" : ""].filter(Boolean).join(" · ");
+                var detail = [item.author || "未知", item.page > 0 ? WG.T("review.page", item.page) : ""].filter(Boolean).join(" · ");
                 var caption = item.comment ? detail : item.kind + " · " + detail;
                 return '<div class="review-item' + (selected ? " selected" : "") + '" role="option" aria-selected="' + selected +
                     '" tabindex="0" data-index="' + index + '" title="' + WG.escape(caption + "\n" + item.text) + '">' +
@@ -183,16 +183,16 @@ window.onerror = function (message, source, line) {
             WG.resolveItem(view.doc, current, accept);
             loadItems(view);
             if (!reviewReady) {
-                $("reviewStatus").textContent = "已处理，请刷新列表。";
+                $("reviewStatus").textContent = WG.T("pane.handled");
                 return;
             }
             var revisions = items.filter(function (item) { return !item.comment; });
             selectedItem = revisions[ordinal] || revisions[0] || null;
             if (selectedItem) {
                 WG.goToItem(view.doc, selectedItem);
-                $("reviewStatus").textContent = accept ? "已接受，定位下一条。" : "已拒绝，定位下一条。";
+                $("reviewStatus").textContent = WG.T(accept ? "pane.accepted" : "pane.rejected");
             } else {
-                $("reviewStatus").textContent = remaining ? "请在 WPS 的「审阅」中处理剩余修订。" : "修订已全部处理。";
+                $("reviewStatus").textContent = remaining ? "请在 WPS 的「审阅」中处理剩余修订。" : WG.T("pane.allResolved");
             }
         } catch (error) {
             $("reviewStatus").textContent = WG.errorText(error);
@@ -223,7 +223,7 @@ window.onerror = function (message, source, line) {
 
     function showStatus(view) {
         var lines = display();
-        var branch = lines ? lines.branch.label : "当前分支 —";
+        var branch = lines ? lines.branch.label : WG.T("pane.noBranch");
         $("branch").textContent = $("branch").title = branch;
         var location = status && status.historyPath || view.path || view.name || "";
         $("file").textContent = location.replace(/^.*[\\/]/, "");
@@ -235,7 +235,7 @@ window.onerror = function (message, source, line) {
         if (!view.doc) text = "未打开文档";
         else if (view.error) { text = view.error; tone = "error"; }
         else if (status && status.workingView && (status.session || !loading)) line = status.workingView[view.saved ? "saved" : "unsaved"];
-        else if (loading) text = "正在检查修改…";
+        else if (loading) text = WG.T("pane.checking");
         else { text = "无法读取文档状态"; tone = "error"; }
         if (line) tone = line.tone;
         working.textContent = line ? line.label : text;
@@ -251,7 +251,7 @@ window.onerror = function (message, source, line) {
     function showBranches(rememberedBranch) {
         var filter = $("branchFilter");
         var selected = rememberedBranch == null ? filter.value : rememberedBranch;
-        var options = display() && display().branchFilter || [{ value: "", label: "全部分支" }];
+        var options = display() && display().branchFilter || [{ value: "", label: WG.T("pane.allBranches") }];
         filter.innerHTML = options.map(function (option) {
             return '<option value="' + WG.escape(option.value) + '">' + WG.escape(option.label) + "</option>";
         }).join("");
@@ -270,7 +270,7 @@ window.onerror = function (message, source, line) {
         } catch (error) {
             if (generation === graphGeneration) {
                 graphError = WG.errorText(error);
-                renderGraph([], [], [], "未能加载提交记录");
+                renderGraph([], [], [], WG.T("pane.loadFailed"));
             }
         } finally {
             if (generation === graphGeneration) {
@@ -298,7 +298,7 @@ window.onerror = function (message, source, line) {
         $("reviewStatus").textContent = "";
         setReviewExpanded(false);
         showBranches();
-        renderGraph([], [], [], view.path ? "正在读取提交记录…" : "保存文档后即可提交版本。");
+        renderGraph([], [], [], view.path ? WG.T("pane.loadingCommits") : "保存文档后即可提交版本。");
     }
 
     async function load() {
@@ -325,7 +325,7 @@ window.onerror = function (message, source, line) {
             status = null;
             showBranches();
             graphError = WG.errorText(error);
-            renderGraph([], [], [], "未能加载提交记录");
+            renderGraph([], [], [], WG.T("pane.loadFailed"));
             loadItems(view);
         } finally {
             loading = false;
@@ -385,7 +385,7 @@ window.onerror = function (message, source, line) {
         var single = ids.length === 1;
         menu.querySelector('[data-action="preview"]').disabled = !single;
         var compareBtn = $("menuCompare");
-        compareBtn.textContent = ids.length === 2 ? "对比两版" : "对比当前稿";
+        compareBtn.textContent = WG.T(ids.length === 2 ? "pane.compareSelected" : "pane.compareCurrent");
         compareBtn.disabled = !ids.length;
         menu.querySelector('[data-action="summary"]').disabled = !single;
         menu.querySelector('[data-action="export"]').disabled = !single;

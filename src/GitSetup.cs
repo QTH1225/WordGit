@@ -37,7 +37,7 @@ namespace WordGit
         internal static void Install(IWin32Window owner, string archive, Action finished = null)
         {
             var operation = Guid.NewGuid().ToString("N");
-            Dialogs.ShowBackgroundOperation(owner, archive == null ? "下载 Git" : "安装 Git", async token =>
+            Dialogs.ShowBackgroundOperation(owner, archive == null ? UiText.GitDownload : UiText.GitInstall, async token =>
             {
                 if (token.CanBeCanceled)
                     token.Register(() =>
@@ -59,7 +59,7 @@ namespace WordGit
 
         internal GitSetupDialog(string reason)
         {
-            Text = "WordGit · 安装 Git";
+            Text = UiText.GitTitle;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterParent;
@@ -82,13 +82,13 @@ namespace WordGit
             layout.Controls.Add(note, 0, 1);
 
             var actions = DialogLayout.Buttons(true);
-            var cancel = DialogLayout.Button("取消");
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.Name = "gitSetupCancel";
             cancel.DialogResult = DialogResult.Cancel;
             var local = DialogLayout.Button("选择本地压缩包…");
             local.Name = "gitSetupLocal";
             local.Click += (sender, args) => ChooseArchive();
-            var download = DialogLayout.Button("自动下载");
+            var download = DialogLayout.Button(UiText.GitAutoDownload);
             download.Name = "gitSetupDownload";
             download.Click += (sender, args) => { Archive = null; DialogResult = DialogResult.OK; };
             actions.Controls.Add(cancel);
@@ -110,7 +110,7 @@ namespace WordGit
         {
             using (var picker = new OpenFileDialog
             {
-                Title = "选择 MinGit 压缩包（MinGit-*-64-bit.zip）",
+                Title = UiText.GitPickArchive,
                 Filter = "MinGit 压缩包 (MinGit-*.zip)|MinGit-*.zip|ZIP 文件 (*.zip)|*.zip",
                 CheckFileExists = true
             })

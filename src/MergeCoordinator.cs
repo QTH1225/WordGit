@@ -21,7 +21,7 @@ namespace WordGit
         internal void MergeBranch(object document, string path, string historyPath, string source)
         {
             CheckMergeTarget(path);
-            context.RunInBackground(historyPath, "合并分支", token => GenerateBranchMerge(document, path,
+            context.RunInBackground(historyPath, UiText.ActionMergeBranch, token => GenerateBranchMerge(document, path,
                 source, null), false, initialStatus: "正在生成 Word 修订合并稿…");
         }
 
@@ -42,13 +42,13 @@ namespace WordGit
         {
             WordDocuments.EnsureReplaceable(path);
             if (ServiceClient.Connect().Status(path).WorkingState == "changed")
-                throw new InvalidOperationException("请先提交当前分支的修改，再生成合并稿。");
+                throw new InvalidOperationException(UiText.MergeCommitFirst);
         }
 
         internal async Task<string> GenerateBranchMerge(object document, string path, string source, string submitted)
         {
             if (!(bool)((dynamic)document).Saved)
-                throw new InvalidOperationException("请先提交当前分支的修改，再生成合并稿。");
+                throw new InvalidOperationException(UiText.MergeCommitFirst);
             CheckMergeTarget(path);
             var client = Kernel;
             var plan = await Task.Run(() => client.MergeContext(path, source, submitted));
@@ -136,10 +136,10 @@ namespace WordGit
                 WordDocuments.EnsureReplaceable(path);
                 if (!(bool)((dynamic)document).Saved || Kernel.Status(path).WorkingState == "changed")
                 {
-                    message = context.AskCommitMessage(document, path, "提交当前稿并继续返稿合并", "");
+                    message = context.AskCommitMessage(document, path, UiText.ImportCommitFirstTitle, "");
                     if (message == null) return false;
                     if (!String.Equals(WordDocuments.LocalPath(document), path, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("当前稿路径已变化，请重新选择返稿。");
+                        throw new InvalidOperationException(UiText.ImportPathChanged);
                     WordDocuments.SaveDocument(document);
                     author = context.Author;
                 }
@@ -175,14 +175,13 @@ namespace WordGit
         internal static void CheckReviewComplete(object document)
         {
             if (WordDocuments.DocumentRevisionCount(document) > 0 || WordDocuments.ReviewItems(document).Any(item => !item.IsComment))
-                throw new InvalidOperationException("合并稿仍有待处理的修订，请先逐条接受或拒绝。");
+                throw new InvalidOperationException(UiText.MergeUnresolved);
         }
 
-        internal void FinishWorkingCopyMerge(object document, string path, PendingReview review)
+        // `dialog` is the draft's status.view.commitDialog: "确认合并到「分支」" and the default message.
+        internal void FinishWorkingCopyMerge(object document, string path, PendingReview review, CommitDialogView dialog)
         {
-            var fromBranch = review.SourceBranch != null && !review.SourceBranch.StartsWith(ReferenceText.ReviewArchivePrefix, StringComparison.Ordinal);
-            var summary = fromBranch ? "合并分支 " + ReferenceText.Label(review.SourceBranch) : "合并返稿";
-            var message = Dialogs.Ask(Word.Owner, "确认合并到「" + review.Branch + "」", summary);
+            var message = Dialogs.Ask(Word.Owner, dialog.Title, dialog.DefaultMessage, false, null, dialog.Ok);
             if (message == null) return;
             WordDocuments.SaveDocument(document);
             var author = context.Author;

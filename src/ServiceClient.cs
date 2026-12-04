@@ -240,9 +240,9 @@ namespace WordGit
             return Json.String(Call("branch/create", Args("document", document, "name", name, "revision", revision, "author", author)), "message");
         }
 
-        internal string[] DeletableBranches(string document)
+        internal DeletableBranch[] DeletableBranches(string document)
         {
-            return Json.Strings(Call("branch/deletable", Args("document", document)), "branches");
+            return DeletableBranch.List(Call("branch/deletable", Args("document", document)));
         }
 
         internal string DeleteBranch(string document, string name, string author)

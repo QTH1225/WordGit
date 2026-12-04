@@ -85,7 +85,7 @@ namespace WordGit
                 if (GitSetup.IsMissingGit(error))
                 {
                     // No Git yet: offer the download instead of a dead-end message.
-                    try { GitSetup.Offer(Word.Owner, "这项操作需要 Git，但这台电脑上还没有可用的 Git。"); }
+                    try { GitSetup.Offer(Word.Owner, UiText.GitMissing); }
                     catch (Exception offerError) { AppPaths.LogError("offer git: " + offerError); }
                     return;
                 }
@@ -151,7 +151,7 @@ namespace WordGit
         {
             if (review != null) return review.Original;
             if (AppPaths.IsSessionFile(documentPath))
-                throw new InvalidOperationException("这是 WordGit 生成的临时预览或比较稿，没有自己的版本历史。如需保留，请先「另存为」到其他位置。");
+                throw new InvalidOperationException(UiText.DocumentSessionFile);
             return documentPath;
         }
 

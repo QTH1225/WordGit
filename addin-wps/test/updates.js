@@ -50,11 +50,14 @@ async function run() {
             return {status: 200, ok: true, text: async () => JSON.stringify(releases)};
         }
     };
-    const inject = () => vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/updates.js"), "utf8"), {
-        window: win, AbortController,
-        setTimeout: (fn, delay) => { if (delay === 5000) scheduled.push(fn); },
-        clearTimeout: () => {}
-    });
+    const inject = () => {
+        for (const file of ["../js/strings.js", "../js/updates.js"])
+            vm.runInNewContext(fs.readFileSync(path.join(__dirname, file), "utf8"), {
+                window: win, AbortController,
+                setTimeout: (fn, delay) => { if (delay === 5000) scheduled.push(fn); },
+                clearTimeout: () => {}
+            });
+    };
     inject();
     const wg = win.WordGit;
     assert.equal(wg.updatePreferences().beta, false);
@@ -127,13 +130,15 @@ async function run() {
         app: () => ({}), showNotices: () => {}, showPane: () => {}, showUpdates: () => {},
         scheduleUpdateCheck: () => { requested++; }
     } };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/ribbon.js"), "utf8"), {window: ribbon, setTimeout: () => {}});
+    for (const file of ["../js/ribbon-buttons.js", "../js/ribbon.js"])
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, file), "utf8"), {window: ribbon, setTimeout: () => {}});
     ribbon.OnAddinLoad({});
     assert.equal(requested, 0);
     ribbon.OnAction({Id: "WordGitUpdates"});
-    assert.equal(requested, 0);
+    assert.equal(requested, 0, "An id without a ribbon button does nothing");
     ribbon.OnAction({Id: "WordGitHistory"});
     assert.equal(requested, 1);
+    assert.equal(ribbon.GetImage({Id: "WordGitHistory"}), "images/graph.svg");
     console.log("PASS: WPS stable/Beta ordering, downloads, later and ignore choices, higher releases and manual checks");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

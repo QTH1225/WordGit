@@ -77,7 +77,19 @@
         await step("service.info", async function () {
             var info = await WG.call("info", {});
             check(info.service === "wordgit", "服务标识");
+            check(/[\\/]logs$/.test(info.logDirectory || ""), "日志目录：" + info.logDirectory);
+            check(info.git && /^当前 Git：/.test(info.git.summary) && info.git.summary === "当前 Git：" + info.git.describe, "Git 描述：" + (info.git && info.git.summary));
             return { version: info.version, os: info.os };
+        });
+
+        await step("ribbon.buttons", async function () {
+            // ribbon.xml and js/ribbon-buttons.js come from ui/ribbon.json; every button must reach a flow.
+            var ids = Object.keys(WG.ribbonButtons || {});
+            check(ids.length === 20, "功能区按钮数：" + ids.length);
+            var missing = ids.filter(function (id) { return typeof WG[WG.ribbonButtons[id].action] !== "function"; });
+            check(!missing.length, "按钮没有对应流程：" + missing.join(","));
+            check(WG.T("common.cancel") === "取消" && WG.T("branch.onlyOne", "main") === "当前只有「main」分支。请先新建分支。", "共用文字");
+            return { buttons: ids.length };
         });
 
         await step("commit.first", async function () {
@@ -106,6 +118,7 @@
             check(view.commit.label === "提交版本", "提交按钮：" + view.commit.label);
             check(view.commitDialog.title === "提交到「" + name(docPath) + "」 · main" && view.commitDialog.ok === "提交", "提交对话框：" + view.commitDialog.title);
             check(view.branchFilter[0].value === "" && view.branchFilter[0].label === "全部分支", "分支筛选首项");
+            check(view.switchDialog.title === "切换前提交到「main」" && view.switchDialog.defaultMessage === "切换前保存当前稿", "切换前提交：" + view.switchDialog.title);
             var entry = status.history[0];
             check(entry.shortId === entry.id.substring(0, 8), "shortId");
             check(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(entry.dateText), "dateText：" + entry.dateText);
@@ -204,6 +217,8 @@
             check(status.review && status.review.source_branch === "review", "合并稿应关联原稿");
             check(status.view.pendingMerge === true && status.view.branch.label === "合入分支  main", "合并稿的分支行：" + status.view.branch.label);
             check(status.view.commit.label === "完成合并" && status.view.commitDialog.ok === "完成合并", "合并稿的提交按钮");
+            check(status.view.commitDialog.title === "确认合并到「main」" && status.view.commitDialog.defaultMessage === "合并分支 review",
+                "合并稿的完成对话框：" + status.view.commitDialog.title + " / " + status.view.commitDialog.defaultMessage);
             check(status.workingView.saved.label === "合并审阅稿" && status.workingView.saved.tone === "dirty", "合并稿的状态行");
             // The reference document listing main's own changes is open too; close it unsaved.
             var docs = [];
@@ -248,6 +263,8 @@
         await step("branch.delete-merged", async function () {
             var deletable = await WG.call("branch/deletable", { document: docPath });
             check(deletable.branches.indexOf("review") >= 0, "review 已合入，应可删除");
+            var item = deletable.items.find(function (entry) { return entry.name === "review"; });
+            check(item && item.confirm.indexOf("删除已合入「main」的分支「review」？\n最后一次提交  " + item.shortId) === 0, "删除确认：" + (item && item.confirm));
             return (await WG.call("branch/delete", { document: docPath, name: "review" })).message;
         });
 

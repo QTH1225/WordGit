@@ -89,19 +89,20 @@ header button { margin: 0; padding: 4px 7px; }
     .ctx-sep { background: #404040; }
 }
 </style>
+<script src="../js/strings.js"></script>
 <script src="../js/core.js"></script>
 <script src="../js/flows.js"></script>
 </head>
 <body>
 <main>
-<section aria-label="项目文件">
-  <header><strong>项目文件</strong><button id="choose" type="button">打开文件夹</button><button id="refresh" type="button">刷新</button></header>
-  <div id="path-bar"><span class="path-label">当前文件夹</span><input id="root-path" type="text" readonly aria-label="当前文件夹路径" placeholder="尚未选择文件夹"><button id="copy-path" type="button" title="复制当前文件夹路径">复制</button></div>
+<section data-text-aria="workspace.files">
+  <header><strong data-text="workspace.files"></strong><button id="choose" type="button" data-text="workspace.chooseFolder"></button><button id="refresh" type="button" data-text="common.refresh"></button></header>
+  <div id="path-bar"><span class="path-label" data-text="workspace.currentFolder"></span><input id="root-path" type="text" readonly data-text-aria="workspace.pathName" data-text-placeholder="workspace.noFolder"><button id="copy-path" type="button" data-text-title="workspace.copyPathName" data-text="workspace.copy"></button></div>
   <div id="project-bar" hidden><span id="project-status"></span><button id="project-action" type="button"></button></div>
   <div id="tree"></div>
 </section>
-<section aria-label="文档标签">
-  <header><strong>文档标签</strong><button id="add" type="button">打开文件…</button></header>
+<section data-text-aria="workspace.tabs">
+  <header><strong data-text="workspace.tabs"></strong><button id="add" type="button" data-text="workspace.openFile"></button></header>
   <div id="external"></div>
 </section>
 <p id="status" role="status" hidden></p>
@@ -111,6 +112,7 @@ header button { margin: 0; padding: 4px 7px; }
 (function () {
     "use strict";
     var WG = window.WordGit;
+    WG.applyText();
     var MAX_HISTORY = 20;
     var root = "";
     var currentProject = null;
@@ -167,7 +169,7 @@ header button { margin: 0; padding: 4px 7px; }
                 await WG.open(path, false);
             } else if (refTypes.indexOf(type) >= 0) {
                 await WG.call("workspace/open", { path: path });
-            } else throw new Error("不支持在项目管理中打开这种文件。");
+            } else throw new Error(WG.T("workspace.unsupported"));
         } catch (error) { note(WG.errorText(error)); return false; }
         return true;
     }
@@ -196,7 +198,7 @@ header button { margin: 0; padding: 4px 7px; }
         label.textContent = view.label;
         label.className = view.tone === "warning" ? "warn" : "linked";
         label.title = view.tooltip;
-        at("project-action").textContent = "项目概览";
+        at("project-action").textContent = WG.T("project.overview");
     }
     var BADGE_CLASSES = { dirty: "changed", muted: "untracked" };
     function fileRow(name, path, current, isHistory, entry) {
@@ -243,7 +245,7 @@ header button { margin: 0; padding: 4px 7px; }
             close.type = "button";
             close.className = "tab-close";
             close.textContent = "×";
-            close.title = "关闭 " + name;
+            close.title = WG.T("workspace.closeTab", name);
             close.setAttribute("aria-label", close.title);
             close.addEventListener("click", function () {
                 note("");
@@ -299,7 +301,7 @@ header button { margin: 0; padding: 4px 7px; }
                 box.remove();
             }
             note(notice);
-        } catch (error) { note("复制失败：" + WG.errorText(error)); }
+        } catch (error) { note(WG.T("workspace.copyFailed", WG.errorText(error))); }
     }
     function showTreeMenu(event, actions) {
         event.preventDefault();
@@ -327,7 +329,7 @@ header button { margin: 0; padding: 4px 7px; }
         menu.style.top = y + "px";
     }
     async function list(path, destination, isRoot) {
-        destination.textContent = "正在加载…";
+        destination.textContent = WG.T("workspace.loading");
         try {
             var result = await WG.call("workspace/list", { folder: path });
             if (isRoot) updateProjectBar(result.project);
@@ -338,18 +340,18 @@ header button { margin: 0; padding: 4px 7px; }
                     var upRow = document.createElement("button");
                     upRow.type = "button";
                     upRow.className = "row parent-row";
-                    upRow.title = "双击返回上级文件夹：" + parent;
+                    upRow.title = WG.T("workspace.parentTip", parent);
                     upRow.appendChild(fileIcon(parent, true));
                     var upLabel = document.createElement("span");
                     upLabel.className = "name";
-                    upLabel.textContent = "..（上级目录）";
+                    upLabel.textContent = WG.T("workspace.parent");
                     upRow.appendChild(upLabel);
                     upRow.addEventListener("dblclick", function () { note(""); setFolder(parent); });
                     upRow.addEventListener("keydown", function (event) {
                         if (event.key === "Enter") { event.preventDefault(); note(""); setFolder(parent); }
                     });
                     upRow.addEventListener("contextmenu", function (event) {
-                        showTreeMenu(event, [{ label: "返回上级文件夹", run: function () { note(""); setFolder(parent); } }]);
+                        showTreeMenu(event, [{ label: WG.T("workspace.up"), run: function () { note(""); setFolder(parent); } }]);
                     });
                     destination.appendChild(upRow);
                 }
@@ -372,7 +374,7 @@ header button { margin: 0; padding: 4px 7px; }
                 var row = document.createElement("button");
                 row.type = "button";
                 row.className = "row folder-row";
-                row.title = entry.path + "\n单击展开，双击进入";
+                row.title = WG.T("workspace.folderTip", entry.path);
                 row.appendChild(fileIcon(entry.path, true));
                 var nameSpan = document.createElement("span");
                 nameSpan.className = "name";
@@ -417,10 +419,10 @@ header button { margin: 0; padding: 4px 7px; }
                 });
                 head.addEventListener("contextmenu", function (event) {
                     showTreeMenu(event, [
-                        { label: "进入此文件夹", run: function () { note(""); setFolder(entry.path); } },
-                        { label: expanded ? "收起文件夹" : "展开文件夹", run: toggleFolder },
+                        { label: WG.T("workspace.enter"), run: function () { note(""); setFolder(entry.path); } },
+                        { label: WG.T(expanded ? "workspace.collapse" : "workspace.expand"), run: toggleFolder },
                         "-",
-                        { label: "复制路径", run: function () { copyPathText(entry.path, "已复制文件夹路径。"); } }
+                        { label: WG.T("workspace.copyPath"), run: function () { copyPathText(entry.path, WG.T("workspace.folderCopied")); } }
                     ]);
                 });
                 head.appendChild(caret);
@@ -432,7 +434,7 @@ header button { margin: 0; padding: 4px 7px; }
             if (result.truncated) {
                 var info = document.createElement("div");
                 info.className = "tree-note";
-                info.textContent = "仅显示前 " + (result.limit || 500) + " 项（其余已省略）";
+                info.textContent = WG.T("workspace.truncated", result.limit || 500);
                 destination.appendChild(info);
             }
             return true;
@@ -455,7 +457,7 @@ header button { margin: 0; padding: 4px 7px; }
         root = path;
         if (root) app.PluginStorage.setItem(folderKey, root);
         at("root-path").value = root || "";
-        at("root-path").title = root || "点击「打开文件夹」选择目录";
+        at("root-path").title = root || WG.T("workspace.chooseHint");
         at("refresh").disabled = !root;
         at("copy-path").disabled = !root;
         updateProjectBar(null);
@@ -522,7 +524,7 @@ header button { margin: 0; padding: 4px 7px; }
             var divider = document.createElement("div");
             divider.className = "tab-divider";
             var heading = document.createElement("span");
-            heading.textContent = "最近关闭";
+            heading.textContent = WG.T("workspace.recent");
             var clear = document.createElement("button");
             clear.type = "button";
             clear.className = "tab-clear";
@@ -556,8 +558,8 @@ header button { margin: 0; padding: 4px 7px; }
                 input.select();
                 document.execCommand("copy");
             }
-            note("已复制当前文件夹路径。");
-        } catch (error) { note("复制失败：" + WG.errorText(error)); }
+            note(WG.T("workspace.pathCopied"));
+        } catch (error) { note(WG.T("workspace.copyFailed", WG.errorText(error))); }
     });
     at("refresh").addEventListener("click", function () { setFolder(root); });
     at("project-action").addEventListener("click", async function () {
@@ -567,7 +569,7 @@ header button { margin: 0; padding: 4px 7px; }
         setFolder(root);
     });
     at("add").addEventListener("click", async function () {
-        var path = WG.pickFile("打开文档", false, "", "*." + wordTypes.join(";*."));
+        var path = WG.pickFile(WG.T("workspace.openDocument"), false, "", "*." + wordTypes.join(";*."));
         if (path && await open(path)) refreshExternal();
     });
     try {

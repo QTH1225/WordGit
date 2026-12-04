@@ -145,7 +145,7 @@ namespace WordGit
             var closed = history.Where(path => CanReopen(path) && !open.Contains(path)).ToList();
             if (closed.Count > 0)
             {
-                tabs.Add(WorkspaceTab.Section("最近关闭"));
+                tabs.Add(WorkspaceTab.Section(UiText.WorkspaceRecent));
                 foreach (var path in closed)
                     tabs.Add(new WorkspaceTab(path, false));
             }
@@ -451,7 +451,7 @@ namespace WordGit
 
         private void PickDocument()
         {
-            using (var picker = new OpenFileDialog { Title = "打开文档",
+            using (var picker = new OpenFileDialog { Title = UiText.WorkspaceOpenDocument,
                 Filter = "文字文档|*" + String.Join(";*", WordExtensions) })
                 if (picker.ShowDialog(word.Owner) == DialogResult.OK)
                     OpenFile(picker.FileName, workspaceFolder);
@@ -476,7 +476,7 @@ namespace WordGit
                     return;
                 }
                 if (!remoteDocument && !IsWordFile(path))
-                    throw new InvalidOperationException("不支持在项目管理中打开这种文件。");
+                    throw new InvalidOperationException(UiText.WorkspaceUnsupported);
             }
 
             workspaceSwitching = true;

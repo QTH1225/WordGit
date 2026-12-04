@@ -60,7 +60,7 @@ namespace WordGit
                         throw new InvalidOperationException("Invalid filtered branch state");
                     Render(history, Path.Combine(args[0], "history-branch-min.png"));
                 }
-                VerifyRibbon();
+                VerifyRibbon(Path.GetDirectoryName(Path.GetFullPath(args[0])));
                 VerifyAiSettingsAndDiffDialogs(args[0]);
                 VerifyRemoteUi(args[0], items, graph);
                 VerifyImportReview(args[0], items, graph);
@@ -306,12 +306,20 @@ namespace WordGit
                 AddedParagraphs = 1,
                 ChangedSections = new[] { "2 实验方法" },
                 SuggestedSubject = "更新「2 实验方法」",
-                DiffText = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述"
+                DiffText = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述",
+                Title = "WordGit · 变更摘要",
+                Heading = "论文.docx · 提交 1a2b3c4d",
+                Subtitle = "建议标题：更新「2 实验方法」",
+                Text = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述"
             };
-            using (var diffDialog = new DiffSummaryDialog("论文.docx · 提交 1a2b3c4d", summary))
+            using (var diffDialog = new DiffSummaryDialog(summary))
             {
                 Render(diffDialog, Path.Combine(output, "diff-summary-dialog.png"));
                 VerifyNoOverlap(diffDialog);
+                if (diffDialog.Text != summary.Title || Named<Label>(diffDialog, "summaryHeading").Text != summary.Heading ||
+                    Named<Label>(diffDialog, "summarySubtitle").Text != summary.Subtitle ||
+                    Named<TextBox>(diffDialog, "summaryText").Text != summary.Text.Replace("\n", Environment.NewLine))
+                    throw new InvalidOperationException("Change summary dialog did not render the kernel view");
             }
         }
 
@@ -1025,7 +1033,7 @@ namespace WordGit
             }
         }
 
-        private static void VerifyRibbon()
+        private static void VerifyRibbon(string repoRoot)
         {
             VerifyRibbonMarkup(RibbonView.Markup());
             var connect = new Connect();
@@ -1033,6 +1041,17 @@ namespace WordGit
                 throw new InvalidOperationException("Ribbon without a host must return the Word markup");
             if (!connect.OnWordGitTabShown(null))
                 throw new InvalidOperationException("Ribbon tab callback must keep WordGitAbout enabled");
+            if (typeof(IWordGitActions).GetMethod("OnMergeReview") != null || typeof(IWordGitActions).GetMethod("OnCheckUpdates") != null)
+                throw new InvalidOperationException("Ribbon callbacks without a button must stay removed");
+            // Both ribbons are generated from ui/ribbon.json: same tab, groups and buttons in the same order.
+            var word = new System.Xml.XmlDocument();
+            word.LoadXml(RibbonView.Markup());
+            var wps = new System.Xml.XmlDocument();
+            wps.Load(Path.Combine(repoRoot, "addin-wps", "ribbon.xml"));
+            Func<System.Xml.XmlDocument, string[]> ids = document => document.SelectNodes("//*[@id]").Cast<System.Xml.XmlElement>()
+                .Select(node => node.LocalName + ":" + node.GetAttribute("id") + ":" + node.GetAttribute("supertip")).ToArray();
+            if (!ids(word).SequenceEqual(ids(wps)) || ids(word).Length != 28)
+                throw new InvalidOperationException("Word and WPS ribbons differ in ids, order or tooltips");
         }
 
         private static void VerifyRibbonMarkup(string markup)

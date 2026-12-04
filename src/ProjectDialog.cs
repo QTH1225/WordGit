@@ -13,9 +13,9 @@ namespace WordGit
     // otherwise it lists the documents with their state and the project-wide actions.
     internal sealed class ProjectDialog : Form
     {
-        internal readonly TextBox Folder = new TextBox { Dock = DockStyle.Fill, AccessibleName = "项目文件夹" };
+        internal readonly TextBox Folder = new TextBox { Dock = DockStyle.Fill, AccessibleName = UiText.ProjectFolder };
         internal readonly ListView Documents = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
-            MultiSelect = false, HideSelection = false, ShowItemToolTips = true, AccessibleName = "项目稿件" };
+            MultiSelect = false, HideSelection = false, ShowItemToolTips = true, AccessibleName = UiText.ProjectDocuments };
         internal ProjectAction Action { get; private set; }
         internal string SelectedFolder { get; private set; }
         internal string SelectedDocument { get; private set; }
@@ -36,7 +36,7 @@ namespace WordGit
         // The document is not in a project: choose the folder that becomes one.
         internal static ProjectDialog ForFolder(string documentFolder)
         {
-            var dialog = new ProjectDialog("WordGit · 设为项目");
+            var dialog = new ProjectDialog(UiText.ProjectCreateTitle);
             var width = DialogLayout.ScaleWidth(600, dialog.Font);
             dialog.ClientSize = new Size(width, 280);
             dialog.MinimumSize = new Size(Math.Min(width, DialogLayout.ScaleWidth(540, dialog.Font)), 280);
@@ -47,29 +47,28 @@ namespace WordGit
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             for (var row = 0; row < 4; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             dialog.Controls.Add(layout);
-            var intro = DialogLayout.Label("当前稿件不在 WordGit 项目中。选择要设为项目的文件夹：");
+            var intro = DialogLayout.Label(UiText.ProjectCreateIntro);
             layout.Controls.Add(intro, 0, 0);
             var folderRow = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, ColumnCount = 2 };
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             dialog.Folder.Text = documentFolder ?? "";
-            var choose = DialogLayout.Button("选择…");
+            var choose = DialogLayout.Button(UiText.CommonChoose);
             choose.Margin = new Padding(8, 0, 0, 0);
             choose.Click += (sender, args) => {
-                using (var picker = new FolderBrowserDialog { Description = "选择要设为 WordGit 项目的文件夹", SelectedPath = dialog.Folder.Text })
+                using (var picker = new FolderBrowserDialog { Description = UiText.ProjectPickFolder, SelectedPath = dialog.Folder.Text })
                     if (picker.ShowDialog(dialog) == DialogResult.OK) dialog.Folder.Text = picker.SelectedPath;
             };
             folderRow.Controls.Add(dialog.Folder, 0, 0);
             folderRow.Controls.Add(choose, 1, 0);
             layout.Controls.Add(folderRow, 0, 1);
-            var note = Note("文件夹（含子文件夹）中的所有 .docx 共用一个历史仓库和一个远程仓库，各自保留独立的分支与版本。" +
-                "已有的单稿件历史会并入项目，提交不变。\r\n\r\n移动或重命名项目内的稿件不会丢失历史；项目文件夹中会生成一个名为 .wordgit 的小文件，请勿删除。");
+            var note = Note(UiText.ProjectCreateNote + "\r\n\r\n" + UiText.ProjectCreateNoteMove);
             note.Name = "projectNote";
             layout.Controls.Add(note, 0, 2);
             var actions = DialogLayout.Buttons(true);
-            var cancel = DialogLayout.Button("取消");
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
-            var accept = DialogLayout.Button("设为项目");
+            var accept = DialogLayout.Button(UiText.ProjectCreate);
             dialog.Folder.TextChanged += (sender, args) => accept.Enabled = !String.IsNullOrWhiteSpace(dialog.Folder.Text);
             accept.Click += (sender, args) => {
                 var folder = dialog.Folder.Text.Trim();
@@ -134,20 +133,20 @@ namespace WordGit
                 documents.Items.Add(item);
             }
             layout.Controls.Add(documents, 0, 2);
-            layout.Controls.Add(DialogLayout.Label("首次提交后自动纳入项目；改名且修改后若失联，可选中点击「关联新路径…」接续历史。"), 0, 3);
+            layout.Controls.Add(DialogLayout.Label(UiText.ProjectOverviewNote), 0, 3);
 
             var actions = DialogLayout.Buttons(true);
-            var close = DialogLayout.Button("关闭");
+            var close = DialogLayout.Button(UiText.CommonClose);
             close.DialogResult = DialogResult.Cancel;
-            var relink = DialogLayout.Button("关联新路径…");
+            var relink = DialogLayout.Button(UiText.ProjectRelink);
             relink.Name = "projectRelink";
-            var open = DialogLayout.Button("打开所选");
+            var open = DialogLayout.Button(UiText.ProjectOpen);
             open.Name = "projectOpen";
-            var receive = DialogLayout.Button("获取新稿件");
+            var receive = DialogLayout.Button(UiText.ProjectReceive);
             receive.Name = "projectReceive";
-            var push = DialogLayout.Button("推送全部");
+            var push = DialogLayout.Button(UiText.ProjectPushAll);
             push.Name = "projectPush";
-            var fetch = DialogLayout.Button("获取全部");
+            var fetch = DialogLayout.Button(UiText.ProjectFetchAll);
             fetch.Name = "projectFetch";
             fetch.Enabled = push.Enabled = linked;
             receive.Enabled = project.IncomingFiles.Any(file => !file.Blocked);
@@ -201,7 +200,7 @@ namespace WordGit
                     layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
                     layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                     picker.Controls.Add(layout);
-                    layout.Controls.Add(DialogLayout.Label("为「" + missing.Path + "」选择改名或移动后的新文档，以接续原有分支和提交历史："), 0, 0);
+                    layout.Controls.Add(DialogLayout.Label(UiText.Format(UiText.ProjectRelinkHint, missing.Path)), 0, 0);
                     var list = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false };
                     list.Items.AddRange(project.Untracked);
                     list.SelectedIndex = 0;
@@ -209,10 +208,10 @@ namespace WordGit
 
                     string chosen = null;
                     var buttons = DialogLayout.Buttons(true);
-                    var cancel = DialogLayout.Button("取消");
+                    var cancel = DialogLayout.Button(UiText.CommonCancel);
                     cancel.DialogResult = DialogResult.Cancel;
-                    var browse = DialogLayout.Button("浏览其他 .docx…");
-                    var confirm = DialogLayout.Button("确认关联");
+                    var browse = DialogLayout.Button(UiText.ProjectRelinkBrowse);
+                    var confirm = DialogLayout.Button(UiText.ProjectRelinkOk);
                     browse.Click += (sender, args) =>
                     {
                         var browsed = BrowseDocx(picker, project.Root);
@@ -247,7 +246,7 @@ namespace WordGit
         {
             using (var dialog = new OpenFileDialog
             {
-                Title = "选择改名或移动后的新稿件",
+                Title = UiText.ProjectRelinkPick,
                 Filter = "Word 文档 (*.docx)|*.docx",
                 InitialDirectory = Directory.Exists(folder) ? folder : ""
             })

@@ -84,9 +84,9 @@ namespace WordGit
                         if (response.StatusCode == HttpStatusCode.NotFound) return NoRelease();
                         if (response.StatusCode == HttpStatusCode.Forbidden || (int)response.StatusCode == 429)
                             return await CheckPublicReleaseAsync(current, beta, client, cancellation).ConfigureAwait(false)
-                                ?? new UpdateResult(UpdateState.RateLimited, "GitHub 暂时限制了更新查询，请稍后重试。");
+                                ?? new UpdateResult(UpdateState.RateLimited, UiText.UpdateRateLimited);
                         if (!response.IsSuccessStatusCode)
-                            return new UpdateResult(UpdateState.Unavailable, "检查更新失败（HTTP " + (int)response.StatusCode + "）。");
+                            return new UpdateResult(UpdateState.Unavailable, UiText.Format(UiText.UpdateHttpFailed, (int)response.StatusCode));
                         return Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false), current, beta);
                     }
                 }
@@ -94,7 +94,7 @@ namespace WordGit
             catch (OperationCanceledException)
             {
                 if (cancellation.IsCancellationRequested) throw;
-                return new UpdateResult(UpdateState.Unavailable, "检查更新超时，请稍后重试。");
+                return new UpdateResult(UpdateState.Unavailable, UiText.UpdateTimeout);
             }
             catch (HttpRequestException)
             {
@@ -107,7 +107,7 @@ namespace WordGit
         private static async Task<UpdateResult> CheckPublicReleaseAsync(string current, bool beta, HttpClient client, CancellationToken cancellation)
         {
             var installed = ReleaseVersion.Parse(current);
-            if (installed == null) return new UpdateResult(UpdateState.Unsupported, "当前版本号无法识别。");
+            if (installed == null) return new UpdateResult(UpdateState.Unsupported, UiText.UpdateBadVersion);
             string page;
             using (var response = await client.GetAsync(AppInfo.ReleasesUrl + "/latest", cancellation).ConfigureAwait(false))
             {
@@ -191,7 +191,7 @@ namespace WordGit
         internal static UpdateResult Parse(string json, string current, bool beta)
         {
             var installed = ReleaseVersion.Parse(current);
-            if (installed == null) return new UpdateResult(UpdateState.Unsupported, "当前版本号无法识别。");
+            if (installed == null) return new UpdateResult(UpdateState.Unsupported, UiText.UpdateBadVersion);
             try
             {
                 var releases = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024 }.DeserializeObject(json) as object[];
@@ -233,14 +233,14 @@ namespace WordGit
         private static UpdateResult VersionStatus(ReleaseVersion installed, ReleaseVersion latest)
         {
             var order = latest.CompareTo(installed);
-            if (order < 0) return new UpdateResult(UpdateState.LocalNewer, "当前版本高于此渠道的最新版本（" + latest.Text + "）。");
-            if (order == 0) return new UpdateResult(UpdateState.Current, "当前已是最新版（" + latest.Text + "）。");
+            if (order < 0) return new UpdateResult(UpdateState.LocalNewer, UiText.Format(UiText.UpdateLocalNewer, latest.Text));
+            if (order == 0) return new UpdateResult(UpdateState.Current, UiText.Format(UiText.UpdateCurrent, latest.Text));
             return null;
         }
 
         private static UpdateResult Available(ReleaseVersion installed, ReleaseVersion latest, string body, string link)
         {
-            var notes = String.IsNullOrWhiteSpace(body) ? "此版本未填写更新日志。" : body.Trim();
+            var notes = String.IsNullOrWhiteSpace(body) ? UiText.UpdateNoNotes : body.Trim();
             if (notes.Length > 24000) notes = notes.Substring(0, 24000) + "\n…";
             return new UpdateResult(UpdateState.Available, "当前版本 " + installed.Text + "  →  新版本 " + latest.Text,
                 latest.Text, notes, link);
@@ -254,12 +254,12 @@ namespace WordGit
 
         private static UpdateResult NoRelease()
         {
-            return new UpdateResult(UpdateState.NoRelease, "当前渠道暂无可用版本。");
+            return new UpdateResult(UpdateState.NoRelease, UiText.UpdateNoRelease);
         }
 
         private static UpdateResult InvalidResponse()
         {
-            return new UpdateResult(UpdateState.Unavailable, "GitHub 返回的数据无法识别，请稍后重试。");
+            return new UpdateResult(UpdateState.Unavailable, UiText.UpdateBadData);
         }
     }
 }

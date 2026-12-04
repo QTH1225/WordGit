@@ -154,10 +154,23 @@ namespace WordGit
         }
     }
 
-    // The commit dialog of a status response: plain commit or finishing a merge draft.
+    // A commit dialog of a status response: plain commit, finishing a merge draft, or committing
+    // before switching branches (Confirm is then the question asked first).
     internal sealed class CommitDialogView
     {
-        internal string Title, DefaultMessage, Ok;
+        internal string Title, DefaultMessage, Ok, Confirm;
+
+        internal static CommitDialogView From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            return new CommitDialogView
+            {
+                Title = Json.String(value, "title"),
+                DefaultMessage = Json.String(value, "defaultMessage") ?? "",
+                Ok = Json.String(value, "ok"),
+                Confirm = Json.String(value, "confirm"),
+            };
+        }
     }
 
     // The `view` of a status response: what the history pane shows besides the graph. A preview
@@ -166,25 +179,20 @@ namespace WordGit
     {
         internal bool PendingMerge;
         internal ViewLine Branch, Remote, Commit;
-        internal CommitDialogView CommitDialog;
+        internal CommitDialogView CommitDialog, SwitchDialog;
         internal BranchOption[] BranchFilter = new BranchOption[0];
 
         internal static StatusView From(Dictionary<string, object> value)
         {
             if (value == null) return null;
-            var dialog = Json.Object(value, "commitDialog");
             return new StatusView
             {
                 PendingMerge = Json.Bool(value, "pendingMerge"),
                 Branch = ViewLine.From(Json.Object(value, "branch")),
                 Remote = ViewLine.From(Json.Object(value, "remote")),
                 Commit = ViewLine.From(Json.Object(value, "commit")),
-                CommitDialog = dialog == null ? null : new CommitDialogView
-                {
-                    Title = Json.String(dialog, "title"),
-                    DefaultMessage = Json.String(dialog, "defaultMessage") ?? "",
-                    Ok = Json.String(dialog, "ok"),
-                },
+                CommitDialog = CommitDialogView.From(Json.Object(value, "commitDialog")),
+                SwitchDialog = CommitDialogView.From(Json.Object(value, "switchDialog")),
                 BranchFilter = BranchOption.List(Json.Array(value, "branchFilter")),
             };
         }
@@ -575,9 +583,29 @@ namespace WordGit
         }
     }
 
+    // A branch already merged into the current one, with the kernel's confirmation text
+    // ("删除已合入「main」的分支「x」？\n最后一次提交  1a2b3c4d。").
+    internal sealed class DeletableBranch
+    {
+        public string Name, ShortId, Confirm;
+
+        internal static DeletableBranch[] List(Dictionary<string, object> value)
+        {
+            var result = new List<DeletableBranch>();
+            foreach (var item in Json.Array(value, "items"))
+            {
+                var entry = item as Dictionary<string, object>;
+                if (entry == null) continue;
+                result.Add(new DeletableBranch { Name = Json.String(entry, "name"), ShortId = Json.String(entry, "shortId"),
+                    Confirm = Json.String(entry, "confirm") });
+            }
+            return result.ToArray();
+        }
+    }
+
     internal sealed class ServiceInfo
     {
-        public string Version, Os, Arch, Home, DataDirectory, Sessions;
+        public string Version, Os, Arch, Home, DataDirectory, Sessions, LogDirectory;
         public GitInfo Git;
 
         internal static ServiceInfo From(Dictionary<string, object> value)
@@ -591,37 +619,19 @@ namespace WordGit
                 Home = Json.String(value, "home"),
                 DataDirectory = Json.String(value, "dataDirectory"),
                 Sessions = Json.String(value, "sessions"),
+                LogDirectory = Json.String(value, "logDirectory"),
                 Git = GitInfo.From(Json.Object(value, "git")),
             };
         }
     }
 
     // The Git the kernel runs: found or not, where it came from (explicit / system / bundled) and
-    // the MinGit version WordGit downloads when there is none.
+    // the MinGit version WordGit downloads when there is none. Describe ("2.47.1（系统已安装）")
+    // and Summary ("当前 Git：…") are the kernel's display text.
     internal sealed class GitInfo
     {
         public bool Found, Downloadable, PinnedInstalled;
-        public string Path, Version, Source, Error, PinnedVersion, PinnedFile;
-
-        internal string SourceLabel
-        {
-            get
-            {
-                switch (Source)
-                {
-                    case "bundled": return "WordGit 下载的 MinGit";
-                    case "explicit": return "WORDGIT_GIT 指定";
-                    case "system": return "系统已安装";
-                    default: return Source ?? "";
-                }
-            }
-        }
-
-        internal string Describe()
-        {
-            if (!Found) return "未找到" + (String.IsNullOrEmpty(PinnedVersion) ? "" : "（可下载 MinGit " + PinnedVersion + "）");
-            return (String.IsNullOrEmpty(Version) ? "未知版本" : Version) + "（" + SourceLabel + "）";
-        }
+        public string Path, Version, Source, Error, PinnedVersion, PinnedFile, Describe, Summary;
 
         internal static GitInfo From(Dictionary<string, object> value)
         {
@@ -637,6 +647,8 @@ namespace WordGit
                 Error = Json.String(value, "error"),
                 PinnedVersion = Json.String(value, "pinnedVersion"),
                 PinnedFile = Json.String(value, "pinnedFile"),
+                Describe = Json.String(value, "describe") ?? "",
+                Summary = Json.String(value, "summary"),
             };
         }
     }
@@ -738,12 +750,19 @@ namespace WordGit
         public int TablesDelta, CommentsDelta, EquationsDelta;
         public string[] ChangedSections;
         public string DiffText, SuggestedSubject, SuggestedBody;
+        // The kernel's `view`: window title, heading ("<文件> · 提交 <短号>"), the suggested-subject line and the text.
+        public string Title, Heading, Subtitle, Text;
 
         internal static DiffSummary From(Dictionary<string, object> value)
         {
             if (value == null) throw new InvalidOperationException("WordGit 服务没有返回变更摘要。");
+            var view = Json.Object(value, "view") ?? new Dictionary<string, object>();
             return new DiffSummary
             {
+                Title = Json.String(view, "title") ?? "WordGit",
+                Heading = Json.String(view, "heading") ?? "",
+                Subtitle = Json.String(view, "subtitle") ?? "",
+                Text = Json.String(view, "text") ?? "",
                 HasHead = Json.Bool(value, "hasHead"),
                 Unchanged = Json.Bool(value, "unchanged"),
                 FormatOnly = Json.Bool(value, "formatOnly"),
@@ -838,19 +857,9 @@ namespace WordGit
         }
     }
 
-    // References rendered by the pane and dialogs.
+    // Checks on branch names typed in dialogs.
     internal static class ReferenceText
     {
-        internal const string RemotePrefix = "refs/remotes/origin/";
-        internal const string ReviewArchivePrefix = "refs/wordgit/reviews/";
-
-        internal static string Label(string reference)
-        {
-            if (reference != null && reference.StartsWith(ReviewArchivePrefix, StringComparison.Ordinal)) return "返稿";
-            return reference != null && reference.StartsWith(RemotePrefix, StringComparison.Ordinal)
-                ? "origin/" + reference.Substring(RemotePrefix.Length) : reference;
-        }
-
         // Branch names collide when they are equal or when one nests folders under the other.
         internal static string Conflict(string name, IEnumerable<string> branches)
         {

@@ -1,13 +1,13 @@
 # 开发与验证
 
-需要 Windows、.NET Framework 4.8、[Rust 工具链](https://rustup.rs/)（编译内核 `wordgit.exe`），以及 Git 2.46+（系统 Git，或用 `wordgit.exe git install` 下载的 MinGit）。真机测试还需要桌面版 Microsoft Word。
+需要 Windows、.NET Framework 4.8、[Rust 工具链](https://rustup.rs/)（编译内核 `wordgit.exe`），以及 Git 2.46+（系统 Git，或用 `wordgit.exe git install` 下载的 MinGit）。真机测试还需要桌面版 Microsoft Word。`scripts\build.ps1` 用 Node.js 核对生成的界面文件（见[共用界面定义](#共用界面定义功能区与文字)），没有 Node.js 时只给出警告，Linux 检查仍会执行。
 
 本地开发与 CI 共用以下版本配置。Rustup 从仓库根目录的 `rust-toolchain.toml` 自动选择工具链。
 
 | 工具 | 版本文件 | 说明 |
 |---|---|---|
 | Rust | `rust-toolchain.toml` | Windows/macOS 本机在仓库目录运行 `rustup install` 安装；Linux 容器构建时读取；`docker/wps-linux/Dockerfile` 的 `rust:` 镜像需同步 |
-| Node.js | `toolchains/.node-version` | Linux 容器内的 WPS 加载项脚本检查与 `addin-wps/test/updates.js` |
+| Node.js | `toolchains/.node-version` | Linux 容器内的 WPS 加载项脚本检查、`addin-wps/test/updates.js` 与 `scripts/generate-ui.js --check`；Windows 本机构建也用它核对生成文件 |
 | Python | `toolchains/.python-version` | Linux 容器、macOS 安装包测试与发布说明提取；容器基于 Debian trixie，构建时会核对其 Python 主次版本 |
 
 升级任一工具时修改对应文件，Rust 升级还需确认 `cargo clippy --workspace --all-targets -- -D warnings` 通过。
@@ -17,7 +17,7 @@
 | 在哪里 | 命令 | 产出 / 用途 |
 |---|---|---|
 | Windows 本机 | `scripts\build.ps1`、`scripts\package.ps1`（见下文） | `bin\WordGit.dll`、`bin\wordgit.exe`、`dist\WordGit-<版本>-Setup.exe` 与 `-windows.zip`，装到本机 Word / WPS 实测 |
-| Linux 开发容器 | `scripts\dev.ps1 check`（Windows）或 `scripts/dev.sh check`（Linux/macOS） | 编码检查、WPS 加载项脚本检查、clippy、内核测试、Linux 安装包安装/升级/卸载测试，与 CI 的 `linux` 任务完全相同 |
+| Linux 开发容器 | `scripts\dev.ps1 check`（Windows）或 `scripts/dev.sh check`（Linux/macOS） | 编码检查、界面生成文件检查、WPS 加载项脚本检查、clippy、内核测试、Linux 安装包安装/升级/卸载测试，与 CI 的 `linux` 任务完全相同 |
 | Linux 开发容器 | `scripts\dev.ps1 package` | `dist/WordGit-<版本>-linux-x86_64.tar.gz`（musl 静态版，与发布流程相同） |
 | Linux WPS 容器 | 见 [docker/wps-linux/README.md](../docker/wps-linux/README.md) | 在 Linux WPS 文字中端到端实测 |
 | macOS 本机 | 见 [MACOS.md](MACOS.md) | macOS 安装包 |
@@ -111,8 +111,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1 -T
 
 Word 加载项（`src/`）的结构：
 
-- `AddIn.cs` 的 `Connect` 只是 COM 入口：GUID、ProgID、DispId 与 Ribbon 回调名保持不变，回调转给下列类；它们共享一个 `AddInContext`（Word 对象、侧栏、操作跟踪、`Guard`/`RunInBackground`/`EnsureIdle`/`RefreshPane` 等），不用静态全局量。
-- `RibbonView`（标记与选项卡回调，标记本身在 `RibbonDefinition`）、`HistoryPaneHost`（每个窗口的提交图侧栏及其按钮动作）、`VersionWorkflow`（提交、版本选择、预览 / 对比 / 另存 / 恢复、改动摘要、分支新建 / 切换 / 删除）、`MergeCoordinator`（分支合并、两版合并、协作拉取、返稿合并、完成合并）、`RemoteWorkflow`（关联 / 克隆 / 获取 / 拉取 / 推送与项目）。
+- `AddIn.cs` 的 `Connect` 只是 COM 入口：GUID、ProgID、DispId 与 Ribbon 回调名保持不变（没有按钮的 `OnMergeReview`/DispId 7 与 `OnCheckUpdates`/DispId 14 已删除，编号不复用），回调转给下列类；它们共享一个 `AddInContext`（Word 对象、侧栏、操作跟踪、`Guard`/`RunInBackground`/`EnsureIdle`/`RefreshPane` 等），不用静态全局量。
+- `RibbonView`（标记与选项卡回调，标记本身在 `RibbonDefinition`，由 `ui/ribbon.json` 生成的 `RibbonMarkup.g.cs` 提供）、`HistoryPaneHost`（每个窗口的提交图侧栏及其按钮动作）、`VersionWorkflow`（提交、版本选择、预览 / 对比 / 另存 / 恢复、改动摘要、分支新建 / 切换 / 删除）、`MergeCoordinator`（分支合并、两版合并、协作拉取、返稿合并、完成合并）、`RemoteWorkflow`（关联 / 克隆 / 获取 / 拉取 / 推送与项目）。
 - 所有内核请求都经 `ServiceClient` 的类型化方法，响应解析为 `ServiceModels.cs` 等处的模型（`X.From(...)`）；`ServiceClient` 之外不再直接调用 `Call`/`Args`。
 - 提交图只绘制内核返回的 `graph`（`CommitHistory` = `history` + `GraphRow`），C# 不再计算车道布局。
 - 只有一条 Word 路径：WPS 只用 `addin-wps/` 的 JS 加载项，安装程序会清除早期注册给 WPS 的 COM 加载项，C# 中不再有 WPS 宿主分支。
@@ -185,11 +185,25 @@ Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分
 ```
 
 - `workingView` 的唯一界面规则：编辑器报告文档未保存时显示 `unsaved`，否则显示 `saved`。`saved` 依次为：待完成的合并稿“合并审阅稿”(dirty)、`noCommit`“尚无提交”(muted)、`clean`“与最新提交一致”(clean)，其余（`changed`、`review`）“有未提交修改”(dirty)。`workingOnly: true` 的轻量请求也返回 `workingView`。“未打开文档”“正在检查修改…”“无法读取文档状态 / 暂无法读取修改状态”(error) 属于请求前后的界面状态，仍由界面显示。
-- 合并稿（`view.pendingMerge` 为 true）时：`branch` 为“合入分支  <目标分支>”，`commit` 为“完成合并 / 处理完剩余修订后，确认并提交合并结果。”，`commitDialog` 为 `{ "title": "完成合并到「<原稿文件名>」 · <分支>", "defaultMessage": "合并审阅稿", "ok": "完成合并" }`。
+- 合并稿（`view.pendingMerge` 为 true）时：`branch` 为“合入分支  <目标分支>”，`commit` 为“完成合并 / 处理完剩余修订后，确认并提交合并结果。”。`commitDialog` 是点“完成合并”时的对话框：分支合并与返稿合并（经 `merge/finish` 写回原稿）为 `{ "title": "确认合并到「<分支>」", "defaultMessage": "合并分支 <来源>"（远程分支显示为 origin/x）或 "合并返稿", "ok": "完成合并" }`；两版合并为 `{ "title": "完成合并到「<原稿文件名>」 · <分支>", "defaultMessage": "合并审阅稿", "ok": "完成合并" }`。
+- `view.switchDialog`：切换分支时当前稿有未提交修改，先问 `confirm`（“当前稿有未提交的修改。是否先提交到「main」再切换？”），再以 `title`（“切换前提交到「main」”）、`defaultMessage`（“切换前保存当前稿”）、`ok`（“提交”）打开提交对话框。
 - 临时预览或比较稿（`session: true`）只返回 `workingView`（两种状态都是“临时预览或比较稿”，muted）与 `view: { "pendingMerge": false, "branch": { "label": "当前分支  —", ... } }`。
 - 未关联远程时 `remote` 为 `{ "label": "尚未关联远程仓库", "tone": "muted", "tooltip": "尚未关联远程仓库" }`（有项目时前缀“项目「名」 · ”，提示首行同上）。
 
-替换：C# `HistoryPane.UpdateWorkingState` 的 switch、`HistoryPane` 加载后设置 `branch.Text`/`remoteStatus`/`commit.Text`/过滤列表的代码、`ServiceModels.RemoteState.Caption`（内核早已返回 `remote.caption`）、`AddIn` 提交时拼接的对话框标题与默认说明；JS `pane.js` 的 `showStatus`、`showBranches`、`updateButtons` 中的提交按钮文案、`flows.js` 的 `WG.commit` 对话框标题与默认值。
+替换：C# `HistoryPane.UpdateWorkingState` 的 switch、`HistoryPane` 加载后设置 `branch.Text`/`remoteStatus`/`commit.Text`/过滤列表的代码、`ServiceModels.RemoteState.Caption`（内核早已返回 `remote.caption`）、`AddIn` 提交时拼接的对话框标题与默认说明、`VersionWorkflow.SwitchBranch` 与 `MergeCoordinator.FinishWorkingCopyMerge` 拼接的对话框；JS `pane.js` 的 `showStatus`、`showBranches`、`updateButtons` 中的提交按钮文案、`flows.js` 的 `WG.commit` 对话框标题与默认值、`WG.switchBranch` 的确认与提交对话框、`WG.finishMerge` 的标题与默认说明。
+
+### 服务信息与 Git（`info`、`git/status`）
+
+- `info.logDirectory`：内核日志目录（`<数据根目录>/logs`）。替换 C# `Diagnostics.OpenLogDirectory` 自行拼的路径（内核未运行时仍退回加载项自己的日志目录）与 WPS `about.html` 用 `home + /logs` 推出的路径。
+- `git/status` 与 `info.git` 新增 `sourceLabel`（“系统已安装 / WordGit 下载的 MinGit / WORDGIT_GIT 指定”）、`describe`（“2.47.1（系统已安装）”，未找到时“未找到（可下载 MinGit x）”，只有 Windows 有括号部分）、`summary`（“当前 Git：<describe>”）。替换 C# `GitInfo.SourceLabel`/`Describe()`；C# 关于窗口的「安装 / 修复 Git」与 WPS `WG.offerGit`（从「关于」打开时）都以 `summary` 开头，两边诊断信息的 Git 行用 `describe`。
+
+### 变更摘要（`version/diff-summary`）
+
+新增 `view: { "title": "WordGit · 变更摘要", "heading": "<文件名> · 提交 <短号>"（不带 revision 时为“<文件名> · 当前稿”）, "subtitle": "建议标题：<suggestedSubject>"（无建议时“无实质内容差异”）, "text": diffText（为空时“没有检测到改动。”） }`。替换 C# `VersionWorkflow.ShowDiffSummary` 与 `DiffSummaryDialog` 拼的标题与副标题，JS `flows.js` 的 `WG.diffSummary`。
+
+### 可删除分支（`branch/deletable`）
+
+新增 `items[]`：`{ "name", "shortId", "confirm": "删除已合入「main」的分支「x」？\n最后一次提交  1a2b3c4d。" }`。替换 C# `VersionWorkflow.DeleteBranch` 在提交列表里按 `ReferenceText.Label` 找分支尖端的代码（`ReferenceText.Label` 已删除）；WPS 的删除确认因此也会显示最后一次提交。
 
 ### 版本条目（`status`、`history` 的 `history[]`）
 
@@ -221,7 +235,10 @@ Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分
 |---|---|
 | 错误 `code`/`hint`、`ui/hint` | `core.js` 的 `WG.call`（错误对象带 `kind`/`code`/`hint`）、`WG.errorDetails`/`WG.formatError`（异步；无 `code` 的客户端错误以 1.5 秒超时调用 `ui/hint`）；`flows.js` 的 `WG.isMissingGit`。“连不上内核”由 `WG.serviceMissing()` 本地给出 `code: "unreachable"` 与提示 |
 | `workingView`、`view.branch`/`remote`/`commit`/`branchFilter`/`pendingMerge` | `pane.js` 的 `showStatus`、`showBranches`、`updateButtons`；`tone` 映射到 `state-clean`/`state-dirty`/`state-error` 与 `#remoteCaption.linked` |
-| `view.commitDialog` | `flows.js` 的 `WG.commit` |
+| `view.commitDialog`、`view.switchDialog` | `flows.js` 的 `WG.commit`、`WG.finishMerge`、`WG.switchBranch` |
+| `info.logDirectory`、`git/status` 的 `summary`/`describe` | `about.html` 的「打开日志目录」，`flows.js` 的 `WG.offerGit`，`core.js` 的 `WG.buildDiagnosticReport` |
+| `version/diff-summary` 的 `view` | `flows.js` 的 `WG.diffSummary`（`summary.html`） |
+| `branch/deletable` 的 `items[].confirm` | `flows.js` 的 `WG.deleteBranch` |
 | `history[]` 的 `label`/`meta`/`shortId` | `flows.js` 的 `revisionChoices`（`import.html`）与新建分支 / 变更摘要标题，`graph.js` 第二行，`pick.html` 详情 |
 | `project.name`、`project.view`（`project/*`） | `flows.js` 的关联仓库对话框与概览标题，`project.html` 的摘要两行与各行 `view.state`（`tone`：muted→`.other`，warning→`.missing`） |
 | `workspace/list` 的 `entries[].view`、`project.view` | `workspace.html` 的 `fileRow`、`updateProjectBar` |
@@ -242,8 +259,27 @@ Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分
 - 错误：`ServiceException.FromResponse` 读 `code`/`hint`；`Diagnostics.FormatUserError` 沿异常链取内核 `hint`，客户端异常经 `ServiceClient.TryHint`（`ui/hint`，2 秒超时，不启动内核）分类，发送“类型全名: 消息”及内层异常，Windows 共享 / 锁冲突（HRESULT 0x80070020/21）另附 “sharing violation”；只有“连不上内核”在 `Diagnostics.KernelUnreachableHint` 本地给出。`GitSetup.IsMissingGit` 只看 `code == "git_missing"`。
 - 侧栏：`HistoryPaneHost` 把 `status.view`/`workingView` 交给 `HistoryPaneData.View`/`Working`；`HistoryPane` 显示 `view.branch`、`view.remote`、`view.commit` 与 `view.branchFilter`，`UpdateWorkingState` 按 Word 的 `Saved` 选 `saved`/`unsaved`（未保存时直接用上次的文案，不读文件），`WorkingCopy` 缓存 `workingOnly` 的 `WorkingView`。是否显示同步按钮仍看 `remote.url`。
 - 版本：提交图第二行与提示用 `meta`，`HistoryDialog` 的哈希、时间列用 `shortId`、`dateText`，分支视图用 `view.branchFilter`；`ImportReviewDialog` 用 `label`；详情里的秒级时间仍用 `date`。
-- 提交：`VersionWorkflow.CommitCurrent` 用 `view.commitDialog` 的标题、默认说明与按钮文字，完成后显示提交结果的 `message`。
+- 提交：`VersionWorkflow.CommitCurrent` 用 `view.commitDialog` 的标题、默认说明与按钮文字（合并稿经 `MergeCoordinator.FinishWorkingCopyMerge` 同样使用），完成后显示提交结果的 `message`；切换分支前的确认与提交对话框用 `view.switchDialog`（`StatusView.SwitchDialog`，`CommitDialogView.Confirm`）。
+- 服务信息与 Git：`ServiceInfo.LogDirectory`、`GitInfo.Describe`/`Summary`；`Diagnostics.LogDirectory()` 先用运行中内核报告的目录。
+- 变更摘要：`DiffSummary.Title`/`Heading`/`Subtitle`/`Text`（`view`），`DiffSummaryDialog` 只渲染。
+- 删除分支：`ServiceClient.DeletableBranches` 返回 `DeletableBranch`（`Name`、`ShortId`、`Confirm`）。
 - 项目管理器与项目概览：`WorkspacePane` 用条目的 `view.badge/tone/tooltip` 与 `project.view`；`ProjectDialog` 用 `project.view` 与各行 `view.local/remote`（`remote` 为 `null` 显示“—”），各行提示为 `state`。
 - 协作冲突：`CollaborationReview.ConflictForm` 用 `title`、`heading`。
 
-尚未纳入契约、仍由 C# 拼接的文字：切换分支前、返稿合并前的提交对话框标题（`VersionWorkflow.SwitchBranch`、`MergeCoordinator`），`HistoryDialog` 说明列的“[引用]  标题”与父提交短号，删除分支确认里的引用匹配（`ReferenceText.Label`）。
+仍由 C# 拼接、不进契约的文字：`HistoryDialog` 说明列的“[引用]  标题”、详情里的父提交短号与秒级时间。WPS 没有这个版本浏览窗口（`pick.html` 只显示 `shortId · author` 与提交说明），不存在两边重复，放进内核只会让每条历史多带两个字段。
+
+## 共用界面定义（功能区与文字）
+
+两边的功能区和静态界面文字各只有一份定义，生成器 `scripts/generate-ui.js`（Node.js，无依赖）从它们生成代码，生成结果随源码提交：
+
+| 定义 | 生成 | 使用者 |
+|---|---|---|
+| `ui/ribbon.json`：选项卡、分组、按钮（顺序、`id`、`label`、`supertip`、`size`、Word 的 `imageMso`/`onAction`/`getEnabled`、WPS 的 `icon`/`action`） | `src/RibbonMarkup.g.cs`、`addin-wps/ribbon.xml`、`addin-wps/js/ribbon-buttons.js` | `RibbonDefinition.Markup()`（替换 `{WordGitVersion}`）；WPS `ribbon.js` 按 `WG.ribbonButtons[id]` 调用 `WG[action]()`、取 `images/<icon>.svg` |
+| `ui/strings.zh.json`：扁平键 `分组.名称`，`{0}`、`{1}` 为占位符 | `src/UiText.g.cs`、`addin-wps/js/strings.js` | C# `UiText.CommonCancel`、`UiText.Format(UiText.BranchOnlyOne, branch)`；JS `WordGit.T("common.cancel")`、`WordGit.T("branch.onlyOne", branch)`；HTML 用 `data-text`、`data-text-title`、`data-text-placeholder`、`data-text-aria`，页面脚本开头调用 `WordGit.applyText()` |
+
+- 加一个功能区按钮：在 `ui/ribbon.json` 的分组里按顺序加一项，填好 Word 的 `onAction`（在 `IWordGitActions` 与 `Connect` 中加回调，DispId 取未用过的新号）和 WPS 的 `action`（`WordGit` 上的函数名）与 `icon`，运行 `node scripts/generate-ui.js`。标签里的 `\n` 是换行；四字标签在第二字后换行，二三字标签生成 Word 标记时自动用 U+2060 连接以免折行，WPS 保持原样；`{version}` 在 Word 中替换为版本号，在 WPS 中改用 `GetLabel` 回调。
+- 加一条共用文字：在 `ui/strings.zh.json` 加键值，运行生成器，然后在两边引用。只有一边用的文字留在各自源码；内核给出的文字（`views.rs`、`hints.rs`）不放进表里。用运行时拼出的键（如 `revision.` + 类型）列在 `$dynamic` 中。
+- 检查：`node scripts/generate-ui.js --check` 在生成文件过期、JS/HTML 引用了不存在的键、表里有没人用的键、占位符写错时失败。`scripts/build.ps1` 编译前执行（本机没有 Node.js 时警告跳过），`scripts/linux-tasks.sh check`（容器与 CI）必定执行。`UiSmoke` 另外核对 Word 标记与 `addin-wps/ribbon.xml` 的 id、顺序和提示完全一致。
+- 所有 WPS 页面在 `core.js` 之前加载 `js/strings.js`（`core.js` 加载时就用到文字），隐藏主页 `index.html` 还加载 `js/ribbon-buttons.js`。
+
+迁移时两边措辞不同的按“对两种编辑器都成立”的写法统一（如功能区提示去掉“在 Word 中”、改用“修订合并稿”；对比按钮选两版时统一为“对比所选版本”）。仍留在各自源码的重复文字：诊断报告的行首（两边报告格式不同）、“请在 Word / WPS 的「审阅」中处理剩余修订。”（宿主名不同）、“正在…，请等待当前操作完成。”（句子不同）。

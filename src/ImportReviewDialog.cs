@@ -15,18 +15,18 @@ namespace WordGit
 
     internal sealed class ImportReviewDialog : Form
     {
-        internal readonly TextBox FilePath = new TextBox { Dock = DockStyle.Fill, AccessibleName = "返稿文件" };
+        internal readonly TextBox FilePath = new TextBox { Dock = DockStyle.Fill, AccessibleName = UiText.ImportFile };
         internal readonly ComboBox BasisPicker = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList,
-            AccessibleName = "送审版本" };
+            AccessibleName = UiText.ImportBasis };
         internal readonly TextBox BranchName = new TextBox { Dock = DockStyle.Fill, AccessibleName = "返稿分支名" };
-        internal readonly TextBox Reviewer = new TextBox { Dock = DockStyle.Fill, Text = "老师返稿", AccessibleName = "返稿来源" };
+        internal readonly TextBox Reviewer = new TextBox { Dock = DockStyle.Fill, Text = UiText.ImportReviewer, AccessibleName = UiText.ImportReviewerLabel };
         internal readonly CheckBox SaveOriginal = new CheckBox { AutoSize = true, Checked = true,
-            Text = "在分支列表显示原始返稿", Margin = new Padding(0, 10, 0, 8) };
+            Text = UiText.ImportKeep, Margin = new Padding(0, 10, 0, 8) };
         internal ImportReviewOptions Options { get; private set; }
         internal bool ChooseHistoricalMerge { get; private set; }
         private readonly string originalPath;
-        private readonly Button merge = DialogLayout.Button("生成合并稿");
-        private readonly Button saveOnly = DialogLayout.Button("仅保存为分支");
+        private readonly Button merge = DialogLayout.Button(UiText.ImportMerge);
+        private readonly Button saveOnly = DialogLayout.Button(UiText.ImportSaveOnly);
         private readonly List<Label> fieldLabels = new List<Label>();
 
         internal ImportReviewDialog(string originalPath, List<Revision> revisions, string currentBranch, string[] branches)
@@ -34,7 +34,7 @@ namespace WordGit
             merge.Name = "createMergeDraft";
             saveOnly.Name = "saveReviewOnly";
             this.originalPath = Path.GetFullPath(originalPath);
-            Text = "WordGit · 返稿合并";
+            Text = UiText.ImportTitle;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             if (DialogLayout.AppIcon != null) Icon = DialogLayout.AppIcon;
@@ -58,10 +58,10 @@ namespace WordGit
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             for (var row = 0; row < 7; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             scroll.Controls.Add(layout);
-            var fileRow = Field("返稿文件", FilePath);
+            var fileRow = Field(UiText.ImportFile, FilePath);
             fileRow.ColumnCount = 3;
             fileRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var browse = DialogLayout.Button("选择文件…");
+            var browse = DialogLayout.Button(UiText.ImportBrowse);
             browse.Margin = new Padding(8, 0, 0, 0);
             browse.Click += (sender, args) => {
                 using (var picker = new OpenFileDialog { Filter = "Word 审阅稿 (*.docx)|*.docx", Title = "选择收到的 Word 返稿" })
@@ -69,25 +69,25 @@ namespace WordGit
             };
             fileRow.Controls.Add(browse, 2, 0);
             layout.Controls.Add(fileRow, 0, 0);
-            BasisPicker.Items.Add("请选择实际发出的送审版本");
+            BasisPicker.Items.Add(UiText.ImportBasisPrompt);
             foreach (var revision in revisions)
                 BasisPicker.Items.Add(revision.Label);
             BasisPicker.SelectedIndex = 0;
-            layout.Controls.Add(Field("送审版本", BasisPicker), 0, 1);
-            var target = new TextBox { Name = "targetBranch", Text = currentBranch, Dock = DockStyle.Fill, ReadOnly = true, AccessibleName = "合入分支" };
-            layout.Controls.Add(Field("合入分支", target), 0, 2);
+            layout.Controls.Add(Field(UiText.ImportBasis, BasisPicker), 0, 1);
+            var target = new TextBox { Name = "targetBranch", Text = currentBranch, Dock = DockStyle.Fill, ReadOnly = true, AccessibleName = UiText.ImportTarget };
+            layout.Controls.Add(Field(UiText.ImportTarget, target), 0, 2);
             var defaultBranch = "review-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
             BranchName.Text = defaultBranch;
             for (var suffix = 2; ReferenceText.Conflict(BranchName.Text, branches) != null; suffix++)
                 BranchName.Text = defaultBranch + "-" + suffix;
             layout.Controls.Add(SaveOriginal, 0, 3);
-            var branchRow = Field("返稿分支", BranchName);
-            var reviewerRow = Field("返稿来源", Reviewer);
+            var branchRow = Field(UiText.ImportBranch, BranchName);
+            var reviewerRow = Field(UiText.ImportReviewerLabel, Reviewer);
             layout.Controls.Add(branchRow, 0, 4);
             layout.Controls.Add(reviewerRow, 0, 5);
-            var note = DialogLayout.Label("原始返稿保留在提交图中。当前稿需要提交时，会使用这里选好的返稿和送审版本继续。");
+            var note = DialogLayout.Label(UiText.ImportNote);
             layout.Controls.Add(note, 0, 6);
-            var historical = new LinkLabel { Name = "historicalMerge", Text = "合并两个历史版本…", AutoSize = true, Margin = new Padding(0, 4, 0, 0),
+            var historical = new LinkLabel { Name = "historicalMerge", Text = UiText.ImportHistorical, AutoSize = true, Margin = new Padding(0, 4, 0, 0),
                 Enabled = revisions.Count >= 2 };
             historical.Click += (sender, args) => {
                 ChooseHistoricalMerge = true;
@@ -95,17 +95,17 @@ namespace WordGit
             };
             outer.Controls.Add(historical, 0, 1);
             var buttons = DialogLayout.Buttons(true);
-            var cancel = DialogLayout.Button("取消");
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
             buttons.WrapContents = true;
             Action<bool> complete = createMergeDraft => {
                 try {
-                    if (BasisPicker.SelectedIndex <= 0) throw new InvalidOperationException("请选择实际发出的送审版本。");
+                    if (BasisPicker.SelectedIndex <= 0) throw new InvalidOperationException(UiText.ImportBasisPrompt + "。");
                     var path = Path.GetFullPath(FilePath.Text.Trim());
                     if (!File.Exists(path) || !String.Equals(Path.GetExtension(path), ".docx", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("请选择已经保存的 .docx 返稿。");
+                        throw new InvalidOperationException(UiText.ImportNeedDocx);
                     if (String.Equals(path, this.originalPath, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("请选择收到的返稿文件。");
+                        throw new InvalidOperationException(UiText.ImportNeedReturned);
                     var branchName = SaveOriginal.Checked ? BranchName.Text.Trim() : null;
                     Options = new ImportReviewOptions { FilePath = path, Branch = branchName, Basis = revisions[BasisPicker.SelectedIndex - 1],
                         Reviewer = Reviewer.Text.Trim(), CreateMergeDraft = createMergeDraft };
@@ -144,7 +144,7 @@ namespace WordGit
                 fitting = true;
                 try
                 {
-                    var captionWidth = Math.Max(78, TextRenderer.MeasureText("返稿来源", Font).Width + 14);
+                    var captionWidth = Math.Max(78, TextRenderer.MeasureText(UiText.ImportReviewerLabel, Font).Width + 14);
                     foreach (var caption in fieldLabels)
                         caption.MinimumSize = new Size(captionWidth, 0);
                     var wrapWidth = Math.Max(140, Math.Max(scroll.ClientSize.Width, ClientSize.Width - outer.Padding.Horizontal) - 8);

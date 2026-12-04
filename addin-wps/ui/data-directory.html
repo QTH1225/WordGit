@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <style>
         .folder-row { display: flex; align-items: center; gap: 8px; }
@@ -13,7 +14,7 @@
 </head>
 <body class="dialog">
     <div class="grow">
-        <label class="hint" for="directory">数据目录</label>
+        <label class="hint" for="directory" data-text="dataDirectory.label"></label>
         <div class="folder-row">
             <input type="text" id="directory">
             <button id="browse">浏览…</button>
@@ -22,10 +23,11 @@
         <p id="status" role="status" aria-live="polite"></p>
     </div>
     <div class="buttons">
-        <button id="close">关闭</button>
-        <button id="save" class="primary">迁移历史</button>
+        <button id="close" data-text="common.close"></button>
+        <button id="save" class="primary" data-text="dataDirectory.move"></button>
     </div>
     <script>
+        WordGit.applyText();
         var current = WordGit.dialogData().directory;
         var input = document.getElementById("directory"), browse = document.getElementById("browse");
         var closeButton = document.getElementById("close"), save = document.getElementById("save");
@@ -41,7 +43,7 @@
         browse.onclick = function () {
             try {
                 var picker = WordGit.app().FileDialog(4);
-                picker.Title = "选择 WordGit 数据目录";
+                picker.Title = WordGit.T("dataDirectory.pick");
                 if (picker.Show() === -1 && picker.SelectedItems.Count > 0) {
                     input.value = String(picker.SelectedItems.Item(1));
                     updateButton();
@@ -61,7 +63,7 @@
         save.onclick = async function () {
             input.disabled = browse.disabled = closeButton.disabled = save.disabled = true;
             status.className = "hint";
-            status.textContent = "正在复制并校验提交历史……";
+            status.textContent = WordGit.T("dataDirectory.moving");
             try {
                 var result = await WordGit.call("settings/data-directory", { directory: input.value.trim() });
                 current = result.dataDirectory;

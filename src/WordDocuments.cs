@@ -96,7 +96,7 @@ namespace WordGit
         public string Author, Text, ScopeText;
         public DateTime Date;
         public bool Resolved;
-        public string Caption { get { return Author + " · 第 " + Page + " 页"; } }
+        public string Caption { get { return Author + " · " + UiText.Format(UiText.ReviewPage, Page); } }
     }
 
     internal sealed class DocumentReviewItem
@@ -110,25 +110,25 @@ namespace WordGit
         {
             get
             {
-                if (IsComment) return "批注";
+                if (IsComment) return UiText.ReviewComment;
                 switch (RevisionType)
                 {
-                    case 1: return "新增";
-                    case 2: return "删除";
-                    case 3: case 4: case 8: case 10: case 11: case 12: case 13: return "格式";
-                    case 5: return "域变更";
-                    case 6: case 7: case 20: case 21: return "冲突";
-                    case 9: return "替换";
-                    case 14: return "移出";
-                    case 15: return "移入";
-                    case 16: return "新增单元格";
-                    case 17: return "删除单元格";
-                    case 18: case 19: return "单元格变更";
-                    default: return "修订";
+                    case 1: return UiText.RevisionAdded;
+                    case 2: return UiText.RevisionDeleted;
+                    case 3: case 4: case 8: case 10: case 11: case 12: case 13: return UiText.RevisionFormat;
+                    case 5: return UiText.RevisionField;
+                    case 6: case 7: case 20: case 21: return UiText.RevisionConflict;
+                    case 9: return UiText.RevisionReplaced;
+                    case 14: return UiText.RevisionMovedFrom;
+                    case 15: return UiText.RevisionMovedTo;
+                    case 16: return UiText.RevisionCellAdded;
+                    case 17: return UiText.RevisionCellDeleted;
+                    case 18: case 19: return UiText.RevisionCellChanged;
+                    default: return UiText.ReviewRevision;
                 }
             }
         }
-        public string Caption { get { return Kind + " · " + Author + " · 第 " + Page + " 页"; } }
+        public string Caption { get { return Kind + " · " + Author + " · " + UiText.Format(UiText.ReviewPage, Page); } }
         public string Key { get { return (IsComment ? "comment" : "revision") + ":" + StoryType + ":" + StoryIndex + ":" + Index; } }
 
         public static DocumentReviewItem ForComment(DocumentComment comment)
@@ -336,7 +336,7 @@ namespace WordGit
                             ScopeStart = (int)scope.Start, ScopeEnd = (int)scope.End, StoryType = storyType, StoryIndex = storyIndex,
                             RevisionType = (int)change.Type, Author = (string)change.Author, RangeText = text,
                             Date = includeRevisionDates ? (DateTime)change.Date : default(DateTime), RevisionFormat = format,
-                            Text = String.IsNullOrWhiteSpace(description) ? "段落、空白或结构变更" : description.Trim() };
+                            Text = String.IsNullOrWhiteSpace(description) ? UiText.RevisionStructural : description.Trim() };
                         if (seen.Add(entry.Key)) result.Add(entry);
                     }
                     finally { Release(anchor); Release(scope); Release(change); }
@@ -364,12 +364,12 @@ namespace WordGit
             dynamic story = document.StoryRanges[selected.StoryType];
             for (var index = 0; index < selected.StoryIndex && story != null; index++) story = story.NextStoryRange;
             if (story == null || selected.Index < 1 || selected.Index > (int)story.Revisions.Count)
-                throw new InvalidOperationException("修订已更新，请刷新批注与修订列表。");
+                throw new InvalidOperationException(UiText.RevisionStale);
             dynamic change = story.Revisions[selected.Index];
             dynamic scope = change.Range;
             if ((int)change.Type != selected.RevisionType || (string)change.Author != selected.Author ||
                 ((string)scope.Text ?? "") != selected.RangeText || (int)scope.Start != selected.ScopeStart || (int)scope.End != selected.ScopeEnd)
-                throw new InvalidOperationException("修订已更新，请刷新批注与修订列表。");
+                throw new InvalidOperationException(UiText.RevisionStale);
             return change;
         }
 
@@ -377,7 +377,7 @@ namespace WordGit
         {
             dynamic document = value;
             if ((bool)document.ReadOnly)
-                throw new InvalidOperationException("当前文档为只读，无法处理修订。");
+                throw new InvalidOperationException(UiText.RevisionReadOnly);
             dynamic change = FindRevision(value, selected);
             ActivateIfNeeded(value);
             if (accept) change.Accept();
@@ -409,7 +409,7 @@ namespace WordGit
             var path = LocalPath(value, true);
             if (!(bool)doc.Saved)
             {
-                if ((bool)doc.ReadOnly) throw new InvalidOperationException("文档是只读的，当前修改无法保存。请先另存为 .docx。");
+                if ((bool)doc.ReadOnly) throw new InvalidOperationException(UiText.DocumentReadOnlySave);
                 doc.Save();
             }
             if (!(bool)doc.Saved) throw new InvalidOperationException("Word 尚未保存成功，未创建提交。");
@@ -748,7 +748,7 @@ namespace WordGit
         {
             var path = LocalPath(source);
             EnsureReplaceable(path);
-            if ((bool)((dynamic)source).ReadOnly) throw new InvalidOperationException("当前文档只读，请使用「另存旧版」。");
+            if ((bool)((dynamic)source).ReadOnly) throw new InvalidOperationException(UiText.DocumentReadOnlyRestore);
         }
 
 
@@ -772,7 +772,7 @@ namespace WordGit
             foreach (var candidate in word.Documents)
                 if (String.Equals((string)((dynamic)candidate).FullName, path, StringComparison.OrdinalIgnoreCase)) { doc = candidate; break; }
             if (doc != null && ((bool)doc.ReadOnly || !(bool)doc.Saved))
-                throw new InvalidOperationException("当前稿有未保存的修改，或处于只读状态。请先处理后重试。");
+                throw new InvalidOperationException(UiText.DocumentUnsavedOrReadOnly);
             var closed = false;
             var restorePainting = false;
             var screenUpdating = true;

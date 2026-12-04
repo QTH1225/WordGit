@@ -100,7 +100,7 @@ namespace WordGit
                     return;
                 case HistoryAction.CompareLatest:
                     var head = Kernel.Status(path).Head;
-                    if (head == null) { context.Notice("尚无提交版本可对比。"); return; }
+                    if (head == null) { context.Notice(UiText.PaneNoCommitToCompare); return; }
                     versions.CompareVersions(document, path, head, null);
                     return;
                 case HistoryAction.Compare:

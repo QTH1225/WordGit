@@ -52,20 +52,20 @@ namespace WordGit
         private readonly Label filename = new Label { Name = "paneDocument", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly Label working = new Label { Name = "paneWorkingState", AutoSize = true, TextAlign = ContentAlignment.MiddleRight };
         private readonly Label status = new Label { Name = "paneStatus", AutoSize = true, Margin = new Padding(0, 5, 0, 0), Visible = false };
-        private readonly Label commitsHeading = new Label { Text = "提交记录", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly ThemedComboBox filter = new ThemedComboBox { Name = "branchFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 126, AccessibleName = "筛选分支" };
-        private readonly Button compareLatest = new Button { Name = "compareLatest", Text = "对比最新提交" };
+        private readonly Label commitsHeading = new Label { Text = UiText.PaneCommits, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly ThemedComboBox filter = new ThemedComboBox { Name = "branchFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 126, AccessibleName = UiText.PaneBranchFilter };
+        private readonly Button compareLatest = new Button { Name = "compareLatest", Text = UiText.PaneCompareLatest };
         private readonly Timer workingTimer = new Timer { Interval = 1200 };
         private readonly Timer reloadFallback = new Timer { Interval = 700 };
         private bool reloadPending;
         private int reloadPendingGeneration;
-        private readonly Button commit = new Button { Name = "commit", Text = "提交版本" };
-        private readonly Button importReview = new Button { Name = "importReview", Text = "返稿合并" };
+        private readonly Button commit = new Button { Name = "commit", Text = UiText.PaneCommit };
+        private readonly Button importReview = new Button { Name = "importReview", Text = UiText.ActionImportReview };
         private readonly Label remoteStatus = new Label { Name = "remoteStatus", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "远程同步状态" };
-        private readonly Button linkRemote = new Button { Name = "linkRemote", Text = "关联" };
-        private readonly Button fetchRemote = new Button { Name = "fetchRemote", Text = "获取" };
-        private readonly Button pullRemote = new Button { Name = "pullRemote", Text = "拉取" };
-        private readonly Button pushRemote = new Button { Name = "pushRemote", Text = "推送" };
+        private readonly Button linkRemote = new Button { Name = "linkRemote", Text = UiText.PaneLink };
+        private readonly Button fetchRemote = new Button { Name = "fetchRemote", Text = UiText.PaneFetch };
+        private readonly Button pullRemote = new Button { Name = "pullRemote", Text = UiText.PanePull };
+        private readonly Button pushRemote = new Button { Name = "pushRemote", Text = UiText.PanePush };
         private readonly TableLayoutPanel topPanel;
         private readonly TableLayoutPanel remoteCard;
         private readonly TableLayoutPanel remoteHeaderRow;
@@ -74,15 +74,15 @@ namespace WordGit
         private readonly TableLayoutPanel commentLayout;
         private readonly Panel commentsFrame;
         private readonly Panel graphFrame;
-        private readonly Button preview = new Button { Name = "preview", Text = "预览" };
-        private readonly Button compare = new Button { Name = "compare", Text = "对比当前稿" };
+        private readonly Button preview = new Button { Name = "preview", Text = UiText.PanePreview };
+        private readonly Button compare = new Button { Name = "compare", Text = UiText.PaneCompareCurrent };
         private readonly ToolTip hints = new ToolTip();
         private readonly Panel reviewChevron = new Panel { Width = 14, Height = 20, Margin = new Padding(0, 0, 3, 0), Cursor = Cursors.Hand };
-        private readonly Label commentsTitle = new Label { Name = "reviewTitle", Text = "批注与修订", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand };
-        private readonly Label reviewExpandHint = new Label { Text = "展开", AutoSize = true, TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand };
-        private readonly Button refresh = new Button { Name = "refresh", Text = "刷新" };
-        private readonly Button acceptRevision = new Button { Name = "acceptRevision", Text = "接受" };
-        private readonly Button rejectRevision = new Button { Name = "rejectRevision", Text = "拒绝" };
+        private readonly Label commentsTitle = new Label { Name = "reviewTitle", Text = UiText.PaneReview, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand };
+        private readonly Label reviewExpandHint = new Label { Text = UiText.PaneExpand, AutoSize = true, TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand };
+        private readonly Button refresh = new Button { Name = "refresh", Text = UiText.CommonRefresh };
+        private readonly Button acceptRevision = new Button { Name = "acceptRevision", Text = UiText.PaneAccept };
+        private readonly Button rejectRevision = new Button { Name = "rejectRevision", Text = UiText.PaneReject };
         private readonly Label reviewStatus = new Label { Name = "reviewStatus", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private bool resolvingRevision;
         private bool reviewItemsCurrent;
@@ -94,12 +94,12 @@ namespace WordGit
         private bool reviewSplitterUserSet;
         private int lastReviewHeight;
         private readonly ThemedComboBox reviewFilter = new ThemedComboBox { Name = "reviewFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed,
-            Width = 72, AccessibleName = "筛选批注与修订", Visible = false };
+            Width = 72, AccessibleName = UiText.PaneReviewFilter, Visible = false };
         private readonly ListBox comments = new ListBox
         {
             Name = "reviewList",
             Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false,
-            BorderStyle = BorderStyle.None, AccessibleName = "批注与修订列表"
+            BorderStyle = BorderStyle.None, AccessibleName = UiText.PaneReviewList
         };
         private List<DocumentReviewItem> commentItems = new List<DocumentReviewItem>();
         private List<DocumentReviewItem> allReviewItems = new List<DocumentReviewItem>();
@@ -123,7 +123,7 @@ namespace WordGit
             CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, ColumnHeadersVisible = false,
             RowHeadersVisible = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
             AllowUserToResizeRows = false, ReadOnly = true, VirtualMode = true, MultiSelect = true,
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect, AccessibleName = "Git 提交记录"
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect, AccessibleName = UiText.PaneCommitsName
         };
 
         private Font boldFont;
@@ -298,7 +298,7 @@ namespace WordGit
             commentsTitle.Margin = new Padding(0, 0, 4, 0);
             reviewExpandHint.MinimumSize = new Size(0, Font.Height + 6);
             reviewExpandHint.Margin = new Padding(4, 0, 0, 0);
-            reviewFilter.Items.AddRange(new object[] { "全部", "批注", "修订" });
+            reviewFilter.Items.AddRange(new object[] { UiText.PaneFilterAll, UiText.ReviewComment, UiText.ReviewRevision });
             reviewFilter.SelectedIndex = 0;
             reviewFilter.Margin = new Padding(4, 0, 0, 0);
             reviewFilter.DrawItem += (sender, args) => PaintComboItem(reviewFilter, args);
@@ -466,18 +466,18 @@ namespace WordGit
             };
             SystemEvents.UserPreferenceChanged += themePreferenceHandler;
 
-            hints.SetToolTip(refresh, "刷新分支、审阅项和提交记录。");
-            hints.SetToolTip(compareLatest, "用 Word 对比当前稿和当前分支的最新提交。");
-            hints.SetToolTip(importReview, "选择送审版本和返稿，生成修订合并稿，可选择保留原始返稿分支。");
-            hints.SetToolTip(linkRemote, "关联或更改远程仓库地址。");
-            hints.SetToolTip(fetchRemote, "下载远程历史，不覆盖当前稿。");
-            hints.SetToolTip(pullRemote, "拉取新版本；双方有修改时生成 Word 修订合并稿。");
-            hints.SetToolTip(pushRemote, "推送当前分支的已提交版本。");
-            hints.SetToolTip(acceptRevision, "接受选中的修订，并定位下一条。");
-            hints.SetToolTip(rejectRevision, "拒绝选中的修订，并定位下一条。");
-            hints.SetToolTip(preview, "双击提交也可在 Word 中只读打开。");
-            hints.SetToolTip(compare, "按 Ctrl 可选择两个历史版本；右键提交有更多操作。");
-            hints.SetToolTip(reviewToggleBar, "点击展开或收起批注与修订列表。");
+            hints.SetToolTip(refresh, UiText.PaneRefreshTip);
+            hints.SetToolTip(compareLatest, UiText.PaneCompareLatestTip);
+            hints.SetToolTip(importReview, UiText.PaneImportReviewTip);
+            hints.SetToolTip(linkRemote, UiText.PaneLinkTip);
+            hints.SetToolTip(fetchRemote, UiText.PaneFetchTip);
+            hints.SetToolTip(pullRemote, UiText.PanePullTip);
+            hints.SetToolTip(pushRemote, UiText.PanePushTip);
+            hints.SetToolTip(acceptRevision, UiText.PaneAcceptTip);
+            hints.SetToolTip(rejectRevision, UiText.PaneRejectTip);
+            hints.SetToolTip(preview, UiText.PanePreviewTip);
+            hints.SetToolTip(compare, UiText.PaneCompareTip);
+            hints.SetToolTip(reviewToggleBar, UiText.PaneReviewToggleTip);
 
             loadingFrame.ReviewHeight = () => 0;
             loadingFrame.FooterHeight = () => 0;
@@ -610,8 +610,8 @@ namespace WordGit
             commitsHeading.Height = Font.Height + 8;
             reviewFilter.ItemHeight = Font.Height + 4;
             filter.ItemHeight = Font.Height + 4;
-            reviewFilter.Width = Math.Max(72, TextRenderer.MeasureText("全部", Font).Width + Font.Height * 3);
-            filter.Width = Math.Max(126, TextRenderer.MeasureText("全部分支", Font).Width + Font.Height * 4);
+            reviewFilter.Width = Math.Max(72, TextRenderer.MeasureText(UiText.PaneFilterAll, Font).Width + Font.Height * 3);
+            filter.Width = Math.Max(126, TextRenderer.MeasureText(UiText.PaneAllBranches, Font).Width + Font.Height * 4);
             comments.ItemHeight = 3 * Font.Height + 12;
             var rowHeight = 3 * Font.Height + 21;
             graph.RowTemplate.Height = rowHeight;
@@ -638,17 +638,17 @@ namespace WordGit
 
         private void BuildCommitContextMenu()
         {
-            var previewItem = new ToolStripMenuItem("预览此版本");
+            var previewItem = new ToolStripMenuItem(UiText.PaneMenuPreview);
             previewItem.Click += (sender, args) => OpenSelected(false);
-            var compareItem = new ToolStripMenuItem("对比当前稿");
+            var compareItem = new ToolStripMenuItem(UiText.PaneCompareCurrent);
             compareItem.Click += (sender, args) => OpenSelected(true);
-            var summaryItem = new ToolStripMenuItem("查看变更摘要");
+            var summaryItem = new ToolStripMenuItem(UiText.PaneMenuSummary);
             summaryItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.DiffSummary);
-            var exportItem = new ToolStripMenuItem("另存旧版…");
+            var exportItem = new ToolStripMenuItem(UiText.PaneMenuExport);
             exportItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.Export);
-            var restoreItem = new ToolStripMenuItem("恢复到此版本…");
+            var restoreItem = new ToolStripMenuItem(UiText.PaneMenuRestore);
             restoreItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.Restore);
-            var branchItem = new ToolStripMenuItem("从此处新建分支…");
+            var branchItem = new ToolStripMenuItem(UiText.PaneMenuBranch);
             branchItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.CreateBranch);
 
             commitMenu.Items.AddRange(new ToolStripItem[]
@@ -666,7 +666,7 @@ namespace WordGit
                 }
                 var original = String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
                 previewItem.Enabled = count == 1;
-                compareItem.Text = count == 2 ? "对比所选版本" : "对比当前稿";
+                compareItem.Text = count == 2 ? UiText.PaneCompareSelected : UiText.PaneCompareCurrent;
                 compareItem.Enabled = count == 1 || count == 2;
                 summaryItem.Enabled = count == 1;
                 exportItem.Enabled = count == 1;
@@ -1028,7 +1028,7 @@ namespace WordGit
             preview.Enabled = compare.Enabled = false;
             reviewItemsCurrent = false;
             UpdateReviewActions();
-            UpdateStatusText("正在读取提交记录…", false);
+            UpdateStatusText(UiText.PaneLoadingCommits, false);
             try
             {
                 var next = loadAsync == null ? load() : await loadAsync();
@@ -1065,7 +1065,7 @@ namespace WordGit
                 if (!CurrentLoad(generation)) return;
                 AppPaths.LogError("history pane load: " + error);
                 data = null;
-                branch.Text = "当前分支  —";
+                branch.Text = UiText.PaneNoBranch;
                 filename.Text = "";
                 ShowGraph(CommitHistory.Empty, new string[0]);
                 graphError = error.Message;
@@ -1108,8 +1108,8 @@ namespace WordGit
             // Reveal the graph as soon as it is ready: the review list needs a slow Word pass,
             // so it must not hold the whole pane on the loading surface.
             if (CurrentLoad(generation)) FinishPresentation();
-            if (loadAsync != null) SetWorkingState("正在检查修改…", "muted", null);
-            commentsTitle.Text = "正在读取批注与修订…";
+            if (loadAsync != null) SetWorkingState(UiText.PaneChecking, "muted", null);
+            commentsTitle.Text = UiText.PaneLoadingReview;
             try
             {
                 UpdateWorkingState();
@@ -1120,7 +1120,7 @@ namespace WordGit
                 if (!CurrentLoad(generation)) return;
                 AppPaths.LogError("history pane lists: " + error);
                 comments.Enabled = reviewFilter.Enabled = false;
-                commentsTitle.Text = "批注与修订 · 稍后重试";
+                commentsTitle.Text = UiText.PaneReviewRetry;
                 UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
             }
@@ -1151,8 +1151,8 @@ namespace WordGit
                 reviewItemsCurrent = true;
                 lastReviewError = null;
                 comments.Enabled = reviewFilter.Enabled = request != null && !loading;
-                commentsTitle.Text = merging ? "剩余修订 " + remainingRevisions + " 条 · 批注 " + commentCount :
-                    "批注 " + commentCount + " · 修订 " + listedRevisions;
+                commentsTitle.Text = merging ? UiText.Format(UiText.PaneReviewMerging, remainingRevisions, commentCount) :
+                    UiText.Format(UiText.PaneReviewCounts, commentCount, listedRevisions);
                 if (!unchanged)
                 {
                     allReviewItems = entries;
@@ -1177,7 +1177,7 @@ namespace WordGit
             lastReviewError = message;
             reviewItemsCurrent = false;
             comments.Enabled = reviewFilter.Enabled = false;
-            commentsTitle.Text = "批注与修订 · 稍后重试";
+            commentsTitle.Text = UiText.PaneReviewRetry;
             UpdateReviewActions();
         }
 
@@ -1232,7 +1232,7 @@ namespace WordGit
                 }
                 if (!ReloadComments())
                 {
-                    reviewStatus.Text = "已处理，请刷新列表。";
+                    reviewStatus.Text = UiText.PaneHandled;
                     return;
                 }
                 var remaining = allReviewItems.Where(item => !item.IsComment).ToList();
@@ -1248,8 +1248,8 @@ namespace WordGit
                 updating = true;
                 try { comments.SelectedIndex = next == null ? -1 : commentItems.IndexOf(next); }
                 finally { updating = false; }
-                reviewStatus.Text = next == null ? (remainingRevisions == 0 ? "修订已全部处理。" : "请在 Word 的「审阅」中处理剩余修订。")
-                    : accept ? "已接受，定位下一条。" : "已拒绝，定位下一条。";
+                reviewStatus.Text = next == null ? (remainingRevisions == 0 ? UiText.PaneAllResolved : "请在 Word 的「审阅」中处理剩余修订。")
+                    : accept ? UiText.PaneAccepted : UiText.PaneRejected;
                 hints.SetToolTip(reviewStatus, reviewStatus.Text);
                 UpdateReviewExpansion();
                 UpdateWorkingState();
@@ -1383,7 +1383,7 @@ namespace WordGit
             graphLoading = true;
             graph.Enabled = false;
             preview.Enabled = compare.Enabled = false;
-            UpdateStatusText("正在读取提交记录…", false);
+            UpdateStatusText(UiText.PaneLoadingCommits, false);
             graph.Invalidate();
             try
             {
@@ -1450,8 +1450,8 @@ namespace WordGit
         private void PaintEmptyGraph(object sender, PaintEventArgs args)
         {
             if (revisions.Count > 0) return;
-            var text = graphError != null ? "未能加载提交记录" :
-                ((loading || graphLoading) ? "正在读取提交记录…" : "提交版本后，历史会显示在这里。");
+            var text = graphError != null ? UiText.PaneLoadFailed :
+                ((loading || graphLoading) ? UiText.PaneLoadingCommits : UiText.PaneEmpty);
             var bounds = graph.ClientRectangle;
             bounds.Inflate(-16, -12);
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
@@ -1547,12 +1547,12 @@ namespace WordGit
             var count = Selected().Length;
             preview.Enabled = !loading && !graphLoading && count == 1;
             compare.Enabled = !loading && !graphLoading && (count == 1 || count == 2);
-            compare.Text = count == 2 ? "对比所选版本" : "对比当前稿";
+            compare.Text = count == 2 ? UiText.PaneCompareSelected : UiText.PaneCompareCurrent;
             if (graphError != null) UpdateStatusText(graphError, true);
-            else if (loading || graphLoading) UpdateStatusText("正在读取提交记录…", false);
+            else if (loading || graphLoading) UpdateStatusText(UiText.PaneLoadingCommits, false);
             else if (revisions.Count == 0) UpdateStatusText("", false);
             else if (count > 2) UpdateStatusText("对比时请选择一条或两条提交。", false);
-            else UpdateStatusText(revisions.Count + " 条提交 · 双击预览 · 右键更多", false);
+            else UpdateStatusText(UiText.Format(UiText.PaneCount, revisions.Count), false);
             graph.Invalidate();
         }
 

@@ -76,7 +76,7 @@ namespace WordGit
             // Adjacent records can be part of one replacement; retain the group if any record changed.
             var repeated = new HashSet<Span>(incoming.Where(span =>
                 (span.Item.RevisionType == 1 || span.Item.RevisionType == 2 ||
-                    (span.Item.Kind == "格式" && !System.String.IsNullOrWhiteSpace(span.Item.RevisionFormat))) &&
+                    (span.Item.Kind == UiText.RevisionFormat && !System.String.IsNullOrWhiteSpace(span.Item.RevisionFormat))) &&
                 previous.Any(old => span.SameProposal(old))));
             Apply(word, proposal, KeepSeparate(incoming, repeated), false);
         }

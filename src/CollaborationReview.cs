@@ -49,7 +49,7 @@ namespace WordGit
             choices.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             choices.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             choices.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var labels = new[] { "本地版本", "远端版本" };
+            var labels = new[] { UiText.ConflictLocal, UiText.ConflictRemote };
             var sides = new[] { conflict.Local, conflict.Remote };
             for (var j = 0; j < 2; j++)
             {
@@ -60,9 +60,9 @@ namespace WordGit
             }
             layout.Controls.Add(choices, 0, 1);
             var buttons = DialogLayout.Buttons(true);
-            var cancel = DialogLayout.Button("取消合并"); cancel.DialogResult = DialogResult.Cancel;
-            var local = DialogLayout.Button("保留本地"); local.DialogResult = DialogResult.No;
-            var remote = DialogLayout.Button("保留远端"); remote.DialogResult = DialogResult.Yes;
+            var cancel = DialogLayout.Button(UiText.ConflictCancel); cancel.DialogResult = DialogResult.Cancel;
+            var local = DialogLayout.Button(UiText.ConflictKeepLocal); local.DialogResult = DialogResult.No;
+            var remote = DialogLayout.Button(UiText.ConflictKeepRemote); remote.DialogResult = DialogResult.Yes;
             buttons.Controls.AddRange(new Control[] { cancel, remote, local });
             layout.Controls.Add(buttons, 0, 2);
             dialog.Controls.Add(layout);
@@ -83,7 +83,7 @@ namespace WordGit
     {
         internal CollaborationReview PrepareCollaboration(MergePlan plan, string stagingFile)
         {
-            var local = ReadCollaborationDiff(plan.Basis, plan.Target, "本地", null);
+            var local = ReadCollaborationDiff(plan.Basis, plan.Target, UiText.ConflictLocalAuthor, null);
             var remote = ReadCollaborationDiff(plan.Basis, plan.Incoming, plan.IncomingAuthor, null);
             var comparison = ReadCollaborationDiff(plan.Target, plan.Incoming, plan.IncomingAuthor, stagingFile);
             var answer = ServiceClient.Connect().CollaborationPlan(CollaborationMarks(local), CollaborationMarks(remote),
@@ -143,7 +143,7 @@ namespace WordGit
                     ResolveReviewItem((object)doc, reloaded[position], accept);
                 }
                 if (ReviewItems((object)doc).Any(item => !item.IsComment))
-                    throw new InvalidOperationException("编辑器仍有未处理的修订，主稿保持原样。");
+                    throw new InvalidOperationException(UiText.ConflictUnresolved);
                 RestoreCollaborationComments(doc, review.Comments);
                 doc.SaveAs2(FileName: output, FileFormat: 16, AddToRecentFiles: false);
             }
@@ -249,7 +249,7 @@ namespace WordGit
                 var matches = candidates.Where(item => item.Item1 == best).ToArray();
                 if (matches.Length == 1) return matches[0].Item2;
             }
-            throw new InvalidOperationException("无法准确定位「" + note.Author + "」的批注原文，合并稿未生成。");
+            throw new InvalidOperationException(UiText.Format(UiText.ConflictCommentNotFound, note.Author));
         }
     }
 }
