@@ -1033,8 +1033,16 @@ namespace WordGit
             }
         }
 
+        private sealed class RibbonTestControl : IRibbonControl
+        {
+            public string Id { get; set; }
+            public object Context { get { return null; } }
+            public string Tag { get { return null; } }
+        }
+
         private static void VerifyRibbon(string repoRoot)
         {
+            var binDir = Path.Combine(repoRoot, "bin");
             VerifyRibbonMarkup(RibbonView.Markup());
             var connect = new Connect();
             if (connect.GetCustomUI("Microsoft.Word.Document") != RibbonView.Markup())
@@ -1043,15 +1051,126 @@ namespace WordGit
                 throw new InvalidOperationException("Ribbon tab callback must keep WordGitAbout enabled");
             if (typeof(IWordGitActions).GetMethod("OnMergeReview") != null || typeof(IWordGitActions).GetMethod("OnCheckUpdates") != null)
                 throw new InvalidOperationException("Ribbon callbacks without a button must stay removed");
-            // Both ribbons are generated from ui/ribbon.json: same tab, groups and buttons in the same order.
+            if (typeof(IWordGitActions).GetMethod("GetImage") == null || connect.GetImage(null) == null)
+                throw new InvalidOperationException("Ribbon GetImage COM callback is missing or returned null");
+            // Both ribbons are generated from ui/ribbon.json: same tab, groups, sizes and buttons in the same order.
             var word = new System.Xml.XmlDocument();
             word.LoadXml(RibbonView.Markup());
             var wps = new System.Xml.XmlDocument();
             wps.Load(Path.Combine(repoRoot, "addin-wps", "ribbon.xml"));
             Func<System.Xml.XmlDocument, string[]> ids = document => document.SelectNodes("//*[@id]").Cast<System.Xml.XmlElement>()
-                .Select(node => node.LocalName + ":" + node.GetAttribute("id") + ":" + node.GetAttribute("supertip")).ToArray();
-            if (!ids(word).SequenceEqual(ids(wps)) || ids(word).Length != 28)
-                throw new InvalidOperationException("Word and WPS ribbons differ in ids, order or tooltips");
+                .Select(node => node.LocalName + ":" + node.GetAttribute("id") + ":" + node.GetAttribute("size") + ":" + node.GetAttribute("supertip")).ToArray();
+            if (!ids(word).SequenceEqual(ids(wps)) || ids(word).Length != 27)
+                throw new InvalidOperationException("Word and WPS ribbons differ in ids, sizes, order or tooltips");
+
+            // Every button must have a unique icon, return a valid IPictureDisp, and render with transparent corners in light & dark themes.
+            var seenIcons = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var buttonId in RibbonMarkup.ButtonIds)
+            {
+                bool large;
+                var icon = RibbonMarkup.IconOf(buttonId, out large);
+                if (!seenIcons.Add(icon))
+                    throw new InvalidOperationException("Duplicate Ribbon icon assigned to " + buttonId + ": " + icon);
+                if (connect.GetImage(new RibbonTestControl { Id = buttonId }) == null)
+                    throw new InvalidOperationException("Ribbon GetImage callback returned null for " + buttonId);
+                foreach (var dark in new[] { false, true })
+                using (var bitmap = RibbonIcons.BitmapFor(icon, large ? 48 : 24, large, dark))
+                {
+                    var opaque = 0;
+                    for (var y = 0; y < bitmap.Height; y++)
+                        for (var x = 0; x < bitmap.Width; x++)
+                            if (bitmap.GetPixel(x, y).A > 0) opaque++;
+                    if (opaque < (large ? 60 : 18))
+                        throw new InvalidOperationException("Custom Ribbon icon is empty: " + icon);
+                    if (bitmap.GetPixel(0, 0).A != 0 || bitmap.GetPixel(bitmap.Width - 1, bitmap.Height - 1).A != 0)
+                        throw new InvalidOperationException("Custom Ribbon icon lost alpha transparency: " + icon);
+                }
+            }
+            if (Directory.Exists(binDir))
+            {
+                RenderRibbonPreview(word, Path.Combine(binDir, "ribbon-preview-light.png"), false);
+                RenderRibbonPreview(word, Path.Combine(binDir, "ribbon-preview-dark.png"), true);
+            }
+        }
+
+        private static void RenderRibbonPreview(System.Xml.XmlDocument ribbon, string outputPath, bool dark)
+        {
+            var bg = dark ? Color.FromArgb(38, 38, 38) : Color.FromArgb(243, 244, 246);
+            var sep = dark ? Color.FromArgb(68, 68, 68) : Color.FromArgb(212, 216, 222);
+            var textFg = dark ? Color.FromArgb(236, 236, 236) : Color.FromArgb(34, 40, 49);
+            var groupFg = dark ? Color.FromArgb(156, 163, 175) : Color.FromArgb(107, 114, 128);
+            var groups = ribbon.GetElementsByTagName("group").Cast<System.Xml.XmlElement>().ToArray();
+            using (var font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point))
+            using (var groupFont = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular, GraphicsUnit.Point))
+            using (var canvas = new Bitmap(1320, 126))
+            using (var g = Graphics.FromImage(canvas))
+            {
+                g.Clear(bg);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                var x = 14;
+                foreach (var grp in groups)
+                {
+                    var groupStart = x;
+                    var buttons = grp.ChildNodes.OfType<System.Xml.XmlElement>().Where(n => n.LocalName == "button").ToArray();
+                    var idx = 0;
+                    while (idx < buttons.Length)
+                    {
+                        var btn = buttons[idx];
+                        bool large;
+                        var icon = RibbonMarkup.IconOf(btn.GetAttribute("id"), out large);
+                        if (large)
+                        {
+                            var caption = btn.GetAttribute("label").Replace("\u2060", "");
+                            var textWidth = Math.Max(52, TextRenderer.MeasureText(caption, font).Width + 10);
+                            using (var bmp = RibbonIcons.BitmapFor(icon, 36, true, dark))
+                                g.DrawImage(bmp, x + (textWidth - 36) / 2, 10, 36, 36);
+                            TextRenderer.DrawText(g, caption, font, new Rectangle(x, 50, textWidth, 44), textFg, bg,
+                                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+                            x += textWidth + 4;
+                            idx++;
+                        }
+                        else
+                        {
+                            var colWidth = 0;
+                            var count = 0;
+                            while (idx + count < buttons.Length && count < 3 && buttons[idx + count].GetAttribute("size") == "normal")
+                            {
+                                var cap = buttons[idx + count].GetAttribute("label").Replace("\u2060", "");
+                                colWidth = Math.Max(colWidth, 24 + TextRenderer.MeasureText(cap, font).Width + 10);
+                                count++;
+                            }
+                            for (var row = 0; row < count; row++)
+                            {
+                                var sub = buttons[idx + row];
+                                bool subLarge;
+                                var subIcon = RibbonMarkup.IconOf(sub.GetAttribute("id"), out subLarge);
+                                var cap = sub.GetAttribute("label").Replace("\u2060", "");
+                                var ry = 10 + row * 28;
+                                using (var bmp = RibbonIcons.BitmapFor(subIcon, 18, false, dark))
+                                    g.DrawImage(bmp, x + 2, ry + 3, 18, 18);
+                                TextRenderer.DrawText(g, cap, font, new Rectangle(x + 24, ry, colWidth - 24, 24), textFg, bg,
+                                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                            }
+                            x += colWidth + 6;
+                            idx += count;
+                        }
+                    }
+                    var groupWidth = Math.Max(x - groupStart, TextRenderer.MeasureText(grp.GetAttribute("label"), groupFont).Width + 12);
+                    x = groupStart + groupWidth;
+                    TextRenderer.DrawText(g, grp.GetAttribute("label"), groupFont, new Rectangle(groupStart, 98, groupWidth, 22), groupFg, bg,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                    x += 8;
+                    using (var pen = new Pen(sep, 1f))
+                        g.DrawLine(pen, x, 10, x, 114);
+                    x += 10;
+                }
+                using (var cropped = new Bitmap(Math.Min(canvas.Width, x + 6), canvas.Height))
+                using (var cg = Graphics.FromImage(cropped))
+                {
+                    cg.DrawImage(canvas, 0, 0);
+                    cropped.Save(outputPath);
+                }
+            }
         }
 
         private static void VerifyRibbonMarkup(string markup)
@@ -1062,7 +1181,7 @@ namespace WordGit
             if (tab.GetAttribute("label") != "WordGit")
                 throw new InvalidOperationException("Unexpected WordGit tab label");
             var groups = tab.ChildNodes.OfType<System.Xml.XmlElement>().Where(node => node.LocalName == "group").ToArray();
-            if (!groups.Select(group => group.GetAttribute("label")).SequenceEqual(new[] { "本地提交", "分支", "比较与审阅", "项目管理", "远程协作", "取回版本", "关于与更新" }))
+            if (!groups.Select(group => group.GetAttribute("label")).SequenceEqual(new[] { "提交与审阅", "分支", "历史旧版", "项目管理", "远程协作", "设置与关于" }))
                 throw new InvalidOperationException("Unexpected Ribbon group order");
             if (groups.Any(group => group.ChildNodes.OfType<System.Xml.XmlElement>().Any(node => node.GetAttribute("onAction") == "OnCompressHistory")))
                 throw new InvalidOperationException("Storage optimization is exposed as a primary Ribbon button");
@@ -1071,41 +1190,37 @@ namespace WordGit
             if (buttons.Length != 20 || callbacks.Distinct().Count() != 20 || !callbacks.Contains("OnDeleteBranch") ||
                 callbacks.Contains("OnMergeReview") || callbacks.Contains("OnCheckUpdates") ||
                 !buttons.Any(button => button.GetAttribute("id") == "WordGitImportReview" &&
-                    button.GetAttribute("label") == "返稿\n合并") ||
-                !buttons.Any(button => button.GetAttribute("label").Replace('\u00A0', ' ') == "WordGit " + AppInfo.DisplayVersion && button.GetAttribute("onAction") == "OnAbout") ||
+                    button.GetAttribute("label") == "返稿\n合并" && button.GetAttribute("size") == "large") ||
+                !buttons.Any(button => button.GetAttribute("id") == "WordGitWorkspace" &&
+                    button.GetAttribute("label") == "项目\n侧栏" && button.GetAttribute("size") == "large") ||
+                !buttons.Any(button => button.GetAttribute("id") == "WordGitProject" &&
+                    button.GetAttribute("label") == "项目\n概览" && button.GetAttribute("size") == "large") ||
+                !buttons.Any(button => button.GetAttribute("label").Replace('\u00A0', ' ') == "WordGit " + AppInfo.DisplayVersion &&
+                    button.GetAttribute("onAction") == "OnAbout" && button.GetAttribute("size") == "large") ||
                 !callbacks.Contains("OnImportReview") ||
                 !buttons.Any(button => button.GetAttribute("onAction") == "OnDataDirectory" &&
-                    button.GetAttribute("label") == "数据\n目录") ||
+                    button.GetAttribute("label") == "数据\n目录" && button.GetAttribute("size") == "large") ||
                 new[] { "OnWorkspace", "OnProject", "OnLinkRemote", "OnCloneRemote", "OnFetchRemote", "OnPullRemote", "OnPushRemote" }.Any(action => !callbacks.Contains(action)) ||
                 callbacks.Contains("OnCompressHistory") || ribbon.GetElementsByTagName("menu").Cast<System.Xml.XmlElement>().Any(menu => menu.GetAttribute("id") == "WordGitMaintenance") ||
-                buttons.Any(button => String.IsNullOrEmpty(button.GetAttribute("imageMso")) == String.IsNullOrEmpty(button.GetAttribute("getImage"))) ||
+                buttons.Any(button => !String.IsNullOrEmpty(button.GetAttribute("imageMso")) || button.GetAttribute("getImage") != "GetImage") ||
                 callbacks.Any(callback => typeof(IWordGitActions).GetMethod(callback) == null || typeof(Connect).GetMethod(callback) == null))
                 throw new InvalidOperationException("Missing Ribbon button, icon, or COM callback");
-            // Every 4-CJK-character Ribbon caption must wrap cleanly after the 2nd character.
+            // Large 4-CJK-character captions wrap cleanly after the 2nd character; normal buttons stay single-line.
             foreach (var button in buttons)
             {
                 var label = button.GetAttribute("label");
+                var size = button.GetAttribute("size");
                 var plain = label.Replace("\u2060", "").Replace("\u200B", "").Replace("\n", "").Replace("\r", "");
-                if (plain.Length == 4 && plain.All(ch => ch >= 0x4E00 && ch <= 0x9FFF))
+                if (size == "normal")
+                {
+                    if (label.Contains("\n") || label.Contains("\r"))
+                        throw new InvalidOperationException("Normal-sized Ribbon button must stay on one line: " + button.GetAttribute("id"));
+                }
+                else if (plain.Length == 4 && plain.All(ch => ch >= 0x4E00 && ch <= 0x9FFF))
                 {
                     if (label != plain.Substring(0, 2) + "\n" + plain.Substring(2, 2))
-                        throw new InvalidOperationException("Four-character Ribbon label must break after the 2nd character: " + button.GetAttribute("id"));
+                        throw new InvalidOperationException("Four-character large Ribbon label must break after the 2nd character: " + button.GetAttribute("id"));
                 }
-            }
-            foreach (var pair in new[]
-                {
-                    new { Id = "WordGitHistory", Icon = "ViewOutlineView" },
-                    new { Id = "WordGitPreview", Icon = "FilePrintPreview" },
-                    new { Id = "WordGitCreateBranch", Icon = "FileNew" },
-                    new { Id = "WordGitSwitchBranch", Icon = "WindowSwitchWindowsMenuWord" },
-                    new { Id = "WordGitMergeBranch", Icon = "ReviewAcceptChange" },
-                    new { Id = "WordGitDeleteBranch", Icon = "ReviewRejectChange" },
-                    new { Id = "WordGitCompare", Icon = "ReviewCompareMenu" }
-                })
-            {
-                var button = buttons.Single(item => item.GetAttribute("id") == pair.Id);
-                if (button.GetAttribute("imageMso") != pair.Icon)
-                    throw new InvalidOperationException("Wrong native icon for " + pair.Id);
             }
         }
 

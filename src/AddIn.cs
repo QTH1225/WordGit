@@ -22,6 +22,14 @@ namespace WordGit
         [DispId(5)] void OnBeginShutdown([MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_VARIANT)] ref Array custom);
     }
 
+    [ComImport, Guid("000C0395-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    public interface IRibbonControl
+    {
+        [DispId(1)] string Id { [return: MarshalAs(UnmanagedType.BStr)] get; }
+        [DispId(2)] object Context { [return: MarshalAs(UnmanagedType.IDispatch)] get; }
+        [DispId(3)] string Tag { [return: MarshalAs(UnmanagedType.BStr)] get; }
+    }
+
     [ComImport, Guid("000C0396-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
     public interface IRibbonExtensibility
     {
@@ -56,6 +64,7 @@ namespace WordGit
         [DispId(22)] void OnProject([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(23)] void OnWorkspace([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(24)] bool OnWordGitTabShown([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(25)] [return: MarshalAs(UnmanagedType.IDispatch)] object GetImage([MarshalAs(UnmanagedType.IDispatch)] object control);
     }
 
     // The COM entry point Word loads. It only wires Word's callbacks to the workflows; the state
@@ -132,6 +141,7 @@ namespace WordGit
 
         public string GetCustomUI(string ribbonId) { return ribbon.GetCustomUI(ribbonId); }
         public bool OnWordGitTabShown(object control) { return ribbon.TabShown(); }
+        public object GetImage(object control) { return ribbon.GetImage(control); }
 
         public void OnCommit(object control) { context.Guard(versions.CommitCurrent, true); }
         public void OnHistory(object control)

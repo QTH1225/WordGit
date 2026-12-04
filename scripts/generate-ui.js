@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Generates the add-ins' shared UI files from ui/ribbon.json and ui/strings.zh.json:
 //
-//   ui/ribbon.json      -> src/RibbonMarkup.g.cs           (Word ribbon XML, used by RibbonDefinition)
+//   ui/ribbon.json      -> src/RibbonMarkup.g.cs           (Word ribbon XML + icon table, used by RibbonDefinition / RibbonIcons)
 //                       -> addin-wps/ribbon.xml            (WPS ribbon XML)
 //                       -> addin-wps/js/ribbon-buttons.js  (WPS button id -> WordGit function and icon)
 //   ui/strings.zh.json  -> src/UiText.g.cs                 (UiText.CommonCancel …, UiText.Format)
@@ -22,8 +22,10 @@ const check = process.argv.includes("--check");
 const BOM = String.fromCharCode(0xFEFF);
 const LINE_SEPARATOR = String.fromCharCode(0x2028);
 const PARAGRAPH_SEPARATOR = String.fromCharCode(0x2029);
-// Two or three CJK ideographs (U+4E00..U+9FFF).
+// Short single-line CJK captions (U+4E00..U+9FFF) joined with U+2060 in Word so they never wrap mid-word.
 const SHORT_CJK = /^[一-鿿]{2,3}$/;
+const NORMAL_CJK = /^[一-鿿]{2,4}$/;
+const FOUR_CJK = /^[一-鿿]{4}$/;
 
 function read(relative) {
     const text = fs.readFileSync(path.join(root, relative), "utf8");
@@ -43,6 +45,7 @@ const errors = [];
 
 const buttons = [];
 const ids = new Set();
+const icons = new Set();
 function uniqueId(id, where) {
     if (!/^[A-Za-z][A-Za-z0-9]*$/.test(id || "")) errors.push(where + ": invalid id " + JSON.stringify(id));
     else if (ids.has(id)) errors.push(where + ": duplicate id " + id);
@@ -54,12 +57,26 @@ for (const group of ribbon.groups) {
     for (const button of group.buttons) {
         uniqueId(button.id, "button");
         for (const field of ["label", "supertip"]) if (!button[field]) errors.push(button.id + ": missing " + field);
-        if (!button.word || !/^On[A-Za-z]+$/.test(button.word.onAction || "") || !button.word.imageMso)
-            errors.push(button.id + ": word needs onAction (On...) and imageMso");
-        if (!button.wps || !/^[a-z][A-Za-z]+$/.test(button.wps.action || "") || !/^[a-z-]+$/.test(button.wps.icon || ""))
-            errors.push(button.id + ": wps needs action and icon");
-        else if (!fs.existsSync(path.join(root, "addin-wps", "images", button.wps.icon + ".svg")))
-            errors.push(button.id + ": missing addin-wps/images/" + button.wps.icon + ".svg");
+        const size = button.size || "large";
+        if (size !== "large" && size !== "normal") errors.push(button.id + ": size must be large or normal");
+        if (size === "normal" && String(button.label || "").indexOf("\n") >= 0)
+            errors.push(button.id + ": normal button label must stay on one line");
+        const plain = String(button.label || "").replace(/\n/g, "");
+        if (size === "large" && FOUR_CJK.test(plain) && button.label !== plain.slice(0, 2) + "\n" + plain.slice(2))
+            errors.push(button.id + ": large 4-CJK-character label must wrap after the 2nd character");
+        if (!/^[a-z-]+$/.test(button.icon || ""))
+            errors.push(button.id + ": missing valid icon name");
+        else if (icons.has(button.icon))
+            errors.push(button.id + ": duplicate icon " + button.icon);
+        else {
+            icons.add(button.icon);
+            if (!fs.existsSync(path.join(root, "addin-wps", "images", button.icon + ".svg")))
+                errors.push(button.id + ": missing addin-wps/images/" + button.icon + ".svg");
+        }
+        if (!button.word || !/^On[A-Za-z]+$/.test(button.word.onAction || ""))
+            errors.push(button.id + ": word needs onAction (On...)");
+        if (!button.wps || !/^[a-z][A-Za-z]+$/.test(button.wps.action || ""))
+            errors.push(button.id + ": wps needs action");
         buttons.push(button);
     }
 }
@@ -96,10 +113,10 @@ function jsString(text) {
     return JSON.stringify(String(text)).split(LINE_SEPARATOR).join("\\u2028").split(PARAGRAPH_SEPARATOR).join("\\u2029");
 }
 
-// Word wraps short ribbon captions at any CJK character; 2-3 character captions are joined with
-// WORD JOINER (U+2060) so they stay on one line (4-character captions carry an explicit \n).
-function wordLabel(label) {
-    if (SHORT_CJK.test(label)) return label.split("").join("&#x2060;");
+// Word wraps short ribbon captions at any CJK character; single-line captions are joined with
+// WORD JOINER (U+2060) so they stay on one line (large 4-character captions carry an explicit \n).
+function wordLabel(label, size) {
+    if ((size === "normal" ? NORMAL_CJK : SHORT_CJK).test(label)) return label.split("").join("&#x2060;");
     return xml(label.replace("{version}", "{WordGitVersion}"));
 }
 
@@ -124,8 +141,9 @@ function wordMarkup() {
     for (const group of ribbon.groups) {
         lines.push('  <group id="' + group.id + '" label="' + xml(group.label) + '">');
         for (const button of group.buttons) {
-            let attributes = 'id="' + button.id + '" label="' + wordLabel(button.label) + '" size="' + (button.size || "large") +
-                '" imageMso="' + button.word.imageMso + '" onAction="' + button.word.onAction + '"';
+            const size = button.size || "large";
+            let attributes = 'id="' + button.id + '" label="' + wordLabel(button.label, size) + '" size="' + size +
+                '" getImage="GetImage" onAction="' + button.word.onAction + '"';
             if (button.word.getEnabled) attributes += ' getEnabled="' + button.word.getEnabled + '"';
             lines.push("    <button " + attributes + ' supertip="' + xml(button.supertip) + '" />');
         }
@@ -140,13 +158,30 @@ outputs["src/RibbonMarkup.g.cs"] = crlf([
     "// <auto-generated>" + HEADER + "ui/ribbon.json. Do not edit.</auto-generated>",
     "namespace WordGit",
     "{",
-    "    // The Word ribbon XML; RibbonDefinition.Markup() fills in {WordGitVersion}.",
+    "    // The Word ribbon XML and button icon metadata; RibbonDefinition.Markup() fills in {WordGitVersion}.",
     "    internal static class RibbonMarkup",
     "    {",
     "        internal const string Xml =",
     word.map((line, index) => index < word.length - 1
         ? "            " + csString(line + "\n") + " +"
         : "            " + csString(line) + ";").join("\n"),
+    "",
+    "        internal static readonly string[] ButtonIds = new[]",
+    "        {",
+    "            " + buttons.map(button => csString(button.id)).join(", "),
+    "        };",
+    "",
+    "        internal static string IconOf(string buttonId, out bool large)",
+    "        {",
+    "            switch (buttonId)",
+    "            {",
+    buttons.map(button => {
+        const isLarge = (button.size || "large") === "large" ? "true" : "false";
+        return "                case " + csString(button.id) + ": large = " + isLarge + "; return " + csString(button.icon) + ";";
+    }).join("\n"),
+    "                default: large = true; return \"about\";",
+    "            }",
+    "        }",
     "    }",
     "}",
     ""
@@ -187,7 +222,7 @@ outputs["addin-wps/js/ribbon-buttons.js"] = lf([
     "    var WG = global.WordGit = global.WordGit || {};",
     "    WG.ribbonButtons = {",
     buttons.map((button, index) => "        " + button.id + ": { action: " + jsString(button.wps.action) + ", icon: " +
-        jsString(button.wps.icon) + " }" + (index < buttons.length - 1 ? "," : "")).join("\n"),
+        jsString(button.icon) + " }" + (index < buttons.length - 1 ? "," : "")).join("\n"),
     "    };",
     "})(window);",
     ""

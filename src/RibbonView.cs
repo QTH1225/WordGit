@@ -12,6 +12,14 @@ namespace WordGit
 
         internal string GetCustomUI(string ribbonId) { return Markup(); }
 
+        internal object GetImage(object control)
+        {
+            if (control == null) return RibbonIcons.PictureFor("about", true, PaneTheme.Current().IsDark);
+            var ribbonControl = control as IRibbonControl;
+            var id = ribbonControl != null ? ribbonControl.Id : (control as string ?? (string)((dynamic)control).Id);
+            return RibbonIcons.PictureForButton(id);
+        }
+
         // getEnabled of the About button: Word asks when the tab first renders, which is when the
         // background update reminder may start. The button itself stays enabled.
         internal bool TabShown()
