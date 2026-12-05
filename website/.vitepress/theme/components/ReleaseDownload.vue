@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { withBase } from 'vitepress'
+import {
+  type DetectedOs,
+  type ReleaseEntry,
+  FALLBACK_VERSION,
+  detectUserOs,
+  fallbackRelease,
+  fetchGitHubReleases,
+  formatDate,
+  latestStableRelease,
+  resolveAsset,
+} from '../releases'
 
 const props = withDefaults(
   defineProps<{
@@ -11,51 +22,12 @@ const props = withDefaults(
   }
 )
 
-interface ReleaseAsset {
-  name: string
-  browser_download_url: string
-  size: number
-  download_count?: number
-}
-
-interface ReleaseEntry {
-  tag: string
-  version: string
-  name: string
-  prerelease: boolean
-  publishedAt: string
-  body: string
-  htmlUrl: string
-  assets: ReleaseAsset[]
-  fromApi: boolean
-}
-
 type OsId = 'windows' | 'windows-wps' | 'linux' | 'macos'
-
-const REPO = 'QTH1225/WordGit'
-const RELEASES_PAGE = `https://github.com/${REPO}/releases`
-const FALLBACK_VERSION = '0.14.0'
-
-function fallbackRelease(version = FALLBACK_VERSION): ReleaseEntry {
-  const tag = `v${version}`
-  return {
-    tag,
-    version,
-    name: `WordGit ${version}`,
-    prerelease: version.includes('-beta.'),
-    publishedAt: '',
-    body: '',
-    htmlUrl: `${RELEASES_PAGE}/tag/${tag}`,
-    assets: [],
-    fromApi: false,
-  }
-}
 
 const releases = ref<ReleaseEntry[]>([fallbackRelease()])
 const selectedTag = ref(`v${FALLBACK_VERSION}`)
-const detectedOs = ref<'windows' | 'linux' | 'macos'>('windows')
+const detectedOs = ref<DetectedOs>('windows')
 const activeGuideOs = ref<OsId>('windows')
-const loadingApi = ref(false)
 const apiNote = ref('')
 const notesOpen = ref(false)
 const copiedKey = ref('')
@@ -70,42 +42,8 @@ const currentRelease = computed<ReleaseEntry>(() => {
 const ver = computed(() => currentRelease.value.version)
 const tag = computed(() => currentRelease.value.tag)
 
-function assetInfo(fileName: string): {
-  url: string
-  available: boolean
-  sizeText: string
-} {
-  const rel = currentRelease.value
-  const fallbackUrl = `${RELEASES_PAGE}/download/${rel.tag}/${fileName}`
-  if (!rel.fromApi) {
-    return { url: fallbackUrl, available: true, sizeText: '' }
-  }
-  const found = rel.assets.find((a) => a.name === fileName)
-  if (!found) {
-    return { url: rel.htmlUrl, available: false, sizeText: '' }
-  }
-  return {
-    url: found.browser_download_url,
-    available: true,
-    sizeText: formatBytes(found.size),
-  }
-}
-
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return ''
-  const mb = bytes / (1024 * 1024)
-  if (mb >= 1) return `${mb.toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
-}
-
-function formatDate(iso: string): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+function assetInfo(fileName: string) {
+  return resolveAsset(currentRelease.value, fileName)
 }
 
 const packages = computed(() => {
@@ -214,110 +152,14 @@ async function copyText(text: string, key: string) {
   }
 }
 
-function detectPlatform() {
-  if (typeof navigator === 'undefined') return
-  const ua = (navigator.userAgent || '').toLowerCase()
-  const platform = ((navigator as unknown as { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || '').toLowerCase()
-  const combined = `${platform} ${ua}`
-  if (combined.includes('mac')) {
-    detectedOs.value = 'macos'
-    activeGuideOs.value = 'macos'
-  } else if (combined.includes('linux') && !combined.includes('android')) {
-    detectedOs.value = 'linux'
-    activeGuideOs.value = 'linux'
-  } else {
-    detectedOs.value = 'windows'
-    activeGuideOs.value = 'windows'
-  }
-}
-
-function parseReleases(raw: unknown): ReleaseEntry[] {
-  if (!Array.isArray(raw)) return []
-  const parsed: ReleaseEntry[] = []
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue
-    const r = item as Record<string, unknown>
-    if (r.draft === true) continue
-    const tagName = typeof r.tag_name === 'string' ? r.tag_name : ''
-    if (!/^v?\d+\.\d+\.\d+/.test(tagName)) continue
-    const cleanVersion = tagName.replace(/^v/, '')
-    const assetsRaw = Array.isArray(r.assets) ? r.assets : []
-    const assets: ReleaseAsset[] = assetsRaw
-      .filter((a): a is Record<string, unknown> => !!a && typeof a === 'object' && typeof (a as Record<string, unknown>).name === 'string')
-      .map((a) => ({
-        name: String(a.name),
-        browser_download_url: String(a.browser_download_url || ''),
-        size: Number(a.size || 0),
-        download_count: Number(a.download_count || 0),
-      }))
-    parsed.push({
-      tag: tagName,
-      version: cleanVersion,
-      name: typeof r.name === 'string' && r.name.trim() ? r.name : `WordGit ${cleanVersion}`,
-      prerelease: Boolean(r.prerelease) || cleanVersion.includes('-beta.'),
-      publishedAt: typeof r.published_at === 'string' ? r.published_at : '',
-      body: typeof r.body === 'string' ? r.body.trim() : '',
-      htmlUrl: typeof r.html_url === 'string' ? r.html_url : `${RELEASES_PAGE}/tag/${tagName}`,
-      assets,
-      fromApi: true,
-    })
-  }
-  return parsed
-}
-
-async function loadGitHubReleases() {
-  loadingApi.value = true
-  const cacheKey = 'wordgit.gh.releases.v1'
-  try {
-    const cached = sessionStorage.getItem(cacheKey)
-    if (cached) {
-      const { at, items } = JSON.parse(cached) as { at: number; items: ReleaseEntry[] }
-      if (Date.now() - at < 5 * 60 * 1000 && Array.isArray(items) && items.length > 0) {
-        applyReleases(items)
-        loadingApi.value = false
-        return
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-
-  try {
-    const response = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
-      headers: { Accept: 'application/vnd.github+json' },
-    })
-    if (!response.ok) {
-      apiNote.value = '当前使用默认版本直链；你也可以前往 GitHub Releases 查看全部历史版本。'
-      return
-    }
-    const data: unknown = await response.json()
-    const parsed = parseReleases(data)
-    if (parsed.length > 0) {
-      applyReleases(parsed)
-      try {
-        sessionStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), items: parsed }))
-      } catch {
-        // ignore quota errors
-      }
-    }
-  } catch {
-    apiNote.value = '未能实时同步版本列表，已启用 GitHub Release 直链兜底。'
-  } finally {
-    loadingApi.value = false
-  }
-}
-
-function applyReleases(list: ReleaseEntry[]) {
-  releases.value = list
-  const latestStable = list.find((r) => !r.prerelease) ?? list[0]
-  if (latestStable) {
-    selectedTag.value = latestStable.tag
-  }
-}
-
-onMounted(() => {
-  detectPlatform()
-  loadGitHubReleases()
+onMounted(async () => {
+  const os = detectUserOs()
+  detectedOs.value = os
+  activeGuideOs.value = os
+  const result = await fetchGitHubReleases()
+  releases.value = result.items
+  apiNote.value = result.note
+  selectedTag.value = latestStableRelease(result.items).tag
 })
 </script>
 

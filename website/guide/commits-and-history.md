@@ -20,7 +20,7 @@ WordGit 的核心交互围绕 **提交版本** 与右侧 **批注、修订与提
 
 点击功能区的 **提交图** 即可开关右侧窗格。
 
-![批注与修订侧栏](/images/review-pane.png)
+<ThemedShot file="review-pane.png" alt="批注与修订侧栏" />
 
 ### 上半区：批注与修订导航
 

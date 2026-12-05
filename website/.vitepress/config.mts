@@ -179,7 +179,8 @@ export default defineConfig({
     },
 
     footer: {
-      message: '基于 GPL-3.0-only 开源许可发布 · WordGit 为本地文档提供 Git 版本管理',
+      message:
+        '基于 GPL-3.0-only 开源许可发布 · WordGit 为本地文档提供 Git 版本管理 · <a href="/WordGit/reference/disclaimer">免责声明</a>',
       copyright: 'Copyright © 2026 QTH1225',
     },
   },

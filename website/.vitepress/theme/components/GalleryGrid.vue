@@ -5,46 +5,67 @@ import { withBase } from 'vitepress'
 interface Shot {
   id: string
   title: string
+  tag: string
   caption: string
-  src: string
+  file: string
 }
 
 const shots: Shot[] = [
   {
+    id: 'word-overview',
+    title: '完整 Word 编辑器全景',
+    tag: '功能区 · 双侧栏 · 正文同框',
+    caption: '顶部 20 按钮 WordGit 功能区、左侧项目目录树、中间带批注修订的论文正文与右侧提交图无缝同框。',
+    file: 'word-overview.png',
+  },
+  {
     id: 'commit-graph',
     title: '提交图与远程同步',
+    tag: '分支演进 · 推拉状态',
     caption: '清晰查看分支演进、提交记录与远程领先/落后状态，一键预览或对比当前稿。',
-    src: '/images/commit-graph.png',
+    file: 'commit-graph.png',
   },
   {
     id: 'review-pane',
     title: '批注与修订侧栏',
+    tag: '按页导航 · 逐条确认',
     caption: '按正文位置汇总所有批注与修订，按类型筛选，点击直达段落并逐条接受或拒绝。',
-    src: '/images/review-pane.png',
+    file: 'review-pane.png',
+  },
+  {
+    id: 'workspace-pane',
+    title: '项目侧栏与多文档仓库',
+    tag: '目录树 · 状态徽标',
+    caption: '整套论文或标书目录共用一个历史与远程仓库，树形目录与标签栏直观呈现修改/同步徽标。',
+    file: 'workspace-pane.png',
   },
   {
     id: 'commit-dialog',
     title: '提交版本',
+    tag: '离线 / AI 自动摘要',
     caption: '填写标题与详细说明，支持一键离线或 AI 生成改动摘要，Ctrl + Enter 快速提交。',
-    src: '/images/commit-dialog.png',
+    file: 'commit-dialog.png',
   },
   {
     id: 'review-merge',
     title: '返稿合并',
+    tag: '三方基准 · 保留返稿',
     caption: '选定返稿文件与当初送审版本，生成原生修订合并稿，并可保留原始返稿为独立分支。',
-    src: '/images/review-merge-dialog.png',
+    file: 'review-merge-dialog.png',
   },
   {
     id: 'create-branch',
     title: '新建分支',
+    tag: '任意节点派生路线',
     caption: '在提交图中指定任意历史节点作为起点创建新分支，隔离不同写作或投稿路线。',
-    src: '/images/create-branch-dialog.png',
+    file: 'create-branch-dialog.png',
   },
   {
     id: 'link-remote',
     title: '关联远程仓库',
+    tag: 'GitHub / Gitee / 自建',
     caption: '填写仓库地址与分支，快速连接 GitHub、Gitee 或自建 Gitea / GitLab 进行协作。',
-    src: '/images/link-repository-dialog.png',
+    file: 'link-repository-dialog.png',
   },
 ]
 
@@ -70,7 +91,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   <div class="wg-showcase">
     <div class="wg-showcase-nav" role="tablist" aria-label="界面功能列表">
       <button
-        v-for="shot in shots"
+        v-for="(shot, idx) in shots"
         :key="shot.id"
         type="button"
         role="tab"
@@ -79,17 +100,17 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         :class="{ active: shot.id === selectedId }"
         @click="selectedId = shot.id"
       >
-        <div class="wg-showcase-title">{{ shot.title }}</div>
-        <div class="wg-showcase-desc">{{ shot.caption }}</div>
+        <span class="wg-showcase-index">{{ String(idx + 1).padStart(2, '0') }}</span>
+        <span class="wg-showcase-copy">
+          <span class="wg-showcase-title">{{ shot.title }}</span>
+          <span class="wg-showcase-tag">{{ shot.tag }}</span>
+        </span>
       </button>
     </div>
 
     <div class="wg-showcase-stage">
       <div class="wg-stage-bar">
-        <div class="wg-stage-heading">
-          <span class="wg-stage-label">{{ activeShot.title }}</span>
-          <span class="wg-stage-mobile-caption">{{ activeShot.caption }}</span>
-        </div>
+        <span class="wg-stage-label">{{ activeShot.title }}</span>
         <button type="button" class="wg-stage-zoom" @click="lightboxOpen = true">
           全屏放大
         </button>
@@ -100,8 +121,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         aria-label="点击全屏放大当前截图"
         @click="lightboxOpen = true"
       >
-        <img :src="withBase(activeShot.src)" :alt="activeShot.title" />
+        <img
+          class="wg-shot-light"
+          :src="withBase(`/images/${activeShot.file}`)"
+          :alt="activeShot.title"
+        />
+        <img
+          class="wg-shot-dark"
+          :src="withBase(`/images/dark/${activeShot.file}`)"
+          :alt="activeShot.title"
+        />
       </button>
+      <div class="wg-stage-foot">
+        {{ activeShot.caption }}
+      </div>
     </div>
   </div>
 
@@ -118,7 +151,16 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           </button>
         </div>
         <div class="wg-lightbox-body">
-          <img :src="withBase(activeShot.src)" :alt="activeShot.title" />
+          <img
+            class="wg-shot-light"
+            :src="withBase(`/images/${activeShot.file}`)"
+            :alt="activeShot.title"
+          />
+          <img
+            class="wg-shot-dark"
+            :src="withBase(`/images/dark/${activeShot.file}`)"
+            :alt="activeShot.title"
+          />
         </div>
       </div>
     </div>
@@ -128,7 +170,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 <style scoped>
 .wg-showcase {
   display: grid;
-  grid-template-columns: minmax(240px, 330px) minmax(0, 1fr);
+  grid-template-columns: minmax(230px, 272px) minmax(0, 1fr);
   gap: 16px;
   align-items: stretch;
 }
@@ -136,44 +178,89 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .wg-showcase-nav {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   min-width: 0;
+  border: 1px solid var(--wg-border);
+  border-radius: 10px;
+  background: var(--wg-card-bg);
+  overflow: hidden;
 }
 
 .wg-showcase-item {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
   text-align: left;
-  padding: 11px 14px;
-  border: 1px solid transparent;
-  border-left: 2px solid transparent;
-  border-radius: 8px;
+  padding: 8px 15px;
+  border: 0;
+  border-bottom: 1px solid var(--wg-border);
+  border-left: 3px solid transparent;
+  border-radius: 0;
   background: transparent;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
+.wg-showcase-item:last-child {
+  border-bottom: 0;
+}
+
 .wg-showcase-item:hover {
   background: var(--wg-card-subtle);
-  border-color: var(--wg-border);
 }
 
 .wg-showcase-item.active {
   background: var(--wg-card-subtle);
-  border-color: var(--wg-border);
   border-left-color: var(--wg-text);
 }
 
-.wg-showcase-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--wg-text);
-  line-height: 1.4;
+.wg-showcase-index {
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  color: var(--wg-muted);
+  flex-shrink: 0;
+  opacity: 0.7;
 }
 
-.wg-showcase-desc {
-  font-size: 12px;
-  line-height: 1.55;
+.wg-showcase-item.active .wg-showcase-index {
+  color: var(--wg-text);
+  opacity: 1;
+}
+
+.wg-showcase-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wg-showcase-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--vp-c-text-2);
+  line-height: 1.32;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wg-showcase-item.active .wg-showcase-title {
+  font-weight: 600;
+  color: var(--wg-text);
+}
+
+.wg-showcase-tag {
+  font-size: 11.5px;
+  line-height: 1.32;
+  color: var(--vp-c-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wg-showcase-item.active .wg-showcase-tag {
   color: var(--wg-muted);
-  margin-top: 3px;
 }
 
 .wg-showcase-stage {
@@ -184,7 +271,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   background: var(--wg-card-bg);
   overflow: hidden;
   min-width: 0;
-  min-height: 440px;
+  height: 100%;
+  min-height: 468px;
 }
 
 .wg-stage-bar {
@@ -197,24 +285,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   background: var(--wg-card-subtle);
 }
 
-.wg-stage-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
 .wg-stage-label {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--wg-text);
-}
-
-.wg-stage-mobile-caption {
-  display: none;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--wg-muted);
 }
 
 .wg-stage-zoom {
@@ -238,7 +312,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 16px;
   background: var(--wg-card-subtle);
   cursor: zoom-in;
   min-height: 380px;
@@ -246,13 +320,22 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 .wg-stage-canvas img {
   max-width: 100%;
-  max-height: 420px;
+  max-height: 430px;
   width: auto;
   height: auto;
   object-fit: contain;
   border: 1px solid var(--wg-border);
   border-radius: 6px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+
+.wg-stage-foot {
+  padding: 10px 16px;
+  border-top: 1px solid var(--wg-border);
+  background: var(--wg-card-bg);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--wg-muted);
 }
 
 /* Below 900px: horizontal scrollable pill tabs + immediate large canvas */
@@ -269,6 +352,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     -webkit-overflow-scrolling: touch;
     gap: 8px;
     padding-bottom: 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
   }
 
   .wg-showcase-item {
@@ -280,6 +366,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     background: var(--wg-card-bg);
   }
 
+  .wg-showcase-item:last-child {
+    border-bottom: 1px solid var(--wg-border);
+  }
+
+  .wg-showcase-index,
+  .wg-showcase-tag {
+    display: none;
+  }
+
   .wg-showcase-item.active {
     background: var(--vp-button-brand-bg);
     border-color: var(--vp-button-brand-bg);
@@ -287,14 +382,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
   .wg-showcase-item.active .wg-showcase-title {
     color: var(--vp-button-brand-text);
-  }
-
-  .wg-showcase-desc {
-    display: none;
-  }
-
-  .wg-stage-mobile-caption {
-    display: block;
   }
 
   .wg-showcase-stage {
@@ -330,7 +417,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .wg-lightbox-dialog {
-  max-width: 960px;
+  max-width: 1200px;
   width: 100%;
   max-height: 92vh;
   display: flex;

@@ -7,7 +7,7 @@
 1. 点击功能区的 **新建分支**。
 2. 在提交图中选择新分支的起始历史版本，并输入分支名称。
 
-![新建分支对话框](/images/create-branch-dialog.png)
+<ThemedShot file="create-branch-dialog.png" alt="新建分支对话框" />
 
 ::: info 分支命名规则
 分支名不能包含空格以及 `~ ^ : ? * [ \ " < > |` 等特殊字符，也不能使用 `CON`、`NUL`、`COM1` 等 Windows 保留名称，或以句点 `.` 结尾。

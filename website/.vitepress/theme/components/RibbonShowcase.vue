@@ -258,6 +258,15 @@ const groups: RibbonGroup[] = [
   },
 ]
 
+const props = withDefaults(
+  defineProps<{
+    compact?: boolean
+  }>(),
+  {
+    compact: false,
+  }
+)
+
 const selectedId = ref('commit')
 
 const allButtons = computed(() => groups.flatMap((g) => g.buttons.map((b) => ({ ...b, groupLabel: g.label }))))
@@ -361,7 +370,7 @@ function layoutColumns(buttons: RibbonBtn[]) {
         </a>
       </div>
       <div class="wg-rb-tip">{{ activeButton.tip }}</div>
-      <p class="wg-rb-scenario">{{ activeButton.scenario }}</p>
+      <p v-if="!props.compact" class="wg-rb-scenario">{{ activeButton.scenario }}</p>
     </div>
   </div>
 </template>

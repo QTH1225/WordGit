@@ -21,7 +21,7 @@
 
 WordGit 会先保存当前文档，再在后台通过 Rust 内核计算新增数据块并写入 Git 仓库，整个过程几乎不打断写作。
 
-![提交版本对话框](/images/commit-dialog.png)
+<ThemedShot file="commit-dialog.png" alt="提交版本对话框" />
 
 ## 第 3 步：打开提交图查看历史
 
@@ -32,7 +32,7 @@ WordGit 会先保存当前文档，再在后台通过 Rust 内核计算新增数
    - **预览**：以只读模式打开该历史版本；
    - **对比当前稿**：调用 Word 原生比较，高亮展示该版本与当前稿的全部差异。
 
-![提交图与远程协作](/images/commit-graph.png)
+<ThemedShot file="commit-graph.png" alt="提交图与远程协作" />
 
 ## 第 4 步：继续写作并按节点提交
 

@@ -8,7 +8,7 @@ WordGit 支持通过 **GitHub**、**Gitee** 或自建的 **Gitea / GitLab** 等�
 2. 在 GitHub、Gitee 或自建 Git 平台上创建一个**空仓库**（不要勾选自动创建 README / .gitignore，留空交给 WordGit 初始化），并给协作者授予读写权限。
 3. 在功能区点击 **关联仓库**，填入仓库地址与远程分支名（通常为 `main`）。
 
-![关联远程仓库对话框](/images/link-repository-dialog.png)
+<ThemedShot file="link-repository-dialog.png" alt="关联远程仓库对话框" />
 
 4. 点击 **关联并获取**（该操作只建立关联并读取远端信息，不会覆盖或上传本地正文）。
 5. 点击 **推送**，将当前分支的已提交历史上传到远程仓库。
