@@ -198,39 +198,40 @@ pub fn git(info: &mut Value) {
 
 // ---- workspace browser ------------------------------------------------------------------------
 
-/// Badge, tone and tooltip of a `.docx` row in `workspace/list`.
-pub fn workspace_file(path: &Path, status: &WorkspaceFileStatus) -> Value {
+/// Badge, tone and tooltip of a `.docx` row in `workspace/list`. The tooltip explains the badge
+/// (state and remote counts) and leaves out the path: the row already sits under its folder.
+pub fn workspace_file(status: &WorkspaceFileStatus) -> Value {
     let mut badges: Vec<String> = Vec::new();
-    let mut tooltip = path.display().to_string();
+    let mut tooltip: Vec<String> = Vec::new();
     let mut tone = "normal";
     match status.git_state.as_str() {
         "changed" => {
             badges.push("●".into());
             tone = "dirty";
-            tooltip.push_str("\n状态：有未提交修改");
+            tooltip.push("状态：有未提交修改".into());
         }
         "untracked" => {
             badges.push("未提交".into());
             tone = "muted";
-            tooltip.push_str("\n状态：尚未纳入版本");
+            tooltip.push("状态：尚未纳入版本".into());
         }
         "noCommit" => {
             badges.push("尚无提交".into());
             tone = "muted";
-            tooltip.push_str("\n状态：尚无提交");
+            tooltip.push("状态：尚无提交".into());
         }
-        "clean" => tooltip.push_str("\n状态：与最新提交一致"),
+        "clean" => tooltip.push("状态：与最新提交一致".into()),
         _ => {}
     }
     if status.ahead > 0 {
         badges.push(format!("↑{}", status.ahead));
-        tooltip.push_str(&format!("\n领先远程 {} 个版本", status.ahead));
+        tooltip.push(format!("领先远程 {} 个版本", status.ahead));
     }
     if status.behind > 0 {
         badges.push(format!("↓{}", status.behind));
-        tooltip.push_str(&format!("\n落后远程 {} 个版本", status.behind));
+        tooltip.push(format!("落后远程 {} 个版本", status.behind));
     }
-    json!({ "badge": badges.join(" "), "tone": tone, "tooltip": tooltip })
+    json!({ "badge": badges.join(" "), "tone": tone, "tooltip": tooltip.join("\n") })
 }
 
 /// The `project` object of `workspace/list`, with the project bar's line as `view`.
@@ -432,20 +433,17 @@ mod tests {
 
     #[test]
     fn workspace_rows() {
-        let path = Path::new("项目").join("论文.docx");
         let changed = WorkspaceFileStatus { git_state: "changed".into(), ahead: 2, behind: 1 };
-        let view = workspace_file(&path, &changed);
+        let view = workspace_file(&changed);
         assert_eq!(view["badge"], "● ↑2 ↓1");
         assert_eq!(view["tone"], "dirty");
-        assert_eq!(
-            view["tooltip"],
-            format!("{}\n状态：有未提交修改\n领先远程 2 个版本\n落后远程 1 个版本", path.display())
-        );
+        assert_eq!(view["tooltip"], "状态：有未提交修改\n领先远程 2 个版本\n落后远程 1 个版本");
         let clean = WorkspaceFileStatus { git_state: "clean".into(), ahead: 0, behind: 0 };
-        assert_eq!(workspace_file(&path, &clean)["badge"], "");
-        assert_eq!(workspace_file(&path, &clean)["tone"], "normal");
+        assert_eq!(workspace_file(&clean)["badge"], "");
+        assert_eq!(workspace_file(&clean)["tone"], "normal");
+        assert_eq!(workspace_file(&clean)["tooltip"], "状态：与最新提交一致");
         let fresh = WorkspaceFileStatus { git_state: "noCommit".into(), ahead: 0, behind: 0 };
-        assert_eq!(workspace_file(&path, &fresh)["tooltip"], format!("{}\n状态：尚无提交", path.display()));
+        assert_eq!(workspace_file(&fresh)["tooltip"], "状态：尚无提交");
 
         let info = WorkspaceProjectInfo { root: PathBuf::from("项目"), id: "x".into(), url: None, missing_count: 2 };
         let project = workspace_project(&info);

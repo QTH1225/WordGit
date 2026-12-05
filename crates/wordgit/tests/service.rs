@@ -346,7 +346,7 @@ fn project_round_trip() {
     assert_eq!(listing.status, 200, "{:?}", listing.body);
     assert_eq!(listing.body["project"]["view"]["label"], "WordGit 项目 · 仅本地");
     let row = listing.body["entries"].as_array().unwrap().iter().find(|e| e["name"] == "论文.docx").unwrap();
-    assert_eq!(row["view"]["tooltip"], format!("{}\n状态：与最新提交一致", thesis.display()));
+    assert_eq!(row["view"]["tooltip"], "状态：与最新提交一致");
     let chapter_status = api(&service, "status", json!({ "document": chapter_path }));
     assert_eq!(chapter_status.body["project"]["name"], "项目");
     assert_eq!(chapter_status.body["view"]["remote"]["label"], "项目「项目」 · 尚未关联远程仓库");

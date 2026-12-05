@@ -1382,7 +1382,7 @@ impl Context {
                             obj.insert("gitState".into(), json!(status.git_state));
                             obj.insert("ahead".into(), json!(status.ahead));
                             obj.insert("behind".into(), json!(status.behind));
-                            obj.insert("view".into(), views::workspace_file(&path, status));
+                            obj.insert("view".into(), views::workspace_file(status));
                         }
                     }
                 }

@@ -120,6 +120,41 @@ namespace WordGit
             if (IsSection) return Label ?? "";
             return System.IO.Path.GetFileName(Path) + (History ? " · 历史" : "");
         }
+
+        // Documents with the same file name get the shortest trailing part of their folder that
+        // tells them apart ("资料", "甲方\资料"); a name that appears once gets no hint.
+        internal static Dictionary<string, string> FolderHints(IEnumerable<WorkspaceTab> tabs)
+        {
+            var hints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var groups = tabs.Where(tab => tab != null && !tab.IsSection && !String.IsNullOrEmpty(tab.Path))
+                .Select(tab => tab.Path)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .GroupBy(path => Segments(path).LastOrDefault() ?? "", StringComparer.OrdinalIgnoreCase);
+            foreach (var group in groups)
+            {
+                var paths = group.ToArray();
+                if (paths.Length < 2) continue;
+                var folders = paths.Select(path => { var parts = Segments(path); return parts.Take(Math.Max(0, parts.Length - 1)).ToArray(); }).ToArray();
+                var deepest = folders.Max(folder => folder.Length);
+                var depth = 1;
+                while (depth < deepest && folders.Select(folder => Tail(folder, depth, "\\")).Distinct(StringComparer.OrdinalIgnoreCase).Count() < paths.Length)
+                    depth++;
+                for (var i = 0; i < paths.Length; i++)
+                    hints[paths[i]] = Tail(folders[i], depth, paths[i].IndexOf('\\') >= 0 ? "\\" : "/");
+            }
+            return hints;
+        }
+
+        private static string[] Segments(string path)
+        {
+            return path.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        private static string Tail(string[] folder, int depth, string separator)
+        {
+            var count = Math.Min(depth, folder.Length);
+            return String.Join(separator, folder.Skip(folder.Length - count));
+        }
     }
 
     [ComVisible(true), Guid("0A5CA3F1-133A-4E74-9498-50CD373364BE"), ProgId(WorkspacePane.ProgId)]
@@ -138,7 +173,7 @@ namespace WordGit
         private readonly Label projectStatus = new Label { Name = "projectStatus", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly TableLayoutPanel projectBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 2, 0, 4), Visible = false };
         private readonly Label status = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, Height = 22, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = false };
+        private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
         private readonly ListBox outside = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
         private readonly Panel pathFrame;
         private readonly Panel treeFrame;
@@ -160,6 +195,8 @@ namespace WordGit
         private Dictionary<string, WorkspaceListing> folderEntries;
         private string root;
         private string activePath;
+        // Folder hint drawn after a document name that another listed document shares (path -> hint).
+        private Dictionary<string, string> tabHints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private WorkspaceProjectSummary currentProject;
         private WorkspaceTab contextTab;
         private TreeNode pendingToggleNode;
@@ -662,12 +699,13 @@ namespace WordGit
             };
         }
 
-        // Folders show their name; a .docx in a repository adds the kernel's badge and tone.
+        // Folders show their name; a .docx in a repository adds the kernel's badge, tone and a
+        // tooltip that explains the badge (state and remote counts, no path).
         private TreeNode EntryNode(WorkspaceEntry item)
         {
             var icon = item.Directory ? WorkspaceIcons.Folder : WorkspaceIcons.Kind(item.Path);
             var text = String.IsNullOrEmpty(item.Badge) ? item.Name : item.Name + "  " + item.Badge;
-            var node = new TreeNode(text) { Tag = item, ImageKey = icon, SelectedImageKey = icon };
+            var node = new TreeNode(text) { Tag = item, ToolTipText = item.Tooltip ?? "", ImageKey = icon, SelectedImageKey = icon };
             var color = EntryColor(item);
             if (!color.IsEmpty) node.ForeColor = color;
             return node;
@@ -903,6 +941,7 @@ namespace WordGit
             }
             catch (COMException) { return; }
             if (tabs.Length == outside.Items.Count && tabs.Select((tab, index) => tab.Matches((WorkspaceTab)outside.Items[index])).All(match => match)) return;
+            tabHints = WorkspaceTab.FolderHints(tabs);
             var selected = outside.SelectedItem as WorkspaceTab;
             var top = outside.TopIndex;
             outside.BeginUpdate();
@@ -947,8 +986,20 @@ namespace WordGit
             var action = TabActionBounds(bounds);
             var text = new Rectangle(bounds.X + 27, bounds.Y, Math.Max(0, bounds.Width - 30 - (showAction ? action.Width : 0)), bounds.Height);
             var ink = item.History ? theme.MutedInk : theme.Ink;
-            TextRenderer.DrawText(args.Graphics, Path.GetFileName(item.Path), outside.Font, text, ink,
-                flags | TextFormatFlags.EndEllipsis);
+            var name = Path.GetFileName(item.Path);
+            string hint;
+            if (tabHints.TryGetValue(item.Path, out hint) && !String.IsNullOrEmpty(hint))
+            {
+                // Same-named documents: the name keeps priority, the folder hint follows in muted ink.
+                var nameWidth = Math.Min(text.Width, TextRenderer.MeasureText(args.Graphics, name, outside.Font, text.Size, flags).Width);
+                TextRenderer.DrawText(args.Graphics, name, outside.Font, new Rectangle(text.X, text.Y, nameWidth, text.Height), ink,
+                    flags | TextFormatFlags.EndEllipsis);
+                var hintX = text.X + nameWidth + 4;
+                TextRenderer.DrawText(args.Graphics, hint, outside.Font, new Rectangle(hintX, text.Y, Math.Max(0, text.Right - hintX), text.Height),
+                    theme.MutedInk, flags | TextFormatFlags.EndEllipsis);
+            }
+            else
+                TextRenderer.DrawText(args.Graphics, name, outside.Font, text, ink, flags | TextFormatFlags.EndEllipsis);
             if (showAction) DrawTabAction(args.Graphics, action, item.History);
             args.DrawFocusRectangle();
         }

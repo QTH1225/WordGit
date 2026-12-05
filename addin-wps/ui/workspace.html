@@ -56,6 +56,7 @@ header button { margin: 0; padding: 4px 7px; }
 .tab.history-tab .tab-close { color: #8c9aab; opacity: 0.7; }
 .tab.history-tab:hover .tab-close, .tab.history-tab .tab-close:focus-visible { opacity: 1; color: #172333; }
 .name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.folder-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #738091; font-size: 12px; }
 .history { position: relative; margin: 0 2px 0 auto; flex: 0 0 12px; height: 12px; border: 1.4px solid #8795a8; box-sizing: border-box; border-radius: 50%; }
 .history::before, .history::after { content: ""; position: absolute; left: 4px; top: 4px; width: 1px; height: 4px; background: #8795a8; transform-origin: top center; }
 .history::before { transform: rotate(180deg); }
@@ -74,7 +75,7 @@ header button { margin: 0; padding: 4px 7px; }
     header { border-bottom-color: #383838; }
     header button, #path-bar button, #project-action { background: #363636; border-color: #525252; color: #ececec; }
     header button:hover:not(:disabled), #path-bar button:hover:not(:disabled), #project-action:hover:not(:disabled) { background: #444444; border-color: #646464; color: #ececec; }
-    #path-bar .path-label, #project-status, .row.parent-row, .row.untracked .name, .git-badge, .git-badge.untracked, .tree-note, .tab.history-tab, .tab-divider, .tab-clear, .folder-caret { color: #a4aab2; }
+    #path-bar .path-label, #project-status, .row.parent-row, .row.untracked .name, .git-badge, .git-badge.untracked, .tree-note, .tab.history-tab, .tab-divider, .tab-clear, .folder-caret, .folder-hint { color: #a4aab2; }
     #root-path { background: #262626; border-color: #444444; color: #ececec; }
     #project-bar { border-bottom-color: #343434; }
     #project-status.linked { color: #64a2f8; }
@@ -214,6 +215,8 @@ header button { margin: 0; padding: 4px 7px; }
         if (entry && entry.view) {
             var tone = BADGE_CLASSES[entry.view.tone];
             if (tone) row.classList.add(tone);
+            // The kernel's tooltip explains the badge (state and remote counts); it carries no path.
+            if (entry.view.tooltip) row.title = entry.view.tooltip;
             if (entry.view.badge) {
                 var gitBadge = document.createElement("span");
                 gitBadge.className = "git-badge" + (tone ? " " + tone : "");
@@ -232,11 +235,48 @@ header button { margin: 0; padding: 4px 7px; }
         row.addEventListener("click", async function () { if (await open(path)) refreshExternal(); });
         return row;
     }
-    function workspaceTab(file) {
+    // Documents with the same file name get the shortest trailing part of their folder that tells
+    // them apart ("资料", "甲方\资料"); a name that appears once gets no hint. Mirrors
+    // WorkspaceTab.FolderHints in the Word add-in.
+    function folderHints(paths) {
+        var groups = {};
+        var hints = {};
+        paths.forEach(function (path) {
+            var parts = path.split(/[\\/]/).filter(Boolean);
+            var key = (parts[parts.length - 1] || "").toLowerCase();
+            var group = groups[key] || (groups[key] = []);
+            if (!group.some(function (item) { return WG.samePath(item.path, path); }))
+                group.push({ path: path, folder: parts.slice(0, -1), separator: path.indexOf("\\") >= 0 ? "\\" : "/" });
+        });
+        function tail(folder, depth, separator) { return folder.slice(Math.max(0, folder.length - depth)).join(separator); }
+        Object.keys(groups).forEach(function (key) {
+            var group = groups[key];
+            if (group.length < 2) return;
+            var deepest = Math.max.apply(null, group.map(function (item) { return item.folder.length; }));
+            var depth = 1;
+            var distinct = function () {
+                var seen = {};
+                group.forEach(function (item) { seen[tail(item.folder, depth, "\\").toLowerCase()] = true; });
+                return Object.keys(seen).length === group.length;
+            };
+            while (depth < deepest && !distinct()) depth++;
+            group.forEach(function (item) { hints[item.path] = tail(item.folder, depth, item.separator); });
+        });
+        return hints;
+    }
+    function workspaceTab(file, hints) {
         var container = document.createElement("div");
         container.className = "tab" + (file.active ? " current" : "") + (file.history ? " history-tab" : "");
         var name = leaf(file.path);
-        container.appendChild(fileRow(name, file.path, file.active, file.history, null));
+        var row = fileRow(name, file.path, file.active, file.history, null);
+        var hint = hints && hints[file.path];
+        if (hint) {
+            var folder = document.createElement("span");
+            folder.className = "folder-hint";
+            folder.textContent = hint;
+            row.insertBefore(folder, row.querySelector(".name").nextSibling);
+        }
+        container.appendChild(row);
         if (file.open) {
             var close = document.createElement("button");
             close.type = "button";
@@ -514,7 +554,8 @@ header button { margin: 0; padding: 4px 7px; }
         var scroll = target.scrollTop;
         shown = signature;
         target.textContent = (openTabs.length || historyTabs.length) ? "" : "暂无打开的文档";
-        openTabs.forEach(function (file) { target.appendChild(workspaceTab(file)); });
+        var hints = folderHints(openTabs.concat(historyTabs).map(function (file) { return file.path; }));
+        openTabs.forEach(function (file) { target.appendChild(workspaceTab(file, hints)); });
         if (historyTabs.length) {
             var divider = document.createElement("div");
             divider.className = "tab-divider";
@@ -534,7 +575,7 @@ header button { margin: 0; padding: 4px 7px; }
             divider.appendChild(heading);
             divider.appendChild(clear);
             target.appendChild(divider);
-            historyTabs.forEach(function (file) { target.appendChild(workspaceTab(file)); });
+            historyTabs.forEach(function (file) { target.appendChild(workspaceTab(file, hints)); });
         }
         target.scrollTop = scroll;
     }

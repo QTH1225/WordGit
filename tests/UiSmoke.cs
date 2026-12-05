@@ -1401,17 +1401,18 @@ namespace WordGit
                     "'tooltip': '项目目录：C:\\\\稿件\\\\毕业设计\\n远程：https://git.example.com/team/thesis.git' } }";
                 var appendix = WorkspaceListing.From(KernelJson("{ 'entries': [ { 'name': '实验数据.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\附录\\\\实验数据.docx', " +
                     "'directory': false, 'gitState': 'clean', 'ahead': 0, 'behind': 0, " +
-                    "'view': { 'badge': '', 'tone': 'normal', 'tooltip': 'C:\\\\稿件\\\\毕业设计\\\\附录\\\\实验数据.docx\\n状态：与最新提交一致' } } ] }"));
+                    "'view': { 'badge': '', 'tone': 'normal', 'tooltip': '状态：与最新提交一致' } } ] }"));
                 Func<WorkspaceListing> top = () => WorkspaceListing.From(KernelJson("{ 'truncated': true, 'limit': 500, 'total': 520, 'entries': [ " +
                     "{ 'name': '附录', 'path': 'C:\\\\稿件\\\\毕业设计\\\\附录', 'directory': true }, " +
                     "{ 'name': '论文.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\论文.docx', 'directory': false, 'gitState': 'changed', 'ahead': 1, 'behind': 0, " +
-                    "  'view': { 'badge': '● ↑1', 'tone': 'dirty', 'tooltip': 'C:\\\\稿件\\\\毕业设计\\\\论文.docx\\n状态：有未提交修改\\n领先远程 1 个版本' } }, " +
+                    "  'view': { 'badge': '● ↑1', 'tone': 'dirty', 'tooltip': '状态：有未提交修改\\n领先远程 1 个版本' } }, " +
                     "{ 'name': '草稿.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\草稿.docx', 'directory': false, 'gitState': 'untracked', 'ahead': 0, 'behind': 0, " +
-                    "  'view': { 'badge': '未提交', 'tone': 'muted', 'tooltip': 'C:\\\\稿件\\\\毕业设计\\\\草稿.docx\\n状态：尚未纳入版本' } } ]" +
+                    "  'view': { 'badge': '未提交', 'tone': 'muted', 'tooltip': '状态：尚未纳入版本' } } ]" +
                     (inProject ? ", " + project : "") + " }"));
                 var tabs = new[]
                 {
                     new WorkspaceTab(@"C:\稿件\毕业设计\论文.docx", true),
+                    new WorkspaceTab(@"C:\稿件\甲方\论文.docx", true),
                     WorkspaceTab.Section("最近关闭"),
                     new WorkspaceTab(@"C:\稿件\毕业设计\旧稿.docx", false),
                 };
@@ -1442,7 +1443,7 @@ namespace WordGit
                 if (pathBox.Text != @"C:\稿件\毕业设计" || !pathBox.ReadOnly)
                     throw new InvalidOperationException("Workspace path box did not show the full current folder path");
                 var list = Descendants(pane).OfType<ListBox>().Single();
-                if (list.Items.Count != 3 || !((WorkspaceTab)list.Items[1]).IsSection)
+                if (list.Items.Count != 4 || !((WorkspaceTab)list.Items[2]).IsSection)
                     throw new InvalidOperationException("Workspace tabs did not render the history section divider");
                 var projectButton = Named<Button>(pane, "projectOverview");
                 if (!projectButton.Visible)
@@ -1453,12 +1454,13 @@ namespace WordGit
                 var paper = fileNode("论文.docx");
                 var draftNode = fileNode("草稿.docx");
                 if (projectLine.Text != "WordGit 项目 · 已关联远程 · 1 份待关联" || projectLine.ForeColor != PaneTheme.Light.DirtyInk ||
-                    tree.ShowNodeToolTips ||
+                    !tree.ShowNodeToolTips ||
                     paper.Text != "论文.docx  ● ↑1" || paper.ForeColor != PaneTheme.Light.DirtyInk ||
-                    !String.IsNullOrEmpty(paper.ToolTipText) ||
+                    paper.ToolTipText != "状态：有未提交修改\n领先远程 1 个版本" ||
                     draftNode.Text != "草稿.docx  未提交" || draftNode.ForeColor != PaneTheme.Light.MutedInk ||
-                    !String.IsNullOrEmpty(draftNode.ToolTipText))
-                    throw new InvalidOperationException("Workspace pane did not show the kernel's badges and tones without path tooltips");
+                    draftNode.ToolTipText != "状态：尚未纳入版本" ||
+                    !String.IsNullOrEmpty(tree.Nodes[0].Nodes[0].ToolTipText) || !String.IsNullOrEmpty(tree.Nodes[0].Nodes[1].ToolTipText))
+                    throw new InvalidOperationException("Workspace pane did not show the kernel's badges, tones and state tooltips without folder paths");
                 if (Descendants(pane).OfType<Button>().Any(b => b.Name == "currentFolder" || b.Text == "↑"))
                     throw new InvalidOperationException("Toolbar should not contain redundant current-folder or up buttons");
                 // Activating the parent entry goes up, activating a subfolder enters it, activating root is a no-op.
@@ -1506,6 +1508,23 @@ namespace WordGit
 
         private static void VerifyWorkspaceTabTracker()
         {
+            // Same-named documents get the shortest folder suffix that tells them apart; unique names get none.
+            var hints = WorkspaceTab.FolderHints(new[]
+            {
+                new WorkspaceTab(@"C:\稿件\甲方\资料\报告.docx", true),
+                new WorkspaceTab(@"C:\稿件\乙方\资料\报告.docx", true),
+                new WorkspaceTab(@"D:\归档\报告.docx", false),
+                WorkspaceTab.Section("最近关闭"),
+                new WorkspaceTab(@"C:\稿件\方案.docx", false),
+                new WorkspaceTab(@"C:\稿件\论文.docx", true),
+                new WorkspaceTab(@"C:\备份\论文.DOCX", false),
+            });
+            string unique;
+            if (hints.Count != 5 || hints[@"C:\稿件\甲方\资料\报告.docx"] != @"甲方\资料" || hints[@"C:\稿件\乙方\资料\报告.docx"] != @"乙方\资料" ||
+                hints[@"D:\归档\报告.docx"] != @"D:\归档" || hints[@"C:\稿件\论文.docx"] != "稿件" || hints[@"C:\备份\论文.DOCX"] != "备份" ||
+                hints.TryGetValue(@"C:\稿件\方案.docx", out unique))
+                throw new InvalidOperationException("Workspace tab folder hints are wrong: " + String.Join("; ", hints.Select(pair => pair.Key + "=" + pair.Value)));
+
             var persisted = new List<string>();
             var tracker = new WorkspaceTabTracker(() => new[] { @"C:\docs\old.docx" }, items => { persisted = items.ToList(); }, 3);
             var a = @"C:\docs\a.docx";
