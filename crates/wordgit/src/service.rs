@@ -73,7 +73,7 @@ impl AppState {
         let previous = &running.ctx;
         let result = data_directory::migrate(&previous.paths, &directory);
         let paths = result.as_ref().map(|done| done.paths.clone()).unwrap_or_else(|_| previous.paths.clone());
-        let ctx = crate::make_context(paths, previous.git.clone());
+        let ctx = crate::make_context(paths, previous.git_path());
         let notices = previous.take_notices();
         ctx.add_notices(notices["notices"].as_array().into_iter().flatten().filter_map(|entry| entry.as_str().map(str::to_owned)).collect());
         *running = RunningContext::new(ctx);
@@ -169,6 +169,15 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/cancel",
             post(|State(state): State<AppState>, Json(body): Json<ops::CancelRequest>| async move {
                 match state.read() { Ok(running) => Json(running.ctx.cancel(&body)).into_response(), Err(error) => error_response(&error) }
+            }),
+        )
+        .route(
+            "/api/v1/operation/progress",
+            post(|State(state): State<AppState>, Json(body): Json<ops::CancelRequest>| async move {
+                match state.read() {
+                    Ok(running) => Json(running.ctx.operation_progress(&body)).into_response(),
+                    Err(error) => error_response(&error),
+                }
             }),
         )
         .route(

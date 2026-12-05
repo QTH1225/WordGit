@@ -22,7 +22,7 @@ namespace WordGit
             {
                 using (var dialog = ConflictForm(Conflicts[i]))
                 {
-                    var choice = dialog.ShowDialog(owner);
+                    var choice = dialog.ShowDialog(DialogPlacement.Prepare(dialog, owner));
                     if (choice != DialogResult.Yes && choice != DialogResult.No) return null;
                     selected[i] = choice == DialogResult.Yes;
                 }

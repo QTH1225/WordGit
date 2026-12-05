@@ -69,11 +69,12 @@ namespace WordGit
             layout.Controls.Add(folderRow, 0, 6);
             var note = new Label
             {
-                Name = "remoteNote", AutoSize = true, ForeColor = SystemColors.ControlText,
+                Name = "remoteNote", AutoSize = true,
                 Margin = new Padding(0, 10, 0, 4),
                 Text = clone ? UiText.RemoteCloneNote + "\r\n\r\n" + UiText.RemoteCloneLogin
                     : UiText.RemoteLinkNote + "\r\n\r\n首次 HTTPS 连接可能由 Git 凭据管理器打开浏览器登录。获取不会覆盖当前稿，双方修改通过 Word 修订合并。"
             };
+            DialogTheme.MarkMuted(note);
             layout.Controls.Add(note, 0, 7);
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button(UiText.CommonCancel);
@@ -92,11 +93,11 @@ namespace WordGit
                     if (clone && File.Exists(folder))
                         throw new IOException("请选择一个文件夹作为克隆位置。");
                     if (normalized.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                        MessageBox.Show(this, InsecureRemoteWarning, UiText.RemoteInsecureTitle, MessageBoxButtons.YesNo,
+                        ThemedMessageBox.Show(this, InsecureRemoteWarning, UiText.RemoteInsecureTitle, MessageBoxButtons.YesNo,
                             MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                     Options = new RemoteOptions { Url = normalized, Branch = Branch.Text.Trim(), Folder = folder };
                     DialogResult = DialogResult.OK;
-                } catch (Exception error) { MessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                } catch (Exception error) { ThemedMessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             };
             actions.Controls.Add(cancel);
             actions.Controls.Add(accept);

@@ -59,14 +59,17 @@ namespace WordGit
             folder.Controls.Add(directory, 0, 0);
             folder.Controls.Add(browse, 1, 0);
             layout.Controls.Add(folder, 0, 0);
-            layout.Controls.Add(DialogLayout.Label(canMove ? "迁移时会保留已有提交历史。"
-                : "当前操作完成后即可更改目录。"), 0, 1);
+            var hint = DialogLayout.Label(canMove ? "迁移时会保留已有提交历史。"
+                : "当前操作完成后即可更改目录。");
+            DialogTheme.MarkMuted(hint);
+            layout.Controls.Add(hint, 0, 1);
 
             var buttons = DialogLayout.Buttons(true);
             var close = DialogLayout.Button(UiText.CommonClose);
             close.DialogResult = DialogResult.Cancel;
             var move = DialogLayout.Button(UiText.DataDirectoryMove);
             move.Name = "moveDataDirectory";
+            DialogTheme.MarkPrimary(move);
             move.Enabled = false;
             directory.TextChanged += (sender, args) =>
             {

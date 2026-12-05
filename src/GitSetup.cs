@@ -28,7 +28,7 @@ namespace WordGit
             string archive;
             using (var dialog = new GitSetupDialog(reason))
             {
-                if (dialog.ShowDialog(owner) != DialogResult.OK) return;
+                if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, owner)) != DialogResult.OK) return;
                 archive = dialog.Archive;
             }
             Install(owner, archive, finished);
@@ -49,7 +49,7 @@ namespace WordGit
                 return await Task.Run(() => client.InstallGit(archive, operation));
             }, finished, archive == null
                 ? "正在下载 MinGit（约 50 MB），优先使用国内镜像，完成后校验 SHA-256。可继续编辑正文。"
-                : "正在校验并解压所选压缩包……");
+                : "正在校验并解压所选压缩包……", operation);
         }
     }
 
@@ -78,7 +78,7 @@ namespace WordGit
             intro.Name = "gitSetupIntro";
             layout.Controls.Add(intro, 0, 0);
             var note = DialogLayout.Label("下载优先使用华为云、npmmirror 国内镜像，最后才用 GitHub；每个来源的文件都会校验 SHA-256。");
-            note.ForeColor = SystemColors.GrayText;
+            DialogTheme.MarkMuted(note);
             layout.Controls.Add(note, 0, 1);
 
             var actions = DialogLayout.Buttons(true);
@@ -98,12 +98,12 @@ namespace WordGit
             AcceptButton = download;
             CancelButton = cancel;
             Controls.Add(layout);
+            DialogLayout.UseCrispText(this);
             DialogLayout.FitContentHeight(this, layout, width =>
             {
                 intro.MaximumSize = new Size(width, 0);
                 note.MaximumSize = new Size(width, 0);
             });
-            DialogLayout.UseCrispText(this);
         }
 
         private void ChooseArchive()

@@ -238,18 +238,53 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
 /// Download progress: bytes received, expected total (0 when unknown) and the source host.
 pub type Progress<'a> = &'a mut dyn FnMut(u64, u64, &str);
 
+/// Computes SHA-256 while streaming downloaded bytes to disk so the archive is not re-read twice.
+struct HashingWriter<W> {
+    inner: W,
+    hasher: Sha256,
+}
+
+impl<W: Write> HashingWriter<W> {
+    fn new(inner: W) -> Self {
+        Self { inner, hasher: Sha256::new() }
+    }
+
+    fn finish(mut self) -> std::io::Result<(W, String)> {
+        self.inner.flush()?;
+        Ok((self.inner, crate::hex(&self.hasher.finalize())))
+    }
+}
+
+impl<W: Write> Write for HashingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let count = self.inner.write(buf)?;
+        self.hasher.update(&buf[..count]);
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Makes sure the pinned MinGit is installed, downloading it if needed. Returns `git.exe`.
+/// Holds `install.lock` across the entire download + unpack so two windows never download twice.
 pub fn ensure(root: &Path, cancel: &AtomicBool, progress: Progress<'_>) -> Result<PathBuf> {
+    let pin = pin();
     if pinned_installed(root) {
-        return Ok(executable_in(&tools_root(root).join(&pin().version)));
+        return Ok(executable_in(&tools_root(root).join(&pin.version)));
+    }
+    let _lock = install_lock(root)?;
+    if pinned_installed(root) {
+        return Ok(executable_in(&tools_root(root).join(&pin.version)));
     }
     let archive = download(root, cancel, progress)?;
-    let result = install_archive(root, &archive);
+    let result = install_verified(root, &archive, &pin.version);
     let _ = fs::remove_file(&archive);
     result
 }
 
-/// Downloads the pinned archive, trying each source in turn, and returns the verified file.
+/// Downloads the pinned archive, trying each source in turn, and returns the SHA-256 verified file.
 pub fn download(root: &Path, cancel: &AtomicBool, progress: Progress<'_>) -> Result<PathBuf> {
     let pin = pin();
     let tools = tools_root(root);
@@ -262,11 +297,12 @@ pub fn download(root: &Path, cancel: &AtomicBool, progress: Progress<'_>) -> Res
         let host = url.trim_start_matches("https://").split('/').next().unwrap_or("").to_string();
         let target = tools.join(format!(".download-{}.zip", crate::random_hex(6)));
         let attempt = (|| -> Result<()> {
-            let mut file = File::create(&target)?;
-            http::get(&url, &mut file, pin.size.saturating_mul(2), cancel, &mut |done, total| progress(done, total, &host))?;
+            let mut writer = HashingWriter::new(BufWriter::new(File::create(&target)?));
+            http::get(&url, &mut writer, pin.size.saturating_mul(2), cancel, &mut |done, total| progress(done, total, &host))?;
+            let (buffered, actual) = writer.finish()?;
+            let file = buffered.into_inner().map_err(|error| error.into_error())?;
             file.sync_all()?;
             drop(file);
-            let actual = sha256_file(&target)?;
             if !actual.eq_ignore_ascii_case(&pin.sha256) {
                 return Err(Error::data("文件校验不一致"));
             }
@@ -362,8 +398,11 @@ mod http {
         if session.0.is_null() {
             return Err(failure("初始化网络"));
         }
-        // Resolve, connect, send, and each wait for data: silence for 30 s ends the attempt.
-        unsafe { WinHttpSetTimeouts(session.0, 15_000, 15_000, 30_000, 30_000) };
+        // Resolve/connect in 8 s, send/each read wait in 15 s so dead mirrors fail over promptly.
+        unsafe { WinHttpSetTimeouts(session.0, 8_000, 8_000, 15_000, 15_000) };
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
         let host_w = wide(host);
         let connect = Handle(unsafe { WinHttpConnect(session.0, host_w.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0) });
         if connect.0.is_null() {
@@ -377,10 +416,31 @@ mod http {
         if request.0.is_null() {
             return Err(failure("创建请求"));
         }
+        let redirect_policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        unsafe {
+            WinHttpSetOption(
+                request.0,
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                &redirect_policy as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
         if unsafe { WinHttpSendRequest(request.0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0) } == 0 {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(Error::Cancelled);
+            }
             return Err(failure("发送请求"));
         }
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
         if unsafe { WinHttpReceiveResponse(request.0, std::ptr::null_mut()) } == 0 {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(Error::Cancelled);
+            }
             return Err(failure("接收响应"));
         }
         let status = query_number(&request, WINHTTP_QUERY_STATUS_CODE).ok_or_else(|| failure("读取响应状态"))?;
@@ -517,6 +577,25 @@ mod tests {
         let damaged = root.join("damaged.zip");
         fs::write(&damaged, bytes).unwrap();
         assert!(extract_zip(&damaged, &root.join("out2")).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_respects_install_lock_and_streaming_hash_matches_file() {
+        let root = temp("lock-and-hash");
+        let sample = root.join("sample.bin");
+        let payload = b"WordGit streaming SHA-256 verification payload";
+        let mut writer = HashingWriter::new(BufWriter::new(File::create(&sample).unwrap()));
+        writer.write_all(payload).unwrap();
+        let (buffered, streamed_hash) = writer.finish().unwrap();
+        drop(buffered);
+        assert_eq!(streamed_hash, sha256_file(&sample).unwrap());
+
+        let held = install_lock(&root).unwrap();
+        let cancel = AtomicBool::new(false);
+        let error = ensure(&root, &cancel, &mut |_, _, _| {}).unwrap_err().to_string();
+        assert!(error.contains("正在安装 Git"), "{error}");
+        drop(held);
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -61,7 +61,7 @@ namespace WordGit
                 pending = startupNotices.ToArray();
                 startupNotices.Clear();
             }
-            MessageBox.Show(String.Join(Environment.NewLine + Environment.NewLine, pending), "WordGit",
+            ThemedMessageBox.Show(String.Join(Environment.NewLine + Environment.NewLine, pending), "WordGit",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -90,8 +90,8 @@ namespace WordGit
                     return;
                 }
                 var message = Diagnostics.FormatUserError(error);
-                try { MessageBox.Show(Word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-                catch (Exception) { MessageBox.Show(message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                try { ThemedMessageBox.Show(Word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                catch (Exception) { ThemedMessageBox.Show(message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             }
             finally
             {
@@ -248,7 +248,7 @@ namespace WordGit
         internal void Notice(string message)
         {
             if (message == null) return;
-            MessageBox.Show(Word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            ThemedMessageBox.Show(Word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }

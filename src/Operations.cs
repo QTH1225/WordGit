@@ -64,7 +64,7 @@ namespace WordGit
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 var status = DialogLayout.Label("正在完成后台操作：" + Describe() + "。完成后 Word 会继续退出。");
                 layout.Controls.Add(status, 0, 0);
-                layout.Controls.Add(new ProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Height = 14 }, 0, 1);
+                layout.Controls.Add(new ThemedProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Height = 14 }, 0, 1);
                 var actions = DialogLayout.Buttons(true);
                 var skip = DialogLayout.Button("不再等待");
                 skip.Click += (sender, args) => dialog.Close();

@@ -16,7 +16,7 @@ namespace WordGit
     internal sealed class ImportReviewDialog : Form
     {
         internal readonly TextBox FilePath = new TextBox { Dock = DockStyle.Fill, AccessibleName = UiText.ImportFile };
-        internal readonly ComboBox BasisPicker = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList,
+        internal readonly ComboBox BasisPicker = new ThemedComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList,
             AccessibleName = UiText.ImportBasis };
         internal readonly TextBox BranchName = new TextBox { Dock = DockStyle.Fill, AccessibleName = "返稿分支名" };
         internal readonly TextBox Reviewer = new TextBox { Dock = DockStyle.Fill, Text = UiText.ImportReviewer, AccessibleName = UiText.ImportReviewerLabel };
@@ -86,6 +86,7 @@ namespace WordGit
             layout.Controls.Add(branchRow, 0, 4);
             layout.Controls.Add(reviewerRow, 0, 5);
             var note = DialogLayout.Label(UiText.ImportNote);
+            DialogTheme.MarkMuted(note);
             layout.Controls.Add(note, 0, 6);
             var historical = new LinkLabel { Name = "historicalMerge", Text = UiText.ImportHistorical, AutoSize = true, Margin = new Padding(0, 4, 0, 0),
                 Enabled = revisions.Count >= 2 };
@@ -111,7 +112,7 @@ namespace WordGit
                         Reviewer = Reviewer.Text.Trim(), CreateMergeDraft = createMergeDraft };
                     DialogResult = DialogResult.OK;
                 }
-                catch (Exception error) { MessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                catch (Exception error) { ThemedMessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             };
             merge.Click += (sender, args) => complete(true);
             saveOnly.Click += (sender, args) => complete(false);
@@ -178,6 +179,7 @@ namespace WordGit
             FontChanged += (sender, args) => syncLayout();
             Shown += (sender, args) => syncLayout();
             validate(this, EventArgs.Empty);
+            DialogLayout.UseCrispText(this);
             syncLayout();
         }
 

@@ -133,6 +133,14 @@ namespace WordGit
             Require(diff.HasHead && diff.AddedParagraphs == 2 && diff.ChangedSections.Length == 1 && diff.ChangedSections[0] == "2 实验方法",
                 "DiffSummary JSON parsing failed");
 
+            // OperationProgress deserialization
+            var activeProgress = OperationProgress.From(Json.Parse("{\"active\":true,\"phase\":\"downloading\",\"percent\":42,\"host\":\"mirrors.huaweicloud.com\",\"message\":\"正在下载 42%\"}"));
+            Require(activeProgress != null && activeProgress.Active && activeProgress.Percent == 42 && activeProgress.Host == "mirrors.huaweicloud.com" && activeProgress.Message == "正在下载 42%",
+                "OperationProgress active parsing failed");
+            var idleProgress = OperationProgress.From(Json.Parse("{\"active\":false}"));
+            Require(idleProgress != null && !idleProgress.Active && idleProgress.Percent == -1,
+                "OperationProgress idle parsing failed");
+
             // Offline local rule-based fallback when AI is unconfigured
             var local = await CommitAssistant.GenerateAsync(diff, "论文.docx", new AiCommitSettings(), null, CancellationToken.None);
             Require(!local.UsedAi && local.Subject == "更新「2 实验方法」" && local.Body.Contains("变更概览"),

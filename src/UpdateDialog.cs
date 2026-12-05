@@ -117,19 +117,14 @@ namespace WordGit
             skip.Click += (sender, args) =>
             {
                 if (ignore(Version)) Close();
-                else MessageBox.Show(this, UiText.UpdateIgnoreFailed, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else ThemedMessageBox.Show(this, UiText.UpdateIgnoreFailed, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             };
             var download = DialogLayout.Button(result.DownloadUrl.StartsWith(AppInfo.ReleasesUrl + "/download/", StringComparison.Ordinal)
                 ? UiText.UpdateDownload : UiText.UpdateOpenReleases);
             download.Name = "downloadUpdate";
             download.Anchor = AnchorStyles.Right;
             download.Margin = new Padding(0, 0, 0, 4);
-            download.FlatStyle = FlatStyle.Flat;
-            download.UseVisualStyleBackColor = false;
-            download.BackColor = SystemColors.Highlight;
-            download.ForeColor = SystemColors.HighlightText;
-            download.FlatAppearance.BorderColor = download.BackColor;
-            download.FlatAppearance.MouseOverBackColor = download.BackColor;
+            DialogTheme.MarkPrimary(download);
             download.Click += (sender, args) => AppInfo.OpenLink(this, result.DownloadUrl);
             actions.Controls.Add(skip, 0, 0);
             actions.Controls.Add(close, 1, 0);

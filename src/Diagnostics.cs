@@ -163,7 +163,7 @@ namespace WordGit
             }
             catch (Exception error)
             {
-                MessageBox.Show(owner, "无法打开日志目录：" + Environment.NewLine + folder + Environment.NewLine + error.Message,
+                ThemedMessageBox.Show(owner, "无法打开日志目录：" + Environment.NewLine + folder + Environment.NewLine + error.Message,
                     "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }

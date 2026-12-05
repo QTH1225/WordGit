@@ -67,6 +67,9 @@ namespace WordGit
         private static readonly string DefaultRoot =
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WordGit");
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        // Long cancellable/network operations (MinGit download, remote sync with 15-minute login wait,
+        // slow initial clone, data-directory migration) are bounded by kernel idle timeouts and explicit cancel.
+        private static readonly HttpClient LongRunning = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         private static readonly HttpClient Quick = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
         private static readonly HttpClient Hinting = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         private static ServiceClient current;
@@ -146,7 +149,27 @@ namespace WordGit
         internal string InstallGit(string archive, string operation)
         {
             var body = String.IsNullOrEmpty(archive) ? Args("operation", operation) : Args("archive", archive, "operation", operation);
-            return Json.String(Call("git/install", body), "message");
+            return Json.String(CallLong("git/install", body), "message");
+        }
+
+        // Best-effort poll for an active operation's progress; never starts the kernel and returns null when idle.
+        internal static OperationProgress TryOperationProgress(string operation)
+        {
+            if (String.IsNullOrEmpty(operation)) return null;
+            try
+            {
+                ServiceClient client;
+                lock (Gate) client = current;
+                if (client == null) client = FromServiceFile();
+                if (client == null) return null;
+                using (var request = client.CreateRequest("operation/progress", Json.Send(Args("operation", operation))))
+                using (var response = Hinting.SendAsync(request).GetAwaiter().GetResult())
+                {
+                    if (!response.IsSuccessStatusCode) return null;
+                    return OperationProgress.From(Json.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult()));
+                }
+            }
+            catch (Exception) { return null; }
         }
 
         // Best-effort probe used by diagnostics; never starts or blocks waiting for a stopped service.
@@ -157,7 +180,7 @@ namespace WordGit
             {
                 var running = FromServiceFile();
                 if (running == null) { errorMessage = "本地服务未运行"; return null; }
-                return ServiceInfo.From(running.CallOnce("info", Json.Send(Args())));
+                return ServiceInfo.From(running.CallOnce("info", Json.Send(Args()), Quick));
             }
             catch (Exception error)
             {
@@ -297,18 +320,18 @@ namespace WordGit
 
         internal string LinkRemote(string document, string url, string branch, string operation)
         {
-            return Json.String(Call("remote/link", Args("document", document, "url", url, "branch", branch, "operation", operation)), "message");
+            return Json.String(CallLong("remote/link", Args("document", document, "url", url, "branch", branch, "operation", operation)), "message");
         }
 
         internal PullResult SyncRemote(RemoteSync kind, string document, string operation)
         {
             var endpoint = kind == RemoteSync.Push ? "remote/push" : kind == RemoteSync.Pull ? "remote/pull" : "remote/fetch";
-            return PullResult.From(Call(endpoint, Args("document", document, "operation", operation)));
+            return PullResult.From(CallLong(endpoint, Args("document", document, "operation", operation)));
         }
 
         internal CloneResult CloneProject(string url, string branch, string folder, string operation)
         {
-            return CloneResult.From(Call("project/clone", Args("url", url, "branch", branch, "folder", folder, "operation", operation)));
+            return CloneResult.From(CallLong("project/clone", Args("url", url, "branch", branch, "folder", folder, "operation", operation)));
         }
 
         internal ProjectOverview ProjectStatus(string document, string folder)
@@ -331,7 +354,7 @@ namespace WordGit
         internal string ProjectSync(ProjectAction action, string folder, string operation)
         {
             var endpoint = action == ProjectAction.Fetch ? "project/fetch" : action == ProjectAction.Push ? "project/push" : "project/receive";
-            return Json.String(Call(endpoint, Args("folder", folder, "operation", operation)), "message");
+            return Json.String(CallLong(endpoint, Args("folder", folder, "operation", operation)), "message");
         }
 
         internal WorkspaceListing WorkspaceList(string folder)
@@ -355,7 +378,7 @@ namespace WordGit
 
         internal DataDirectoryResult ChangeDataDirectory(string directory)
         {
-            return DataDirectoryResult.From(Call("settings/data-directory", Args("directory", directory)));
+            return DataDirectoryResult.From(CallLong("settings/data-directory", Args("directory", directory)));
         }
 
         // Swaps in the file the kernel prepared and publishes the matching ref change in one step.
@@ -377,13 +400,23 @@ namespace WordGit
 
         internal Dictionary<string, object> Call(string endpoint, IDictionary<string, object> body)
         {
+            return Send(endpoint, body, Http);
+        }
+
+        private Dictionary<string, object> CallLong(string endpoint, IDictionary<string, object> body)
+        {
+            return Send(endpoint, body, LongRunning);
+        }
+
+        private Dictionary<string, object> Send(string endpoint, IDictionary<string, object> body, HttpClient transport)
+        {
             var payload = Json.Send(body);
             var client = Connect();
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 try
                 {
-                    return client.CallOnce(endpoint, payload);
+                    return client.CallOnce(endpoint, payload, transport);
                 }
                 catch (ServiceException error)
                 {
@@ -398,7 +431,7 @@ namespace WordGit
                 }
                 catch (TaskCanceledException)
                 {
-                    if (attempt == 0) { client = client.Refresh(); continue; }
+                    // Never retry after a client-side timeout: the kernel may still be running the first request.
                     throw new ServiceException("WordGit 内核响应超时。", "timeout");
                 }
             }
@@ -416,10 +449,11 @@ namespace WordGit
             }
         }
 
-        private Dictionary<string, object> CallOnce(string endpoint, string payload)
+        private Dictionary<string, object> CallOnce(string endpoint, string payload, HttpClient transport = null)
         {
+            var http = transport ?? Http;
             using (var request = CreateRequest(endpoint, payload))
-            using (var response = Http.SendAsync(request).GetAwaiter().GetResult())
+            using (var response = http.SendAsync(request).GetAwaiter().GetResult())
             {
                 var text = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                 Dictionary<string, object> parsed = null;

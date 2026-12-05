@@ -338,6 +338,8 @@ namespace WordGit
     internal sealed class ThemedComboBox : ComboBox
     {
         private const int WM_PAINT = 0x000F;
+        private const int WM_PRINT = 0x0317;
+        private const int WM_PRINTCLIENT = 0x0318;
         private PaneTheme theme = PaneTheme.Light;
 
         internal void ApplyTheme(PaneTheme next)
@@ -351,9 +353,21 @@ namespace WordGit
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
-            if (m.Msg != WM_PAINT || !theme.IsDark) return;
-            using (var graphics = Graphics.FromHwnd(Handle))
-                PaintDarkSurface(graphics);
+            if (!theme.IsDark) return;
+            if (m.Msg == WM_PAINT)
+            {
+                using (var graphics = Graphics.FromHwnd(Handle))
+                    PaintDarkSurface(graphics);
+            }
+            else if ((m.Msg == WM_PRINT || m.Msg == WM_PRINTCLIENT) && m.WParam != IntPtr.Zero)
+            {
+                try
+                {
+                    using (var graphics = Graphics.FromHdc(m.WParam))
+                        PaintDarkSurface(graphics);
+                }
+                catch { }
+            }
         }
 
         private void PaintDarkSurface(Graphics graphics)

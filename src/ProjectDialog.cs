@@ -64,6 +64,7 @@ namespace WordGit
             layout.Controls.Add(folderRow, 0, 1);
             var note = Note(UiText.ProjectCreateNote + "\r\n\r\n" + UiText.ProjectCreateNoteMove);
             note.Name = "projectNote";
+            DialogTheme.MarkMuted(note);
             layout.Controls.Add(note, 0, 2);
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button(UiText.CommonCancel);
@@ -74,7 +75,7 @@ namespace WordGit
                 var folder = dialog.Folder.Text.Trim();
                 if (!Directory.Exists(folder))
                 {
-                    MessageBox.Show(dialog, "请选择一个已经存在的文件夹。", "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ThemedMessageBox.Show(dialog, "请选择一个已经存在的文件夹。", "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 dialog.Finish(ProjectAction.Create, Path.GetFullPath(folder), null);
@@ -85,6 +86,7 @@ namespace WordGit
             dialog.AcceptButton = accept;
             dialog.CancelButton = cancel;
             accept.Enabled = !String.IsNullOrWhiteSpace(dialog.Folder.Text);
+            DialogLayout.UseCrispText(dialog);
             DialogLayout.FitContentHeight(dialog, layout, wrapWidth =>
             {
                 intro.MaximumSize = new Size(wrapWidth, 0);
@@ -112,10 +114,20 @@ namespace WordGit
             layout.Controls.Add(remote, 0, 1);
             var documents = dialog.Documents;
             documents.Name = "projectDocuments";
-            documents.Columns.Add("稿件", 260);
-            documents.Columns.Add("当前分支", 100);
-            documents.Columns.Add("本地", 130);
-            documents.Columns.Add("远程", 150);
+            var pathColumn = documents.Columns.Add("稿件", 260);
+            var branchColumn = documents.Columns.Add("当前分支", 100);
+            var localColumn = documents.Columns.Add("本地", 130);
+            var remoteColumn = documents.Columns.Add("远程", 150);
+            Action fitColumns = () =>
+            {
+                var available = documents.ClientSize.Width;
+                if (available <= 0) return;
+                var fixedWidth = branchColumn.Width + localColumn.Width + remoteColumn.Width;
+                var target = Math.Max(200, available - fixedWidth);
+                if (pathColumn.Width != target) pathColumn.Width = target;
+            };
+            documents.SizeChanged += (sender, args) => fitColumns();
+            dialog.Shown += (sender, args) => fitColumns();
             var missingItems = new System.Collections.Generic.Dictionary<ListViewItem, ProjectOverview.File>();
             foreach (var file in project.Files)
             {
@@ -133,7 +145,9 @@ namespace WordGit
                 documents.Items.Add(item);
             }
             layout.Controls.Add(documents, 0, 2);
-            layout.Controls.Add(DialogLayout.Label(UiText.ProjectOverviewNote), 0, 3);
+            var overviewNote = DialogLayout.Label(UiText.ProjectOverviewNote);
+            DialogTheme.MarkMuted(overviewNote);
+            layout.Controls.Add(overviewNote, 0, 3);
 
             var actions = DialogLayout.Buttons(true);
             var close = DialogLayout.Button(UiText.CommonClose);
@@ -186,6 +200,7 @@ namespace WordGit
             actions.Controls.Add(fetch);
             layout.Controls.Add(actions, 0, 4);
             dialog.CancelButton = close;
+            DialogLayout.UseCrispText(dialog);
             return dialog;
         }
 
@@ -236,7 +251,8 @@ namespace WordGit
                     layout.Controls.Add(buttons, 0, 2);
                     picker.AcceptButton = confirm;
                     picker.CancelButton = cancel;
-                    return picker.ShowDialog(owner) == DialogResult.OK ? chosen : null;
+                    DialogLayout.UseCrispText(picker);
+                    return picker.ShowDialog(DialogPlacement.Prepare(picker, owner)) == DialogResult.OK ? chosen : null;
                 }
             }
             return BrowseDocx(owner, project.Root);
@@ -271,12 +287,12 @@ namespace WordGit
         }
 
         // A document row: the kernel's local and remote columns ("—" without a remote column) in
-        // the system colour of its tone (the dialog is not themed).
+        // the current theme's tone colour.
         private static ListViewItem Row(string path, string branch, ProjectRowView view)
         {
             var item = new ListViewItem(new[] { path, branch, view.Local, view.Remote ?? "—" });
-            if (view.Tone == "warning") item.ForeColor = Color.FromArgb(176, 92, 0);
-            else if (view.Tone == "muted") item.ForeColor = SystemColors.GrayText;
+            DialogTheme.SetItemTone(item, view.Tone);
+            item.ForeColor = PaneTheme.Current().ToneInk(view.Tone);
             item.ToolTipText = view.State;
             return item;
         }
@@ -285,7 +301,7 @@ namespace WordGit
         {
             return new Label
             {
-                AutoSize = true, ForeColor = SystemColors.ControlText,
+                AutoSize = true,
                 Margin = new Padding(0, 8, 0, 4), Text = text
             };
         }

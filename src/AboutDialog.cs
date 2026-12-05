@@ -37,8 +37,6 @@ namespace WordGit
             Text = "关于 WordGit";
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
-            BackColor = SystemColors.Control;
-            ForeColor = SystemColors.ControlText;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             ClientSize = new Size(DialogLayout.ScaleWidth(490, Font), 210);
@@ -63,7 +61,7 @@ namespace WordGit
             var version = DialogLayout.Label("版本 " + AppInfo.DisplayVersion);
             version.Name = "aboutVersion";
             version.Anchor = AnchorStyles.Left;
-            version.ForeColor = SystemColors.GrayText;
+            DialogTheme.MarkMuted(version);
             version.Margin = new Padding(0);
             header.Controls.Add(title, 0, 0);
             header.Controls.Add(version, 1, 0);
@@ -104,6 +102,7 @@ namespace WordGit
             supportTools.Controls.Add(gitButton);
             layout.Controls.Add(supportTools, 0, 4);
 
+            DialogTheme.MarkCard(updateStatus);
             layout.Controls.Add(updateStatus, 0, 5);
 
             var actions = DialogLayout.Buttons(true);
@@ -111,6 +110,7 @@ namespace WordGit
             var close = DialogLayout.Button(UiText.CommonClose);
             close.Click += (sender, args) => Close();
             CancelButton = close;
+            DialogTheme.MarkPrimary(checkButton);
             checkButton.Click += async (sender, args) => await CheckForUpdatesAsync();
             actions.Controls.Add(close);
             actions.Controls.Add(checkButton);

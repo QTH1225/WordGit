@@ -34,11 +34,11 @@ namespace WordGit
         {
             if (!IsAllowed(url))
             {
-                MessageBox.Show(owner, "无效的 WordGit 链接。", "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ThemedMessageBox.Show(owner, "无效的 WordGit 链接。", "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-            catch (Exception) { MessageBox.Show(owner, "无法打开浏览器，请手动访问：" + Environment.NewLine + url,
+            catch (Exception) { ThemedMessageBox.Show(owner, "无法打开浏览器，请手动访问：" + Environment.NewLine + url,
                 "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Information); }
         }
     }

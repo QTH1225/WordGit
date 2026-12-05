@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use wordgit_core::fsutil::{self, FileLock};
 use wordgit_core::graph;
@@ -24,10 +24,11 @@ const PLAN_LIFETIME: Duration = Duration::from_secs(600);
 
 pub struct Context {
     pub paths: AppPaths,
-    pub git: Option<PathBuf>,
+    git: RwLock<Option<PathBuf>>,
     pub maintenance: Arc<Maintenance>,
     plans: Mutex<HashMap<String, ReplacePlan>>,
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    progress: Mutex<HashMap<String, Value>>,
     notices: Mutex<Vec<String>>,
     /// Allows plain local directories as remotes (tests only).
     pub allow_local_remotes: bool,
@@ -68,13 +69,37 @@ impl Context {
     pub fn new(paths: AppPaths, git: Option<PathBuf>, maintenance: Arc<Maintenance>) -> Arc<Context> {
         Arc::new(Context {
             paths,
-            git,
+            git: RwLock::new(git),
             maintenance,
             plans: Mutex::new(HashMap::new()),
             cancels: Mutex::new(HashMap::new()),
+            progress: Mutex::new(HashMap::new()),
             notices: Mutex::new(Vec::new()),
             allow_local_remotes: std::env::var_os("WORDGIT_ALLOW_LOCAL_REMOTES").is_some(),
         })
+    }
+
+    /// Returns the cached Git executable, automatically re-locating if it was not yet found or
+    /// disappeared on disk (for instance after upgrading or uninstalling system Git).
+    pub fn git_path(&self) -> Option<PathBuf> {
+        let cached = self.git.read().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(path) = cached {
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        self.refresh_git(None)
+    }
+
+    /// Refreshes the cached Git executable after an install/repair. Uses `fallback` when running
+    /// against an isolated `WORDGIT_HOME` whose root differs from the process environment.
+    pub fn refresh_git(&self, fallback: Option<&Path>) -> Option<PathBuf> {
+        let located = wordgit_core::git::Git::find()
+            .ok()
+            .filter(|path| path.is_file())
+            .or_else(|| fallback.filter(|path| path.is_file()).map(Path::to_path_buf));
+        *self.git.write().unwrap_or_else(|p| p.into_inner()) = located.clone();
+        located
     }
 
     pub fn add_notices(&self, messages: Vec<String>) {
@@ -97,7 +122,8 @@ impl Context {
     }
 
     fn find_project(&self, document: &Path) -> Result<Option<Project>> {
-        Project::find(document, &self.paths.repositories(), self.git.as_deref(), Some(self.commit_hook()))
+        let git = self.git_path();
+        Project::find(document, &self.paths.repositories(), git.as_deref(), Some(self.commit_hook()))
     }
 
     /// The history of a document: its own repository, or its scope in the project repository.
@@ -107,10 +133,13 @@ impl Context {
                 let resolved = project.resolve(history_path)?;
                 Ok((project.file_repo(resolved.file.clone())?, Some((project, resolved))))
             }
-            None => Ok((
-                Repo::for_document(history_path, &self.paths.repositories(), self.git.as_deref(), Some(self.commit_hook()))?,
-                None,
-            )),
+            None => {
+                let git = self.git_path();
+                Ok((
+                    Repo::for_document(history_path, &self.paths.repositories(), git.as_deref(), Some(self.commit_hook()))?,
+                    None,
+                ))
+            }
         }
     }
 
@@ -122,9 +151,16 @@ impl Context {
         flag
     }
 
-    fn release_cancel(&self, operation: Option<&str>) {
+    fn set_progress(&self, operation: Option<&str>, value: Value) {
+        if let Some(id) = operation {
+            self.progress.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string(), value);
+        }
+    }
+
+    fn release_operation(&self, operation: Option<&str>) {
         if let Some(id) = operation {
             self.cancels.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
+            self.progress.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
         }
     }
 
@@ -495,10 +531,9 @@ impl Context {
     /// The Git in use (path, version, where it came from) and the MinGit WordGit would download.
     pub fn git_info(&self) -> Value {
         let pin = wordgit_core::mingit::pin();
-        let located = match &self.git {
+        let located = match self.git_path() {
             Some(path) => Ok(wordgit_core::git::GitLocation {
-                path: path.clone(),
-                version: wordgit_core::git::version_of(path)
+                version: wordgit_core::git::version_of(&path)
                     .map(|(a, b, c)| format!("{a}.{b}.{c}"))
                     .unwrap_or_default(),
                 source: if path.starts_with(wordgit_core::mingit::tools_root(&self.paths.root)) {
@@ -508,6 +543,7 @@ impl Context {
                 } else {
                     wordgit_core::git::GitSource::System
                 },
+                path,
             }),
             None => wordgit_core::git::Git::locate(),
         };
@@ -527,18 +563,36 @@ impl Context {
         Ok(self.git_info())
     }
 
-    /// Downloads (or imports) the pinned MinGit. Long-running; cancellable through `operation`.
+    /// Downloads (or imports) the pinned MinGit. Long-running; cancellable and observable via `operation`.
     pub fn git_install(&self, request: &GitInstallRequest) -> Result<Value> {
         if !cfg!(windows) {
             return Err(Error::invalid("只有 Windows 版 WordGit 需要下载 Git；请用系统包管理器安装 Git。"));
         }
         let root = self.paths.root.clone();
-        let executable = match request.archive.as_deref().filter(|a| !a.trim().is_empty()) {
-            Some(archive) => wordgit_core::mingit::install_archive(&root, Path::new(archive))?,
-            None => self.with_cancel(request.operation.as_deref(), |cancel| {
-                wordgit_core::mingit::ensure(&root, cancel, &mut |_, _, _| {})
-            })?,
-        };
+        let operation = request.operation.as_deref();
+        let executable = self.with_cancel(operation, |cancel| {
+            match request.archive.as_deref().filter(|a| !a.trim().is_empty()) {
+                Some(archive) => {
+                    self.set_progress(operation, views::archive_install_progress());
+                    wordgit_core::mingit::install_archive(&root, Path::new(archive))
+                }
+                None => {
+                    let mut last_emit = Instant::now() - Duration::from_secs(1);
+                    let mut last_host = String::new();
+                    wordgit_core::mingit::ensure(&root, cancel, &mut |done, total, host| {
+                        let completed = total > 0 && done >= total;
+                        if done == 0 || completed || host != last_host || last_emit.elapsed() >= Duration::from_millis(120) {
+                            last_emit = Instant::now();
+                            last_host = host.to_string();
+                            self.set_progress(operation, views::download_progress(done, total, host));
+                        }
+                    })
+                }
+            }
+        })?;
+        // Hot-reload the running service's cached Git path so new commits/remotes pick up the
+        // installed MinGit immediately without restarting wordgit.exe.
+        self.refresh_git(Some(&executable));
         let version = wordgit_core::git::version_of(&executable).map(|(a, b, c)| format!("{a}.{b}.{c}")).unwrap_or_default();
         Ok(json!({
             "path": executable,
@@ -1194,10 +1248,18 @@ impl Context {
     // ---- remote ------------------------------------------------------------------------------
 
     fn with_cancel<T>(&self, operation: Option<&str>, run: impl FnOnce(&AtomicBool) -> Result<T>) -> Result<T> {
+        struct OperationGuard<'a> {
+            ctx: &'a Context,
+            operation: Option<String>,
+        }
+        impl Drop for OperationGuard<'_> {
+            fn drop(&mut self) {
+                self.ctx.release_operation(self.operation.as_deref());
+            }
+        }
         let flag = self.cancel_flag(operation);
-        let result = run(&flag);
-        self.release_cancel(operation);
-        result
+        let _guard = OperationGuard { ctx: self, operation: operation.map(str::to_owned) };
+        run(&flag)
     }
 
     pub fn cancel(&self, request: &CancelRequest) -> Value {
@@ -1205,6 +1267,14 @@ impl Context {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         json!({ "ok": true })
+    }
+
+    pub fn operation_progress(&self, request: &CancelRequest) -> Value {
+        if let Some(entry) = self.progress.lock().unwrap_or_else(|p| p.into_inner()).get(&request.operation) {
+            return entry.clone();
+        }
+        let active = self.cancels.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&request.operation);
+        json!({ "active": active })
     }
 
     pub fn remote_link(&self, request: &RemoteRequest) -> Result<Value> {
@@ -1301,13 +1371,14 @@ impl Context {
         if let Some(parent) = document.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let git = self.git_path();
         self.with_cancel(request.operation.as_deref(), |cancel| {
             remote::clone_remote(
                 &request.url,
                 &request.branch,
                 &document,
                 &self.paths.repositories(),
-                self.git.as_deref(),
+                git.as_deref(),
                 self.allow_local_remotes,
                 cancel,
             )
@@ -1320,7 +1391,8 @@ impl Context {
 
     /// Startup work: recover interrupted replacements and clean old sessions.
     pub fn startup(&self) {
-        let messages = journal::recover_all(&self.paths, self.git.as_deref());
+        let git = self.git_path();
+        let messages = journal::recover_all(&self.paths, git.as_deref());
         self.add_notices(messages);
         self.paths.clean_sessions(1);
     }
@@ -1451,7 +1523,8 @@ impl Context {
         if self.paths.is_session_file(&folder.join("新文档.docx")) || fsutil::same_path(&folder, &self.paths.sessions()) {
             return Err(Error::invalid("这是 WordGit 的临时会话目录，不能设为项目。"));
         }
-        let project = Project::create(&folder, &self.paths.repositories(), self.git.as_deref(), Some(self.commit_hook()))?;
+        let git = self.git_path();
+        let project = Project::create(&folder, &self.paths.repositories(), git.as_deref(), Some(self.commit_hook()))?;
         let notices = {
             let repo = project.repo()?;
             let lock = repo.lock()?;
@@ -1556,13 +1629,14 @@ impl Context {
     pub fn project_clone(&self, request: &ProjectCloneRequest) -> Result<Value> {
         let folder = fsutil::full_path(Path::new(request.folder.trim()));
         review::ensure_replaceable(&folder.join("新文档.docx"))?;
+        let git = self.git_path();
         let cloned = self.with_cancel(request.operation.as_deref(), |cancel| {
             project::clone_into_folder(
                 &request.url,
                 request.branch.trim(),
                 &folder,
                 &self.paths.repositories(),
-                self.git.as_deref(),
+                git.as_deref(),
                 self.allow_local_remotes,
                 cancel,
             )
@@ -1775,6 +1849,47 @@ mod tests {
                 current_snapshot: Some(outside.to_string_lossy().into_owned()),
             })
             .is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn operation_progress_and_git_refresh() {
+        let root = std::env::temp_dir().join(format!("wg-ops-progress-{}", wordgit_core::random_hex(4)));
+        std::fs::create_dir_all(&root).unwrap();
+        let fake_git = root.join("fake-git.exe");
+        std::fs::write(&fake_git, b"stub").unwrap();
+        let paths = AppPaths::new(root.clone());
+        let maintenance = Maintenance::new(paths.clone(), Some(fake_git.clone()), Duration::from_secs(60));
+        let ctx = Context::new(paths, Some(fake_git.clone()), maintenance);
+
+        assert_eq!(ctx.git_path(), Some(fake_git.clone()));
+        assert_eq!(ctx.operation_progress(&CancelRequest { operation: "op-1".into() })["active"], false);
+
+        // Progress is visible while running and cleaned up on normal exit.
+        let seen = ctx
+            .with_cancel(Some("op-1"), |_cancel| {
+                ctx.set_progress(Some("op-1"), views::download_progress(10 * 1024 * 1024, 50 * 1024 * 1024, "mirrors.huaweicloud.com"));
+                Ok(ctx.operation_progress(&CancelRequest { operation: "op-1".into() }))
+            })
+            .unwrap();
+        assert_eq!(seen["active"], true);
+        assert_eq!(seen["percent"], 20);
+        assert_eq!(ctx.operation_progress(&CancelRequest { operation: "op-1".into() })["active"], false);
+
+        // RAII guard cleans up both cancel flag and progress even if an operation panics.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = ctx.with_cancel(Some("op-panic"), |_cancel| -> Result<()> {
+                ctx.set_progress(Some("op-panic"), views::archive_install_progress());
+                panic!("simulated failure");
+            });
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(ctx.operation_progress(&CancelRequest { operation: "op-panic".into() })["active"], false);
+
+        // Removing the cached git path triggers transparent refresh instead of returning a deleted path.
+        std::fs::remove_file(&fake_git).unwrap();
+        assert_ne!(ctx.git_path().as_deref(), Some(fake_git.as_path()));
 
         let _ = std::fs::remove_dir_all(&root);
     }

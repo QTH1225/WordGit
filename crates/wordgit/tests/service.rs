@@ -424,4 +424,8 @@ fn moves_history_without_invalidating_review_sessions() {
     assert_eq!(returned.status, 200, "{:?}", returned.body);
     assert!(source.is_dir());
     assert_eq!(api(&service, "status", json!({ "document": document })).body["workingState"], "clean");
+
+    let progress = api(&service, "operation/progress", json!({ "operation": "nonexistent-op" }));
+    assert_eq!(progress.status, 200, "{:?}", progress.body);
+    assert_eq!(progress.body["active"], false);
 }

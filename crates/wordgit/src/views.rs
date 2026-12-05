@@ -196,6 +196,64 @@ pub fn git(info: &mut Value) {
     info["describe"] = json!(describe);
 }
 
+/// Live progress view of a MinGit download (`operation/progress`).
+pub fn download_progress(done: u64, total: u64, host: &str) -> Value {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let done_mb = done as f64 / MIB;
+    if total > 0 && done >= total {
+        let total_mb = total as f64 / MIB;
+        return json!({
+            "active": true,
+            "phase": "extracting",
+            "done": done,
+            "total": total,
+            "percent": 100,
+            "host": host,
+            "message": format!("下载完成（{total_mb:.1} MB），正在解压并安装 MinGit…\n可继续编辑正文。"),
+        });
+    }
+    let (percent, message) = if done == 0 {
+        (
+            Some(0u8),
+            format!("正在连接 {host} 下载 MinGit…\n完成后自动校验 SHA-256，可继续编辑正文。"),
+        )
+    } else if let Some(raw_pct) = done.saturating_mul(100).checked_div(total) {
+        let pct = raw_pct.min(99) as u8;
+        let total_mb = total as f64 / MIB;
+        (
+            Some(pct),
+            format!("正在从 {host} 下载 MinGit：{done_mb:.1} / {total_mb:.1} MB（{pct}%）\n完成后自动校验 SHA-256，可继续编辑正文。"),
+        )
+    } else {
+        (
+            None,
+            format!("正在从 {host} 下载 MinGit：{done_mb:.1} MB…\n完成后自动校验 SHA-256，可继续编辑正文。"),
+        )
+    };
+    json!({
+        "active": true,
+        "phase": "downloading",
+        "done": done,
+        "total": total,
+        "percent": percent,
+        "host": host,
+        "message": message,
+    })
+}
+
+/// Live progress view while verifying/extracting a local MinGit ZIP archive.
+pub fn archive_install_progress() -> Value {
+    json!({
+        "active": true,
+        "phase": "extracting",
+        "done": 0,
+        "total": 0,
+        "percent": Value::Null,
+        "host": "",
+        "message": "正在校验 SHA-256 并解压所选压缩包…\n可继续编辑正文。",
+    })
+}
+
 // ---- workspace browser ------------------------------------------------------------------------
 
 /// Badge, tone and tooltip of a `.docx` row in `workspace/list`. The tooltip explains the badge
@@ -535,5 +593,31 @@ mod tests {
         assert_eq!(conflict_heading(" 第一段\r第二段 "), "双方修改了同一处 · 原文「第一段 第二段」");
         let long = "字".repeat(61);
         assert_eq!(conflict_heading(&long), format!("双方修改了同一处 · 原文「{}…」", "字".repeat(60)));
+    }
+
+    #[test]
+    fn download_and_archive_progress_text() {
+        let start = download_progress(0, 50 * 1024 * 1024, "mirrors.huaweicloud.com");
+        assert_eq!(start["active"], true);
+        assert_eq!(start["phase"], "downloading");
+        assert_eq!(start["percent"], 0);
+        assert!(start["message"].as_str().unwrap().contains("正在连接 mirrors.huaweicloud.com"));
+
+        let mid = download_progress(25 * 1024 * 1024, 50 * 1024 * 1024, "mirrors.huaweicloud.com");
+        assert_eq!(mid["percent"], 50);
+        assert!(mid["message"].as_str().unwrap().contains("25.0 / 50.0 MB（50%）"));
+
+        let unknown = download_progress(10 * 1024 * 1024, 0, "github.com");
+        assert_eq!(unknown["percent"], Value::Null);
+        assert!(unknown["message"].as_str().unwrap().contains("10.0 MB"));
+
+        let done = download_progress(50 * 1024 * 1024, 50 * 1024 * 1024, "mirrors.huaweicloud.com");
+        assert_eq!(done["phase"], "extracting");
+        assert_eq!(done["percent"], 100);
+        assert!(done["message"].as_str().unwrap().contains("正在解压并安装 MinGit"));
+
+        let archive = archive_install_progress();
+        assert_eq!(archive["active"], true);
+        assert_eq!(archive["phase"], "extracting");
     }
 }

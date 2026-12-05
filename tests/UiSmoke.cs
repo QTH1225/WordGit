@@ -67,6 +67,7 @@ namespace WordGit
                 VerifyAboutDialog(args[0]);
                 VerifyGitSetupDialog();
                 VerifyUpdateDialog(args[0]);
+                VerifyDarkDialogs(args[0], items, graph);
                 VerifyBackgroundOperationCancel();
                 VerifyHistoryPane(args[0], items, graph, one, three);
                 VerifySavedWorkingCopy();
@@ -333,7 +334,7 @@ namespace WordGit
                 var directory = Named<TextBox>(dialog, "dataDirectory");
                 var browse = Named<Button>(dialog, "browseDataDirectory");
                 var move = Named<Button>(dialog, "moveDataDirectory");
-                if (directory.Text != path || directory.ReadOnly || directory.BackColor != SystemColors.Window ||
+                if (directory.Text != path || directory.ReadOnly || directory.BackColor != PaneTheme.Light.Surface ||
                     directory.ClientSize.Height < directory.Font.Height || !browse.Enabled || browse.Left <= directory.Right ||
                     move.Enabled || dialog.SelectedDirectory != null ||
                     ((Button)dialog.CancelButton).DialogResult != DialogResult.Cancel)
@@ -1359,7 +1360,7 @@ namespace WordGit
                     throw new InvalidOperationException("Project overview lists the wrong documents");
                 if (dialog.Text != "WordGit · 项目「毕业设计」" || Named<Label>(dialog, "projectFolder").Text != @"项目文件夹：C:\稿件\毕业设计" ||
                     Named<Label>(dialog, "projectRemote").Text != "远程仓库：https://git.example.com/team/thesis.git" ||
-                    list.Items[2].ForeColor != SystemColors.GrayText)
+                    list.Items[2].ForeColor != PaneTheme.Light.MutedInk)
                     throw new InvalidOperationException("Project overview did not show the kernel's texts");
                 if (!Named<Button>(dialog, "projectFetch").Enabled || !Named<Button>(dialog, "projectPush").Enabled ||
                     !Named<Button>(dialog, "projectReceive").Enabled ||
@@ -1378,7 +1379,7 @@ namespace WordGit
                 var list = dialog.Documents;
                 list.Items[2].Selected = true;
                 if (Named<Button>(dialog, "projectOpen").Enabled || !Named<Button>(dialog, "projectRelink").Enabled ||
-                    list.Items[2].SubItems[3].Text != "—" || list.Items[2].ForeColor != Color.FromArgb(176, 92, 0))
+                    list.Items[2].SubItems[3].Text != "—" || list.Items[2].ForeColor != PaneTheme.Light.DirtyInk)
                     throw new InvalidOperationException("Missing project file must enable relink and disable open");
             }
             VerifyWorkspacePane(output);
@@ -1760,8 +1761,8 @@ namespace WordGit
                 if (skip.Left != 0 || later.Left <= skip.Right ||
                     download.Right != download.Parent.ClientSize.Width || download.Left <= later.Right)
                     throw new InvalidOperationException("Update actions are not aligned to the left and right edges");
-                if (download.UseVisualStyleBackColor || download.BackColor != SystemColors.Highlight ||
-                    download.ForeColor != SystemColors.HighlightText || !later.Focused)
+                if (download.UseVisualStyleBackColor || download.BackColor != PaneTheme.Light.PrimaryBg ||
+                    download.ForeColor != Color.White || !later.Focused)
                     throw new InvalidOperationException("Download must have its primary color independently of keyboard focus");
                 VerifyNoOverlap(dialog);
                 Render(dialog, Path.Combine(output, "update-dialog.png"));
@@ -1779,6 +1780,167 @@ namespace WordGit
                 skip.PerformClick();
                 if (ignored != result.Version || dialog.Visible)
                     throw new InvalidOperationException("Ignore must save the offered version and close the window");
+            }
+        }
+
+        private static void VerifyDarkDialogs(string output, List<Revision> items, CommitHistory graph)
+        {
+            using (var lightMsg = ThemedMessageBox.CreateForm("是否确定将当前文档恢复为所选旧版？", "WordGit",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2))
+            {
+                Render(lightMsg, Path.Combine(output, "messagebox-light.png"));
+                VerifyNoOverlap(lightMsg);
+                if (lightMsg.BackColor != PaneTheme.Light.Canvas || !ReferenceEquals(lightMsg.ActiveControl, Named<Button>(lightMsg, "messageNo")))
+                    throw new InvalidOperationException("Light themed message box did not honor theme and safe default button");
+            }
+
+            PaneTheme.Override = PaneTheme.Dark;
+            try
+            {
+                using (var dialog = ProjectDialog.ForFolder(output))
+                {
+                    Render(dialog, Path.Combine(output, "project-create-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "ProjectDialog.ForFolder");
+                    var note = Named<Label>(dialog, "projectNote");
+                    if (note.ForeColor != PaneTheme.Dark.MutedInk || ((Button)dialog.AcceptButton).BackColor != PaneTheme.Dark.PrimaryBg)
+                        throw new InvalidOperationException("Dark project create dialog missing muted note or primary accent button");
+                    // Live refresh back to Light must update all controls cleanly.
+                    PaneTheme.Override = PaneTheme.Light;
+                    try
+                    {
+                        DialogTheme.Refresh(dialog);
+                        if (dialog.BackColor != PaneTheme.Light.Canvas || note.ForeColor != PaneTheme.Light.MutedInk)
+                            throw new InvalidOperationException("Live theme refresh did not switch dialog back to light");
+                    }
+                    finally { PaneTheme.Override = PaneTheme.Dark; }
+                }
+
+                var overview = ProjectOverview.From(KernelJson(
+                    "{ 'root': 'C:\\\\稿件\\\\毕业设计', 'url': 'https://git.example.com/team/thesis.git', 'untracked': [ '附录/草稿.docx' ], " +
+                    "'files': [ { 'id': 'thesis-1111', 'path': '论文.docx', 'branch': 'main', 'workingState': 'clean', " +
+                    "  'view': { 'local': '与最新提交一致', 'remote': '领先 1 / 落后 0', 'state': '与最新提交一致', 'tone': 'normal' } }, " +
+                    "  { 'id': 'old-3333', 'path': '旧稿.docx', 'branch': 'main', 'workingState': 'missing', " +
+                    "  'view': { 'local': '文件不在原位置', 'remote': null, 'state': '文件不在原位置', 'tone': 'warning' } } ], " +
+                    "'incoming': [], 'view': { 'name': '毕业设计', 'title': 'WordGit · 项目「毕业设计」', " +
+                    "'folder': '项目文件夹：C:\\\\稿件\\\\毕业设计', 'remote': '远程仓库：https://git.example.com/team/thesis.git', " +
+                    "'untracked': { 'local': '尚未提交', 'remote': null, 'state': '尚未提交', 'tone': 'muted' } } }"));
+                using (var dialog = ProjectDialog.ForProject(overview))
+                {
+                    Render(dialog, Path.Combine(output, "project-overview-dark.png"));
+                    VerifyDarkSurface(dialog, "ProjectDialog.ForProject");
+                    if (dialog.Documents.BackColor != PaneTheme.Dark.Surface ||
+                        dialog.Documents.Items[1].ForeColor != PaneTheme.Dark.DirtyInk ||
+                        dialog.Documents.Items[2].ForeColor != PaneTheme.Dark.MutedInk)
+                        throw new InvalidOperationException("Dark project overview list did not apply dark surface and tones");
+                }
+
+                TextBox subject, body;
+                using (var dialog = Dialogs.CommitForm("提交到「毕业论文.docx」 · main", "完善第 3 章实验分析", out subject, out body, false,
+                    token => System.Threading.Tasks.Task.FromResult(new CommitSuggestion { Subject = "更新", Body = "" })))
+                {
+                    Render(dialog, Path.Combine(output, "commit-dialog-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "CommitForm");
+                    if (Named<Button>(dialog, "commitAccept").BackColor != PaneTheme.Dark.PrimaryBg)
+                        throw new InvalidOperationException("Dark commit dialog missing primary button color");
+                }
+
+                using (var dialog = new RemoteDialog(true, "https://github.com/QTH1225/WordGit.git", "main"))
+                {
+                    Render(dialog, Path.Combine(output, "remote-clone-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "RemoteDialog");
+                }
+
+                using (var dialog = new ImportReviewDialog(Path.Combine(output, "论文.docx"), items, "main", new[] { "main", "review" }))
+                {
+                    Render(dialog, Path.Combine(output, "import-review-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "ImportReviewDialog");
+                }
+
+                using (var dialog = new AboutDialog())
+                {
+                    Render(dialog, Path.Combine(output, "about-dialog-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "AboutDialog");
+                }
+
+                using (var dialog = new DataDirectoryDialog(@"F:\试验文档\WordGit 提交历史", true))
+                {
+                    Render(dialog, Path.Combine(output, "data-directory-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "DataDirectoryDialog");
+                }
+
+                var update = new UpdateResult(UpdateState.Available, "当前版本 0.14.0  →  新版本 0.15.0",
+                    "0.15.0", "优化深浅色弹窗主题适配。", AppInfo.ReleasesUrl + "/download/v0.15.0/WordGit-0.15.0-Setup.exe");
+                using (var dialog = new UpdateDialog(update, version => true))
+                {
+                    Render(dialog, Path.Combine(output, "update-dialog-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "UpdateDialog");
+                }
+
+                using (var dialog = new WorkspaceCloseDialog(3))
+                {
+                    Render(dialog, Path.Combine(output, "workspace-close-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "WorkspaceCloseDialog");
+                }
+
+                using (var dialog = new AiSettingsDialog(new AiCommitSettings { BaseUrl = "https://api.deepseek.com/v1", Model = "deepseek-chat", ApiKey = "sk-demo", Style = "detailed" }))
+                {
+                    Render(dialog, Path.Combine(output, "ai-settings-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "AiSettingsDialog");
+                }
+
+                using (var dialog = new HistoryDialog("毕业论文.docx", graph, true, items[0].Id, "main",
+                    PaneView("当前分支  main").BranchFilter))
+                {
+                    Render(dialog, Path.Combine(output, "history-graph-dark.png"));
+                    VerifyDarkSurface(dialog, "HistoryDialog");
+                }
+
+                using (var dialog = new GitSetupDialog("当前未检测到 Git。"))
+                {
+                    Render(dialog, Path.Combine(output, "git-setup-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "GitSetupDialog");
+                }
+
+                using (var darkMsg = ThemedMessageBox.CreateForm("当前文件夹不存在，请重新选择有效的项目目录。", "WordGit",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning))
+                {
+                    Render(darkMsg, Path.Combine(output, "messagebox-dark.png"));
+                    VerifyNoOverlap(darkMsg);
+                    VerifyDarkSurface(darkMsg, "ThemedMessageBox");
+                }
+            }
+            finally { PaneTheme.Override = PaneTheme.Light; }
+            Console.WriteLine("PASS: adaptive dark & light dialog themes, live refresh, and themed message boxes.");
+        }
+
+        private static void VerifyDarkSurface(Form dialog, string name)
+        {
+            if (dialog.BackColor != PaneTheme.Dark.Canvas || dialog.ForeColor != PaneTheme.Dark.Ink)
+                throw new InvalidOperationException(name + " did not apply dark canvas/ink colors");
+            foreach (var box in Descendants(dialog).OfType<TextBoxBase>().Where(control => control.Visible))
+            {
+                if (box.BackColor.GetBrightness() > 0.3f || box.ForeColor.GetBrightness() < 0.7f)
+                    throw new InvalidOperationException(name + " TextBox has light background or dark unreadable text in dark mode");
+            }
+            foreach (var button in Descendants(dialog).OfType<Button>().Where(control => control.Visible && control.Enabled))
+            {
+                if (button.ForeColor.GetBrightness() < 0.7f)
+                    throw new InvalidOperationException(name + " button has dark unreadable text in dark mode: " + button.Text);
+            }
+            foreach (var label in Descendants(dialog).OfType<Label>().Where(control => control.Visible && !(control is LinkLabel)))
+            {
+                if (label.ForeColor.GetBrightness() < 0.5f)
+                    throw new InvalidOperationException(name + " label has dark unreadable text in dark mode: " + label.Text);
             }
         }
         private static void VerifyAboutContent(AboutDialog dialog)

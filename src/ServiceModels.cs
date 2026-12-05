@@ -653,6 +653,34 @@ namespace WordGit
         }
     }
 
+    // Live progress of a long-running cancellable operation returned by operation/progress.
+    internal sealed class OperationProgress
+    {
+        public bool Active;
+        public string Phase, Host, Message;
+        public int Percent = -1;
+
+        internal static OperationProgress From(Dictionary<string, object> value)
+        {
+            if (value == null) return null;
+            var percent = -1;
+            object rawPercent;
+            if (value.TryGetValue("percent", out rawPercent) && rawPercent != null)
+            {
+                try { percent = Math.Max(0, Math.Min(100, Convert.ToInt32(rawPercent))); }
+                catch (Exception) { percent = -1; }
+            }
+            return new OperationProgress
+            {
+                Active = Json.Bool(value, "active"),
+                Phase = Json.String(value, "phase") ?? "",
+                Host = Json.String(value, "host") ?? "",
+                Message = Json.String(value, "message") ?? "",
+                Percent = percent,
+            };
+        }
+    }
+
     internal sealed class CommitResult
     {
         public string Commit, Message, Branch;

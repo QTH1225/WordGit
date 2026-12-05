@@ -233,7 +233,7 @@ namespace WordGit
         // The confirmation, naming the branch's last commit, comes from branch/deletable.
         private void DeleteBranch(ServiceClient client, string path, DeletableBranch target)
         {
-            if (MessageBox.Show(Word.Owner, target.Confirm, UiText.BranchDeleteTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            if (ThemedMessageBox.Show(Word.Owner, target.Confirm, UiText.BranchDeleteTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             using (AddInContext.Busy())
                 context.Notice(client.DeleteBranch(path, target.Name, context.Author));
@@ -241,7 +241,7 @@ namespace WordGit
 
         internal void RestoreVersion(object document, string path, string revision)
         {
-            if (MessageBox.Show(Word.Owner, UiText.VersionRestoreConfirm, "WordGit",
+            if (ThemedMessageBox.Show(Word.Owner, UiText.VersionRestoreConfirm, "WordGit",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             WordDocuments.EnsureRestorable(document);
             WordDocuments.SaveDocument(document);
@@ -266,7 +266,7 @@ namespace WordGit
                 // The question and the commit dialog come from the kernel (status.view.switchDialog).
                 var dialog = status.View == null ? null : status.View.SwitchDialog;
                 if (dialog == null) throw new InvalidOperationException(NoCommitInfo);
-                var answer = MessageBox.Show(Word.Owner, dialog.Confirm,
+                var answer = ThemedMessageBox.Show(Word.Owner, dialog.Confirm,
                     "WordGit", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer != DialogResult.Yes) return;
                 message = context.AskCommitMessage(document, path, dialog.Title, dialog.DefaultMessage, dialog.Ok);

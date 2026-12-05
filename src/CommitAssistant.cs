@@ -400,12 +400,12 @@ namespace WordGit
 
     internal sealed class AiSettingsDialog : Form
     {
-        private readonly ComboBox presetPicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiPreset };
+        private readonly ComboBox presetPicker = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiPreset };
         private readonly TextBox baseUrlBox = new TextBox { Dock = DockStyle.Top, MaxLength = 400, AccessibleName = UiText.AiBaseUrl };
         private readonly TextBox modelBox = new TextBox { Dock = DockStyle.Top, MaxLength = 150, AccessibleName = UiText.AiModel };
         private readonly TextBox apiKeyBox = new TextBox { Name = "apiKey", Dock = DockStyle.Fill, MaxLength = 400, UseSystemPasswordChar = true, AccessibleName = "API Key" };
         private readonly CheckBox showKey = new CheckBox { Name = "showApiKey", Text = "显示", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 3, 0, 0) };
-        private readonly ComboBox stylePicker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiStyle };
+        private readonly ComboBox stylePicker = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiStyle };
         private bool applyingPreset;
 
         internal AiCommitSettings Settings { get; private set; }
@@ -473,7 +473,7 @@ namespace WordGit
             bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var privacy = DialogLayout.Label("隐私说明：仅在点击「AI 生成」时发送本次变更的精简文字片段；API Key 仅以 Windows 本机加密保存在当前用户下，不会写入文档仓库。");
-            privacy.ForeColor = SystemColors.GrayText;
+            DialogTheme.MarkMuted(privacy);
             bottom.Controls.Add(privacy, 0, 0);
 
             var actionRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -548,7 +548,7 @@ namespace WordGit
             var key = apiKeyBox.Text.Trim();
             if (String.IsNullOrEmpty(url))
             {
-                MessageBox.Show(this, "请填写接口地址（Base URL）。如需仅用本地规则摘要，可点击「清除配置」。",
+                ThemedMessageBox.Show(this, "请填写接口地址（Base URL）。如需仅用本地规则摘要，可点击「清除配置」。",
                     "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 baseUrlBox.Focus();
                 return;
@@ -556,20 +556,20 @@ namespace WordGit
             try { CommitAssistant.ResolveChatEndpoint(url); }
             catch (InvalidOperationException error)
             {
-                MessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ThemedMessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 baseUrlBox.Focus();
                 return;
             }
             if (String.IsNullOrEmpty(model))
             {
-                MessageBox.Show(this, "请填写模型名称（例如 deepseek-chat、qwen-plus 或 qwen2.5:7b）。",
+                ThemedMessageBox.Show(this, "请填写模型名称（例如 deepseek-chat、qwen-plus 或 qwen2.5:7b）。",
                     "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 modelBox.Focus();
                 return;
             }
             if (!AiCommitSettings.CheckLocalEndpoint(url) && String.IsNullOrEmpty(key))
             {
-                MessageBox.Show(this, "远程接口需要填写 API Key；若使用本机 Ollama / LM Studio，接口地址请填 http://localhost:11434/v1。",
+                ThemedMessageBox.Show(this, "远程接口需要填写 API Key；若使用本机 Ollama / LM Studio，接口地址请填 http://localhost:11434/v1。",
                     "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 apiKeyBox.Focus();
                 return;
@@ -621,7 +621,7 @@ namespace WordGit
 
             var subtitle = DialogLayout.Label(summary.Subtitle);
             subtitle.Name = "summarySubtitle";
-            subtitle.ForeColor = SystemColors.GrayText;
+            DialogTheme.MarkMuted(subtitle);
             layout.Controls.Add(subtitle, 0, 1);
 
             var content = new TextBox

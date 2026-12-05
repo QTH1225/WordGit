@@ -15,14 +15,25 @@
         var app = WordGit.app();
         function read() { try { return JSON.parse(app.PluginStorage.getItem(key)) || {}; } catch (e) { return {}; } }
         var state = read();
-        document.getElementById("status").textContent = state.status || "正在处理…";
+        var statusEl = document.getElementById("status");
+        var cancelling = false;
+        var polling = false;
+        var ticks = 0;
+        statusEl.textContent = state.status || "正在处理…";
         document.getElementById("cancel").onclick = async function () {
+            cancelling = true;
             this.disabled = true;
             this.textContent = WordGit.T("progress.cancelling");
             try { await WordGit.call("cancel", { operation: state.operation }); } catch (e) { /* the operation may be done */ }
         };
         setInterval(function () {
-            if (read().done) { app.PluginStorage.removeItem(key); window.close(); }
+            if (read().done) { app.PluginStorage.removeItem(key); window.close(); return; }
+            ticks += 1;
+            if (!state.operation || cancelling || polling || ticks % 2 !== 0) return;
+            polling = true;
+            WordGit.call("operation/progress", { operation: state.operation }).then(function (info) {
+                if (!cancelling && info && info.active && info.message) statusEl.textContent = info.message;
+            }, function () { /* best-effort poll */ }).then(function () { polling = false; });
         }, 250);
     </script>
 </body>

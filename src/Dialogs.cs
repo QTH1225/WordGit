@@ -62,6 +62,7 @@ namespace WordGit
             var button = root as ButtonBase;
             if (button != null) button.UseCompatibleTextRendering = false;
             foreach (Control child in root.Controls) UseCrispText(child);
+            if (form != null) DialogTheme.Apply(form);
         }
 
         public static TableLayoutPanel Stack(int rows)
@@ -148,7 +149,7 @@ namespace WordGit
         private readonly CommitHistory allCommits;
         private readonly string branch;
         private readonly Func<string, CommitHistory> loadBranch;
-        private readonly ComboBox branchFilter = new ComboBox { Name = "branchFilter", DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+        private readonly ComboBox branchFilter = new ThemedComboBox { Name = "branchFilter", DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
         public HistoryAction Action { get; private set; }
         public Revision Basis { get; private set; }
         public Revision Other { get; private set; }
@@ -207,7 +208,7 @@ namespace WordGit
                 catch (Exception error)
                 {
                     branchFilter.SelectedIndex = 0;
-                    MessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ThemedMessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             };
             if (allowRestore && !command.HasValue)
@@ -217,7 +218,9 @@ namespace WordGit
                 Add(branchBar, "合并分支…", HistoryAction.MergeBranch);
             }
             layout.Controls.Add(branchBar, 0, 1);
-            layout.Controls.Add(DialogLayout.Label(SelectionHint(command)), 0, 2);
+            var hintLabel = DialogLayout.Label(SelectionHint(command));
+            DialogTheme.MarkMuted(hintLabel);
+            layout.Controls.Add(hintLabel, 0, 2);
             history.MultiSelect = !command.HasValue || command == HistoryAction.Compare || command == HistoryAction.Merge;
             ConfigureGrid();
             layout.Controls.Add(history, 0, 3);
@@ -341,7 +344,7 @@ namespace WordGit
 
         private void PaintGraph(object sender, DataGridViewCellPaintingEventArgs args)
         {
-            if (args.RowIndex >= 0 && args.ColumnIndex == 0) CommitGraph.Paint(args, commits.Row(args.RowIndex), 18);
+            if (args.RowIndex >= 0 && args.ColumnIndex == 0) CommitGraph.Paint(args, commits.Row(args.RowIndex), 18, PaneTheme.Current().IsDark);
         }
 
         private void Add(FlowLayoutPanel panel, string label, HistoryAction action)
@@ -414,13 +417,14 @@ namespace WordGit
             layout.Controls.Add(heading, 0, 0);
             var label = delete ? "已合入当前分支的分支" : (merge ? "来源分支" : "目标分支");
             layout.Controls.Add(DialogLayout.Label(label), 0, 1);
-            field = new ComboBox { AccessibleName = label, Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+            field = new ThemedComboBox { AccessibleName = label, Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
             field.Items.AddRange(branches);
             field.SelectedIndex = 0;
             layout.Controls.Add(field, 0, 2);
             var hint = DialogLayout.Label(delete ? "删除分支后，已合入的提交仍保留。"
                 : (merge ? "将所选分支合入当前分支。\n请先在 Word 中审阅修订稿。"
                     : "切换前会检查当前稿。\n如有未提交的修改，可先提交。"));
+            DialogTheme.MarkMuted(hint);
             layout.Controls.Add(hint, 0, 3);
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button(UiText.CommonCancel);
@@ -446,7 +450,7 @@ namespace WordGit
         {
             ComboBox field;
             using (var dialog = BranchForm(name, current, branches, action, out field))
-                return dialog.ShowDialog(owner) == DialogResult.OK ? (string)field.SelectedItem : null;
+                return dialog.ShowDialog(DialogPlacement.Prepare(dialog, owner)) == DialogResult.OK ? (string)field.SelectedItem : null;
         }
 
         internal static Form CommitForm(string title, string initial, out TextBox subject, out TextBox details,
@@ -550,12 +554,14 @@ namespace WordGit
                 : "标题必填，详细内容可选。Ctrl + Enter 提交，Esc 取消。";
             var tip = DialogLayout.Label(defaultTip);
             tip.Name = "commitTip";
+            DialogTheme.MarkMuted(tip);
             layout.Controls.Add(tip, 0, branchName ? 3 : 5);
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
             var commit = DialogLayout.Button(accept ?? (branchName ? "创建" : "提交"));
             commit.Name = "commitAccept";
+            DialogTheme.MarkPrimary(commit);
             commit.DialogResult = DialogResult.OK;
             commit.Enabled = !String.IsNullOrWhiteSpace(input.Text);
             actions.Controls.Add(cancel);
@@ -624,9 +630,11 @@ namespace WordGit
                 };
             }
             dialog.CancelButton = cancel;
+            if (branchName) dialog.AcceptButton = commit;
+            dialog.ActiveControl = input;
+            DialogLayout.UseCrispText(dialog);
             if (branchName)
             {
-                dialog.AcceptButton = commit;
                 DialogLayout.FitContentHeight(dialog, layout, wrapWidth =>
                 {
                     heading.Height = dialog.Font.Height + 8;
@@ -646,8 +654,6 @@ namespace WordGit
                 dialog.FontChanged += (sender, args) => syncWrap();
                 syncWrap();
             }
-            dialog.ActiveControl = input;
-            DialogLayout.UseCrispText(dialog);
             subject = input;
             details = body;
             return dialog;
@@ -679,13 +685,14 @@ namespace WordGit
         }
 
         public static void ShowBackgroundOperation(IWin32Window owner, string title, Func<System.Threading.CancellationToken, Task<string>> operation,
-            Action finished = null, string initialStatus = null)
+            Action finished = null, string initialStatus = null, string operationId = null)
         {
-            ShowBackgroundOperation(owner, title, operation, true, finished, initialStatus);
+            ShowBackgroundOperation(owner, title, operation, true, finished, initialStatus, operationId);
         }
 
         private static void ShowBackgroundOperation(IWin32Window owner, string title,
-            Func<System.Threading.CancellationToken, Task<string>> operation, bool cancellable, Action finished, string initialStatus)
+            Func<System.Threading.CancellationToken, Task<string>> operation, bool cancellable, Action finished, string initialStatus,
+            string operationId = null)
         {
             var dialog = new Form
             {
@@ -710,7 +717,7 @@ namespace WordGit
                 ScrollBars = ScrollBars.Vertical, TabStop = false
             };
             layout.Controls.Add(status, 0, 0);
-            var progress = new ProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Height = 14 };
+            var progress = new ThemedProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Height = 14 };
             layout.Controls.Add(progress, 0, 1);
             var actions = DialogLayout.Buttons(true);
             var close = DialogLayout.Button(UiText.CommonClose);
@@ -719,8 +726,10 @@ namespace WordGit
             close.Click += (sender, args) => dialog.Close();
             var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.Name = "operationCancel";
+            var cancelRequested = false;
             cancel.Click += (sender, args) =>
             {
+                cancelRequested = true;
                 cancel.Enabled = false;
                 status.Text = UiText.ProgressCancelling;
                 cancellation.Cancel();
@@ -728,9 +737,38 @@ namespace WordGit
             actions.Controls.Add(close);
             if (cancellable) actions.Controls.Add(cancel);
             layout.Controls.Add(actions, 0, 2);
+            Timer progressTimer = null;
+            if (!String.IsNullOrEmpty(operationId))
+            {
+                var polling = false;
+                progressTimer = new Timer { Interval = 350 };
+                progressTimer.Tick += async (sender, args) =>
+                {
+                    if (polling || cancelRequested || dialog.IsDisposed) return;
+                    polling = true;
+                    try
+                    {
+                        var info = await Task.Run(() => ServiceClient.TryOperationProgress(operationId));
+                        if (dialog.IsDisposed || cancelRequested || info == null || !info.Active) return;
+                        if (!String.IsNullOrEmpty(info.Message))
+                            status.Text = info.Message.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+                        if (info.Percent >= 0)
+                        {
+                            if (progress.Style != ProgressBarStyle.Continuous) progress.Style = ProgressBarStyle.Continuous;
+                            progress.Value = Math.Max(progress.Minimum, Math.Min(progress.Maximum, info.Percent));
+                        }
+                        else if (progress.Style != ProgressBarStyle.Marquee)
+                        {
+                            progress.Style = ProgressBarStyle.Marquee;
+                        }
+                    }
+                    finally { polling = false; }
+                };
+            }
             dialog.Shown += async (sender, args) =>
             {
                 UiThread.EnsureContext();
+                if (progressTimer != null) progressTimer.Start();
                 try
                 {
                     var result = await operation(cancellation.Token);
@@ -748,6 +786,7 @@ namespace WordGit
                 }
                 finally
                 {
+                    if (progressTimer != null) progressTimer.Stop();
                     if (!dialog.IsDisposed)
                     {
                         progress.Visible = false;
@@ -759,7 +798,13 @@ namespace WordGit
                         catch (Exception error) { AppPaths.LogError(title + " (finish): " + error); }
                 }
             };
-            dialog.FormClosed += (sender, args) => { cancellation.Cancel(); cancellation.Dispose(); };
+            dialog.FormClosed += (sender, args) =>
+            {
+                if (progressTimer != null) { progressTimer.Stop(); progressTimer.Dispose(); progressTimer = null; }
+                cancellation.Cancel();
+                cancellation.Dispose();
+            };
+            DialogLayout.UseCrispText(dialog);
             DialogPlacement.Show(dialog, owner);
         }
     }
