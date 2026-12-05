@@ -123,9 +123,7 @@ namespace WordGit
         internal const string WorkspaceExpand = "展开文件夹";
         internal const string WorkspaceCopyPath = "复制路径";
         internal const string WorkspaceFolderCopied = "已复制文件夹路径。";
-        internal const string WorkspaceFolderTip = "{0}\n单击展开，双击进入";
         internal const string WorkspaceParent = "..（上级目录）";
-        internal const string WorkspaceParentTip = "双击返回上级文件夹：{0}";
         internal const string WorkspaceLoading = "正在加载…";
         internal const string WorkspaceTruncated = "仅显示前 {0} 项（其余已省略）";
         internal const string WorkspaceCloseTab = "关闭 {0}";

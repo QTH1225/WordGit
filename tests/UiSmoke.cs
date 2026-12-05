@@ -1453,10 +1453,12 @@ namespace WordGit
                 var paper = fileNode("论文.docx");
                 var draftNode = fileNode("草稿.docx");
                 if (projectLine.Text != "WordGit 项目 · 已关联远程 · 1 份待关联" || projectLine.ForeColor != PaneTheme.Light.DirtyInk ||
+                    tree.ShowNodeToolTips ||
                     paper.Text != "论文.docx  ● ↑1" || paper.ForeColor != PaneTheme.Light.DirtyInk ||
-                    paper.ToolTipText != "C:\\稿件\\毕业设计\\论文.docx\n状态：有未提交修改\n领先远程 1 个版本" ||
-                    draftNode.Text != "草稿.docx  未提交" || draftNode.ForeColor != PaneTheme.Light.MutedInk)
-                    throw new InvalidOperationException("Workspace pane did not show the kernel's badges, tooltips and tones");
+                    !String.IsNullOrEmpty(paper.ToolTipText) ||
+                    draftNode.Text != "草稿.docx  未提交" || draftNode.ForeColor != PaneTheme.Light.MutedInk ||
+                    !String.IsNullOrEmpty(draftNode.ToolTipText))
+                    throw new InvalidOperationException("Workspace pane did not show the kernel's badges and tones without path tooltips");
                 if (Descendants(pane).OfType<Button>().Any(b => b.Name == "currentFolder" || b.Text == "↑"))
                     throw new InvalidOperationException("Toolbar should not contain redundant current-folder or up buttons");
                 // Activating the parent entry goes up, activating a subfolder enters it, activating root is a no-op.

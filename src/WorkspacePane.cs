@@ -138,7 +138,7 @@ namespace WordGit
         private readonly Label projectStatus = new Label { Name = "projectStatus", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly TableLayoutPanel projectBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 2, 0, 4), Visible = false };
         private readonly Label status = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, Height = 22, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
+        private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = false };
         private readonly ListBox outside = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
         private readonly Panel pathFrame;
         private readonly Panel treeFrame;
@@ -647,7 +647,6 @@ namespace WordGit
         private TreeNode FolderNode(string name, string path, bool isRoot = false)
         {
             var node = EntryNode(new WorkspaceEntry { Name = name, Path = path, Directory = true });
-            if (!isRoot) node.ToolTipText = UiText.Format(UiText.WorkspaceFolderTip, path);
             node.Nodes.Add(new TreeNode("展开以查看") { ImageKey = WorkspaceIcons.Other, SelectedImageKey = WorkspaceIcons.Other });
             return node;
         }
@@ -657,19 +656,18 @@ namespace WordGit
             return new TreeNode(UiText.WorkspaceParent)
             {
                 Tag = new WorkspaceEntry { Name = "..", Path = parentPath, Directory = true, ParentLink = true },
-                ToolTipText = UiText.Format(UiText.WorkspaceParentTip, parentPath),
                 ImageKey = WorkspaceIcons.Folder,
                 SelectedImageKey = WorkspaceIcons.Folder,
                 ForeColor = theme.MutedInk
             };
         }
 
-        // Folders show their name; a .docx in a repository adds the kernel's badge, tooltip and tone.
+        // Folders show their name; a .docx in a repository adds the kernel's badge and tone.
         private TreeNode EntryNode(WorkspaceEntry item)
         {
             var icon = item.Directory ? WorkspaceIcons.Folder : WorkspaceIcons.Kind(item.Path);
             var text = String.IsNullOrEmpty(item.Badge) ? item.Name : item.Name + "  " + item.Badge;
-            var node = new TreeNode(text) { Tag = item, ToolTipText = item.Tooltip ?? item.Path, ImageKey = icon, SelectedImageKey = icon };
+            var node = new TreeNode(text) { Tag = item, ImageKey = icon, SelectedImageKey = icon };
             var color = EntryColor(item);
             if (!color.IsEmpty) node.ForeColor = color;
             return node;
@@ -863,14 +861,10 @@ namespace WordGit
             if (index >= 0)
             {
                 var item = (WorkspaceTab)outside.Items[index];
-                if (!item.IsSection)
+                if (!item.IsSection && TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
                 {
-                    tooltip = item.Path;
-                    if (TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
-                    {
-                        if (item.CanClose) tooltip = UiText.Format(UiText.WorkspaceCloseTab, Path.GetFileName(item.Path));
-                        else if (item.History) tooltip = "历史文件 · 点击重新打开（右键可移除）";
-                    }
+                    if (item.CanClose) tooltip = UiText.Format(UiText.WorkspaceCloseTab, Path.GetFileName(item.Path));
+                    else if (item.History) tooltip = "历史文件 · 点击重新打开（右键可移除）";
                 }
             }
             if (tips.GetToolTip(outside) != tooltip) tips.SetToolTip(outside, tooltip);

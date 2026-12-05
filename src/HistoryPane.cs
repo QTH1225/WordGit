@@ -1048,7 +1048,7 @@ namespace WordGit
                     var view = data.View ?? new StatusView();
                     ShowLine(branch, view.Branch, null);
                     filename.Text = Path.GetFileName(data.HistoryPath);
-                    hints.SetToolTip(filename, data.HistoryPath);
+                    hints.SetToolTip(filename, null);
                     filter.Items.Clear();
                     filter.Items.AddRange(view.BranchFilter);
                     var previous = Array.FindIndex(view.BranchFilter, option => option.Branch != null && option.Branch == previousFilter);

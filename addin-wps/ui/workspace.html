@@ -205,7 +205,6 @@ header button { margin: 0; padding: 4px 7px; }
         var row = document.createElement("button");
         row.type = "button";
         row.className = "row";
-        var tooltip = path;
         if (current) row.setAttribute("aria-current", "true");
         var label = document.createElement("span");
         label.className = "name";
@@ -215,7 +214,6 @@ header button { margin: 0; padding: 4px 7px; }
         if (entry && entry.view) {
             var tone = BADGE_CLASSES[entry.view.tone];
             if (tone) row.classList.add(tone);
-            tooltip = entry.view.tooltip || path;
             if (entry.view.badge) {
                 var gitBadge = document.createElement("span");
                 gitBadge.className = "git-badge" + (tone ? " " + tone : "");
@@ -223,7 +221,6 @@ header button { margin: 0; padding: 4px 7px; }
                 row.appendChild(gitBadge);
             }
         }
-        row.title = tooltip;
         if (isHistory) {
             var badge = document.createElement("span");
             badge.className = "history";
@@ -340,7 +337,6 @@ header button { margin: 0; padding: 4px 7px; }
                     var upRow = document.createElement("button");
                     upRow.type = "button";
                     upRow.className = "row parent-row";
-                    upRow.title = WG.T("workspace.parentTip", parent);
                     upRow.appendChild(fileIcon(parent, true));
                     var upLabel = document.createElement("span");
                     upLabel.className = "name";
@@ -374,7 +370,6 @@ header button { margin: 0; padding: 4px 7px; }
                 var row = document.createElement("button");
                 row.type = "button";
                 row.className = "row folder-row";
-                row.title = WG.T("workspace.folderTip", entry.path);
                 row.appendChild(fileIcon(entry.path, true));
                 var nameSpan = document.createElement("span");
                 nameSpan.className = "name";
