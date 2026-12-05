@@ -675,3 +675,228 @@
 .wg-notice-strip strong {
   color: var(--wg-text);
 }
+
+/* ---------- Enriched Homepage Grids (Stats, Comparison, Scenarios, Directory Map) ---------- */
+.wg-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 959px) {
+  .wg-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .wg-stats-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wg-stat-card {
+  padding: 15px 16px;
+  border: 1px solid var(--wg-border);
+  border-radius: 10px;
+  background: var(--wg-card-subtle);
+}
+
+.wg-stat-val {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--wg-text);
+  margin-bottom: 4px;
+}
+
+.wg-stat-desc {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--wg-muted);
+}
+
+.wg-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 767px) {
+  .wg-compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wg-compare-card {
+  padding: 20px 22px;
+  border: 1px solid var(--wg-border);
+  border-radius: 10px;
+  background: var(--wg-card-bg);
+}
+
+.wg-compare-card.highlight {
+  border-color: var(--wg-border-strong);
+  background: var(--wg-card-subtle);
+}
+
+.wg-compare-badge {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--wg-border);
+  background: var(--wg-badge-bg);
+  color: var(--wg-muted);
+  margin-bottom: 12px;
+}
+
+.wg-compare-badge.strong {
+  background: var(--vp-button-brand-bg);
+  border-color: var(--vp-button-brand-border);
+  color: var(--vp-button-brand-text);
+}
+
+.wg-compare-list {
+  margin: 0 !important;
+  padding-left: 18px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.68;
+  color: var(--vp-c-text-2);
+}
+
+.wg-compare-card.highlight .wg-compare-list {
+  color: var(--wg-text);
+}
+
+.wg-compare-list code {
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--wg-border);
+  background: var(--wg-badge-bg);
+}
+
+.wg-workflow-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 900px) {
+  .wg-workflow-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wg-workflow-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px;
+  border: 1px solid var(--wg-border);
+  border-radius: 10px;
+  background: var(--wg-card-bg);
+}
+
+.wg-workflow-step {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--wg-muted);
+  letter-spacing: 0.02em;
+  margin-bottom: 4px;
+}
+
+.wg-workflow-card h3 {
+  margin: 0 0 10px !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  color: var(--wg-text);
+}
+
+.wg-workflow-card ol {
+  margin: 0 0 14px !important;
+  padding-left: 18px !important;
+  font-size: 13px;
+  line-height: 1.68;
+  color: var(--vp-c-text-2);
+  flex: 1;
+}
+
+.wg-workflow-card li {
+  margin: 4px 0;
+}
+
+.wg-workflow-card a {
+  display: inline-block;
+  padding-top: 10px;
+  border-top: 1px solid var(--wg-border);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wg-text) !important;
+  text-decoration: none !important;
+}
+
+.wg-workflow-card a:hover {
+  text-decoration: underline !important;
+}
+
+.wg-toc-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 959px) {
+  .wg-toc-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .wg-toc-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wg-toc-col {
+  padding: 16px 18px;
+  border: 1px solid var(--wg-border);
+  border-radius: 10px;
+  background: var(--wg-card-bg);
+}
+
+.wg-toc-col h3 {
+  margin: 0 0 10px !important;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--wg-border);
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  color: var(--wg-text);
+}
+
+.wg-toc-col ul {
+  list-style: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wg-toc-col a {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--vp-c-text-2) !important;
+  text-decoration: none !important;
+  transition: color 130ms ease;
+}
+
+.wg-toc-col a:hover {
+  color: var(--wg-text) !important;
+  text-decoration: underline !important;
+}

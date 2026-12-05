@@ -3,6 +3,8 @@ import type { Theme } from 'vitepress'
 import DefaultTheme from 'vitepress/theme'
 import HomeHeroVisual from './components/HomeHeroVisual.vue'
 import GalleryGrid from './components/GalleryGrid.vue'
+import ReleaseDownload from './components/ReleaseDownload.vue'
+import RibbonShowcase from './components/RibbonShowcase.vue'
 import './style.css'
 
 export default {
@@ -14,5 +16,7 @@ export default {
   },
   enhanceApp({ app }) {
     app.component('GalleryGrid', GalleryGrid)
+    app.component('ReleaseDownload', ReleaseDownload)
+    app.component('RibbonShowcase', RibbonShowcase)
   },
 } satisfies Theme

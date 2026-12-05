@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 
-type TabId = 'graph' | 'ai' | 'merge'
+type TabId = 'graph' | 'ai' | 'merge' | 'workspace'
 const activeTab = ref<TabId>('graph')
 const selectedHash = ref('08d0383')
 
@@ -9,6 +9,7 @@ const tabs: { id: TabId; label: string }[] = [
   { id: 'graph', label: '提交图' },
   { id: 'ai', label: 'AI 摘要' },
   { id: 'merge', label: '返稿合并' },
+  { id: 'workspace', label: '项目侧栏' },
 ]
 
 const commits = [
@@ -46,6 +47,12 @@ const mergeItems = [
   { type: '批注', author: '张老师', page: '第 4 页', text: '此处公式 (3.2) 的符号建议与表 2 保持一致' },
   { type: '插入', author: '张老师', page: '第 6 页', text: '补充了收敛阶误差分析与对照组采样频率说明' },
   { type: '删除', author: '张老师', page: '第 9 页', text: '精简重复背景叙述，直接衔接实验结果' },
+]
+
+const workspaceFiles = [
+  { name: '论文正文.docx', badge: '● ↑1', state: '有未提交修改 · 领先远程 1 版', active: true },
+  { name: '开题报告.docx', badge: '已同步', state: '与最新提交一致 · origin/main', active: false },
+  { name: '附录/实验原始表.docx', badge: '↓2', state: '协作者已更新 2 个提交，可拉取', active: false },
 ]
 </script>
 
@@ -126,7 +133,7 @@ const mergeItems = [
       </div>
     </div>
 
-    <div v-else class="wg-hero-body">
+    <div v-else-if="activeTab === 'merge'" class="wg-hero-body">
       <div class="wg-hero-subbar">
         <span>批注与修订 · 基准 6cc1b79</span>
         <span class="wg-hero-sync">保留原始返稿分支</span>
@@ -142,6 +149,35 @@ const mergeItems = [
       </div>
       <div class="wg-hero-detail">
         <span>原生嵌入侧栏：点击跳转正文、逐条接受或拒绝、确认后写回原稿</span>
+      </div>
+    </div>
+
+    <div v-else class="wg-hero-body">
+      <div class="wg-hero-subbar">
+        <span>WordGit 项目 · 毕业设计</span>
+        <span class="wg-hero-sync">共用去重历史与远程仓库</span>
+      </div>
+      <div class="wg-merge-list">
+        <div
+          v-for="file in workspaceFiles"
+          :key="file.name"
+          class="wg-commit-row"
+          :class="{ selected: file.active }"
+        >
+          <div class="wg-commit-left">
+            <span class="wg-node" :class="file.active ? 'merge' : 'normal'" />
+            <div class="wg-commit-text">
+              <div class="wg-commit-title">
+                <span>{{ file.name }}</span>
+              </div>
+              <div class="wg-commit-meta">{{ file.state }}</div>
+            </div>
+          </div>
+          <span class="wg-ref-tag">{{ file.badge }}</span>
+        </div>
+      </div>
+      <div class="wg-hero-detail">
+        <span>左侧目录树秒切多份稿件，各稿件独立分支，一键获取或推送整套项目</span>
       </div>
     </div>
   </div>
@@ -429,7 +465,7 @@ const mergeItems = [
   .wg-hero-tabs {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .wg-hero-tab {
