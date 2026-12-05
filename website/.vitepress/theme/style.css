@@ -224,18 +224,18 @@
 /* ---------- Hero Section (Zero overlap at EVERY viewport width) ---------- */
 .VPHero {
   margin-top: 0 !important;
-  padding: 36px 20px 40px !important;
+  padding: 28px 20px 28px !important;
 }
 
 @media (min-width: 640px) {
   .VPHero {
-    padding: 48px 48px 48px !important;
+    padding: 36px 48px 34px !important;
   }
 }
 
 @media (min-width: 960px) {
   .VPHero {
-    padding: 56px 64px 52px !important;
+    padding: 64px 64px 52px !important;
   }
 }
 
@@ -577,7 +577,7 @@
 
 @media (min-width: 960px) {
   .wg-home-section {
-    margin-top: 52px;
+    margin-top: clamp(68px, 6.5vh, 96px);
   }
 }
 
@@ -674,7 +674,13 @@
 }
 
 .wg-home-section.wg-home-first {
-  margin-top: 24px;
+  margin-top: 28px;
+}
+
+@media (min-width: 960px) {
+  .wg-home-section.wg-home-first + .wg-home-section {
+    margin-top: clamp(96px, 11vh, 152px);
+  }
 }
 
 .VPHome {

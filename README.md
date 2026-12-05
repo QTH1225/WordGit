@@ -35,6 +35,10 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 
 ## 界面展示
 
+<p align="center">
+  <a href="docs/assets/word-overview.png"><img src="docs/assets/word-overview.png" alt="WordGit 完整 Word 编辑器全景（顶部功能区、左侧项目侧栏、正文修订与右侧提交图）" width="100%"></a>
+</p>
+
 <table>
   <tr>
     <td width="128" align="left" valign="middle">
@@ -90,20 +94,20 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 
 从 [在线下载中心（支持切换版本直装）](https://qth1225.github.io/WordGit/guide/installation) 或 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 直接下载对应系统的安装包：
 
-| 平台 | 直连下载安装包（v0.14.0） | 安装入口 |
+| 平&#8288;台 | 直&#8288;连&#8288;下&#8288;载&#8288;安&#8288;装&#8288;包&#8288;（v0.14.0） | 安&#8288;装&#8288;入&#8288;口 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [`WordGit-0.14.0-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-Setup.exe) 或 [`WordGit-0.14.0-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-windows.zip) | 双击图形安装程序，或查看 [WPS 独立安装](docs/WPS.md#安装windows) |
-| Linux x86_64 | [`WordGit-0.14.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-linux-x86_64.tar.gz) | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
-| macOS（Apple Silicon / Intel） | [`WordGit-0.14.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-macos-universal.tar.gz) | 解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装](docs/MACOS.md) |
+| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.14.0-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-Setup.exe) 或 [`WordGit-0.14.0-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-windows.zip) | 双击图形安装程序，或查看 [WPS 独立安装](docs/WPS.md#安装windows) |
+| Linux&nbsp;x86_64 | [`WordGit-0.14.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-linux-x86_64.tar.gz) | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
+| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.14.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-macos-universal.tar.gz) | 解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装](docs/MACOS.md) |
 
 ### Windows 安装要求
 
-| 环境 | 要求 |
+| 环&#8288;境 | 要&#8288;求 |
 | --- | --- |
-| 系统 | Windows 10 / 11 x64 |
-| 编辑器 | 图形安装程序要求安装桌面版 Microsoft Word，可同时部署 WPS 文字加载项。仅使用 WPS 时见 [WPS 独立安装](docs/WPS.md#安装windows) |
+| 系&#8288;统 | Windows 10 / 11 x64 |
+| 编&#8288;辑&#8288;器 | 图形安装程序要求安装桌面版 Microsoft Word，可同时部署 WPS 文字加载项。仅使用 WPS 时见 [WPS 独立安装](docs/WPS.md#安装windows) |
 | Git | 无需单独安装。电脑上已有 Git 2.46+ 时直接使用；否则安装程序会自动下载精简版 MinGit（约 50 MB，优先华为云 / npmmirror 国内镜像，校验 SHA-256，只供 WordGit 使用）。离线电脑可在安装程序中点击“离线安装 Git”，选择在别处下载好的 `MinGit-*-64-bit.zip` |
-| 运行时 | [.NET Framework 4.8+](https://dotnet.microsoft.com/download/dotnet-framework/net48) |
+| 运&#8288;行&#8288;时 | [.NET Framework 4.8+](https://dotnet.microsoft.com/download/dotnet-framework/net48) |
 
 版本历史、分支、返稿合并和远程同步由随安装包部署的 Rust 内核 `wordgit.exe` 完成。安装后会启动内核，内核退出后可由 Word 自动拉起。Windows 内核已静态链接 VC++ 运行库，安装包无需另外安装 VC++ 运行库或 Rust 工具链。
 
@@ -130,7 +134,7 @@ WordGit 是 Word 的 COM 加载项，**不需要在 Word 里手动添加文件**
 
 安装程序只写当前用户（HKCU）的注册表，不需要管理员权限：
 
-| 注册项 | 作用 |
+| 注&#8288;册&#8288;项 | 作&#8288;用 |
 | --- | --- |
 | `Software\Classes\CLSID\{C5707F76-F46F-4A11-800B-18E7D98377D3}` 与 `WordGit.Connect` | 把插件登记为 COM 组件，指向 `%LOCALAPPDATA%\WordGit\app\WordGit.<版本>.<哈希>.dll`。 |
 | `Software\Classes\CLSID\{F55EC3C1-B725-4ED8-9CA6-ED51D07C3361}` 与 `WordGit.HistoryPane` | 右侧“批注、修订与提交”窗格的控件。 |
@@ -150,14 +154,14 @@ WordGit 是 Word 的 COM 加载项，**不需要在 Word 里手动添加文件**
 
 ### 没有看到 WordGit 选项卡时
 
-| 情况 | 处理 |
+| 情&#8288;况 | 处&#8288;理 |
 | --- | --- |
-| 加载项被取消勾选 | **文件 → 选项 → 加载项**，底部“管理”选择 **COM 加载项** → **转到**，勾选 **WordGit** → **确定**。 |
-| 被 Word 自动禁用（Word 启动时崩溃或加载过慢后会这样做） | 同一页面“管理”选择 **禁用项目** → **转到**，选中 WordGit → **启用**，然后重启 Word，再按上一行勾选。 |
-| 环境不完整 | 双击 ZIP 包中的 `Check.cmd`，或在安装程序中点击“检查环境”，确认 Word 与 .NET Framework 4.8；缺什么装什么，再重新运行安装程序。Git 下载失败时，可在 Word 或 WPS（Windows）的 **关于 WordGit → 安装 / 修复 Git** 重新下载或选择本地压缩包。 |
-| 单位电脑开启了“要求应用程序加载项由受信任的发布者签名” | 当前安装包未做代码签名，会被该策略拦截（位置：**文件 → 选项 → 信任中心 → 信任中心设置 → 加载项**）。这项通常由管理员统一设置，需请管理员放行。 |
-| 以安全模式启动 Word（如 `winword /safe`） | 安全模式不载入任何加载项，请正常启动 Word。 |
-| 刚升级完 | 确认已关闭所有 Word 窗口后再运行新版安装程序；仍不出现时重新运行一次 **安装 / 更新**。 |
+| 加&#8288;载&#8288;项&#8288;被&#8288;取&#8288;消&#8288;勾&#8288;选 | **文件 → 选项 → 加载项**，底部“管理”选择 **COM 加载项** → **转到**，勾选 **WordGit** → **确定**。 |
+| 被&nbsp;Word&nbsp;自&#8288;动&#8288;禁&#8288;用<br>（启&#8288;动&#8288;崩&#8288;溃&#8288;或&#8288;加&#8288;载&#8288;过&#8288;慢） | 同一页面“管理”选择 **禁用项目** → **转到**，选中 WordGit → **启用**，然后重启 Word，再按上一行勾选。 |
+| 环&#8288;境&#8288;不&#8288;完&#8288;整 | 双击 ZIP 包中的 `Check.cmd`，或在安装程序中点击“检查环境”，确认 Word 与 .NET Framework 4.8；缺什么装什么，再重新运行安装程序。Git 下载失败时，可在 Word 或 WPS（Windows）的 **关于 WordGit → 安装 / 修复 Git** 重新下载或选择本地压缩包。 |
+| 单&#8288;位&#8288;开&#8288;启&#8288;签&#8288;名&#8288;策&#8288;略<br>（要&#8288;求&#8288;受&#8288;信&#8288;任&#8288;发&#8288;布&#8288;者&#8288;签&#8288;名） | 当前安装包未做代码签名，会被该策略拦截（位置：**文件 → 选项 → 信任中心 → 信任中心设置 → 加载项**）。这项通常由管理员统一设置，需请管理员放行。 |
+| 安&#8288;全&#8288;模&#8288;式&#8288;启&#8288;动&nbsp;Word<br>（如 `winword /safe`） | 安全模式不载入任何加载项，请正常启动 Word。 |
+| 刚&#8288;升&#8288;级&#8288;完 | 确认已关闭所有 Word 窗口后再运行新版安装程序；仍不出现时重新运行一次 **安装 / 更新**。 |
 
 不要在“COM 加载项”对话框中用 **添加** 按钮浏览 WordGit 的 DLL：.NET 编写的加载项需要上面的注册表登记，直接添加 DLL 文件无效。
 
@@ -177,14 +181,14 @@ WPS 文字用户可在 **工具 → WPS 加载项** 查看 WordGit 的启用状�
 
 ## 功能区
 
-| 分组 | 用法 |
+| 分&#8288;组 | 用&#8288;法 |
 | --- | --- |
-| 提交与审阅 | 提交当前稿，在**提交图**中查看历史；收到审阅稿后用**返稿合并**，用**对比版本**比较当前稿和旧版（按住 Ctrl 可选两版）。 |
-| 分支 | 从任意提交**新建分支**；通过右侧紧凑按钮**切换分支**、**合并分支**，或**删除分支**清理已合入分支。 |
-| 历史旧版 | **预览版本**只读查看旧版，**另存旧版**导出为新文件，**恢复旧版**写回当前稿并生成新提交。 |
-| 项目管理 | **项目侧栏**在左侧浏览项目目录与已打开文档，**项目概览**将文件夹设为多稿件项目并集中查看状态、批量同步。 |
-| 远程协作 | 日常用**拉取**合入远程修改、用**推送**上传本地提交；紧凑入口提供**获取**、**关联仓库**和**克隆仓库**。 |
-| 设置与关于 | 点击品牌图标查看当前版本、检查更新或复制诊断信息；**数据目录**查看或迁移历史存储目录。 |
+| 提&#8288;交&#8288;与&#8288;审&#8288;阅 | 提交当前稿，在**提交图**中查看历史；收到审阅稿后用**返稿合并**，用**对比版本**比较当前稿和旧版（按住 Ctrl 可选两版）。 |
+| 分&#8288;支 | 从任意提交**新建分支**；通过右侧紧凑按钮**切换分支**、**合并分支**，或**删除分支**清理已合入分支。 |
+| 历&#8288;史&#8288;旧&#8288;版 | **预览版本**只读查看旧版，**另存旧版**导出为新文件，**恢复旧版**写回当前稿并生成新提交。 |
+| 项&#8288;目&#8288;管&#8288;理 | **项目侧栏**在左侧浏览项目目录与已打开文档，**项目概览**将文件夹设为多稿件项目并集中查看状态、批量同步。 |
+| 远&#8288;程&#8288;协&#8288;作 | 日常用**拉取**合入远程修改、用**推送**上传本地提交；紧凑入口提供**获取**、**关联仓库**和**克隆仓库**。 |
+| 设&#8288;置&#8288;与&#8288;关&#8288;于 | 点击品牌图标查看当前版本、检查更新或复制诊断信息；**数据目录**查看或迁移历史存储目录。 |
 
 在右侧窗格点击批注或修订即可跳到正文。处理一条修订后会定位到下一条，合并稿审阅完毕后点 **完成合并**。 [使用说明](docs/USAGE.md)
 
@@ -227,7 +231,7 @@ WordGit/
 <details>
 <summary>查看 Word 加载项的源码模块</summary>
 
-| 文件 | 职责 |
+| 文&#8288;件 | 职&#8288;责 |
 | --- | --- |
 | `AddIn.cs` | 插件入口、WordGit 功能区和各项操作的流程，经本地服务调用内核。 |
 | `ServiceClient.cs`、`ServiceModels.cs` | 发现服务端口与口令、请求重试，以及请求与响应的数据模型。 |
@@ -244,7 +248,7 @@ WordGit/
 
 ## 数据位置与备份
 
-| 目录 | 内容 |
+| 目&#8288;录 | 内&#8288;容 |
 | --- | --- |
 | `%LOCALAPPDATA%\WordGit\app` | 界面插件、Rust 内核 `wordgit.exe` 和安装维护程序。 |
 | `%LOCALAPPDATA%\WordGit\service.json` | 内核当前端口与口令；加载项据此连接，两处不一致时重启编辑器即可。 |

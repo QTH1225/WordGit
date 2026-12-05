@@ -17,6 +17,14 @@ hero:
 
 <section class="wg-home-section">
   <div class="wg-section-head">
+    <h2>顶部功能区交互导览</h2>
+    <p>点击任意按钮，查看 6 组 20 项功能的设计定位与使用时机。</p>
+  </div>
+  <RibbonShowcase compact />
+</section>
+
+<section class="wg-home-section">
+  <div class="wg-section-head">
     <h2>核心工作流演示</h2>
     <p>涵盖 AI 自动摘要、导师返稿合并、多文档项目管理与 GitHub / Gitee 多人协作的完整交互。</p>
   </div>

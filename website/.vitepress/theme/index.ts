@@ -3,7 +3,6 @@ import type { Theme } from 'vitepress'
 import DefaultTheme from 'vitepress/theme'
 import HomeHeroVisual from './components/HomeHeroVisual.vue'
 import HomeHeroActions from './components/HomeHeroActions.vue'
-import HomeRibbonSection from './components/HomeRibbonSection.vue'
 import HomeFeatureBento from './components/HomeFeatureBento.vue'
 import HomeBottomCta from './components/HomeBottomCta.vue'
 import GalleryGrid from './components/GalleryGrid.vue'
@@ -19,7 +18,6 @@ export default {
     return h(DefaultTheme.Layout, null, {
       'home-hero-info-after': () => h(HomeHeroActions),
       'home-hero-image': () => h(HomeHeroVisual),
-      'home-hero-after': () => h(HomeRibbonSection),
     })
   },
   enhanceApp({ app }) {
