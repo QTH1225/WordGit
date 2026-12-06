@@ -1,5 +1,9 @@
 # Disclaimer & License
 
+::: warning Translation notice
+This page is an English translation provided for convenience. In case of any discrepancy or inconsistency between the English and Chinese versions, the [Chinese version](/reference/disclaimer) shall prevail.
+:::
+
 ## WordGit Add-in Disclaimer
 
 **Effective date**: November 26, 2026  
