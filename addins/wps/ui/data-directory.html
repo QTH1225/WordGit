@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+    <style>
+        .folder-row { display: flex; align-items: center; gap: 8px; }
+        #directory { flex: 1; min-width: 0; }
+        #browse { flex: none; }
+        #status { margin-top: 10px; overflow-wrap: anywhere; }
+    </style>
+</head>
+<body class="dialog">
+    <div class="grow">
+        <label class="hint" for="directory" data-text="dataDirectory.label"></label>
+        <div class="folder-row">
+            <input type="text" id="directory">
+            <button id="browse" data-text="common.browse"></button>
+        </div>
+        <p class="hint" data-text="dataDirectory.note"></p>
+        <p id="status" role="status" aria-live="polite"></p>
+    </div>
+    <div class="buttons">
+        <button id="close" data-text="common.close"></button>
+        <button id="save" class="primary" data-text="dataDirectory.move"></button>
+    </div>
+    <script>
+        WordGit.applyText();
+        var current = WordGit.dialogData().directory;
+        var input = document.getElementById("directory"), browse = document.getElementById("browse");
+        var closeButton = document.getElementById("close"), save = document.getElementById("save");
+        var status = document.getElementById("status");
+        var finished = false;
+        input.value = current || "";
+        function updateButton() {
+            save.disabled = !input.value.trim() || input.value.trim() === current;
+        }
+        updateButton();
+        input.oninput = updateButton;
+        if (typeof WordGit.app().FileDialog !== "function") browse.hidden = true;
+        browse.onclick = function () {
+            try {
+                var picker = WordGit.app().FileDialog(4);
+                picker.Title = WordGit.T("dataDirectory.pick");
+                if (picker.Show() === -1 && picker.SelectedItems.Count > 0) {
+                    input.value = String(picker.SelectedItems.Item(1));
+                    updateButton();
+                }
+            } catch (error) {
+                status.textContent = WordGit.T("dataDirectory.typePath");
+                input.focus();
+            }
+        };
+        closeButton.onclick = function () {
+            finished = true;
+            WordGit.finishDialog(null);
+        };
+        window.addEventListener("pagehide", function () {
+            if (!finished) WordGit.finishDialog(null);
+        });
+        save.onclick = async function () {
+            input.disabled = browse.disabled = closeButton.disabled = save.disabled = true;
+            status.className = "hint";
+            status.textContent = WordGit.T("dataDirectory.moving");
+            try {
+                var result = await WordGit.call("settings/data-directory", { directory: input.value.trim() });
+                current = result.dataDirectory;
+                input.value = current;
+                status.textContent = result.message;
+                WordGit.touch();
+            } catch (error) {
+                status.className = "error";
+                status.textContent = WordGit.errorText(error);
+            } finally {
+                input.disabled = browse.disabled = closeButton.disabled = false;
+                updateButton();
+            }
+        };
+    </script>
+</body>
+</html>

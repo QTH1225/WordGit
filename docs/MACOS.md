@@ -13,7 +13,7 @@
 > [!NOTE]
 > macOS 上的 WPS Office 运行在 App Sandbox 沙盒内，因此 WordGit 将本地运行目录（`service.json`、会话预览/合并稿 `sessions`、日志 `logs` 以及内核二进制 `app/wordgit`）放在 WPS 沙盒容器内：
 > `~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit`
-> 历史仓库（`repositories`）默认也位于此处，可在 WPS 的 **WordGit → 数据目录** 中迁移到任意本地目录。
+> 历史仓库（`repositories`）默认也位于此处，可在 WPS 的 **WordGit → 设置 → 存储与维护** 中迁移到任意本地目录。
 
 ## 安装方式
 
@@ -51,7 +51,7 @@
 cargo build --locked --release -p wordgit
 
 # 2. 直接安装到本机 WPS
-./target/release/wordgit install --addin addin-wps
+./target/release/wordgit install --addin addins/wps
 
 # 或生成可分发的 macOS 发布包（输出到 dist/）
 bash scripts/package-macos.sh target/release/wordgit dist

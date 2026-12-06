@@ -1,0 +1,1077 @@
+// WordGit for WPS Writer — shared core used by the hidden main page, the task pane and dialogs.
+//
+// Talks to the local WordGit service (see crates/wordgit) and wraps the WPS document APIs that
+// WordGit needs. Rules learned from probing WPS (docs/RUST_PLAN.md):
+//  - In WPS's default single-window mode, opening/closing several documents in one synchronous
+//    run crashes WPS. Every document operation here is async and yields to the event loop
+//    between steps (`settle()`).
+//  - JS can only pass positional arguments; CompareDocuments follows Word's order exactly,
+//    including CompareMoves at index 13.
+(function (global) {
+    "use strict";
+
+    var WG = global.WordGit = global.WordGit || {};
+    var DEFAULT_PORT = 47821;
+    var isMac = /^Mac/i.test((global.navigator && global.navigator.platform) || "");
+    WG.isMac = isMac;
+    WG.modKey = isMac ? "⌘" : "Ctrl";
+    WG.dialogScale = function () { return isMac ? 1 : (global.devicePixelRatio || 1); };
+
+    WG.app = function () {
+        return global.Application || (global.wps && global.wps.WpsApplication && global.wps.WpsApplication());
+    };
+
+    WG.baseUrl = function () {
+        var href = decodeURI(location.href.split("?")[0].split("#")[0]);
+        var folder = href.substring(0, href.lastIndexOf("/") + 1);
+        // Pages under ui/ resolve against the add-in root.
+        return folder.replace(/ui\/$/, "");
+    };
+
+    WG.errorText = function (error) {
+        if (!error) return WG.T("error.unknown");
+        return String(error.message || error.description || error);
+    };
+
+    // Error codes and troubleshooting hints come from the kernel (crates/wordgit/src/hints.rs):
+    // `WG.call` keeps `code`/`hint` of an error response on the thrown error, and errors raised
+    // here (WPS COM failures, file paths, fetch failures) are classified through `ui/hint`. The
+    // only rule kept locally is "the kernel is unreachable", which the kernel cannot answer.
+
+    // { code, hint } of an error; `hint` is "" when there is nothing to add.
+    WG.errorDetails = async function (error) {
+        if (error && error.code) return { code: error.code, hint: error.hint || "" };
+        try {
+            var result = await WG.call("ui/hint", { message: WG.errorText(error) }, { timeout: 1500 });
+            return { code: result.code || "unknown", hint: result.hint || "" };
+        } catch (e) {
+            return { code: "unknown", hint: "" }; // best effort: show the message alone
+        }
+    };
+
+    WG.formatError = async function (error) {
+        var text = WG.errorText(error);
+        var details = await WG.errorDetails(error);
+        return details.hint ? text + "\n\n" + WG.T("error.hint", details.hint) : text;
+    };
+
+    WG.scrubSecrets = function (text) {
+        var out = String(text == null ? "" : text);
+        var home = WG.homePath ? WG.homePath() : "";
+        if (home && home.length > 2) {
+            out = out.split(home).join("~");
+        }
+        out = out.replace(/(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}/gi, "$1[REDACTED]");
+        out = out.replace(/(x-wordgit-token\s*[:=]\s*)[^\s,;"']+/gi, "$1[REDACTED]");
+        out = out.replace(/\b(sk-[A-Za-z0-9_\-]{12,}|gh[pou]_[A-Za-z0-9]{12,}|glpat-[A-Za-z0-9_\-]{12,})\b/g, "[REDACTED]");
+        out = out.replace(/(https?:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, "$1[REDACTED]:[REDACTED]@");
+        return out;
+    };
+
+    // `settings` is the kernel's settings/get result (null when it could not be read).
+    WG.buildDiagnosticReport = function (info, error, settings) {
+        var ai = settings && settings.ai;
+        var unknown = WG.T("common.unknown");
+        var lines = [
+            WG.T("report.title"),
+            WG.T("report.time", new Date().toISOString()),
+            WG.T("report.version", global.WORDGIT_VERSION || "unknown"),
+            WG.T("report.platform", (global.navigator && global.navigator.platform) || "unknown"),
+            WG.T("report.service", info ? WG.T("report.connected", info.version, info.os, info.arch) :
+                WG.T("report.disconnected", WG.scrubSecrets(error || ""))),
+            WG.T("report.dataDirectory", info ? WG.scrubSecrets(info.dataDirectory || info.home || "") : unknown),
+            WG.T("report.git", info && info.git ? info.git.describe || "" : unknown),
+            WG.T("report.logDirectory", info && info.logDirectory ? WG.scrubSecrets(info.logDirectory) : unknown),
+            WG.T("report.ai", !ai ? unknown : WG.isAiConfigured(ai) ? WG.T("report.aiConfigured", ai.model) : WG.T("report.aiLocal"))
+        ];
+        var paneError = WG.clientLog();
+        if (paneError) lines.push(WG.T("report.paneError", paneError));
+        return lines.join("\n");
+    };
+
+    // Recent WPS-side errors (the task pane records its last uncaught error), redacted.
+    WG.clientLog = function () {
+        try {
+            var paneError = WG.app().PluginStorage.getItem("wordgit.pane.error");
+            return paneError ? WG.scrubSecrets(paneError) : "";
+        } catch (e) { return ""; }
+    };
+
+    // diagnostics/export: the kernel redacts the report again and zips it with its own logs.
+    // Resolves to { file, folder, entries }.
+    WG.exportDiagnostics = function (report) {
+        return WG.call("diagnostics/export", { report: report, clientLog: WG.clientLog(), client: "wps" });
+    };
+
+    WG.copyText = async function (text) {
+        if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+            await global.navigator.clipboard.writeText(text);
+            return;
+        }
+        var area = global.document.createElement("textarea");
+        area.value = text;
+        global.document.body.appendChild(area);
+        area.select();
+        global.document.execCommand("copy");
+        global.document.body.removeChild(area);
+    };
+
+    // OAAssist.ShellExecute hands a folder to the system file manager (Explorer, xdg-open, Finder).
+    // Newer WPS builds may ignore it without an error (docs/RUST_PLAN.md); false when it threw.
+    WG.openFolder = function (folder) {
+        try {
+            WG.app().OAAssist.ShellExecute(folder);
+            return true;
+        } catch (e) { return false; }
+    };
+
+    // ---- settings (kept by the kernel, shared with Word) ------------------------------------
+    //
+    // settings/get → { language, effectiveLanguage, languages, author, ai: { baseUrl, model, style,
+    // hasApiKey }, updates: { beta }, reminder, secretProtection }. The API key itself never
+    // reaches PluginStorage: settings/secret returns it only right before an AI request.
+
+    var LEGACY_AI_KEY = "wordgit.ai.settings";
+
+    function pluginStorage() {
+        try { return WG.app().PluginStorage; } catch (e) { return null; }
+    }
+
+    // Older versions kept the AI configuration (key included) in PluginStorage. Hand it to the
+    // kernel once when the kernel has none, and drop the local copy in any case.
+    async function migrateLegacyAi(settings) {
+        var store = pluginStorage(), raw = null;
+        try { raw = store && store.getItem(LEGACY_AI_KEY); } catch (e) { raw = null; }
+        if (!raw) return settings;
+        var ai = settings.ai || {};
+        if (!ai.baseUrl && !ai.hasApiKey) {
+            var legacy = null;
+            try { legacy = JSON.parse(raw); } catch (e) { legacy = null; }
+            if (legacy && (legacy.baseUrl || legacy.apiKey)) {
+                try {
+                    settings = await WG.call("settings/set", { ai: {
+                        baseUrl: String(legacy.baseUrl || "").trim(),
+                        model: String(legacy.model || "").trim(),
+                        style: legacy.style === "concise" ? "concise" : "detailed",
+                        apiKey: String(legacy.apiKey || "").trim()
+                    } });
+                    settings.migrated = true;
+                } catch (error) {
+                    // Keep the local copy until the kernel can be reached; drop values it rejects.
+                    if (error && error.code === "unreachable") throw error;
+                }
+            }
+        }
+        try { store.removeItem(LEGACY_AI_KEY); } catch (e) { /* removed next time */ }
+        return settings;
+    }
+
+    var THEME_KEY = "wordgit.theme";
+
+    WG.readStoredTheme = function () {
+        var store = pluginStorage();
+        try { return (store && store.getItem(THEME_KEY)) || "auto"; } catch (e) { return "auto"; }
+    };
+
+    WG.applyTheme = function (theme, persist) {
+        var value = theme === "light" || theme === "dark" ? theme : "auto";
+        if (global.document && global.document.documentElement) {
+            if (value === "auto") global.document.documentElement.removeAttribute("data-theme");
+            else global.document.documentElement.setAttribute("data-theme", value);
+        }
+        if (persist !== false) {
+            var store = pluginStorage();
+            try { if (store) store.setItem(THEME_KEY, value); } catch (e) { /* ignore */ }
+        }
+    };
+
+    WG.applyTheme(WG.readStoredTheme(), false);
+
+    // The kernel's settings, after moving settings that older versions kept locally (the AI
+    // configuration here, the Beta flag in updates.js). `migrated` is true when the AI
+    // configuration moved during this call.
+    WG.loadSettings = async function () {
+        var settings = await WG.call("settings/get", {});
+        settings = await migrateLegacyAi(settings);
+        if (typeof WG.migrateUpdateBeta === "function") {
+            var migrated = !!settings.migrated;
+            settings = await WG.migrateUpdateBeta(settings);
+            if (migrated) settings.migrated = true;
+        }
+        WG.applyTheme(settings.theme);
+        return settings;
+    };
+
+    WG.saveSettings = async function (patch) {
+        var saved = await WG.call("settings/set", patch || {});
+        if (saved && typeof saved.theme === "string") WG.applyTheme(saved.theme);
+        return saved;
+    };
+
+    WG.storageStats = function () {
+        return WG.call("storage/stats", {});
+    };
+
+    WG.cleanCache = function () {
+        return WG.call("storage/clean-cache", {});
+    };
+
+    // ---- AI commit message assistant ----------------------------------------------------------
+
+    // Built on each call so the names follow the language in use (WG.setLanguage may change it
+    // after this file loaded).
+    WG.aiPresets = function () {
+        return [
+            { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+            { name: WG.T("ai.presetQwen"), baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+            { name: WG.T("ai.presetGlm"), baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
+            { name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+            { name: WG.T("ai.presetOllama"), baseUrl: "http://localhost:11434/v1", model: "qwen2.5:7b" },
+            { name: WG.T("ai.presetCustom"), baseUrl: "", model: "" }
+        ];
+    };
+
+    WG.isLocalAiUrl = function (url) {
+        return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(String(url || "").trim());
+    };
+
+    // { baseUrl, model, style, language, extraPrompt, hasApiKey } from the kernel.
+    WG.aiSettings = async function () {
+        var ai = (await WG.loadSettings()).ai || {};
+        return {
+            baseUrl: String(ai.baseUrl || ""),
+            model: String(ai.model || ""),
+            style: ai.style === "concise" ? "concise" : "detailed",
+            language: String(ai.language || "auto"),
+            extraPrompt: String(ai.extraPrompt || ""),
+            hasApiKey: !!ai.hasApiKey
+        };
+    };
+
+    // Saves the AI section; `cfg.apiKey` replaces the key when it is a non-empty string (leave it
+    // out to keep the stored key). Resolves to the new AI section.
+    WG.saveAiSettings = async function (cfg) {
+        var ai = {
+            baseUrl: String((cfg && cfg.baseUrl) || "").trim(),
+            model: String((cfg && cfg.model) || "").trim(),
+            style: cfg && cfg.style === "concise" ? "concise" : "detailed"
+        };
+        if (cfg && typeof cfg.language === "string") ai.language = cfg.language;
+        if (cfg && typeof cfg.extraPrompt === "string") ai.extraPrompt = cfg.extraPrompt.trim();
+        var key = String((cfg && cfg.apiKey) || "").trim();
+        if (key) ai.apiKey = key;
+        return (await WG.saveSettings({ ai: ai })).ai;
+    };
+
+    WG.clearAiSettings = async function () {
+        return (await WG.saveSettings({ ai: { clear: true } })).ai;
+    };
+
+    // `ai` is the AI section of settings/get (synchronous check, no request).
+    WG.isAiConfigured = function (ai) {
+        if (!ai || !ai.baseUrl || !ai.model) return false;
+        return WG.isLocalAiUrl(ai.baseUrl) || !!ai.hasApiKey;
+    };
+
+    function parseAiCommitText(raw, concise) {
+        var cleaned = String(raw || "").replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+        var lines = cleaned.split("\n").filter(function (line) { return !/^\s*```[A-Za-z0-9_-]*\s*$/.test(line); });
+        var first = -1;
+        for (var i = 0; i < lines.length; i++) {
+            if (lines[i].trim()) { first = i; break; }
+        }
+        if (first < 0) throw new Error(WG.T("ai.emptyResult"));
+        var subject = lines[first].trim()
+            // Prefixes a model may put in front of the subject (model output, matched in both languages).
+            .replace(/^(?:提交标题|标题|Subject|Commit\s*Message)\s*[:：]\s*/i, "")
+            .replace(/^#+\s*/, "")
+            .replace(/^["“](.+)["”]$/, "$1")
+            .trim()
+            .substring(0, 120);
+        var detail = concise ? "" : lines.slice(first + 1).join("\n").trim();
+        return { subject: subject, detail: detail };
+    }
+
+    // A tiny chat request ("Reply OK") that checks the base URL, model and key. An empty key
+    // uses the key the kernel stores (`useStoredKey`), fetched only for this request.
+    WG.testAiConnection = async function (cfg) {
+        var url = String((cfg && cfg.baseUrl) || "").trim();
+        var model = String((cfg && cfg.model) || "").trim();
+        var key = String((cfg && cfg.apiKey) || "").trim();
+        if (!/^https?:\/\//i.test(url)) throw new Error(WG.T("ai.badUrl"));
+        if (!model) throw new Error(WG.T("ai.needModel"));
+        var local = WG.isLocalAiUrl(url);
+        if (!key && cfg && cfg.useStoredKey) key = String((await WG.call("settings/secret", {})).apiKey || "");
+        if (!local && !key) throw new Error(WG.T("ai.needKey"));
+        var base = url.replace(/\/+$/, "");
+        var endpoint = /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
+        var headers = { "Content-Type": "application/json" };
+        if (key) headers["Authorization"] = "Bearer " + key;
+        var started = Date.now();
+        var response;
+        try {
+            response = await fetch(endpoint, {
+                method: "POST",
+                headers: headers,
+                body: JSON.stringify({
+                    model: model,
+                    temperature: 0,
+                    max_tokens: 8,
+                    messages: [{ role: "user", content: "Reply OK" }]
+                })
+            });
+        } catch (e) {
+            throw new Error(WG.T(local ? "ai.testLocalUnreachable" : "ai.testUnreachable"));
+        }
+        var elapsed = Date.now() - started;
+        var data = {};
+        try { data = await response.json(); } catch (e) { data = {}; }
+        if (!response.ok) {
+            if (response.status === 401 || response.status === 403)
+                throw new Error(WG.T("ai.testUnauthorized", response.status));
+            if (response.status === 404) throw new Error(WG.T("ai.testNotFound"));
+            if (response.status === 429) throw new Error(WG.T("ai.testRateLimited"));
+            var errMsg = (data && data.error && data.error.message) || data.error || ("HTTP " + response.status);
+            throw new Error(WG.T("ai.apiError", errMsg));
+        }
+        return WG.T("ai.testOk", elapsed, model);
+    };
+
+    WG.generateCommitMessage = async function (documentPath, snapshotPath, documentName, cachedDiff) {
+        var diff = cachedDiff || await WG.call("version/diff-summary", {
+            document: documentPath,
+            currentSnapshot: snapshotPath || null
+        });
+        if (diff.unchanged) {
+            return { diff: diff, subject: "", detail: "", note: WG.T("ai.unchanged") };
+        }
+        var initialCommit = !diff.hasHead;
+        var cfg = await WG.aiSettings();
+        if (!WG.isAiConfigured(cfg)) {
+            return {
+                diff: diff,
+                subject: initialCommit ? WG.T("ai.initialSubject") : (diff.suggestedSubject || ""),
+                detail: diff.suggestedBody || "",
+                note: WG.T("ai.localNote")
+            };
+        }
+        var base = cfg.baseUrl.replace(/\/+$/, "");
+        var endpoint = /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
+        var concise = !initialCommit && cfg.style === "concise";
+        var systemPrompt = WG.T(initialCommit ? "ai.promptInitial" : (concise ? "ai.promptConcise" : "ai.promptDetailed"));
+        if (cfg.language === "zh-CN") systemPrompt += "\n" + WG.T("ai.promptLangZh");
+        else if (cfg.language === "en") systemPrompt += "\n" + WG.T("ai.promptLangEn");
+        if (cfg.extraPrompt && cfg.extraPrompt.trim()) systemPrompt += "\n" + cfg.extraPrompt.trim();
+        var userPrompt = (documentName ? WG.T("ai.documentLine", documentName) + "\n" : "") + (diff.diffText || "");
+        var headers = { "Content-Type": "application/json" };
+        // The key is decrypted by the kernel only for this request and never stored here.
+        var apiKey = cfg.hasApiKey ? String((await WG.call("settings/secret", {})).apiKey || "") : "";
+        if (apiKey) headers["Authorization"] = "Bearer " + apiKey;
+        var response = await fetch(endpoint, {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify({
+                model: cfg.model,
+                temperature: 0.2,
+                max_tokens: concise ? 80 : 320,
+                messages: [
+                    { role: "system", content: systemPrompt },
+                    { role: "user", content: userPrompt }
+                ]
+            })
+        });
+        var data = {};
+        try { data = await response.json(); } catch (e) { data = {}; }
+        if (!response.ok) {
+            var errMsg = (data && data.error && data.error.message) || data.error || ("HTTP " + response.status);
+            throw new Error(WG.T("ai.apiError", errMsg));
+        }
+        var content = data && data.choices && data.choices[0] &&
+            ((data.choices[0].message && data.choices[0].message.content) || data.choices[0].text);
+        if (!content) throw new Error(WG.T("ai.noText"));
+        var parsed = parseAiCommitText(content, concise);
+        if (initialCommit) {
+            var initial = WG.T("ai.initialSubject");
+            if (!parsed.detail && parsed.subject && parsed.subject !== initial) parsed.detail = "- " + parsed.subject;
+            parsed.subject = initial;
+            if (!parsed.detail) parsed.detail = diff.suggestedBody || "";
+        }
+        return { diff: diff, subject: parsed.subject, detail: parsed.detail, note: WG.T("ai.generatedBy", cfg.model) };
+    };
+
+    WG.settle = function (ms) {
+        return new Promise(function (resolve) { setTimeout(resolve, ms || 0); });
+    };
+
+    // ---- local file access through WPS (ordinary web pages cannot do this) -------------------
+
+    function fs() { return global.wps && global.wps.FileSystem; }
+
+    WG.readText = function (path) {
+        var files = fs();
+        if (!files || !files.Exists(path)) return null;
+        return String(files.ReadFile(path));
+    };
+
+    WG.writeComparisonSnapshot = function (doc, path) {
+        var xml;
+        try { xml = String(doc.WordOpenXML || ""); } catch (e) { xml = ""; }
+        if (!xml || !xml.includes("http://schemas.microsoft.com/office/2006/xmlPackage")) {
+            throw new Error(WG.T("document.snapshotUnsupported"));
+        }
+        var files = fs();
+        files.WriteFile(path, xml);
+        if (!files.Exists(path)) throw new Error(WG.T("document.snapshotFailed"));
+    };
+
+    WG.removeComparisonSnapshot = function (path) {
+        try { if (fs().Exists(path)) fs().Remove(path); } catch (e) { /* the service cleans old sessions */ }
+    };
+
+    function addinFolder() {
+        var href = decodeURI(location.href.split("?")[0].split("#")[0]).replace(/^file:\/\//, "");
+        if (/^\/[A-Za-z]:\//.test(href)) href = href.substring(1); // file:///C:/... on Windows
+        var folder = href.substring(0, href.lastIndexOf("/"));
+        return folder.replace(/\/ui$/, "");
+    }
+
+    WG.addinFolder = addinFolder;
+
+    // ---- service ------------------------------------------------------------------------------
+
+    var service = null;
+
+    // The add-in reads the service file the installer recorded, but an older registration can point
+    // at a data folder that no longer runs the service (a stale token then fails every call). The
+    // default folder is tried as well so a moved installation still works.
+    function serviceFiles() {
+        var folder = addinFolder();
+        var files = [];
+        var config = WG.readText(folder + "/wordgit-config.json");
+        if (config) {
+            try {
+                var parsed = JSON.parse(config);
+                if (parsed.serviceFile) files.push(parsed.serviceFile);
+                if (parsed.home) files.push(String(parsed.home).replace(/[\\/]+$/, "") + "/service.json");
+            } catch (e) { /* fall back to the default location below */ }
+        }
+        var profile = folder.replace(/[\\/]AppData[\\/]Roaming[\\/].*$/i, "");
+        if (profile !== folder) files.push(profile + "/AppData/Local/WordGit/service.json");
+        var macContainer = folder.replace(/\/\.kingsoft\/wps\/jsaddons(?:\/.*)?$/, "");
+        if (macContainer !== folder) files.push(macContainer + "/WordGit/service.json");
+        var linuxShare = folder.replace(/\/Kingsoft\/wps\/jsaddons(?:\/.*)?$/, "");
+        if (linuxShare !== folder) files.push(linuxShare + "/WordGit/service.json");
+        return files;
+    }
+
+    function loadServiceInfo() {
+        var files = serviceFiles();
+        for (var index = 0; index < files.length; index++) {
+            var text = WG.readText(files[index]);
+            if (!text) continue;
+            try {
+                var info = JSON.parse(text);
+                if (info && info.token) return { base: "http://127.0.0.1:" + (info.port || DEFAULT_PORT), token: info.token };
+            } catch (e) { /* try the next candidate */ }
+        }
+        return null;
+    }
+
+    WG.serviceMissing = function () {
+        var error = new Error(WG.T("error.serviceMissing"));
+        error.code = "unreachable";
+        error.hint = WG.T("error.unreachableHint");
+        return error;
+    };
+
+    // POST to the service. Error responses `{ error, kind, code, hint }` become an Error carrying
+    // `kind`, `code` and `hint`. `options.timeout` (ms) aborts a request that takes too long.
+    WG.call = async function (endpoint, body, options) {
+        var timeout = options && options.timeout;
+        for (var attempt = 0; attempt < 2; attempt++) {
+            if (!service || attempt > 0) service = loadServiceInfo();
+            if (!service) throw WG.serviceMissing();
+            var controller = timeout && global.AbortController ? new AbortController() : null;
+            var timer = controller ? setTimeout(function () { controller.abort(); }, timeout) : null;
+            var response, data = {};
+            try {
+                try {
+                    response = await fetch(service.base + "/api/v1/" + endpoint, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json", "X-WordGit-Token": service.token },
+                        body: JSON.stringify(body || {}),
+                        signal: controller ? controller.signal : undefined
+                    });
+                } catch (e) {
+                    if (controller && controller.signal.aborted) throw WG.serviceMissing();
+                    if (attempt === 0) continue; // the service may have restarted with a new port/token
+                    throw WG.serviceMissing();
+                }
+                if (response.status === 401 && attempt === 0) continue;
+                try { data = await response.json(); } catch (e) { data = {}; }
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+            if (!response.ok) {
+                var error = new Error(data.error || WG.T("error.serviceStatus", response.status));
+                error.kind = data.kind || null;
+                error.code = data.code || null;
+                error.hint = data.hint || null;
+                throw error;
+            }
+            return data;
+        }
+        throw WG.serviceMissing();
+    };
+
+    WG.newOperationId = function () {
+        return Date.now().toString(36) + Math.random().toString(36).substring(2, 8);
+    };
+
+    // ---- documents ----------------------------------------------------------------------------
+
+    WG.activeDocument = function () {
+        var app = WG.app();
+        if (!app || app.Documents.Count === 0) throw new Error(WG.T("document.openFirst"));
+        return app.ActiveDocument;
+    };
+
+    // Full path of a saved local .docx (saving first when asked to).
+    WG.localPath = function (doc, allowSave) {
+        if (!doc.Path && allowSave) doc.Save();
+        var name = String(doc.FullName || "");
+        if (!doc.Path) throw new Error(WG.T("document.saveLocalFirst"));
+        if (name.indexOf("://") >= 0) throw new Error(WG.T("document.cloud"));
+        if (!/\.docx$/i.test(name)) throw new Error(WG.T("document.docxOnly"));
+        return name;
+    };
+
+    WG.saveDocument = function (doc) {
+        var path = WG.localPath(doc, true);
+        if (!doc.Saved) {
+            if (doc.ReadOnly) throw new Error(WG.T("document.readOnlySave"));
+            doc.Save();
+        }
+        if (!doc.Saved) throw new Error(WG.T("document.notSaved"));
+        return path;
+    };
+
+    function samePath(a, b) {
+        a = String(a || "").replace(/\\/g, "/");
+        b = String(b || "").replace(/\\/g, "/");
+        return isMac || /^[A-Za-z]:/.test(a) || /^\/Users\//.test(a) ? a.toLowerCase() === b.toLowerCase() : a === b;
+    }
+    WG.samePath = samePath;
+
+    WG.findDocument = function (path) {
+        var app = WG.app();
+        for (var i = 1; i <= app.Documents.Count; i++) {
+            var doc = app.Documents.Item(i);
+            if (samePath(doc.FullName, path)) return doc;
+        }
+        return null;
+    };
+
+    WG.open = async function (path, readOnly) {
+        var doc = WG.app().Documents.Open(path, false, !!readOnly);
+        await WG.settle(50);
+        return doc;
+    };
+
+    WG.close = async function (doc) {
+        if (!doc) return;
+        try { doc.Close(0); } catch (e) { /* already closed */ }
+        await WG.settle(50);
+    };
+
+    WG.userName = function () {
+        try {
+            var name = String(WG.app().UserName || "");
+            // "未知" is the user name WPS itself reports when none is set (host data, not our text).
+            return name && name !== "未知" ? name : "";
+        } catch (e) { return ""; }
+    };
+
+    // Documents produced by Compare/Merge: the return value when it is a document, else the
+    // document that appeared during the call.
+    function openNames() {
+        var app = WG.app(), names = [];
+        for (var i = 1; i <= app.Documents.Count; i++) names.push(app.Documents.Item(i));
+        return names;
+    }
+
+    function produced(returned, before) {
+        if (returned && typeof returned === "object" && returned.Revisions) return returned;
+        var now = openNames();
+        for (var i = 0; i < now.length; i++) if (before.indexOf(now[i]) < 0) return now[i];
+        return WG.app().ActiveDocument;
+    }
+
+    // A new document marking the differences from `original` to `revised` as tracked changes by
+    // `author`. Existing revisions in the inputs are accepted first unless `keepRevisions`.
+    WG.compare = async function (originalPath, revisedPath, author, keepRevisions, options) {
+        var app = WG.app();
+        var left = null, right = null;
+        try {
+            left = await WG.open(originalPath, false);
+            right = await WG.open(revisedPath, false);
+            if (!keepRevisions) {
+                left.TrackRevisions = false; left.AcceptAllRevisions();
+                right.TrackRevisions = false; right.AcceptAllRevisions();
+            }
+            await WG.settle(50);
+            var before = openNames();
+            var returned = app.CompareDocuments(left, right, 2, options ? options.granularity : 1,
+                true, true, true, true, true, true, true, true, !options || options.comments, !options || options.moves !== false,
+                author || "WordGit", true);
+            await WG.settle(80);
+            return produced(returned, before);
+        } finally {
+            await WG.close(right);
+            await WG.close(left);
+        }
+    };
+
+
+    // Both native comparisons end at the same returned document. Project ranges onto that
+    // shared text so a rejected edit from the older return cannot mask a new change elsewhere.
+    function reviewSpans(doc, revisedSide) {
+        var spans = [], omitted = revisedSide ? [2, 14] : [1, 15];
+        for (var i = 1; i <= doc.Revisions.Count; i++) {
+            var revision = doc.Revisions.Item(i), range = revision.Range;
+            spans.push({ index: i, type: revision.Type, story: range.StoryType, start: range.Start, end: range.End,
+                text: String(range.Text || ""), format: String(revision.FormatDescription || "") });
+        }
+        var removed = spans.filter(function (span) { return omitted.indexOf(span.type) !== -1; });
+        function position(offset, story) {
+            var end = 0, hidden = 0;
+            var ranges = removed.filter(function (span) { return span.story === story && span.start < offset; })
+                .sort(function (left, right) { return left.start - right.start; });
+            for (var range of ranges) {
+                var first = Math.max(end, range.start), last = Math.min(offset, range.end);
+                if (first >= last) continue;
+                hidden += last - first;
+                end = last;
+            }
+            return offset - hidden;
+        }
+        return spans.map(function (span) {
+            return Object.assign({}, span, { start: position(span.start, span.story), end: position(span.end, span.story) });
+        });
+    }
+
+    function intersectsReturn(left, right) {
+        if (left.story !== right.story) return false;
+        if (left.start === left.end) {
+            return left.start === right.start || right.start < left.start && left.start < right.end;
+        }
+        return right.start === right.end
+            ? left.start === right.start
+            : left.start < right.end && right.start < left.end;
+    }
+
+    function revisionKeys(doc) {
+        var counts = new Map();
+        for (var i = 1; i <= doc.Revisions.Count; i++) {
+            var revision = doc.Revisions.Item(i), range = revision.Range;
+            var key = JSON.stringify([revision.Type, range.StoryType, revision.Author, String(revision.Date),
+                String(range.Text || ""), String(revision.FormatDescription || "")]);
+            counts.set(key, (counts.get(key) || 0) + 1);
+        }
+        return counts;
+    }
+
+    function readComments(doc) {
+        var items = [];
+        for (var i = 1; i <= doc.Comments.Count; i++) {
+            var comment = doc.Comments.Item(i);
+            items.push({ text: String(comment.Range.Text || ""), anchor: String(comment.Scope.Text || "").replace(/[\u0005\u0007]/g, "").trim(),
+                author: String(comment.Author || ""), initials: String(comment.Initial || ""),
+                date: String(comment.Date || ""), done: !!comment.Done });
+        }
+        return items;
+    }
+
+    // Use only changes introduced by this return. The base of the output is always the
+    // current manuscript, including its local changes and the decisions from earlier rounds.
+    WG.buildReturnedReview = async function (plan) {
+        var old = null, raw = null, proposal = null, diff = null, output = null;
+        var snapshots = plan.previousReturns || [], base = plan.basis, known = [], earlierNotes = [];
+        var options = { comments: false, granularity: 0 };
+        try {
+            var currentNotes = await collaborationComments(plan.target);
+            var notes = await collaborationComments(plan.incoming);
+            raw = await WG.open(plan.incoming, true);
+            var incoming = revisionKeys(raw);
+            await WG.close(raw); raw = null;
+            for (var entry of snapshots) {
+                old = await WG.open(entry.file, true);
+                var marks = revisionKeys(old);
+                earlierNotes = earlierNotes.concat(readComments(old));
+                await WG.close(old); old = null;
+                if (marks.size && Array.from(marks).every(function (pair) { return (incoming.get(pair[0]) || 0) >= pair[1]; })) {
+                    base = entry.file;
+                    break;
+                }
+            }
+            if (base === plan.basis) {
+                for (var previous of snapshots) {
+                    diff = await WG.compare(plan.basis, previous.file, plan.incomingAuthor, false, options);
+                    known = known.concat(reviewSpans(diff, false));
+                    await WG.close(diff); diff = null;
+                }
+            }
+            diff = await WG.compare(base, plan.incoming, plan.incomingAuthor, false, options);
+            var fromBase = reviewSpans(diff, false), fromReturn = reviewSpans(diff, true);
+            var allowed = fromReturn.filter(function (item, i) {
+                var change = fromBase[i];
+                return !known.some(function (before) {
+                    return change.story === before.story && change.type === before.type &&
+                        change.start === before.start && change.end === before.end &&
+                        change.text === before.text && change.format === before.format;
+                });
+            });
+            await WG.close(diff); diff = null;
+            proposal = await WG.compare(plan.target, plan.incoming, plan.incomingAuthor, false, options);
+            var proposed = reviewSpans(proposal, true);
+            for (var i = proposed.length - 1; i >= 0; i--) {
+                var item = proposed[i];
+                if (!allowed.some(function (change) { return intersectsReturn(item, change); })) proposal.Revisions.Item(item.index).Reject();
+            }
+            restoreCollaborationComments(proposal, currentNotes, notes, earlierNotes);
+            output = proposal; proposal = null;
+            return output;
+        } finally {
+            for (var doc of [proposal, diff, raw, old]) if (doc) await WG.close(doc);
+        }
+    };
+
+
+
+    function collaborationMarks(doc) {
+        var marks = [];
+        for (var i = 1; i <= doc.Revisions.Count; i++) {
+            var revision = doc.Revisions.Item(i), range = revision.Range;
+            if (range.StoryType !== 4) marks.push({ index: i, story: range.StoryType + ":0", kind: revision.Type,
+                start: range.Start, end: range.End, text: String(range.Text || "") });
+        }
+        return marks;
+    }
+
+    async function collaborationDiff(original, revised, author) {
+        var doc = await WG.compare(original, revised, author, false, { comments: false, granularity: 0, moves: false });
+        try { return collaborationMarks(doc); }
+        finally { await WG.close(doc); }
+    }
+
+    async function collaborationComments(path) {
+        var doc = await WG.open(path, false);
+        try {
+            doc.TrackRevisions = false;
+            doc.AcceptAllRevisions();
+            return readComments(doc).map(function (note, i) {
+                var scope = doc.Comments.Item(i + 1).Scope;
+                note.story = scope.StoryType;
+                if (note.story !== 1) throw new Error(WG.T("merge.commentArea"));
+                note.anchor = String(scope.Text || "");
+                note.before = String(doc.Range(Math.max(0, scope.Start - 32), scope.Start).Text || "");
+                note.after = String(doc.Range(scope.End, Math.min(doc.Content.End, scope.End + 32)).Text || "");
+                return note;
+            });
+        } finally { await WG.close(doc); }
+    }
+
+    function collaborationAnchor(doc, note) {
+        var matches = [], best = -1, limit = doc.Content.End;
+        var search = note.anchor || note.before + note.after;
+        for (var cursor = doc.Content.Duplicate; search && cursor.Start < limit;) {
+            var find = cursor.Find;
+            find.ClearFormatting();
+            if (!find.Execute(search.replace(/\^/g, "^^").replace(/\r/g, "^p"),
+                true, false, false, false, false, true, 0, false)) break;
+            var next = cursor.End;
+            var scope = note.anchor ? cursor.Duplicate : doc.Range(cursor.Start + note.before.length, cursor.Start + note.before.length);
+            var before = String(doc.Range(Math.max(0, scope.Start - 32), scope.Start).Text || "");
+            var after = String(doc.Range(scope.End, Math.min(limit, scope.End + 32)).Text || "");
+            var score = Number(before.endsWith(note.before)) + Number(after.startsWith(note.after));
+            if (score >= best) {
+                if (score > best) matches = [];
+                matches.push(scope);
+                best = score;
+            }
+            if (next <= scope.Start || next >= limit) break;
+            cursor = doc.Range(next, limit);
+        }
+        if (matches.length !== 1) throw new Error(WG.T("conflict.commentNotFound", note.author));
+        return matches[0];
+    }
+
+    function restoreCollaborationComments(doc, current, incoming, earlierNotes) {
+        var matched = new Set(), required = current.slice(), existing = readComments(doc), retained = new Set();
+        function same(left, right) {
+            return left.author === right.author && left.text.trim() === right.text.trim() &&
+                left.anchor.trim() === right.anchor.trim();
+        }
+        incoming.forEach(function (note) {
+            var candidates = current.map(function (old, i) { return !matched.has(i) && same(old, note) ? i : -1; })
+                .filter(function (i) { return i >= 0; });
+            var index = candidates.find(function (i) {
+                var old = current[i];
+                return old.date === note.date && old.before === note.before && old.after === note.after;
+            });
+            if (index == null && earlierNotes && candidates.length === 1) {
+                var candidate = current[candidates[0]];
+                // WPS assigns a new date when it recreates a comment. Match that copy on
+                // later rounds only if the incoming comment is already in an archived return.
+                if ((note.date && candidate.date === note.date) || earlierNotes.some(function (archived) {
+                    return same(archived, note) && archived.date === note.date;
+                })) index = candidates[0];
+            }
+            if (index == null) required.push(note); else matched.add(index);
+        });
+        doc.TrackRevisions = false;
+        var additions = [];
+        required.forEach(function (note) {
+            var scope = collaborationAnchor(doc, note);
+            var index = existing.findIndex(function (item, i) {
+                return !retained.has(i) && same(item, note) && doc.Comments.Item(i + 1).Scope.Start === scope.Start;
+            });
+            if (index >= 0) {
+                retained.add(index);
+                if (note.done && !existing[index].done) doc.Comments.Item(index + 1).Done = true;
+            } else additions.push({ note: note, scope: scope });
+        });
+        for (var i = existing.length - 1; i >= 0; i--) if (!retained.has(i)) doc.Comments.Item(i + 1).Delete();
+        additions.forEach(function (addition) {
+            var note = addition.note, added = doc.Comments.Add(addition.scope, note.text.trimEnd());
+            added.Author = note.author;
+            if (note.initials) added.Initial = note.initials;
+            if (note.done) added.Done = true;
+        });
+        var finalNotes = readComments(doc), checked = new Set();
+        required.forEach(function (note) {
+            var scope = collaborationAnchor(doc, note);
+            var index = finalNotes.findIndex(function (item, i) {
+                return !checked.has(i) && same(item, note) && (!note.done || item.done) &&
+                    doc.Comments.Item(i + 1).Scope.Start === scope.Start;
+            });
+            if (index < 0) throw new Error(WG.T("merge.commentsLost"));
+            checked.add(index);
+        });
+    }
+
+    WG.buildCollaborationReview = async function (plan) {
+        var doc = null;
+        var author = plan.incomingAuthor;
+        var local = await collaborationDiff(plan.basis, plan.target, WG.T("conflict.localAuthor"));
+        var remote = await collaborationDiff(plan.basis, plan.incoming, author);
+        var localNotes = await collaborationComments(plan.target);
+        var remoteNotes = await collaborationComments(plan.incoming);
+        try {
+            doc = await WG.compare(plan.target, plan.incoming, author, false, { comments: false, granularity: 0, moves: false });
+            var marks = collaborationMarks(doc);
+            var decisions = await WG.call("merge/collaboration", { local: local, remote: remote, comparison: marks });
+            var choices = [];
+            for (var i = 0; i < decisions.conflicts.length; i++) {
+                // `title` and `heading` of each conflict come from the kernel.
+                var choice = await WG.dialog("conflict", decisions.conflicts[i].title, 620, 365, decisions.conflicts[i]);
+                if (choice !== "local" && choice !== "remote") return null;
+                choices.push(choice);
+            }
+            for (var j = marks.length - 1; j >= 0; j--) {
+                var mark = marks[j], decision = decisions.decisions[j];
+                var revision = doc.Revisions.Item(mark.index);
+                var range = revision.Range;
+                if (revision.Type !== mark.kind || range.Start !== mark.start || range.End !== mark.end ||
+                    String(range.Text || "") !== mark.text) throw new Error(WG.T("merge.rangeChanged"));
+                var accept = decision.conflict == null ? decision.incoming : choices[decision.conflict] === "remote";
+                if (accept) revision.Accept(); else revision.Reject();
+            }
+            if (doc.Revisions.Count !== 0) throw new Error(WG.T("conflict.unresolved"));
+            restoreCollaborationComments(doc, localNotes, remoteNotes);
+            var result = doc;
+            doc = null;
+            return result;
+        } finally { if (doc) await WG.close(doc); }
+    };
+
+
+    WG.saveAs = function (doc, path) {
+        doc.SaveAs2(path, 16);
+    };
+
+    // ---- review items (comments and revisions) -----------------------------------------------
+
+    // Revision.Type -> kind; the names are shared with Word (ui/strings.zh.json `revision.*`).
+    var KIND_KEYS = { 1: "added", 2: "deleted", 3: "format", 4: "format", 5: "field", 6: "conflict", 7: "conflict", 8: "format",
+        9: "replaced", 10: "format", 11: "format", 12: "format", 13: "format", 14: "movedFrom", 15: "movedTo", 16: "cellAdded",
+        17: "cellDeleted", 18: "cellChanged", 19: "cellChanged", 20: "conflict", 21: "conflict" };
+
+    function kindOf(type) {
+        return KIND_KEYS[type] ? WG.T("revision." + KIND_KEYS[type]) : WG.T("review.revision");
+    }
+
+    function pageOf(range) {
+        try { return range.Information(3); } catch (e) { return 0; }
+    }
+
+    WG.reviewItems = function (doc, includeResolvedComments) {
+        var items = [];
+        var comments = doc.Comments;
+        for (var c = 1; c <= comments.Count; c++) {
+            var comment = comments.Item(c);
+            if (includeResolvedComments === false) {
+                try { if (comment.Done) continue; } catch (e) { /* older WPS hosts */ }
+            }
+            var text = "";
+            try { text = String(comment.Range.Text).trim(); } catch (e) { text = ""; }
+            items.push({ comment: true, index: c, kind: WG.T("review.comment"), author: String(comment.Author || ""),
+                text: text, page: pageOf(comment.Scope), start: comment.Scope.Start });
+        }
+        var revisions = doc.Revisions;
+        for (var r = 1; r <= revisions.Count; r++) {
+            var revision = revisions.Item(r);
+            var range = revision.Range;
+            var body = String(range.Text || "");
+            var format = "";
+            try { format = String(revision.FormatDescription || ""); } catch (e) { format = ""; }
+            var description = format ? format + "\n" + body : body;
+            items.push({ comment: false, index: r, type: revision.Type, kind: kindOf(revision.Type),
+                author: String(revision.Author || ""), text: description.trim() || WG.T("revision.structural"),
+                rangeText: body, page: pageOf(range), start: range.Start, end: range.End });
+        }
+        items.sort(function (a, b) { return a.start - b.start; });
+        return items;
+    };
+
+    WG.reviewSignature = function (doc) {
+        return doc.Comments.Count + ":" + doc.Revisions.Count + ":" + doc.Content.End;
+    };
+
+    function findRevision(doc, item) {
+        var revisions = doc.Revisions;
+        if (item.index >= 1 && item.index <= revisions.Count) {
+            var candidate = revisions.Item(item.index);
+            if (candidate.Type === item.type && String(candidate.Author || "") === item.author &&
+                candidate.Range.Start === item.start && candidate.Range.End === item.end && String(candidate.Range.Text || "") === item.rangeText)
+                return candidate;
+        }
+        for (var i = 1; i <= revisions.Count; i++) {
+            var revision = revisions.Item(i);
+            if (revision.Type === item.type && String(revision.Author || "") === item.author &&
+                revision.Range.Start === item.start && String(revision.Range.Text || "") === item.rangeText)
+                return revision;
+        }
+        throw new Error(WG.T("revision.stale"));
+    }
+
+    WG.goToItem = function (doc, item) {
+        if (String(WG.activeDocument().FullName) !== String(doc.FullName)) doc.Activate();
+        var range = item.comment ? doc.Comments.Item(item.index).Scope : findRevision(doc, item).Range;
+        range.Select();
+        try { WG.app().ActiveWindow.ScrollIntoView(range, true); } catch (e) { /* not supported everywhere */ }
+    };
+
+    WG.resolveItem = function (doc, item, accept) {
+        if (doc.ReadOnly) throw new Error(WG.T("revision.readOnly"));
+        var revision = findRevision(doc, item);
+        if (accept) revision.Accept(); else revision.Reject();
+    };
+
+    // ---- dialogs ------------------------------------------------------------------------------
+
+    // Opens ui/<page>.html as a WPS dialog; `data` is passed through PluginStorage and the
+    // dialog's result comes back the same way.
+    WG.dialog = function (page, title, width, height, data, modal) {
+        var app = WG.app();
+        var key = "wordgit.dialog." + WG.newOperationId();
+        app.PluginStorage.setItem(key, JSON.stringify({ data: data || {}, result: null }));
+        var scale = WG.dialogScale();
+        app.ShowDialog(WG.baseUrl() + "ui/" + page + ".html?key=" + key, title, width * scale, height * scale, modal !== false);
+        return new Promise(function (resolve) {
+            var timer = setInterval(function () {
+                var raw = app.PluginStorage.getItem(key);
+                var state = null;
+                try { state = JSON.parse(raw); } catch (e) { state = null; }
+                if (state && state.closed) {
+                    clearInterval(timer);
+                    app.PluginStorage.removeItem(key);
+                    resolve(state.result);
+                }
+            }, 200);
+        });
+    };
+
+    // Inside a dialog page: input data and a way to finish.
+    WG.dialogKey = function () {
+        var match = /[?&]key=([^&]+)/.exec(location.search);
+        return match ? decodeURIComponent(match[1]) : null;
+    };
+
+    WG.dialogData = function () {
+        var key = WG.dialogKey();
+        try { return JSON.parse(WG.app().PluginStorage.getItem(key)).data || {}; } catch (e) { return {}; }
+    };
+
+    WG.finishDialog = function (result) {
+        var key = WG.dialogKey();
+        if (key) WG.app().PluginStorage.setItem(key, JSON.stringify({ closed: true, result: result === undefined ? null : result }));
+        setTimeout(function () { global.close(); }, 30);
+    };
+
+    WG.notify = function (message, title) {
+        return WG.dialog("message", title || "WordGit", 440, 230, { message: message, kind: "info" });
+    };
+
+    WG.confirm = async function (message, title, okLabel) {
+        var result = await WG.dialog("message", title || "WordGit", 440, 240, { message: message, kind: "confirm", ok: okLabel || WG.T("common.ok") });
+        return result === true;
+    };
+
+    WG.ask = function (title, options) {
+        var height = options && options.diffDocument ? 450 : (options && options.multiline ? 360 : 250);
+        return WG.dialog("ask", title, 540, height, options || {});
+    };
+
+    // Native file chooser through the WPS object model (a web <input type=file> hides the path).
+    // Returns the chosen path, or null when cancelled or unavailable.
+    WG.pickFile = function (title, save, initial, extensions) {
+        try {
+            var dialog = WG.app().FileDialog(save ? 2 : 3); // msoFileDialogSaveAs / msoFileDialogFilePicker
+            try { dialog.Title = title; } catch (e) { /* optional */ }
+            try { dialog.AllowMultiSelect = false; } catch (e) { /* optional */ }
+            if (initial) try { dialog.InitialFileName = initial; } catch (e) { /* optional */ }
+            if (!save) {
+                try { dialog.Filters.Clear(); dialog.Filters.Add(WG.T(extensions ? "picker.documentsAndImages" : "picker.wordDocuments"), extensions || "*.docx"); } catch (e) { /* optional */ }
+            }
+            if (dialog.Show() === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
+        } catch (e) { /* fall back to typing the path */ }
+        return null;
+    };
+
+    WG.homePath = function () {
+        try { return String(WG.app().Env.GetHomePath()); } catch (e) { return ""; }
+    };
+
+    // Native folder chooser (msoFileDialogFolderPicker); null when cancelled or unavailable.
+    WG.pickFolder = function (title, initial) {
+        try {
+            var dialog = WG.app().FileDialog(4);
+            try { dialog.Title = title; } catch (e) { /* optional */ }
+            if (initial) try { dialog.InitialFileName = initial; } catch (e) { /* optional */ }
+            if (dialog.Show() === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
+        } catch (e) { /* fall back to typing the path */ }
+        return null;
+    };
+
+    WG.escape = function (text) {
+        return String(text == null ? "" : text).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+        });
+    };
+
+    // Broadcast to task panes that history or the document changed.
+    WG.touch = function () {
+        try { WG.app().PluginStorage.setItem("wordgit.changed", String(Date.now())); } catch (e) { /* ignore */ }
+    };
+})(window);

@@ -29,7 +29,7 @@ pub fn checksum(path: &Path) -> Result<Option<String>> {
 
 /// Checksum of a file that must exist.
 pub fn file_checksum(path: &Path) -> Result<String> {
-    checksum(path)?.ok_or_else(|| Error::invalid(format!("找不到文件：{}", path.display())))
+    checksum(path)?.ok_or_else(|| Error::invalid(t!("fsutil.notFound", path = path.display())))
 }
 
 /// Opens for reading while letting the editor keep writing, renaming or deleting the file.
@@ -94,6 +94,23 @@ pub fn try_lock(path: &Path) -> Result<Option<FileLock>> {
                 Err(error.into())
             }
         }
+    }
+}
+
+/// Like [`try_lock`], but keeps retrying for up to `wait` before giving up. A lock that was just
+/// released can stay held for a moment: on Unix a child process forked by another thread shares
+/// the descriptor until it calls exec, and a WordGit operation that is just finishing on another
+/// thread or process releases a few milliseconds later.
+pub fn lock_within(path: &Path, wait: std::time::Duration) -> Result<Option<FileLock>> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        if let Some(lock) = try_lock(path)? {
+            return Ok(Some(lock));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -208,6 +225,22 @@ mod tests {
         assert!(try_lock(&path).unwrap().is_none());
         drop(first);
         assert!(try_lock(&path).unwrap().is_some());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn lock_within_waits_for_a_release() {
+        let path = std::env::temp_dir().join(format!("wg-lock-wait-{}", crate::random_hex(4)));
+        let held = try_lock(&path).unwrap().unwrap();
+        let started = std::time::Instant::now();
+        assert!(lock_within(&path, std::time::Duration::from_millis(60)).unwrap().is_none());
+        assert!(started.elapsed() >= std::time::Duration::from_millis(60));
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            drop(held);
+        });
+        assert!(lock_within(&path, std::time::Duration::from_secs(2)).unwrap().is_some());
+        releaser.join().unwrap();
         let _ = fs::remove_file(&path);
     }
 

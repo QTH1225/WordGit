@@ -5,7 +5,7 @@
 //! random token on every call except `ping`. The token lives in `service.json`, readable only by
 //! the user; the add-in reads it through WPS's file API, which ordinary web pages do not have.
 
-use crate::{data_directory, ops::{self, Context}};
+use crate::{data_directory, diagnostics, hints, ops::{self, Context}, settings};
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 use std::thread::JoinHandle;
-use wordgit_core::Error;
+use wordgit_core::{t, Error};
 
 pub const DEFAULT_PORT: u16 = 47821;
 pub const TOKEN_HEADER: &str = "x-wordgit-token";
@@ -61,19 +61,19 @@ impl AppState {
     }
 
     fn read(&self) -> wordgit_core::Result<RwLockReadGuard<'_, RunningContext>> {
-        self.running.try_read().map_err(|_| Error::invalid("正在迁移 WordGit 历史，请稍后重试。"))
+        self.running.try_read().map_err(|_| Error::invalid(t!("service.migrating")))
     }
 
     fn change_data_directory(&self, directory: PathBuf) -> wordgit_core::Result<Value> {
-        let mut running = self.running.try_write().map_err(|_| Error::invalid("WordGit 正在处理文档，请完成当前操作后再迁移。"))?;
+        let mut running = self.running.try_write().map_err(|_| Error::invalid(t!("service.busyBeforeMigrate")))?;
         if running.ctx.has_pending_replacement() {
-            return Err(Error::invalid("有正在进行的恢复、切换或合并，请完成后再迁移。"));
+            return Err(Error::invalid(t!("service.pendingBeforeMigrate")));
         }
         running.stop_worker();
         let previous = &running.ctx;
         let result = data_directory::migrate(&previous.paths, &directory);
         let paths = result.as_ref().map(|done| done.paths.clone()).unwrap_or_else(|_| previous.paths.clone());
-        let ctx = crate::make_context(paths, previous.git.clone());
+        let ctx = crate::make_context(paths, previous.git_path());
         let notices = previous.take_notices();
         ctx.add_notices(notices["notices"].as_array().into_iter().flatten().filter_map(|entry| entry.as_str().map(str::to_owned)).collect());
         *running = RunningContext::new(ctx);
@@ -86,6 +86,8 @@ struct DataDirectoryRequest {
     directory: PathBuf,
 }
 
+/// `{ error, kind, code, hint }`: `kind` is the error variant, `code` and `hint` come from the
+/// shared rule table (see [`hints`]).
 fn error_response(error: &Error) -> Response {
     let status = match error {
         Error::Invalid(_) => StatusCode::BAD_REQUEST,
@@ -94,19 +96,28 @@ fn error_response(error: &Error) -> Response {
         Error::Cancelled => StatusCode::CONFLICT,
         Error::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    (status, Json(json!({ "error": error.to_string(), "kind": error.kind() }))).into_response()
+    let classified = hints::classify(error);
+    let body = json!({ "error": error.to_string(), "kind": error.kind(), "code": classified.code, "hint": classified.hint });
+    (status, Json(body)).into_response()
 }
 
 /// Runs a blocking operation off the async runtime.
-async fn blocking<T, F>(state: AppState, body: Value, run: F) -> Response
+async fn blocking<T, F>(state: AppState, mut body: Value, run: F) -> Response
 where
     T: DeserializeOwned + Send + 'static,
     F: FnOnce(&Context, T) -> wordgit_core::Result<Value> + Send + 'static,
 {
+    // Commits carry the configured signature (settings) instead of the editor's user name.
+    if let Ok(running) = state.read() {
+        running.ctx.settings.apply_identity(&mut body);
+    }
     let request: T = match serde_json::from_value(body) {
         Ok(request) => request,
         Err(error) => {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("请求格式错误：{error}"), "kind": "request" })))
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": t!("service.badRequest", error), "kind": "request", "code": "request", "hint": null })),
+            )
                 .into_response()
         }
     };
@@ -128,7 +139,7 @@ where
     match outcome {
         Ok(Ok(value)) => Json(value).into_response(),
         Ok(Err(error)) => error_response(&error),
-        Err(_) => error_response(&Error::invalid("WordGit 服务内部错误。")),
+        Err(_) => error_response(&Error::invalid(t!("service.internalError"))),
     }
 }
 
@@ -165,9 +176,25 @@ pub fn router(state: AppState) -> Router {
             }),
         )
         .route(
+            "/api/v1/operation/progress",
+            post(|State(state): State<AppState>, Json(body): Json<ops::CancelRequest>| async move {
+                match state.read() {
+                    Ok(running) => Json(running.ctx.operation_progress(&body)).into_response(),
+                    Err(error) => error_response(&error),
+                }
+            }),
+        )
+        .route(
             "/api/v1/plan/cancel",
             post(|State(state): State<AppState>, Json(body): Json<ops::PlanRequest>| async move {
                 match state.read() { Ok(running) => Json(running.ctx.cancel_plan(&body)).into_response(), Err(error) => error_response(&error) }
+            }),
+        )
+        .route(
+            "/api/v1/ui/hint",
+            post(|Json(body): Json<Value>| async move {
+                let request: hints::HintRequest = serde_json::from_value(body).unwrap_or_default();
+                Json(hints::ui_hint(&request))
             }),
         )
         .route(
@@ -176,7 +203,52 @@ pub fn router(state: AppState) -> Router {
                 match tokio::task::spawn_blocking(move || state.change_data_directory(body.directory)).await {
                     Ok(Ok(value)) => Json(value).into_response(),
                     Ok(Err(error)) => error_response(&error),
-                    Err(_) => error_response(&Error::invalid("数据目录迁移中断。请重新打开设置检查当前目录。")),
+                    Err(_) => error_response(&Error::invalid(t!("service.migrationInterrupted"))),
+                }
+            }),
+        )
+        // Settings live next to service.json, so they work even while the data directory is
+        // unavailable (no `ensure_access`).
+        .route(
+            "/api/v1/settings/get",
+            post(|State(state): State<AppState>| async move {
+                match state.read() { Ok(running) => Json(running.ctx.settings.view()).into_response(), Err(error) => error_response(&error) }
+            }),
+        )
+        .route(
+            "/api/v1/settings/set",
+            post(|State(state): State<AppState>, Json(body): Json<settings::SettingsPatch>| async move {
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let running = state.read()?;
+                    running.ctx.settings.update(&body)
+                })
+                .await;
+                match outcome {
+                    Ok(Ok(value)) => Json(value).into_response(),
+                    Ok(Err(error)) => error_response(&error),
+                    Err(_) => error_response(&Error::invalid(t!("service.internalError"))),
+                }
+            }),
+        )
+        .route(
+            "/api/v1/settings/secret",
+            post(|State(state): State<AppState>| async move {
+                let key = state.read().and_then(|running| running.ctx.settings.api_key());
+                match key { Ok(key) => Json(json!({ "apiKey": key })).into_response(), Err(error) => error_response(&error) }
+            }),
+        )
+        .route(
+            "/api/v1/diagnostics/export",
+            post(|State(state): State<AppState>, Json(body): Json<diagnostics::ExportRequest>| async move {
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let running = state.read()?;
+                    diagnostics::export(&running.ctx, &state.token, &body)
+                })
+                .await;
+                match outcome {
+                    Ok(Ok(value)) => Json(value).into_response(),
+                    Ok(Err(error)) => error_response(&error),
+                    Err(_) => error_response(&Error::invalid(t!("service.internalError"))),
                 }
             }),
         );
@@ -187,9 +259,16 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/branch/deletable", Context::deletable_branches);
     route!(api, "/api/v1/branch/delete", Context::delete_branch);
     route!(api, "/api/v1/branch/switch", Context::switch_prepare);
+    route!(api, "/api/v1/tag/create", Context::create_tag);
+    route!(api, "/api/v1/tag/delete", Context::delete_tag);
     route!(api, "/api/v1/version/preview", Context::preview);
     route!(api, "/api/v1/version/export", Context::export);
     route!(api, "/api/v1/version/compare", Context::compare_files);
+    route!(api, "/api/v1/version/diff-summary", Context::diff_summary);
+    route!(api, "/api/v1/git/status", Context::git_status);
+    route!(api, "/api/v1/git/install", Context::git_install);
+    route!(api, "/api/v1/storage/stats", Context::storage_stats);
+    route!(api, "/api/v1/storage/clean-cache", Context::clean_cache);
     route!(api, "/api/v1/version/restore", Context::restore_prepare);
     route!(api, "/api/v1/merge/collaboration", Context::collaboration_plan);
     route!(api, "/api/v1/merge/branch", Context::merge_branch_plan);
@@ -204,6 +283,16 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/remote/push", Context::remote_push);
     route!(api, "/api/v1/remote/pull", Context::remote_pull);
     route!(api, "/api/v1/remote/clone", Context::remote_clone);
+    route!(api, "/api/v1/workspace/list", Context::workspace_list);
+    route!(api, "/api/v1/workspace/open", Context::workspace_open);
+    route!(api, "/api/v1/project/create", Context::project_create);
+    route!(api, "/api/v1/project/status", Context::project_status);
+    route!(api, "/api/v1/project/commit", Context::project_commit);
+    route!(api, "/api/v1/project/relink", Context::project_relink);
+    route!(api, "/api/v1/project/fetch", Context::project_fetch);
+    route!(api, "/api/v1/project/push", Context::project_push);
+    route!(api, "/api/v1/project/receive", Context::project_receive);
+    route!(api, "/api/v1/project/clone", Context::project_clone);
     api.layer(middleware::from_fn_with_state(state.clone(), guard)).with_state(state)
 }
 
@@ -227,20 +316,20 @@ fn cors(headers: &mut HeaderMap, origin: Option<&HeaderValue>) {
     }
 }
 
-fn refuse(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({ "error": message, "kind": "forbidden" }))).into_response()
+fn refuse(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(json!({ "error": message, "kind": "forbidden", "code": code, "hint": null }))).into_response()
 }
 
 async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     let expected = [format!("127.0.0.1:{}", state.port), format!("localhost:{}", state.port)];
     if !expected.iter().any(|e| e.eq_ignore_ascii_case(host)) {
-        return refuse(StatusCode::MISDIRECTED_REQUEST, "unexpected host");
+        return refuse(StatusCode::MISDIRECTED_REQUEST, "forbidden", "unexpected host");
     }
     let origin = request.headers().get(header::ORIGIN).cloned();
     if let Some(origin) = &origin {
         if !origin_allowed(origin.to_str().unwrap_or("")) {
-            return refuse(StatusCode::FORBIDDEN, "origin not allowed");
+            return refuse(StatusCode::FORBIDDEN, "forbidden", "origin not allowed");
         }
     }
     if request.method() == Method::OPTIONS {
@@ -258,7 +347,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
     let mut response = if public || token_ok {
         next.run(request).await
     } else {
-        refuse(StatusCode::UNAUTHORIZED, "WordGit 服务口令不正确，请重新启动编辑器。")
+        refuse(StatusCode::UNAUTHORIZED, "unauthorized", &t!("service.badToken"))
     };
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     cors(response.headers_mut(), origin.as_ref());

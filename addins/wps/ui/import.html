@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+</head>
+<body class="dialog">
+    <div class="grow">
+        <div class="field"><label data-text="import.file"></label>
+            <div class="row"><input id="file" type="text" data-text-placeholder="import.filePlaceholder"><button id="browse" data-text="import.browse"></button></div></div>
+        <div class="field"><label data-text="import.basis"></label><select id="basis"></select></div>
+        <div class="field"><label data-text="import.target"></label><input id="target" type="text" readonly></div>
+        <label class="row" style="margin:10px 0 4px"><input id="keep" type="checkbox" checked> <span data-text="import.keep"></span></label>
+        <div id="branchFields">
+            <div class="field"><label data-text="import.branch"></label><input id="branch" type="text"></div>
+        </div>
+        <div class="field"><label data-text="import.reviewerLabel"></label><input id="reviewer" type="text"></div>
+        <p class="hint" data-text="import.note"></p>
+        <a id="historical" data-text="import.historical"></a>
+        <div id="error" class="error"></div>
+    </div>
+    <div class="buttons">
+        <button id="cancel" data-text="common.cancel"></button>
+        <button id="saveOnly" data-text="import.saveOnly"></button>
+        <button id="merge" class="primary" data-text="import.merge"></button>
+    </div>
+    <script>
+        WordGit.applyText();
+        var data = WordGit.dialogData();
+        var $ = function (id) { return document.getElementById(id); };
+        $("reviewer").value = WordGit.T("import.reviewer");
+        $("target").value = data.branch || "";
+        $("basis").innerHTML = '<option value="">' + WordGit.escape(WordGit.T("import.basisPrompt")) + '</option>' + (data.history || []).map(function (r) {
+            return '<option value="' + r.id + '">' + WordGit.escape(r.label) + "</option>";
+        }).join("");
+        function pad(n) { return (n < 10 ? "0" : "") + n; }
+        var now = new Date();
+        var base = "review-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+        function conflicts(name) {
+            var lower = name.toLowerCase();
+            return (data.branches || []).some(function (b) {
+                var other = b.toLowerCase();
+                return other === lower || lower.indexOf(other + "/") === 0 || other.indexOf(lower + "/") === 0;
+            });
+        }
+        var candidate = base, suffix = 2;
+        while (conflicts(candidate)) candidate = base + "-" + suffix++;
+        $("branch").value = candidate;
+        if ((data.history || []).length < 2) $("historical").style.display = "none";
+
+        function validate() {
+            var keep = $("keep").checked;
+            $("branchFields").style.display = keep ? "block" : "none";
+            $("saveOnly").style.display = keep ? "" : "none";
+            var ready = $("file").value.trim() && $("basis").value && $("reviewer").value.trim();
+            var branchReady = $("branch").value.trim();
+            $("saveOnly").disabled = !(ready && branchReady);
+            $("merge").disabled = !(ready && (!keep || branchReady));
+        }
+        ["file", "basis", "branch", "reviewer", "keep"].forEach(function (id) {
+            $(id).addEventListener("input", validate);
+            $(id).addEventListener("change", validate);
+        });
+        $("browse").onclick = function () {
+            var path = WordGit.pickFile(WordGit.T("import.pickFile"), false);
+            if (path) { $("file").value = path; validate(); }
+        };
+        function complete(createMergeDraft) {
+            var file = $("file").value.trim();
+            if (!/\.docx$/i.test(file)) { $("error").textContent = WordGit.T("import.needDocx"); return; }
+            if (WordGit.samePath(file, data.document)) { $("error").textContent = WordGit.T("import.needReturned"); return; }
+            var keep = $("keep").checked;
+            var branch = keep ? $("branch").value.trim() : null;
+            WordGit.finishDialog({ file: file, basis: $("basis").value, branch: branch,
+                reviewer: $("reviewer").value.trim(), createMergeDraft: createMergeDraft });
+        }
+        $("merge").onclick = function () { complete(true); };
+        $("saveOnly").onclick = function () { complete(false); };
+        $("historical").onclick = function () { WordGit.finishDialog({ historical: true }); };
+        $("cancel").onclick = function () { WordGit.finishDialog(null); };
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape") WordGit.finishDialog(null); });
+        validate();
+    </script>
+</body>
+</html>

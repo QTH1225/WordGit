@@ -3,7 +3,7 @@
 # add-in in PROBE_MODE, then runs one probe pass with probe-run.sh.
 #   PROBE_MODE=offline  files in jsaddons/WordGitProbe_<version>, registered like the Zotero add-ins
 #   PROBE_MODE=online   pages served by the probe service (jspluginonline)
-#   PROBE_MODE=e2e      the real WordGit service and add-in, driven by addin-wps/test/e2e.js
+#   PROBE_MODE=e2e      the real WordGit service and add-in, driven by addins/wps/test/e2e.js
 # Rerun a pass later with: docker exec <container> /opt/wordgit/probe-run.sh /out/report-<mode>.jsonl
 # or: docker exec <container> /opt/wordgit/e2e-run.sh
 set -eu

@@ -17,7 +17,7 @@ pkill -9 -f '[/]opt/kingsoft' 2>/dev/null
 pkill -f '[w]ordgit serve' 2>/dev/null
 sleep 1
 rm -rf "$E2E" "$HOME/.local/share/WordGit" "$REPORT"
-mkdir -p "$E2E" "$HOME/.config/Kingsoft"
+mkdir -p "$E2E/项目" "$HOME/.config/Kingsoft"
 git init -q --bare --initial-branch=main "$E2E/shared.git"
 
 WORDGIT_ALLOW_LOCAL_REMOTES=1 nohup wordgit serve >"$OUT/service.log" 2>&1 &

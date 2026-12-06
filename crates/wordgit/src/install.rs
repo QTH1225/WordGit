@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use wordgit_core::paths::{home_dir, AppPaths};
-use wordgit_core::{Error, Result};
+use wordgit_core::{t, Error, Result};
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -32,7 +32,7 @@ pub fn jsaddons_dir() -> PathBuf {
 pub fn bundled_addin() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let folder = exe.parent()?;
-    [folder.join("addin"), folder.join("addin-wps"), folder.join("../share/wordgit/addin"), folder.join("../../addin-wps")]
+    [folder.join("addin"), folder.join("addin-wps"), folder.join("../share/wordgit/addin"), folder.join("../../addins/wps"), folder.join("../../addin-wps")]
         .into_iter()
         .find(|candidate| candidate.join("ribbon.xml").is_file())
 }
@@ -55,7 +55,7 @@ fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
 /// widely used community add-ins do, and records where the service file lives.
 pub fn install_addin(source: &Path, paths: &AppPaths, version: &str) -> Result<PathBuf> {
     if !source.join("ribbon.xml").is_file() {
-        return Err(Error::invalid(format!("找不到加载项文件：{}", source.display())));
+        return Err(Error::invalid(t!("install.addinMissing", path = source.display())));
     }
     let addons = jsaddons_dir();
     std::fs::create_dir_all(&addons)?;
@@ -83,6 +83,31 @@ pub fn uninstall_addin() -> Result<()> {
         update_publish_xml(&addons.join("publish.xml"), None)?;
     }
     Ok(())
+}
+
+/// WPS reads the ribbon labels from `ribbon.xml` when it starts and has no callback for group
+/// labels, so the add-in ships `ribbon.<language>.xml` for every language and the service copies
+/// the one in use over the installed `ribbon.xml` (only for an add-in installed for this data
+/// root, see `wordgit-config.json`). Takes effect the next time WPS starts.
+pub fn apply_ribbon_language(root: &Path, language: &str) {
+    let Ok(entries) = std::fs::read_dir(jsaddons_dir()) else { return };
+    for entry in entries.flatten() {
+        let folder = entry.path();
+        if !folder.is_dir() || !entry.file_name().to_string_lossy().starts_with(&format!("{ADDIN_NAME}_")) {
+            continue;
+        }
+        let home = std::fs::read(folder.join("wordgit-config.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|config| config["home"].as_str().map(PathBuf::from));
+        if home.as_deref().map(wordgit_core::fsutil::full_path) != Some(wordgit_core::fsutil::full_path(root)) {
+            continue;
+        }
+        let Ok(wanted) = std::fs::read(folder.join(format!("ribbon.{language}.xml"))) else { continue };
+        if std::fs::read(folder.join("ribbon.xml")).ok().as_deref() != Some(&wanted[..]) {
+            let _ = std::fs::write(folder.join("ribbon.xml"), &wanted);
+        }
+    }
 }
 
 fn remove_installed_folders(addons: &Path) -> Result<()> {
@@ -134,20 +159,22 @@ pub fn enable_autostart(executable: &Path) -> Result<String> {
     {
         let autostart = home_dir().join(".config/autostart");
         std::fs::create_dir_all(&autostart)?;
-        let installed = desktop_argument(executable.to_str().ok_or_else(|| Error::invalid("WordGit 安装路径需要使用 UTF-8。"))?)?;
+        let installed = desktop_argument(executable.to_str().ok_or_else(|| Error::invalid(t!("install.pathNotUtf8")))?)?;
         let command = if std::env::var_os("WORDGIT_HOME").is_some_and(|root| !root.is_empty()) {
             let home = std::fs::canonicalize(AppPaths::from_environment().root)?;
-            let home = home.to_str().ok_or_else(|| Error::invalid("WordGit 运行目录需要使用 UTF-8。"))?;
+            let home = home.to_str().ok_or_else(|| Error::invalid(t!("install.homeNotUtf8")))?;
             format!("env {} {installed} serve", desktop_argument(&format!("WORDGIT_HOME={home}"))?)
         } else {
             format!("{installed} serve")
         };
         let entry = format!(
-            "[Desktop Entry]\nType=Application\nName=WordGit 服务\nComment=WordGit 文档版本管理的本地服务\nExec={command}\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
+            "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={command}\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
+            t!("install.desktopName"),
+            t!("install.desktopComment")
         );
         let file = autostart.join("wordgit.desktop");
         std::fs::write(&file, entry)?;
-        Ok(format!("已添加登录自启动：{}", file.display()))
+        Ok(t!("install.autostartAdded", path = file.display()))
     }
     #[cfg(target_os = "macos")]
     {
@@ -157,7 +184,7 @@ pub fn enable_autostart(executable: &Path) -> Result<String> {
         }
         let installed = executable
             .to_str()
-            .ok_or_else(|| Error::invalid("WordGit 安装路径需要使用 UTF-8。"))?;
+            .ok_or_else(|| Error::invalid(t!("install.pathNotUtf8")))?;
         let mut env_entries = vec![
             (
                 "PATH".to_string(),
@@ -168,13 +195,13 @@ pub fn enable_autostart(executable: &Path) -> Result<String> {
             let home = std::fs::canonicalize(AppPaths::from_environment().root)?;
             let home = home
                 .to_str()
-                .ok_or_else(|| Error::invalid("WordGit 运行目录需要使用 UTF-8。"))?;
+                .ok_or_else(|| Error::invalid(t!("install.homeNotUtf8")))?;
             env_entries.push(("WORDGIT_HOME".to_string(), home.to_string()));
         }
         if let Some(git) = std::env::var_os("WORDGIT_GIT").filter(|v| !v.is_empty()) {
             let git = git
                 .into_string()
-                .map_err(|_| Error::invalid("WORDGIT_GIT 路径需要使用 UTF-8。"))?;
+                .map_err(|_| Error::invalid(t!("install.gitPathNotUtf8")))?;
             env_entries.push(("WORDGIT_GIT".to_string(), git));
         }
         let env_xml: String = env_entries
@@ -188,13 +215,13 @@ pub fn enable_autostart(executable: &Path) -> Result<String> {
             env_xml
         );
         std::fs::write(&file, plist)?;
-        Ok(format!("已添加登录自启动：{}", file.display()))
+        Ok(t!("install.autostartAdded", path = file.display()))
     }
     #[cfg(windows)]
     {
         let launcher = executable.with_file_name("wordgit-launcher.exe");
         if !launcher.is_file() {
-            return Err(Error::invalid("缺少 WordGit 无窗口启动程序，请重新安装。"));
+            return Err(Error::invalid(t!("install.launcherMissing")));
         }
         let value = format!("\"{}\"", launcher.display());
         let status = std::process::Command::new("reg")
@@ -203,16 +230,16 @@ pub fn enable_autostart(executable: &Path) -> Result<String> {
             .arg("/f")
             .status()?;
         if !status.success() {
-            return Err(Error::invalid("无法写入登录自启动注册表项。"));
+            return Err(Error::invalid(t!("install.registryFailed")));
         }
-        Ok("已添加登录自启动（HKCU Run）。".into())
+        Ok(t!("install.autostartAddedWindows"))
     }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn desktop_argument(value: &str) -> Result<String> {
     if value.contains(['\r', '\n']) {
-        return Err(Error::invalid("WordGit 自启动路径不能包含换行符。"));
+        return Err(Error::invalid(t!("install.autostartNewline")));
     }
     // Escape argument quoting first, then the Desktop Entry string itself.
     let argument = value.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`").replace('%', "%%");

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/version.js"></script>
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+    <script src="../js/graph.js"></script>
+    <script src="../js/flows.js"></script>
+</head>
+<body class="pane">
+    <header class="pane-top">
+        <div class="pane-header">
+            <strong id="branch" class="pane-ellipsis" data-text="pane.noBranch"></strong>
+            <button id="refresh" data-text="common.refresh" data-text-title="pane.refreshTip"></button>
+        </div>
+        <div class="pane-meta">
+            <span id="file" class="pane-filename pane-ellipsis muted"></span>
+            <span id="state" class="pane-state pane-ellipsis" role="status" data-text="pane.reading"></span>
+        </div>
+        <div id="reminder" class="pane-state pane-reminder pane-ellipsis" role="status" hidden></div>
+        <div class="pane-primary-actions">
+            <button id="commit" class="pane-primary" disabled data-text="pane.commit"></button>
+            <button id="compareLatest" disabled data-text="pane.compareLatest" data-text-title="pane.compareLatestTip"></button>
+            <button id="importReview" disabled data-text="action.importReview" data-text-title="pane.importReviewTip"></button>
+        </div>
+        <div class="pane-remote">
+            <div class="pane-remote-head">
+                <div id="remoteCaption" class="pane-ellipsis muted" data-text="pane.noRemote"></div>
+                <button id="link" disabled data-text="pane.link" data-text-title="pane.linkTip"></button>
+            </div>
+            <div id="remoteSyncRow" class="pane-grid remote-buttons" hidden>
+                <button id="fetch" disabled data-text="pane.fetch" data-text-title="pane.fetchTip"></button>
+                <button id="pull" disabled data-text="pane.pull" data-text-title="pane.pullTip"></button>
+                <button id="push" disabled data-text="pane.push" data-text-title="pane.pushTip"></button>
+            </div>
+        </div>
+        <div id="oneDriveNotice" class="pane-notice" hidden data-text="pane.oneDriveNotice"></div>
+    </header>
+
+    <div id="reviewToggleBar" class="pane-review-bar" role="button" tabindex="0" aria-expanded="false" data-text-title="pane.reviewToggleTip">
+        <span id="reviewChevron" class="pane-chevron" aria-hidden="true">▸</span>
+        <span id="reviewTitle" class="pane-ellipsis" data-text="pane.review"></span>
+        <span id="reviewExpandHint" class="pane-expand-hint" data-text="pane.expand"></span>
+        <select id="filter" data-text-aria="pane.reviewFilter" hidden>
+            <option value="all" data-text="pane.filterAll"></option><option value="comment" data-text="review.comment"></option><option value="revision" data-text="review.revision"></option>
+        </select>
+    </div>
+
+    <main id="paneContent" class="pane-content review-collapsed">
+        <section id="reviewBody" class="pane-review" data-text-aria="pane.review">
+            <div id="items" class="items" role="listbox" data-text-aria="pane.reviewList"><div class="empty" data-text="pane.loadingReview"></div></div>
+            <div class="review-actions">
+                <button id="accept" disabled data-text="pane.accept" data-text-title="pane.acceptTip"></button>
+                <button id="reject" disabled data-text="pane.reject" data-text-title="pane.rejectTip"></button>
+                <span class="muted" id="reviewStatus" role="status"></span>
+            </div>
+        </section>
+        <div id="splitter" class="pane-splitter" role="separator" data-text-aria="pane.splitter"
+            aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42" tabindex="0"></div>
+        <section class="pane-versions" data-text-aria="pane.commitsName">
+            <div class="pane-history">
+                <div class="pane-commits-header">
+                    <strong class="pane-ellipsis" data-text="pane.commits"></strong>
+                    <select id="branchFilter" data-text-aria="pane.branchFilter" disabled><option value="" data-text="pane.allBranches"></option></select>
+                </div>
+                <div id="commitSearchBar" class="pane-search-bar" hidden>
+                    <div class="pane-search-box">
+                        <input id="commitSearch" type="text" data-text-placeholder="pane.searchPlaceholder" data-text-aria="pane.searchName">
+                        <button id="clearCommitSearch" type="button" class="pane-search-clear" data-text-title="pane.clearSearch" hidden>×</button>
+                    </div>
+                    <select id="commitKindFilter" data-text-aria="pane.kindFilterName">
+                        <option value="all" data-text="pane.filterAll"></option>
+                        <option value="milestone" data-text="pane.kindMilestone"></option>
+                        <option value="merge" data-text="pane.kindMerge"></option>
+                    </select>
+                </div>
+                <div id="graph" class="graph" role="listbox" data-text-aria="pane.commitsName" aria-multiselectable="true">
+                    <div class="empty" data-text="pane.loadingCommits"></div>
+                </div>
+                <div class="pane-grid selection-buttons">
+                    <button id="preview" disabled data-text="pane.preview" data-text-title="pane.previewTip"></button>
+                    <button id="compare" disabled data-text="pane.compareCurrent" data-text-title="pane.compareTip"></button>
+                </div>
+                <div id="historyStatus" class="pane-hint muted" role="status" hidden></div>
+            </div>
+        </section>
+    </main>
+
+    <div id="commitMenu" class="pane-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-action="preview" data-text="pane.menuPreview"></button>
+        <button type="button" role="menuitem" data-action="compare" id="menuCompare" data-text="pane.compareCurrent"></button>
+        <button type="button" role="menuitem" data-action="summary" data-text="pane.menuSummary"></button>
+        <div class="pane-menu-sep" role="separator"></div>
+        <button type="button" role="menuitem" data-action="export" data-text="pane.menuExport"></button>
+        <button type="button" role="menuitem" data-action="restore" data-text="pane.menuRestore"></button>
+        <button type="button" role="menuitem" data-action="createBranch" data-text="pane.menuBranch"></button>
+        <div class="pane-menu-sep" role="separator"></div>
+        <button type="button" role="menuitem" data-action="createTag" data-text="pane.menuTag"></button>
+        <button type="button" role="menuitem" data-action="deleteTag" id="menuDeleteTag" data-text="pane.menuDeleteTag"></button>
+    </div>
+
+    <script>WordGit.applyText();</script>
+    <script src="../js/pane.js"></script>
+</body>
+</html>

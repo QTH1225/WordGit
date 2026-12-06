@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/version.js"></script>
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+    <script src="../js/updates.js"></script>
+</head>
+<body class="dialog">
+    <h3 data-text="update.title"></h3>
+    <p class="hint"><span data-text="update.currentVersion"></span> <strong id="current"></strong><span id="new" hidden>　→　<span data-text="update.newVersion"></span> <strong id="version"></strong></span></p>
+    <div class="grow" style="margin-top: 4px">
+        <div id="message" class="message" role="status"></div>
+        <div id="log" hidden>
+            <h3 data-text="update.notes"></h3>
+            <div id="notes" class="message"></div>
+        </div>
+    </div>
+    <div class="buttons update-actions">
+        <button id="ignore" data-text="update.ignore" data-text-title="update.ignoreTip" hidden></button>
+        <button id="check" data-text="about.checkUpdates"></button>
+        <button id="close" data-text="common.close"></button>
+        <button id="download" class="primary" data-text="update.download" hidden></button>
+    </div>
+    <script>
+        WordGit.applyText();
+        var data = WordGit.dialogData(), $ = function (id) { return document.getElementById(id); };
+        var message = $("message"), download = $("download"), ignore = $("ignore");
+        var currentLink, currentVersion;
+        $("current").textContent = window.WORDGIT_VERSION;
+
+        // Button wording follows Word's UpdateDialog: 下载更新（或打开发布页）/ 稍后提醒 / 忽略此版本.
+        function render(result) {
+            var available = !!result.version;
+            message.textContent = result.message || "";
+            $("new").hidden = $("log").hidden = !available;
+            $("version").textContent = result.version || "";
+            $("notes").textContent = result.notes || "";
+            currentVersion = result.version || null;
+            ignore.hidden = !currentVersion;
+            $("close").textContent = WordGit.T(currentVersion ? "update.later" : "common.close");
+            currentLink = WordGit.isUpdateLink(result.url) ? result.url : null;
+            download.hidden = !currentLink;
+            download.textContent = WordGit.T(result.direct ? "update.download" : "update.openReleases");
+        }
+
+        // The Beta channel is a kernel setting chosen in 「设置 · 更新与诊断」 (shared with Word).
+        async function check() {
+            $("check").disabled = true;
+            render({ message: WordGit.T("update.checking") });
+            try { render(await WordGit.checkUpdates(await WordGit.updateBeta())); }
+            finally { $("check").disabled = false; }
+        }
+
+        $("check").onclick = check;
+        $("close").onclick = function () { WordGit.finishDialog(false); };
+        ignore.onclick = function () {
+            if (!currentVersion) return;
+            try {
+                WordGit.ignoreUpdate(currentVersion);
+                WordGit.finishDialog(false);
+            } catch (error) {
+                message.textContent = WordGit.T("update.ignoreFailed");
+            }
+        };
+        download.onclick = function () {
+            if (!WordGit.isUpdateLink(currentLink)) return;
+            try { WordGit.app().OAAssist.ShellExecute(currentLink); }
+            catch (error) {
+                // Let the user copy a verified link if WPS cannot launch the default browser.
+                message.textContent = WordGit.T("update.openInBrowser", currentLink);
+            }
+        };
+        window.addEventListener("pagehide", function () {
+            var key = WordGit.dialogKey();
+            if (key) WordGit.app().PluginStorage.setItem(key, JSON.stringify({ closed: true, result: false }));
+        });
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape") WordGit.finishDialog(false);
+        });
+
+        if (data.result) render(data.result);
+        else void check();
+    </script>
+</body>
+</html>

@@ -1,14 +1,19 @@
 //! WordGit core.
 //!
-//! A Word/WPS document's history lives in a bare Git repository outside the document's folder.
-//! Each commit stores the DOCX as content-defined chunks (see [`snapshot`]), so successive
-//! versions share unchanged pictures and XML parts. Every Git invocation goes through [`git`],
-//! which isolates the user's configuration and stops whole process trees on timeout.
+//! A Word/WPS document's history lives in a bare Git repository outside the document's folder:
+//! its own, or the repository of its project folder, shared with the other documents there (see
+//! [`project`]). Each commit stores the DOCX as content-defined chunks (see [`snapshot`]), so
+//! successive versions share unchanged pictures and XML parts. Every Git invocation goes through
+//! [`git`], which isolates the user's configuration and stops whole process trees on timeout.
 //!
 //! The on-disk formats are shared with the original Windows C# add-in: repositories written by
 //! either implementation are readable by the other, and committing the same file produces the
 //! same snapshot tree.
 
+// First, so `t!` is in scope in every module below.
+#[macro_use]
+pub mod i18n;
+pub mod diff;
 pub mod docx;
 pub mod fsutil;
 pub mod git;
@@ -16,15 +21,20 @@ pub mod graph;
 pub mod history;
 pub mod journal;
 pub mod maintenance;
+pub mod mingit;
 pub mod paths;
+pub mod project;
 pub mod remote;
 pub mod review;
+pub mod secret;
 pub mod snapshot;
 pub mod view;
+mod zipread;
 
 pub use history::{PreparedSnapshot, Repo, Revision};
 
-/// Errors carry user-facing Chinese messages, matching the original add-in's wording.
+/// Errors carry user-facing messages in the current language (see [`i18n`]); the Chinese text
+/// matches the original add-in's wording.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The request cannot be carried out in the current state (stale tips, bad input, ...).
@@ -35,7 +45,7 @@ pub enum Error {
     Data(String),
     #[error("{0}")]
     Timeout(String),
-    #[error("操作已取消。")]
+    #[error("{}", crate::t!("error.cancelled"))]
     Cancelled,
     #[error("{0}")]
     Io(#[from] std::io::Error),
@@ -86,7 +96,7 @@ pub fn object_id(candidate: &str) -> Result<String> {
     if is_object_id(candidate) {
         Ok(candidate.to_string())
     } else {
-        Err(Error::invalid("无效的 Git 版本标识。"))
+        Err(Error::invalid(t!("error.badObjectId")))
     }
 }
 

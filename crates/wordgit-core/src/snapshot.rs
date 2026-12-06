@@ -49,7 +49,7 @@ impl ObjectFormat {
         match name {
             "sha1" => Ok(ObjectFormat::Sha1),
             "sha256" => Ok(ObjectFormat::Sha256),
-            _ => Err(Error::invalid("不支持此 Git 对象格式。")),
+            _ => Err(Error::invalid(t!("snapshot.unsupportedFormat"))),
         }
     }
 }
@@ -89,7 +89,7 @@ pub struct SnapshotPlan {
 pub fn plan<R: Read + Seek>(stream: &mut R, format: ObjectFormat) -> Result<SnapshotPlan> {
     let length = stream.seek(SeekFrom::End(0))?;
     if length < 4 {
-        return Err(Error::invalid("无法读取文档数据。"));
+        return Err(Error::invalid(t!("snapshot.unreadable")));
     }
     let mut overall = Sha256::new();
     let mut objects = Vec::new();
@@ -99,7 +99,7 @@ pub fn plan<R: Read + Seek>(stream: &mut R, format: ObjectFormat) -> Result<Snap
     let checksum = crate::hex(&overall.finalize());
     let sum: u64 = chunks.iter().map(|c| c.1 as u64).sum();
     if sum != length {
-        return Err(Error::data("文档分块长度校验失败。"));
+        return Err(Error::data(t!("snapshot.chunkLengthMismatch")));
     }
     Ok(SnapshotPlan {
         length,
@@ -168,7 +168,7 @@ fn cut_chunks<R: Read + Seek>(
 fn read_exact<R: Read>(stream: &mut R, buffer: &mut [u8]) -> Result<()> {
     stream.read_exact(buffer).map_err(|error| {
         if error.kind() == std::io::ErrorKind::UnexpectedEof {
-            Error::data("文档在读取期间被修改。")
+            Error::data(t!("snapshot.changedWhileReading"))
         } else {
             Error::Io(error)
         }
@@ -255,7 +255,7 @@ fn zip_boundaries<R: Read + Seek>(stream: &mut R, length: u64) -> Result<Vec<u64
 /// Manifest text: format line, total length, whole-file SHA-256, then `<blob> <size>` per chunk.
 pub fn manifest(length: u64, checksum: &str, sizes: &[usize], objects: &[String]) -> Result<Vec<u8>> {
     if sizes.len() != objects.len() {
-        return Err(Error::data("分块写入数量不一致。"));
+        return Err(Error::data(t!("snapshot.chunkCountMismatch")));
     }
     let mut text = format!("{FORMAT}\n{length}\n{checksum}\n");
     for (object, size) in objects.iter().zip(sizes) {
@@ -282,7 +282,7 @@ fn digits(text: &str) -> Option<u64> {
 
 impl DocumentSnapshot {
     pub fn read(bytes: &[u8]) -> Result<DocumentSnapshot> {
-        let invalid = || Error::data("文档分块清单无效。");
+        let invalid = || Error::data(t!("snapshot.badManifest"));
         let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
         let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
         if lines.len() < 4 || lines[0] != FORMAT {
@@ -297,7 +297,7 @@ impl DocumentSnapshot {
         let mut sizes = Vec::with_capacity(lines.len() - 3);
         let mut sum = 0u64;
         for line in &lines[3..] {
-            let damaged = || Error::data("文档分块清单损坏。");
+            let damaged = || Error::data(t!("snapshot.damagedManifest"));
             let mut parts = line.split(' ');
             let (Some(id), Some(size), None) = (parts.next(), parts.next(), parts.next()) else { return Err(damaged()) };
             let size = digits(size).ok_or_else(damaged)?;
@@ -309,7 +309,7 @@ impl DocumentSnapshot {
             sum += size;
         }
         if sum != length {
-            return Err(Error::data("文档分块长度校验失败。"));
+            return Err(Error::data(t!("snapshot.chunkLengthMismatch")));
         }
         Ok(DocumentSnapshot { length, checksum: checksum.to_string(), objects, sizes })
     }
@@ -321,24 +321,24 @@ impl DocumentSnapshot {
         let mut sha = Sha256::new();
         let mut reader = ByteReader::new(batch);
         for (object, &size) in self.objects.iter().zip(&self.sizes) {
-            let header = reader.header(100).ok_or_else(|| Error::data("无法读取历史数据块。"))?;
+            let header = reader.header(100).ok_or_else(|| Error::data(t!("snapshot.chunkUnreadable")))?;
             if header != format!("{object} blob {size}") {
-                return Err(Error::data("历史数据块标识或长度校验失败。"));
+                return Err(Error::data(t!("snapshot.chunkHeaderMismatch")));
             }
             let mut remaining = size;
             while remaining > 0 {
                 let step = remaining.min(buffer.len());
-                reader.read_exact(&mut buffer[..step]).map_err(|_| Error::data("历史数据块不完整。"))?;
+                reader.read_exact(&mut buffer[..step]).map_err(|_| Error::data(t!("snapshot.chunkIncomplete")))?;
                 sha.update(&buffer[..step]);
                 output.write_all(&buffer[..step])?;
                 remaining -= step;
             }
             if reader.byte() != Some(b'\n') {
-                return Err(Error::data("历史数据块不完整。"));
+                return Err(Error::data(t!("snapshot.chunkIncomplete")));
             }
         }
         if reader.byte().is_some() || crate::hex(&sha.finalize()) != self.checksum {
-            return Err(Error::data("历史文档校验失败。"));
+            return Err(Error::data(t!("snapshot.checksumMismatch")));
         }
         Ok(())
     }

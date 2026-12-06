@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/version.js"></script>
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+    <script src="../js/updates.js"></script>
+</head>
+<body class="dialog">
+    <div class="grow">
+        <h3>WordGit <span id="version"></span></h3>
+        <p data-text="about.description"></p>
+        <p id="service" class="message"></p>
+        <p data-text="about.author"></p>
+        <p class="muted" data-text="about.homepage"></p>
+        <div class="buttons" style="justify-content:flex-start; margin-top:10px">
+            <button id="copyDiag" data-text="about.copyDiagnostics"></button>
+            <button id="exportDiag" data-text="diagnostics.export"></button>
+            <button id="openLogs" data-text="about.openLogs"></button>
+            <button id="installGit" data-text="about.installGit" hidden></button>
+        </div>
+        <p id="diagStatus" class="ai-note message"></p>
+        <button id="openExport" class="small" data-text="diagnostics.openFolder" hidden></button>
+    </div>
+    <div class="buttons">
+        <button id="updates" data-text="about.checkUpdates"></button>
+        <button id="ok" class="primary" data-text="common.close"></button>
+    </div>
+    <script>
+        WordGit.applyText();
+        var data = WordGit.dialogData();
+        var $ = function (id) { return document.getElementById(id); };
+        var statusEl = $("diagStatus");
+        $("version").textContent = window.WORDGIT_VERSION || "";
+        var service = $("service");
+        if (data.info) {
+            service.textContent = WordGit.T("about.serviceConnected", data.info.version, data.info.os, data.info.dataDirectory || data.info.home);
+        } else {
+            service.className = "error";
+            service.textContent = WordGit.T("about.serviceMissing", data.error || "");
+        }
+
+        function report() {
+            return data.diagnostics || WordGit.buildDiagnosticReport(data.info, data.error, null);
+        }
+
+        $("copyDiag").onclick = async function () {
+            try {
+                await WordGit.copyText(report());
+                statusEl.textContent = WordGit.T("about.diagnosticsCopied");
+            } catch (e) {
+                statusEl.textContent = WordGit.T("about.clipboardFailed");
+            }
+        };
+
+        // diagnostics/export: a redacted .zip the user can attach to an issue report.
+        var exported = null;
+        $("exportDiag").disabled = !data.info;
+        $("exportDiag").onclick = async function () {
+            var button = this;
+            button.disabled = true;
+            $("openExport").hidden = true;
+            statusEl.textContent = WordGit.T("diagnostics.exporting");
+            try {
+                exported = await WordGit.exportDiagnostics(report());
+                statusEl.textContent = WordGit.T("diagnostics.exported", exported.file);
+                $("openExport").hidden = !exported.folder;
+            } catch (error) {
+                statusEl.textContent = await WordGit.formatError(error);
+            } finally {
+                button.disabled = false;
+            }
+        };
+        $("openExport").onclick = async function () {
+            if (!exported || !exported.folder) return;
+            if (WordGit.openFolder(exported.folder)) return;
+            try { await WordGit.copyText(exported.folder); } catch (e) { /* the path is shown below */ }
+            statusEl.textContent = WordGit.T("diagnostics.openFailed", exported.folder);
+        };
+
+        // The kernel reports where it logs (info.logDirectory).
+        function logFolder() {
+            return String(data.info && data.info.logDirectory || "");
+        }
+        $("openLogs").disabled = !logFolder();
+        $("openLogs").onclick = async function () {
+            var folder = logFolder();
+            if (!folder) return;
+            var files = window.wps && window.wps.FileSystem;
+            try {
+                if (files && !files.Exists(folder)) {
+                    statusEl.textContent = WordGit.T("about.noLogs", folder);
+                    return;
+                }
+            } catch (e) { /* try to open it anyway */ }
+            var opened = WordGit.openFolder(folder);
+            var copied = false;
+            try { await WordGit.copyText(folder); copied = true; } catch (e) { copied = false; }
+            statusEl.textContent = WordGit.T(opened ? (copied ? "about.logsOpenedCopied" : "about.logsOpened") :
+                (copied ? "diagnostics.openFailed" : "about.logsManual"), folder);
+        };
+
+        // Only Windows downloads MinGit; elsewhere Git comes from the system package manager.
+        $("installGit").hidden = !data.gitDownloadable;
+        $("installGit").onclick = function () { WordGit.finishDialog("git"); };
+
+        $("updates").onclick = function () { WordGit.finishDialog("updates"); };
+        $("ok").onclick = function () { WordGit.finishDialog(true); };
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape") WordGit.finishDialog(true); });
+    </script>
+</body>
+</html>

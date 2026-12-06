@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
-use wordgit_core::{Error, Result};
+use wordgit_core::{t, Error, Result};
 
 #[derive(Deserialize)]
 pub struct CollaborationRequest {
@@ -140,7 +140,7 @@ pub fn plan(request: &CollaborationRequest) -> Result<Value> {
         .flatten()
         .any(|e| e.start > e.end)
     {
-        return Err(Error::invalid("编辑器返回了无效的修订范围。"));
+        return Err(Error::invalid(t!("collaboration.badRange")));
     }
     let local = changes(&request.local);
     let remote = changes(&request.remote);
@@ -214,11 +214,7 @@ pub fn plan(request: &CollaborationRequest) -> Result<Value> {
             {
                 json!({ "conflict": id })
             }
-            _ => {
-                return Err(Error::invalid(
-                    "编辑器把几处改动合成了一条无法安全拆开的修订，主稿与远端历史均已保留。",
-                ))
-            }
+            _ => return Err(Error::invalid(t!("collaboration.combinedRevision"))),
         };
         for i in edit.marks {
             decisions[i] = decision.clone();
@@ -230,9 +226,9 @@ pub fn plan(request: &CollaborationRequest) -> Result<Value> {
             .map(|&i| {
                 let edit = &side[i];
                 if edit.after.is_empty() && !edit.before.is_empty() {
-                    format!("删除「{}」", edit.before)
+                    t!("collaboration.deleted", text = &edit.before)
                 } else if edit.after.is_empty() {
-                    String::from("格式或结构变更")
+                    t!("collaboration.formatChange")
                 } else {
                     edit.after.clone()
                 }
@@ -240,12 +236,18 @@ pub fn plan(request: &CollaborationRequest) -> Result<Value> {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let conflicts: Vec<_> = conflicts.iter().map(|conflict| json!({
-        "local": description(&conflict.local, &local),
-        "remote": description(&conflict.remote, &remote),
-        "original": conflict.local.iter().filter_map(|&i| (!local[i].before.is_empty()).then_some(local[i].before.as_str()))
-            .collect::<Vec<_>>().join("\n"),
-    })).collect();
+    let total = conflicts.len();
+    let conflicts: Vec<_> = conflicts.iter().enumerate().map(|(index, conflict)| {
+        let original = conflict.local.iter().filter_map(|&i| (!local[i].before.is_empty()).then_some(local[i].before.as_str()))
+            .collect::<Vec<_>>().join("\n");
+        json!({
+            "local": description(&conflict.local, &local),
+            "remote": description(&conflict.remote, &remote),
+            "title": crate::views::conflict_title(index, total),
+            "heading": crate::views::conflict_heading(&original),
+            "original": original,
+        })
+    }).collect();
     Ok(json!({ "conflicts": conflicts, "decisions": decisions }))
 }
 
@@ -283,7 +285,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             result["conflicts"],
-            json!([{"local":"2","remote":"5","original":"0"}])
+            json!([{"local":"2","remote":"5","original":"0","title":"WordGit · 处理冲突 1 / 1","heading":"双方修改了同一处 · 原文「0」"}])
         );
         assert_eq!(
             result["decisions"],

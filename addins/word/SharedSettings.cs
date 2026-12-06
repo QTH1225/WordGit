@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System;
+using System.Collections.Generic;
+
+namespace WordGit
+{
+    // settings/get of the kernel (crates/wordgit/src/settings.rs): one configuration for Word and
+    // WPS. The API key itself is not part of it; HasApiKey tells whether one is stored.
+    internal sealed class AppSettings
+    {
+        internal string Language = "auto", EffectiveLanguage = "zh-CN", Theme = "auto";
+        internal string[] Languages = new string[0];
+        internal string AuthorName = "", AuthorEmail = "";
+        internal string AiBaseUrl = "", AiModel = "", AiStyle = "detailed", AiLanguage = "auto", AiExtraPrompt = "";
+        internal bool HasApiKey, BetaUpdates, AutoCheckUpdates = true, ReminderEnabled = true;
+        internal bool AutoOpenWorkspace, AutoOpenHistory;
+        internal int ReminderMinutes = 60, MinReminderMinutes = 5, MaxReminderMinutes = 1440;
+        // "dpapi" on Windows: the kernel encrypts the key for the current Windows user.
+        internal string SecretProtection = "dpapi";
+
+        internal static AppSettings From(Dictionary<string, object> value)
+        {
+            if (value == null) return new AppSettings();
+            var author = Json.Object(value, "author");
+            var ai = Json.Object(value, "ai");
+            var updates = Json.Object(value, "updates");
+            var reminder = Json.Object(value, "reminder");
+            var panes = Json.Object(value, "panes");
+            var autoCheck = updates == null || !updates.ContainsKey("autoCheck") || Json.Bool(updates, "autoCheck");
+            return new AppSettings
+            {
+                Language = Json.String(value, "language") ?? "auto",
+                Theme = Json.String(value, "theme") ?? "auto",
+                EffectiveLanguage = Json.String(value, "effectiveLanguage") ?? UiLanguage.Code,
+                Languages = Json.Strings(value, "languages"),
+                AuthorName = Json.String(author, "name") ?? "",
+                AuthorEmail = Json.String(author, "email") ?? "",
+                AiBaseUrl = Json.String(ai, "baseUrl") ?? "",
+                AiModel = Json.String(ai, "model") ?? "",
+                AiStyle = Json.String(ai, "style") ?? "detailed",
+                AiLanguage = Json.String(ai, "language") ?? "auto",
+                AiExtraPrompt = Json.String(ai, "extraPrompt") ?? "",
+                HasApiKey = Json.Bool(ai, "hasApiKey"),
+                BetaUpdates = Json.Bool(updates, "beta"),
+                AutoCheckUpdates = autoCheck,
+                ReminderEnabled = Json.Bool(reminder, "enabled"),
+                AutoOpenWorkspace = Json.Bool(panes, "autoOpenWorkspace"),
+                AutoOpenHistory = Json.Bool(panes, "autoOpenHistory"),
+                ReminderMinutes = Json.Int(reminder, "minutes"),
+                MinReminderMinutes = Math.Max(1, Json.Int(reminder, "minMinutes")),
+                MaxReminderMinutes = Math.Max(1, Json.Int(reminder, "maxMinutes")),
+                SecretProtection = Json.String(value, "secretProtection") ?? "dpapi",
+            };
+        }
+    }
+
+    internal sealed class StorageStats
+    {
+        internal string DataDirectory = "", Summary = "";
+        internal long RepositoriesBytes, SessionsBytes, LogsBytes, TotalBytes;
+        internal int RepositoriesCount, SessionsCount, LogsCount;
+
+        internal static StorageStats From(Dictionary<string, object> value)
+        {
+            if (value == null) return new StorageStats();
+            return new StorageStats
+            {
+                DataDirectory = Json.String(value, "dataDirectory") ?? "",
+                Summary = Json.String(value, "summary") ?? "",
+                RepositoriesBytes = ReadLong(value, "repositoriesBytes"),
+                RepositoriesCount = Json.Int(value, "repositoriesCount"),
+                SessionsBytes = ReadLong(value, "sessionsBytes"),
+                SessionsCount = Json.Int(value, "sessionsCount"),
+                LogsBytes = ReadLong(value, "logsBytes"),
+                LogsCount = Json.Int(value, "logsCount"),
+                TotalBytes = ReadLong(value, "totalBytes"),
+            };
+        }
+
+        private static long ReadLong(Dictionary<string, object> value, string key)
+        {
+            object item;
+            if (value == null || !value.TryGetValue(key, out item) || item == null) return 0;
+            if (item is long) return (long)item;
+            if (item is int) return (int)item;
+            long parsed;
+            return Int64.TryParse(Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture), out parsed) ? parsed : 0;
+        }
+    }
+
+    internal sealed class CacheCleanResult
+    {
+        internal int RemovedCount;
+        internal string Message = "";
+        internal StorageStats Stats;
+
+        internal static CacheCleanResult From(Dictionary<string, object> value)
+        {
+            if (value == null) return new CacheCleanResult();
+            return new CacheCleanResult
+            {
+                RemovedCount = Json.Int(value, "removedCount"),
+                Message = Json.String(value, "message") ?? "",
+                Stats = StorageStats.From(Json.Object(value, "stats")),
+            };
+        }
+    }
+
+    // project/commit: what was committed, unchanged or refused, with the kernel's summary.
+    internal sealed class ProjectCommitResult
+    {
+        internal string Message;
+        internal int Committed, Unchanged, Failed;
+        internal ProjectOverview Project;
+
+        internal static ProjectCommitResult From(Dictionary<string, object> value)
+        {
+            var project = Json.Object(value, "project");
+            return new ProjectCommitResult
+            {
+                Message = Json.String(value, "message") ?? "",
+                Committed = Json.Array(value, "committed").Length,
+                Unchanged = Json.Array(value, "unchanged").Length,
+                Failed = Json.Array(value, "failed").Length,
+                Project = project == null ? null : ProjectOverview.From(project),
+            };
+        }
+    }
+
+    // The add-in's view of the shared settings: cached after the first read, refreshed on save.
+    // Reading also moves settings older versions kept in the registry (AI service with its
+    // DPAPI-protected key, beta updates) into the kernel once.
+    internal static class SharedSettings
+    {
+        private static readonly object Gate = new object();
+        private static AppSettings cached;
+        private static bool migrated;
+
+        // Replaceable by tests.
+        internal static Func<ServiceClient> Client = ServiceClient.Connect;
+
+        // The cached settings, read from the kernel the first time; null when it cannot be reached.
+        internal static AppSettings Current
+        {
+            get
+            {
+                lock (Gate) if (cached != null) return cached;
+                return Reload();
+            }
+        }
+
+        internal static AppSettings Reload()
+        {
+            try { return Load(); }
+            catch (Exception error)
+            {
+                AppPaths.LogError("load settings: " + error.Message);
+                lock (Gate) return cached;
+            }
+        }
+
+        // Reads the settings from the kernel (starting it when needed); throws when it cannot.
+        internal static AppSettings Load()
+        {
+            var client = Client();
+            if (!migrated)
+            {
+                migrated = true;
+                try { MigrateLegacy(client); }
+                catch (Exception error) { AppPaths.LogError("migrate legacy settings: " + error.Message); }
+            }
+            return Remember(client.GetSettings());
+        }
+
+        // Sends the changed sections (see ServiceClient.SaveSettings); throws with the kernel's message.
+        internal static AppSettings Save(Dictionary<string, object> patch)
+        {
+            return Remember(Client().SaveSettings(patch));
+        }
+
+        // Reads the saved theme preference directly from settings.json on startup before the kernel connects.
+        internal static void LoadThemeFromDisk()
+        {
+            try
+            {
+                var value = ReadSettingsJson(System.IO.Path.Combine(ServiceClient.Root, "settings.json"));
+                var theme = Json.String(value, "theme");
+                if (!String.IsNullOrEmpty(theme)) PaneTheme.Preference = theme;
+            }
+            catch (Exception) { }
+        }
+
+        // Reads startup auto-open pane preferences from cached settings or directly from settings.json.
+        internal static void ReadStartupPanes(out bool workspace, out bool history)
+        {
+            AppSettings snapshot;
+            lock (Gate) snapshot = cached;
+            if (snapshot != null)
+            {
+                workspace = snapshot.AutoOpenWorkspace;
+                history = snapshot.AutoOpenHistory;
+                return;
+            }
+            ReadStartupPanesFromFile(System.IO.Path.Combine(ServiceClient.Root, "settings.json"), out workspace, out history);
+        }
+
+        internal static void ReadStartupPanesFromFile(string file, out bool workspace, out bool history)
+        {
+            workspace = false;
+            history = false;
+            try
+            {
+                var value = ReadSettingsJson(file);
+                var panes = Json.Object(value, "panes");
+                if (panes == null) return;
+                workspace = Json.Bool(panes, "autoOpenWorkspace");
+                history = Json.Bool(panes, "autoOpenHistory");
+            }
+            catch (Exception) { }
+        }
+
+        private static Dictionary<string, object> ReadSettingsJson(string file)
+        {
+            if (String.IsNullOrEmpty(file) || !System.IO.File.Exists(file)) return null;
+            return new System.Web.Script.Serialization.JavaScriptSerializer()
+                .DeserializeObject(System.IO.File.ReadAllText(file)) as Dictionary<string, object>;
+        }
+
+        private static AppSettings Remember(AppSettings settings)
+        {
+            lock (Gate) cached = settings;
+            if (settings != null)
+            {
+                UiLanguage.Apply(settings.EffectiveLanguage);
+                PaneTheme.Preference = String.IsNullOrEmpty(settings.Theme) ? "auto" : settings.Theme;
+            }
+            return settings;
+        }
+
+        private static void MigrateLegacy(ServiceClient client)
+        {
+            var legacy = AiCommitSettings.LoadLegacy();
+            var beta = UpdatePreferences.LegacyIncludeBeta();
+            if (legacy == null && beta == null) return;
+            var current = client.GetSettings();
+            var patch = new Dictionary<string, object>();
+            var legacyUsable = legacy != null && (!String.IsNullOrEmpty(legacy.BaseUrl) || !String.IsNullOrEmpty(legacy.ApiKey));
+            if (legacyUsable && String.IsNullOrEmpty(current.AiBaseUrl) && !current.HasApiKey)
+                patch["ai"] = ServiceClient.Args("baseUrl", legacy.BaseUrl, "model", legacy.Model, "style", legacy.Style, "apiKey", legacy.ApiKey ?? "");
+            if (beta == true && !current.BetaUpdates) patch["updates"] = ServiceClient.Args("beta", true);
+            if (patch.Count > 0) client.SaveSettings(patch);
+            if (legacy != null) AiCommitSettings.DeleteLegacy();
+            if (beta != null) UpdatePreferences.DeleteLegacyIncludeBeta();
+        }
+    }
+}

@@ -7,11 +7,23 @@ $compiler = Join-Path $framework 'csc.exe'
 if (-not (Test-Path -LiteralPath $compiler)) { throw '需要 Windows .NET Framework 4.8。' }
 $bin = Join-Path $repoRoot 'bin'
 New-Item -ItemType Directory -Path $bin -Force | Out-Null
-$sources = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'src') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
+# The ribbons and the interface text are generated from shared/ribbon.json and shared/i18n/*/ui.json
+# (scripts/generate-ui.js); the committed files must match. The Linux check (scripts/linux-tasks.sh) runs the same test.
+$node = Get-Command node -ErrorAction SilentlyContinue
+if ($node) {
+    & $node.Source (Join-Path $PSScriptRoot 'generate-ui.js') --check
+    if ($LASTEXITCODE -ne 0) { throw '界面生成文件不是最新：请运行 node scripts/generate-ui.js 后重试。' }
+} else {
+    Write-Warning '未找到 Node.js，跳过界面生成文件检查（Linux 检查仍会执行）。'
+}
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'addins\word') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
 $support = Join-Path $repoRoot 'tests\TestSupport.cs'
 $references = @('System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','Microsoft.CSharp.dll','System.Net.Http.dll','System.Web.Extensions.dll')
-$references += @('UIAutomationClient.dll','UIAutomationTypes.dll','WindowsBase.dll') | ForEach-Object { Join-Path $framework "WPF\$_" }
+$iconFile = Join-Path $repoRoot 'docs\assets\wordgit-logo.ico'
+$sponsorQrFile = Join-Path $repoRoot 'docs\assets\sponsor-qr.jpg'
 $options = @('/nologo','/codepage:65001','/langversion:5','/optimize+') + @($references | ForEach-Object { "/reference:$_" })
+if (Test-Path -LiteralPath $iconFile -PathType Leaf) { $options += "/resource:$iconFile,WordGit.AppIcon.ico" }
+if (Test-Path -LiteralPath $sponsorQrFile -PathType Leaf) { $options += "/resource:$sponsorQrFile,WordGit.SponsorQr.jpg" }
 & $compiler @options /target:library "/out:$bin\WordGit.dll" @sources
 if ($LASTEXITCODE -ne 0) { throw '插件构建失败。' }
 Write-Output "$bin\WordGit.dll"
@@ -47,6 +59,11 @@ function Invoke-TestProgram([string]$Name, [string]$Label, [string[]]$Arguments 
     & $exe @Arguments
     if ($LASTEXITCODE -ne 0) { $failures.Add($Label) }
 }
+# Tests compare Chinese text: pin the add-in and the kernels they start to the base language
+# whatever the Windows display language is.
+$previousLanguage = $env:WORDGIT_LANGUAGE
+$env:WORDGIT_LANGUAGE = 'zh-CN'
+try {
 if ($Test) { Invoke-TestProgram 'UpdatesSmoke' '更新检查测试' }
 if ($KernelTest) {
     if (-not (Test-Path -LiteralPath $kernel)) { throw '缺少 bin\wordgit.exe，请先不带 -NoRust 构建。' }
@@ -55,4 +72,5 @@ if ($KernelTest) {
 }
 if ($PaneTest) { Invoke-TestProgram 'PaneProbe' '侧栏首帧测试' }
 if ($UiTest) { Invoke-TestProgram 'UiSmoke' '界面布局测试' -Arguments @($bin) }
+} finally { $env:WORDGIT_LANGUAGE = $previousLanguage }
 if ($failures.Count -gt 0) { throw ('测试失败：' + ($failures -join '、')) }

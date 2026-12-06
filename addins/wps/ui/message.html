@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+</head>
+<body class="dialog">
+    <div class="grow"><div id="message" class="message"></div></div>
+    <div class="buttons">
+        <button id="cancel" data-text="common.cancel"></button>
+        <button id="ok" class="primary" data-text="common.ok"></button>
+    </div>
+    <script>
+        WordGit.applyText();
+        var data = WordGit.dialogData();
+        document.getElementById("message").textContent = data.message || "";
+        var ok = document.getElementById("ok"), cancel = document.getElementById("cancel");
+        if (data.kind !== "confirm") cancel.style.display = "none";
+        if (data.ok) ok.textContent = data.ok;
+        ok.onclick = function () { WordGit.finishDialog(true); };
+        cancel.onclick = function () { WordGit.finishDialog(false); };
+        document.addEventListener("keydown", function (e) {
+            if (e.key === "Enter") ok.click();
+            if (e.key === "Escape") WordGit.finishDialog(false);
+        });
+        ok.focus();
+    </script>
+</body>
+</html>

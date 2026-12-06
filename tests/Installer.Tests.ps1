@@ -130,7 +130,7 @@ $sessionsBefore = Get-TestDataHashes $sessions
 $identity = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $PackageRoot 'bin\WordGit.dll'))
 # install.ps1 registers fixed CLSIDs and ProgIDs; they must be the ones compiled into the plugin.
 $assembly = [Reflection.Assembly]::LoadFrom((Join-Path $PackageRoot 'bin\WordGit.dll'))
-foreach ($expected in @(@('WordGit.Connect', $WordGitConnectClsid, $WordGitConnectProgId), @('WordGit.HistoryPane', $WordGitPaneClsid, $WordGitPaneProgId))) {
+foreach ($expected in @(@('WordGit.Connect', $WordGitConnectClsid, $WordGitConnectProgId), @('WordGit.HistoryPane', $WordGitPaneClsid, $WordGitPaneProgId), @('WordGit.WorkspacePane', $WordGitWorkspaceClsid, $WordGitWorkspaceProgId))) {
     $type = $assembly.GetType($expected[0], $true)
     $progId = @($type.GetCustomAttributes([Runtime.InteropServices.ProgIdAttribute], $false))[0].Value
     Assert-InstallTest ((('{' + $type.GUID.ToString().ToUpperInvariant() + '}') -eq $expected[1]) -and ($progId -eq $expected[2])) ('install.ps1 registers a different COM identity for ' + $expected[0])
@@ -184,11 +184,19 @@ try {
     }
 
     $installed = Install-WordGitFiles $app $PackageRoot $identity (Join-Path $PackageRoot 'WordGit.Setup.exe')
+    # Verify installer language selection persists to settings.json (preserving existing keys) and selects the matching WPS ribbon.
+    $testSettingsFile = Join-Path $wordgitRoot 'settings.json'
+    [IO.File]::WriteAllText($testSettingsFile, '{"theme":"dark","language":"zh-CN"}', [Text.UTF8Encoding]::new($false))
+    Set-WordGitLanguage $app 'en'
+    $savedSettings = Get-Content -LiteralPath $testSettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-InstallTest ($savedSettings.language -eq 'en' -and $savedSettings.theme -eq 'dark') 'Set-WordGitLanguage did not persist language while preserving existing settings'
     Install-WordGitWpsAddin $app
     $sourceHash = (Get-FileHash -LiteralPath (Join-Path $PackageRoot 'bin\WordGit.dll')).Hash
     Assert-InstallTest ((Get-FileHash -LiteralPath $installed).Hash -eq $sourceHash) 'Installed DLL mismatch'
     $wpsAddins = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons'
     $wpsVersion = $identity.Version.ToString(3)
+    $wpsRibbon = Get-Content -LiteralPath (Join-Path $wpsAddins "WordGit_$wpsVersion\ribbon.xml") -Raw -Encoding UTF8
+    Assert-InstallTest ($wpsRibbon -match 'Commit &amp; Review') 'WPS ribbon did not follow the chosen installer language'
     $wpsConfig = Get-Content -LiteralPath (Join-Path $wpsAddins "WordGit_$wpsVersion\wordgit-config.json") -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-InstallTest ($wpsConfig.home -eq $wordgitRoot -and $wpsConfig.version -eq $wpsVersion) 'WPS did not upgrade to the isolated add-in'
     [xml]$wpsPublish = Get-Content -LiteralPath (Join-Path $wpsAddins 'publish.xml') -Raw -Encoding UTF8

@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+</head>
+<body class="dialog">
+    <div class="grow">
+        <div class="ai-bar">
+            <label id="label" class="hint" style="margin:0"></label>
+            <div id="aiActions" class="ai-actions" style="display:none">
+                <button id="aiGenerate" type="button" class="small" data-text="commit.autoSummary"></button>
+                <button id="aiToggle" type="button" class="small" data-text="ai.settings"></button>
+            </div>
+        </div>
+        <input id="value" type="text">
+        <div id="aiPanel" class="ai-panel" style="display:none">
+            <div class="field">
+                <label data-text="ai.preset"></label>
+                <select id="aiPreset"></select>
+            </div>
+            <div class="field">
+                <label data-text="ai.baseUrl"></label>
+                <input id="aiBaseUrl" type="text" placeholder="https://api.deepseek.com/v1">
+            </div>
+            <div class="field">
+                <label data-text="ai.model"></label>
+                <input id="aiModel" type="text" placeholder="deepseek-chat">
+            </div>
+            <div class="field">
+                <label>API Key</label>
+                <input id="aiKey" type="password" autocomplete="off">
+            </div>
+            <div class="field">
+                <label data-text="ai.style"></label>
+                <select id="aiStyle">
+                    <option value="detailed" data-text="ai.styleDetailed"></option>
+                    <option value="concise" data-text="ai.styleConcise"></option>
+                </select>
+            </div>
+            <div class="row end" style="margin-top:8px">
+                <button id="aiClear" type="button" class="small" data-text="ai.clear"></button>
+                <button id="aiTest" type="button" class="small" data-text="ai.testButton"></button>
+                <button id="aiSave" type="button" class="small primary" data-text="settings.save"></button>
+            </div>
+            <div id="aiTestStatus" class="ai-note"></div>
+            <div class="ai-note" data-text="ai.offlineNote"></div>
+        </div>
+        <div id="detailBox" style="display:none; margin-top:10px">
+            <label id="detailLabel" class="hint"></label>
+            <textarea id="detail"></textarea>
+        </div>
+        <div id="aiStatus" class="ai-note"></div>
+        <div id="error" class="error"></div>
+    </div>
+    <div class="buttons">
+        <button id="cancel" data-text="common.cancel"></button>
+        <button id="ok" class="primary" data-text="common.ok"></button>
+    </div>
+    <script>
+        WordGit.applyText();
+        var data = WordGit.dialogData();
+        var value = document.getElementById("value"), detail = document.getElementById("detail");
+        var aiStatus = document.getElementById("aiStatus"), errorBox = document.getElementById("error");
+        document.getElementById("label").textContent = data.label || "";
+        value.value = data.value || "";
+        if (data.multiline) {
+            document.getElementById("detailBox").style.display = "block";
+            document.getElementById("detailLabel").textContent = data.detailLabel || WordGit.T("commit.detailName");
+        }
+        if (data.ok) document.getElementById("ok").textContent = data.ok;
+
+        var cachedDiff = null;
+        if (data.diffDocument) {
+            var aiActions = document.getElementById("aiActions");
+            var aiGenerate = document.getElementById("aiGenerate");
+            var aiToggle = document.getElementById("aiToggle");
+            var aiPanel = document.getElementById("aiPanel");
+            var aiPreset = document.getElementById("aiPreset");
+            var aiBaseUrl = document.getElementById("aiBaseUrl");
+            var aiModel = document.getElementById("aiModel");
+            var aiKey = document.getElementById("aiKey");
+            var aiStyle = document.getElementById("aiStyle");
+            aiActions.style.display = "flex";
+
+            var presets = WordGit.aiPresets();
+            presets.forEach(function (preset, index) {
+                var opt = document.createElement("option");
+                opt.value = String(index);
+                opt.textContent = preset.name;
+                aiPreset.appendChild(opt);
+            });
+
+            // The AI configuration is kept by the kernel (shared with Word and 「设置 · AI 摘要」);
+            // the API key itself never comes back here, an empty field keeps the stored one.
+            var aiConfig = { baseUrl: "", model: "", style: "detailed", hasApiKey: false };
+            async function refreshAiUi() {
+                try { aiConfig = await WordGit.aiSettings(); }
+                catch (err) { errorBox.textContent = await WordGit.formatError(err); }
+                var cfg = aiConfig;
+                aiGenerate.textContent = WordGit.T(WordGit.isAiConfigured(cfg) ? "commit.aiGenerate" : "commit.autoSummary");
+                aiBaseUrl.value = cfg.baseUrl;
+                aiModel.value = cfg.model;
+                aiKey.value = "";
+                aiKey.placeholder = cfg.hasApiKey ? WordGit.T("settings.apiKeyKept") : "";
+                aiStyle.value = cfg.style;
+                var matched = presets.findIndex(function (p) {
+                    return p.baseUrl && p.baseUrl.toLowerCase() === cfg.baseUrl.replace(/\/+$/, "").toLowerCase();
+                });
+                aiPreset.value = String(matched >= 0 ? matched : (cfg.baseUrl ? presets.length - 1 : 0));
+            }
+            void refreshAiUi();
+
+            aiPreset.onchange = function () {
+                var preset = presets[Number(aiPreset.value)];
+                if (preset && preset.baseUrl) {
+                    aiBaseUrl.value = preset.baseUrl;
+                    aiModel.value = preset.model;
+                }
+            };
+            aiToggle.onclick = function () {
+                aiPanel.style.display = aiPanel.style.display === "none" ? "block" : "none";
+            };
+            document.getElementById("aiTest").onclick = async function () {
+                var btn = document.getElementById("aiTest");
+                var out = document.getElementById("aiTestStatus");
+                errorBox.textContent = "";
+                btn.disabled = true;
+                btn.textContent = WordGit.T("ai.testing");
+                out.textContent = WordGit.T("ai.testSending");
+                try {
+                    var ok = await WordGit.testAiConnection({
+                        baseUrl: aiBaseUrl.value.trim(),
+                        model: aiModel.value.trim(),
+                        apiKey: aiKey.value.trim(),
+                        useStoredKey: !!(aiConfig && aiConfig.hasApiKey)
+                    });
+                    out.textContent = "✓ " + ok;
+                } catch (err) {
+                    out.textContent = "";
+                    errorBox.textContent = WordGit.errorText(err);
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = WordGit.T("ai.testButton");
+                }
+            };
+            document.getElementById("aiSave").onclick = async function () {
+                var url = aiBaseUrl.value.trim(), model = aiModel.value.trim(), key = aiKey.value.trim();
+                if (!/^https?:\/\//i.test(url)) { errorBox.textContent = WordGit.T("ai.badUrl"); return; }
+                if (!model) { errorBox.textContent = WordGit.T("ai.needModel"); return; }
+                if (!WordGit.isLocalAiUrl(url) && !key && !aiConfig.hasApiKey) { errorBox.textContent = WordGit.T("ai.needKey"); return; }
+                errorBox.textContent = "";
+                try {
+                    await WordGit.saveAiSettings({ baseUrl: url, model: model, apiKey: key, style: aiStyle.value });
+                } catch (err) {
+                    errorBox.textContent = await WordGit.formatError(err);
+                    return;
+                }
+                aiPanel.style.display = "none";
+                await refreshAiUi();
+                aiStatus.textContent = WordGit.T("commit.aiSaved");
+            };
+            document.getElementById("aiClear").onclick = async function () {
+                errorBox.textContent = "";
+                try {
+                    await WordGit.clearAiSettings();
+                } catch (err) {
+                    errorBox.textContent = await WordGit.formatError(err);
+                    return;
+                }
+                aiPanel.style.display = "none";
+                await refreshAiUi();
+                aiStatus.textContent = WordGit.T("commit.aiCleared");
+            };
+            aiGenerate.onclick = async function () {
+                errorBox.textContent = "";
+                aiGenerate.disabled = true;
+                aiToggle.disabled = true;
+                aiGenerate.textContent = WordGit.T("commit.generating");
+                aiStatus.textContent = WordGit.T("commit.analyzing");
+                try {
+                    var result = await WordGit.generateCommitMessage(data.diffDocument, data.diffSnapshot, data.documentName, cachedDiff);
+                    cachedDiff = result.diff;
+                    if (result.subject) {
+                        value.value = result.subject;
+                        if (data.multiline) detail.value = result.detail || "";
+                        value.focus();
+                        value.select();
+                    }
+                    aiStatus.textContent = result.note || "";
+                } catch (err) {
+                    errorBox.textContent = await WordGit.formatError(err);
+                    aiStatus.textContent = "";
+                } finally {
+                    aiGenerate.disabled = false;
+                    aiToggle.disabled = false;
+                    refreshAiUi();
+                }
+            };
+        }
+
+        function submit() {
+            var text = value.value.trim();
+            if (!text) { errorBox.textContent = WordGit.T("ask.required", data.label || WordGit.T("ask.content")); value.focus(); return; }
+            WordGit.finishDialog(data.multiline ? { value: text, detail: detail.value.trim() } : { value: text });
+        }
+        document.getElementById("ok").onclick = submit;
+        document.getElementById("cancel").onclick = function () { WordGit.finishDialog(null); };
+        document.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" && (e.target === value || e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+            if (e.key === "Escape") WordGit.finishDialog(null);
+        });
+        value.focus();
+        value.select();
+    </script>
+</body>
+</html>

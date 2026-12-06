@@ -9,7 +9,7 @@ use std::process::Child;
 use std::time::{Duration, Instant};
 use wordgit_core::fsutil::{self, FileLock};
 use wordgit_core::paths::AppPaths;
-use wordgit_core::{Error, Result};
+use wordgit_core::{t, Error, Result};
 
 const WAIT: Duration = Duration::from_secs(12);
 const POLL: Duration = Duration::from_millis(50);
@@ -21,11 +21,11 @@ struct Instance {
 
 fn instance(paths: &AppPaths) -> Result<Instance> {
     let file = fs::read(paths.root.join("service.json"))?;
-    serde_json::from_slice(&file).map_err(|_| Error::invalid("无法确认原有 WordGit 服务。请退出该服务后重试。"))
+    serde_json::from_slice(&file).map_err(|_| Error::invalid(t!("install.unknownService")))
 }
 
 pub fn lock_installation(paths: &AppPaths) -> Result<FileLock> {
-    fsutil::try_lock(&paths.root.join("install.lock"))?.ok_or_else(|| Error::invalid("另一个 WordGit 安装程序正在运行。"))
+    fsutil::try_lock(&paths.root.join("install.lock"))?.ok_or_else(|| Error::invalid(t!("install.alreadyRunning")))
 }
 
 pub fn stop_service(paths: &AppPaths) -> Result<()> {
@@ -38,7 +38,7 @@ pub fn stop_service(paths: &AppPaths) -> Result<()> {
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err(Error::Timeout("WordGit 服务尚未退出。请关闭 WPS，完成正在进行的操作后重试。".into()));
+            return Err(Error::Timeout(t!("install.serviceStillRunning")));
         }
         if !signalled {
             match instance(paths) {
@@ -55,7 +55,7 @@ pub fn stop_service(paths: &AppPaths) -> Result<()> {
 }
 
 fn signal_service(pid: i32, lock: &Path) -> Result<()> {
-    let unknown = || Error::invalid("无法确认旧进程是此目录的 WordGit 服务。请退出该服务后重试。");
+    let unknown = || Error::invalid(t!("install.unknownProcess"));
     if pid <= 1 {
         return Err(unknown());
     }
@@ -103,7 +103,7 @@ fn signal_service(pid: i32, lock: &Path) -> Result<()> {
 pub fn ensure_default_port() -> Result<()> {
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT));
     if std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok() {
-        return Err(Error::invalid(format!("端口 {DEFAULT_PORT} 正在被其他程序使用。请释放该端口后重试。")));
+        return Err(Error::invalid(t!("install.portInUse", port = DEFAULT_PORT)));
     }
     Ok(())
 }
@@ -128,7 +128,7 @@ pub fn wait_for_service(child: &mut Child, paths: &AppPaths) -> Result<()> {
     let deadline = Instant::now() + WAIT;
     loop {
         if child.try_wait()?.is_some() {
-            return Err(Error::invalid("内核启动失败。请检查 Git 和本机服务端口后重试。"));
+            return Err(Error::invalid(t!("install.kernelFailed")));
         }
         if instance(paths).is_ok_and(|running| running.pid as u32 == child.id()) && service::service_running(DEFAULT_PORT) {
             return Ok(());
@@ -136,7 +136,7 @@ pub fn wait_for_service(child: &mut Child, paths: &AppPaths) -> Result<()> {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(Error::Timeout("等待 WordGit 服务启动超时。".into()));
+            return Err(Error::Timeout(t!("install.startTimeout")));
         }
         std::thread::sleep(POLL);
     }

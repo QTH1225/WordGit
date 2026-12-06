@@ -1,0 +1,641 @@
+// The WPS pane follows the Word pane's review and version controls.
+window.onerror = function (message, source, line) {
+    try { window.WordGit.app().PluginStorage.setItem("wordgit.pane.error", message + " @" + line); } catch (error) { /* host is closing */ }
+};
+
+(function () {
+    "use strict";
+    var WG = window.WordGit, app = WG.app();
+    var $ = function (id) { return document.getElementById(id); };
+    var currentKey = null, status = null, items = [], selectedItem = null, graphView = null, visibleHistory = [];
+    var allHistory = [], allGraph = [], graphEmptyFallback = "";
+    var documentViews = new Map();
+    var loading = false, reloadQueued = false, graphGeneration = 0, graphLoading = false;
+    var resolving = false, reviewReady = false, remaining = 0, reviewSignature = "", reviewTicks = 0;
+    var reviewUserExpanded = null, reviewExpanded = false;
+    var observedSave = null, lastChange = "", graphError = "";
+
+    function currentDocument() {
+        try {
+            var doc = WG.activeDocument();
+            var path = "", error = "";
+            try { path = WG.localPath(doc, false); } catch (e) { error = WG.errorText(e); }
+            return { doc: doc, key: path || String(doc.Name), path: path, name: String(doc.Name),
+                saved: !!doc.Saved, readOnly: !!doc.ReadOnly, error: error };
+        } catch (e) {
+            return { doc: null, key: "", saved: true, readOnly: true };
+        }
+    }
+
+    // Status lines, tones and button labels come from the kernel (`status.workingView`, `status.view`);
+    // tones map to the pane's CSS classes, the rest keep the default colour. `warning` shares the
+    // `dirty` colour, as in Word's PaneTheme.
+    var STATE_CLASSES = { clean: "state-clean", dirty: "state-dirty", warning: "state-dirty", error: "state-error" };
+    // The working-only status is re-read this often so the kernel's reminder appears by itself.
+    var REMINDER_INTERVAL = 5 * 60 * 1000;
+
+    function display() { return status && status.view || null; }
+
+    function isInOneDrive(path) {
+        if (!path) return false;
+        return /(?:^|[\\/])onedrive(?:\s*-\s*[^\\/]+)?(?:[\\/]|$)/i.test(String(path));
+    }
+
+    function milestoneTags(revision) {
+        if (!revision || !Array.isArray(revision.references)) return [];
+        return revision.references.filter(function (r) { return String(r).indexOf("tag: ") === 0; })
+            .map(function (r) { return String(r).slice(5); });
+    }
+
+    function isCommitFiltered() {
+        var search = $("commitSearch"), kind = $("commitKindFilter");
+        return !!(search && search.value.trim()) || !!(kind && kind.value && kind.value !== "all");
+    }
+
+    function matchesCommitFilter(revision, query, kind) {
+        if (kind === "milestone" && !milestoneTags(revision).length) return false;
+        if (kind === "merge" && (!Array.isArray(revision.parents) || revision.parents.length < 2)) return false;
+        if (!query) return true;
+        var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+        var haystack = [
+            revision.subject || "",
+            revision.message || "",
+            revision.author || "",
+            revision.shortId || "",
+            revision.id || "",
+            (revision.references || []).join(" ")
+        ].join("\n").toLowerCase();
+        return terms.every(function (term) { return haystack.indexOf(term) >= 0; });
+    }
+
+    function pendingMerge() {
+        return !!(display() && display().pendingMerge);
+    }
+
+    function setReviewExpanded(expanded) {
+        reviewExpanded = !!expanded;
+        $("paneContent").classList.toggle("review-collapsed", !reviewExpanded);
+        $("reviewToggleBar").setAttribute("aria-expanded", String(reviewExpanded));
+        $("reviewChevron").textContent = reviewExpanded ? "▾" : "▸";
+        $("reviewExpandHint").hidden = reviewExpanded;
+        $("filter").hidden = !reviewExpanded;
+        var emphasize = reviewExpanded || items.length > 0 || remaining > 0 || pendingMerge();
+        $("reviewToggleBar").classList.toggle("emphasized", emphasize);
+    }
+
+    function updateReviewExpansion() {
+        var hasItems = items.length > 0 || remaining > 0;
+        var hasFeedback = !!$("reviewStatus").textContent;
+        var shouldExpand = reviewUserExpanded !== null ? reviewUserExpanded : (pendingMerge() || hasItems || hasFeedback);
+        setReviewExpanded(shouldExpand);
+    }
+
+    function toggleReviewExpanded() {
+        reviewUserExpanded = !reviewExpanded;
+        setReviewExpanded(reviewUserExpanded);
+    }
+
+    $("reviewToggleBar").onclick = function (event) {
+        if (event.target.closest("#filter")) return;
+        toggleReviewExpanded();
+    };
+    $("reviewToggleBar").onkeydown = function (event) {
+        if (event.target.closest("#filter")) return;
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            toggleReviewExpanded();
+        }
+    };
+
+    function updateButtons(view, ids) {
+        var ready = status && !status.session && view.key === currentKey && !loading;
+        var merging = pendingMerge(), current = selectedItem;
+        var remote = ready && status.remote;
+        var linked = !!(remote && remote.linked);
+        var original = ready && !status.review;
+        var reviewAction = view.doc && view.key === currentKey && !loading && !view.readOnly &&
+            reviewReady && !resolving && current && !current.comment;
+        ids = ids || (graphView ? graphView.selected() : []);
+        $("accept").disabled = $("reject").disabled = !reviewAction;
+        $("filter").disabled = !reviewReady;
+        var commitView = display() && display().commit;
+        $("commit").textContent = commitView ? commitView.label : WG.T("pane.commit");
+        $("commit").title = commitView ? commitView.tooltip : "";
+        $("commit").disabled = !ready || view.readOnly || (merging && (!reviewReady || resolving || remaining > 0));
+        $("compareLatest").disabled = !ready || !status.head;
+        $("importReview").disabled = !original || view.readOnly || !status.head;
+        $("link").disabled = !original;
+        $("remoteSyncRow").hidden = !linked;
+        $("fetch").disabled = !original || !linked;
+        $("pull").disabled = $("push").disabled = $("fetch").disabled || !status.head;
+        $("branchFilter").disabled = !ready || !status.branches.length;
+        $("commitSearch").disabled = !ready || graphLoading;
+        $("commitKindFilter").disabled = !ready || graphLoading;
+        $("preview").disabled = !ready || graphLoading || ids.length !== 1;
+        $("compare").disabled = !ready || graphLoading || !ids.length;
+        $("compare").textContent = WG.T(ids.length === 2 ? "pane.compareSelected" : "pane.compareCurrent");
+        var hint = $("historyStatus");
+        var hintText = graphError || (loading || graphLoading ? WG.T("pane.loadingCommits") :
+            isCommitFiltered() ? WG.T("pane.filteredCount", visibleHistory.length, allHistory.length) :
+            visibleHistory.length === 0 ? "" :
+            ids.length === 2 ? WG.T("pane.twoSelected") :
+            WG.T("pane.count", visibleHistory.length));
+        hint.textContent = hintText;
+        hint.classList.toggle("error", !!graphError);
+        hint.hidden = !hintText;
+    }
+
+    function itemKey(item) {
+        return [item.comment, item.type, item.author, item.start, item.end, item.text].join("|");
+    }
+
+    function visibleItems() {
+        var filter = $("filter").value;
+        return items.filter(function (item) { return filter === "all" || (filter === "comment") === item.comment; });
+    }
+
+    function renderItems(view) {
+        var list = $("items"), shown = visibleItems();
+        var position = list.scrollTop;
+        var revisions = items.filter(function (entry) { return !entry.comment; }).length;
+        var comments = items.length - revisions;
+        $("reviewTitle").textContent = !reviewReady && view.doc ? WG.T("pane.reviewRetry") :
+            pendingMerge() ? WG.T("pane.reviewMerging", remaining, comments) : WG.T("pane.reviewCounts", comments, revisions);
+        list.setAttribute("aria-busy", view.doc && !reviewReady ? "true" : "false");
+        if (!shown.length) {
+            var none = { all: "pane.noItems", comment: "pane.noComments", revision: "pane.noRevisions" }[$("filter").value] || "pane.noItems";
+            list.innerHTML = '<div class="empty">' + WG.escape(!view.doc ? WG.T("pane.openFirst") :
+                !reviewReady ? WG.T("pane.loadingReview") : WG.T(none)) + "</div>";
+        } else {
+            list.innerHTML = shown.map(function (item) {
+                var index = items.indexOf(item), selected = item === selectedItem;
+                var detail = [item.author || WG.T("common.unknown"), item.page > 0 ? WG.T("review.page", item.page) : ""].filter(Boolean).join(" · ");
+                var caption = item.comment ? detail : item.kind + " · " + detail;
+                return '<div class="review-item' + (selected ? " selected" : "") + '" role="option" aria-selected="' + selected +
+                    '" tabindex="0" data-index="' + index + '" title="' + WG.escape(caption + "\n" + item.text) + '">' +
+                    '<div class="caption">' + WG.escape(caption) + '</div>' +
+                    '<div class="body">' + WG.escape(item.text.replace(/[\r\n]+/g, " ")) + "</div></div>";
+            }).join("");
+            list.scrollTop = position;
+        }
+        updateReviewExpansion();
+        updateButtons(view);
+    }
+
+    function loadItems(view) {
+        try {
+            var old = selectedItem ? itemKey(selectedItem) : null;
+            items = view.doc ? WG.reviewItems(view.doc, !pendingMerge()) : [];
+            selectedItem = old == null ? null : items.find(function (item) { return itemKey(item) === old; }) || null;
+            var count = items.filter(function (item) { return !item.comment; }).length;
+            remaining = pendingMerge() ? Math.max(count, Number(view.doc.Revisions.Count)) : count;
+            reviewSignature = view.doc ? WG.reviewSignature(view.doc) : "";
+            reviewReady = !!view.doc;
+        } catch (error) { reviewReady = false; }
+        renderItems(view);
+    }
+
+    function selectItem(event) {
+        var node = event.target.closest(".review-item"), view = currentDocument();
+        if (!node || !reviewReady || view.key !== currentKey) return;
+        selectedItem = items[+node.dataset.index];
+        renderItems(view);
+        try { WG.goToItem(view.doc, selectedItem); } catch (error) { $("reviewStatus").textContent = WG.errorText(error); }
+    }
+
+    $("items").onclick = selectItem;
+    $("items").onkeydown = function (event) {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectItem(event); }
+    };
+    $("filter").onchange = function () {
+        if (visibleItems().indexOf(selectedItem) < 0) selectedItem = null;
+        renderItems(currentDocument());
+    };
+
+    function resolve(accept) {
+        var view = currentDocument(), current = selectedItem;
+        if (!reviewReady || resolving || !current || current.comment || view.readOnly || view.key !== currentKey) return;
+        var before = items.filter(function (item) { return !item.comment; });
+        var ordinal = before.indexOf(current);
+        resolving = true;
+        updateButtons(view);
+        try {
+            WG.resolveItem(view.doc, current, accept);
+            loadItems(view);
+            if (!reviewReady) {
+                $("reviewStatus").textContent = WG.T("pane.handled");
+                return;
+            }
+            var revisions = items.filter(function (item) { return !item.comment; });
+            selectedItem = revisions[ordinal] || revisions[0] || null;
+            if (selectedItem) {
+                WG.goToItem(view.doc, selectedItem);
+                $("reviewStatus").textContent = WG.T(accept ? "pane.accepted" : "pane.rejected");
+            } else {
+                $("reviewStatus").textContent = remaining ? WG.T("pane.finishInReview") : WG.T("pane.allResolved");
+            }
+        } catch (error) {
+            $("reviewStatus").textContent = WG.errorText(error);
+            loadItems(view);
+        } finally {
+            resolving = false;
+            renderItems(view);
+            var row = $("items").querySelector(".selected");
+            if (row) row.scrollIntoView({ block: "nearest" });
+        }
+    }
+
+    $("accept").onclick = function () { resolve(true); };
+    $("reject").onclick = function () { resolve(false); };
+
+    function emptyOnboardingHtml(view) {
+        if (!status || status.session || pendingMerge() || graphLoading || graphError || view.readOnly) return "";
+        return '<div class="pane-empty-card">' +
+            '<div class="empty-title">' + WG.escape(WG.T("pane.emptyTitle")) + "</div>" +
+            '<div class="empty-step">' + WG.escape(WG.T("pane.emptyStep1")) + "</div>" +
+            '<div class="empty-step">' + WG.escape(WG.T("pane.emptyStep2")) + "</div>" +
+            '<button id="emptyFirstCommit" type="button" class="pane-primary">' + WG.escape(WG.T("pane.emptyAction")) + "</button>" +
+            "</div>";
+    }
+
+    function applyCommitFilter(keep) {
+        var view = currentDocument();
+        keep = keep || (graphView ? graphView.selected() : []);
+        var query = ($("commitSearch").value || "").trim();
+        var kind = $("commitKindFilter").value || "all";
+        var filtered = isCommitFiltered();
+        $("commitSearchBar").hidden = allHistory.length === 0 && !filtered;
+        $("clearCommitSearch").hidden = !$("commitSearch").value;
+
+        var history = [], rows = [];
+        for (var i = 0; i < allHistory.length; i++) {
+            var rev = allHistory[i];
+            if (!filtered || matchesCommitFilter(rev, query, kind)) {
+                history.push(rev);
+                if (filtered) {
+                    var src = allGraph[i] || { node_color: 0, is_head: rev.id === (status && status.head) };
+                    rows.push({ columns: 1, node: 0, node_color: src.node_color || 0, is_head: !!src.is_head, edges: [] });
+                } else {
+                    rows.push(allGraph[i]);
+                }
+            }
+        }
+        visibleHistory = history;
+        var scroll = keep.length ? $("graph").scrollTop : 0;
+        var emptyText = filtered ? WG.T("pane.noMatches") : graphEmptyFallback;
+        var emptyHtml = !filtered && !graphEmptyFallback ? emptyOnboardingHtml(view) : "";
+        graphView = WG.renderGraph($("graph"), history, rows, status && status.head, {
+            pane: true, multi: true, selection: keep, selectFirst: true, empty: emptyText, emptyHtml: emptyHtml,
+            onSelect: function (ids) { updateButtons(currentDocument(), ids); },
+            onOpen: function (id) {
+                if (!$("preview").disabled && graphView.selected()[0] === id) run(function () { return WG.preview(id); });
+            }
+        });
+        var cta = $("emptyFirstCommit");
+        if (cta) cta.onclick = function () { run(WG.commit, true); };
+        $("graph").scrollTop = scroll;
+        updateButtons(view);
+    }
+
+    function renderGraph(history, graph, keep, empty) {
+        allHistory = history || [];
+        allGraph = graph || [];
+        graphEmptyFallback = empty || "";
+        applyCommitFilter(keep || []);
+    }
+
+    function showStatus(view) {
+        var lines = display();
+        var branch = lines ? lines.branch.label : WG.T("pane.noBranch");
+        $("branch").textContent = $("branch").title = branch;
+        var location = status && status.historyPath || view.path || view.name || "";
+        $("file").textContent = location.replace(/^.*[\\/]/, "");
+        $("file").title = location;
+        // Only the editor knows whether the document is saved: it picks `saved` or `unsaved`.
+        // States before or around the request (no document, loading, failed) stay local.
+        var working = $("state");
+        var line = null, text = "", tone = "";
+        if (!view.doc) text = WG.T("pane.noDocument");
+        else if (view.error) { text = view.error; tone = "error"; }
+        else if (status && status.workingView && (status.session || !loading)) line = status.workingView[view.saved ? "saved" : "unsaved"];
+        else if (loading) text = WG.T("pane.checking");
+        else { text = WG.T("pane.statusFailed"); tone = "error"; }
+        if (line) tone = line.tone;
+        working.textContent = line ? line.label : text;
+        working.className = "pane-state pane-ellipsis" + (STATE_CLASSES[tone] ? " " + STATE_CLASSES[tone] : "");
+        working.title = line ? line.tooltip : text;
+
+        // "N since last commit · consider committing" (`status.reminder`, null when not due).
+        var reminder = view.doc && !view.error && status && !status.session && status.reminder || null;
+        var reminderLine = $("reminder");
+        reminderLine.hidden = !reminder;
+        reminderLine.textContent = reminder ? reminder.label : "";
+        reminderLine.title = reminder ? reminder.tooltip || reminder.label : "";
+        reminderLine.className = "pane-state pane-reminder pane-ellipsis" +
+            (reminder && STATE_CLASSES[reminder.tone] ? " " + STATE_CLASSES[reminder.tone] : "");
+
+        var remote = lines && lines.remote;
+        $("remoteCaption").textContent = remote ? remote.label : WG.T("pane.noRemote");
+        $("remoteCaption").classList.toggle("linked", !!remote && remote.tone !== "muted");
+        $("remoteCaption").title = remote ? remote.tooltip : WG.T("pane.noRemote");
+        $("oneDriveNotice").hidden = !isInOneDrive(view.path);
+    }
+
+    function showBranches(rememberedBranch) {
+        var filter = $("branchFilter");
+        var selected = rememberedBranch == null ? filter.value : rememberedBranch;
+        var options = display() && display().branchFilter || [{ value: "", label: WG.T("pane.allBranches") }];
+        filter.innerHTML = options.map(function (option) {
+            return '<option value="' + WG.escape(option.value) + '">' + WG.escape(option.label) + "</option>";
+        }).join("");
+        if (options.some(function (option) { return option.value === selected; })) filter.value = selected;
+    }
+
+    async function fetchGraph(view, keep) {
+        var filter = $("branchFilter").value, generation = ++graphGeneration;
+        graphError = "";
+        graphLoading = !!filter;
+        updateButtons(view, keep);
+        try {
+            var data = filter ? await WG.call("history", { document: view.path, branch: filter }) : status;
+            if (generation !== graphGeneration || view.key !== currentDocument().key) return;
+            renderGraph(data.history || [], data.graph || [], keep);
+        } catch (error) {
+            if (generation === graphGeneration) {
+                graphError = WG.errorText(error);
+                renderGraph([], [], [], WG.T("pane.loadFailed"));
+            }
+        } finally {
+            if (generation === graphGeneration) {
+                graphLoading = false;
+                updateButtons(currentDocument());
+            }
+        }
+    }
+
+    function switchDocument(view) {
+        if (currentKey === view.key) return;
+        if (status && !status.session && graphView) {
+            documentViews.set(currentKey, { branch: $("branchFilter").value, ids: graphView.selected(), scroll: $("graph").scrollTop });
+        }
+        currentKey = view.key;
+        ++graphGeneration;
+        status = null;
+        items = [];
+        selectedItem = null;
+        graphError = "";
+        graphLoading = false;
+        reviewReady = false;
+        reviewTicks = 0;
+        reviewUserExpanded = null;
+        $("reviewStatus").textContent = "";
+        $("commitSearch").value = "";
+        $("clearCommitSearch").hidden = true;
+        $("commitKindFilter").value = "all";
+        setReviewExpanded(false);
+        showBranches();
+        renderGraph([], [], [], view.path ? WG.T("pane.loadingCommits") : WG.T("pane.saveFirst"));
+    }
+
+    async function load() {
+        if (loading) { reloadQueued = true; return; }
+        loading = true;
+        var view = currentDocument();
+        var remembered = view.key !== currentKey && documentViews.get(view.key);
+        switchDocument(view);
+        var keep = remembered ? remembered.ids : (graphView ? graphView.selected() : []);
+        showStatus(view);
+        updateButtons(view);
+        try {
+            if (!view.path) { loadItems(view); return; }
+            var data = await WG.call("status", { document: view.path, unsaved: !view.saved });
+            if (view.key !== currentDocument().key) { reloadQueued = true; return; }
+            status = data;
+            lastWorking = Date.now(); // the full status carries the reminder too
+            showBranches(remembered ? remembered.branch : null);
+            if (status.session) renderGraph([], [], [], WG.T("pane.noHistory"));
+            else await fetchGraph(view, keep);
+            if (view.key !== currentDocument().key) { reloadQueued = true; return; }
+            if (remembered) $("graph").scrollTop = remembered.scroll;
+            loadItems(view);
+        } catch (error) {
+            status = null;
+            showBranches();
+            graphError = WG.errorText(error);
+            renderGraph([], [], [], WG.T("pane.loadFailed"));
+            loadItems(view);
+        } finally {
+            loading = false;
+            var active = currentDocument();
+            if (active.key === view.key) {
+                observedSave = active.saved;
+                showStatus(active);
+                updateButtons(active);
+                // What the pane shows, for the end-to-end test (addins/wps/test/e2e.js).
+                if (status && !status.session) app.PluginStorage.setItem("wordgit.pane.rendered", JSON.stringify({
+                    commits: (status.history || []).length, branch: status.branch, at: Date.now(),
+                    branchLine: $("branch").textContent, state: $("state").textContent,
+                    remote: $("remoteCaption").textContent, commit: $("commit").textContent
+                }));
+            } else reloadQueued = true;
+            if (reloadQueued) { reloadQueued = false; setTimeout(load, 0); }
+        }
+    }
+
+    function run(action, refresh) {
+        if (currentDocument().key !== currentKey) { load(); return; }
+        var result = action();
+        if (refresh) Promise.resolve(result).then(function () {
+            lastChange = app.PluginStorage.getItem("wordgit.changed") || "";
+            load();
+        });
+    }
+
+    function compareSelected() {
+        var ids = graphView ? graphView.selected() : [];
+        if (!ids.length) return;
+        var order = visibleHistory.map(function (r) { return r.id; });
+        ids.sort(function (a, b) { return order.indexOf(b) - order.indexOf(a); });
+        run(function () { return WG.compareVersions(ids[0], ids[1] || null); });
+    }
+
+    // ---- Commit context menu ----
+    var menu = $("commitMenu");
+    function hideMenu() { menu.hidden = true; }
+    document.addEventListener("click", hideMenu);
+    document.addEventListener("keydown", function (event) { if (event.key === "Escape") hideMenu(); });
+    window.addEventListener("blur", hideMenu);
+
+    $("graph").addEventListener("contextmenu", function (event) {
+        var node = event.target.closest(".commit");
+        if (!node || !graphView || loading || graphLoading || !status || status.session) return;
+        event.preventDefault();
+        var revision = visibleHistory[+node.dataset.index];
+        if (!revision) return;
+        var ids = graphView.selected();
+        if (ids.indexOf(revision.id) < 0 && graphView.selectId) {
+            graphView.selectId(revision.id);
+            ids = graphView.selected();
+        }
+        var view = currentDocument();
+        var original = !status.review && !view.readOnly;
+        var single = ids.length === 1;
+        menu.querySelector('[data-action="preview"]').disabled = !single;
+        var compareBtn = $("menuCompare");
+        compareBtn.textContent = WG.T(ids.length === 2 ? "pane.compareSelected" : "pane.compareCurrent");
+        compareBtn.disabled = !ids.length;
+        menu.querySelector('[data-action="summary"]').disabled = !single;
+        menu.querySelector('[data-action="export"]').disabled = !single;
+        menu.querySelector('[data-action="restore"]').disabled = !single || !original;
+        menu.querySelector('[data-action="createBranch"]').disabled = !single || !!status.review;
+        menu.querySelector('[data-action="createTag"]').disabled = !single || !!status.review;
+        var tags = single ? milestoneTags(revision) : [];
+        var delBtn = $("menuDeleteTag");
+        delBtn.disabled = !single || !!status.review || !tags.length;
+        delBtn.textContent = tags.length === 1 ? WG.T("pane.menuDeleteTag") + "「" + tags[0] + "」" : WG.T("pane.menuDeleteTag");
+        delBtn.dataset.tags = JSON.stringify(tags);
+        menu.hidden = false;
+        var x = Math.min(event.clientX, Math.max(4, window.innerWidth - menu.offsetWidth - 6));
+        var y = Math.min(event.clientY, Math.max(4, window.innerHeight - menu.offsetHeight - 6));
+        menu.style.left = x + "px";
+        menu.style.top = y + "px";
+    });
+
+    menu.addEventListener("click", function (event) {
+        var button = event.target.closest("button[data-action]");
+        if (!button || button.disabled) return;
+        var action = button.dataset.action;
+        var ids = graphView ? graphView.selected() : [];
+        hideMenu();
+        if (action === "preview" && ids.length === 1) run(function () { return WG.preview(ids[0]); });
+        else if (action === "compare") compareSelected();
+        else if (action === "summary" && ids.length === 1) run(function () { return WG.diffSummary(ids[0]); });
+        else if (action === "export" && ids.length === 1) run(function () { return WG.exportVersion(ids[0]); });
+        else if (action === "restore" && ids.length === 1) run(function () { return WG.restoreVersion(ids[0]); }, true);
+        else if (action === "createBranch" && ids.length === 1) run(function () { return WG.createBranch(ids[0]); }, true);
+        else if (action === "createTag" && ids.length === 1) run(function () { return WG.createTag(ids[0]); }, true);
+        else if (action === "deleteTag" && ids.length === 1) {
+            var tags = [];
+            try { tags = JSON.parse(button.dataset.tags || "[]"); } catch (e) { tags = []; }
+            if (tags.length) run(function () { return WG.deleteTag(tags); }, true);
+        }
+    });
+
+    $("commitSearch").oninput = function () { applyCommitFilter(); };
+    $("commitSearch").onkeydown = function (event) {
+        if (event.key === "Escape" && $("commitSearch").value) {
+            event.preventDefault();
+            $("commitSearch").value = "";
+            applyCommitFilter();
+        }
+    };
+    $("clearCommitSearch").onclick = function () {
+        $("commitSearch").value = "";
+        $("commitSearch").focus();
+        applyCommitFilter();
+    };
+    $("commitKindFilter").onchange = function () { applyCommitFilter(); };
+
+    $("branchFilter").onchange = function () {
+        var view = currentDocument();
+        if (status && !status.session && view.key === currentKey) fetchGraph(view, graphView ? graphView.selected() : []);
+    };
+    $("refresh").onclick = load;
+    $("commit").onclick = function () { run(WG.commit, true); };
+    $("compareLatest").onclick = function () { run(WG.compareLatest); };
+    $("importReview").onclick = function () { run(WG.importReview, true); };
+    $("link").onclick = function () { run(WG.linkRemote, true); };
+    $("fetch").onclick = function () { run(WG.fetchRemote, true); };
+    $("pull").onclick = function () { run(WG.pullRemote, true); };
+    $("push").onclick = function () { run(WG.pushRemote, true); };
+    $("preview").onclick = function () {
+        var ids = graphView.selected();
+        if (ids.length === 1) run(function () { return WG.preview(ids[0]); });
+    };
+    $("compare").onclick = compareSelected;
+
+    var splitter = $("splitter"), split = $("paneContent");
+    function resizeReview(height) {
+        var total = split.clientHeight;
+        if (total <= 0) return;
+        var available = Math.max(78, total - 140);
+        var size = Math.min(available, Math.max(78, height));
+        split.style.setProperty("--review-height", size + "px");
+        splitter.setAttribute("aria-valuenow", String(Math.round(size / total * 100)));
+    }
+    splitter.onpointerdown = function (event) { splitter.setPointerCapture(event.pointerId); };
+    splitter.onpointermove = function (event) {
+        if (splitter.hasPointerCapture(event.pointerId)) resizeReview(event.clientY - split.getBoundingClientRect().top);
+    };
+    splitter.onkeydown = function (event) {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        event.preventDefault();
+        resizeReview($("reviewBody").offsetHeight + (event.key === "ArrowDown" ? 16 : -16));
+    };
+
+    try {
+        ["WindowActivate", "DocumentOpen", "DocumentAfterClose", "DocumentAfterSave"].forEach(function (name) {
+            app.ApiEvent.AddApiEventListener(name, function () { setTimeout(checkDocument, 150); });
+        });
+    } catch (error) { /* polling also detects document changes */ }
+
+    function checkDocument() {
+        if (document.hidden) return;
+        var view = currentDocument();
+        if (view.key !== currentKey || (view.saved !== observedSave && view.saved)) { load(); return; }
+        // Typing changes the saved indicator immediately; history is re-read only after a save.
+        var becameUnsaved = observedSave === true && !view.saved;
+        observedSave = view.saved;
+        if (!loading) showStatus(view);
+        // Unsaved edits count as uncommitted work for the reminder: ask the kernel once.
+        if (becameUnsaved) refreshWorking();
+    }
+
+    // Re-reads only the working state (`workingOnly`) to update the working line and the
+    // kernel's reminder without reloading the history.
+    var lastWorking = 0, workingRequest = 0;
+    async function refreshWorking() {
+        if (document.hidden || loading || !status || status.session) return;
+        var view = currentDocument(), target = status, request = ++workingRequest;
+        if (!view.path || view.key !== currentKey) return;
+        lastWorking = Date.now();
+        try {
+            var data = await WG.call("status", { document: view.path, workingOnly: true, unsaved: !view.saved });
+            if (request !== workingRequest || loading || status !== target || currentDocument().key !== view.key) return;
+            status.reminder = data.reminder || null;
+            if (data.workingView) status.workingView = data.workingView;
+            if (data.workingState) status.workingState = data.workingState;
+            showStatus(currentDocument());
+        } catch (error) { /* the next full load reports the problem */ }
+    }
+
+    setInterval(function () {
+        if (document.hidden || resolving) return;
+        var changed = app.PluginStorage.getItem("wordgit.changed") || "";
+        if (changed !== lastChange) {
+            lastChange = changed;
+            WG.applyTheme(WG.readStoredTheme(), false);
+            if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
+            load();
+            return;
+        }
+        checkDocument();
+        if (loading) return;
+        // While the pane is visible, every REMINDER_INTERVAL (and when it becomes visible again).
+        if (Date.now() - lastWorking >= REMINDER_INTERVAL) refreshWorking();
+        var view = currentDocument();
+        if (!view.doc || view.key !== currentKey) return;
+        reviewTicks++;
+        if (reviewTicks % 4 === 0 || !reviewReady) {
+            var signature;
+            try { signature = WG.reviewSignature(view.doc); } catch (error) { signature = null; }
+            if (signature !== reviewSignature || !reviewReady || reviewTicks >= 24) {
+                loadItems(view);
+                reviewTicks = 0;
+            }
+        }
+    }, 1200);
+    document.addEventListener("visibilitychange", checkDocument);
+    lastChange = app.PluginStorage.getItem("wordgit.changed") || "";
+    load();
+})();

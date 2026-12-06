@@ -28,10 +28,10 @@ pub fn is_encrypted(header: &[u8]) -> bool {
 /// Cheap structural check (signature and central directory only); used before committing and
 /// before handing a restored file to the editor.
 pub fn validate_file(path: &Path) -> Result<()> {
-    let not_docx = || Error::data("文件不是可读取的 Word .docx。");
+    let not_docx = || Error::data(t!("docx.notDocx"));
     let mut file = File::open(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            Error::invalid(format!("找不到文件：{}", path.display()))
+            Error::invalid(t!("fsutil.notFound", path = path.display()))
         } else {
             Error::Io(error)
         }
@@ -39,7 +39,7 @@ pub fn validate_file(path: &Path) -> Result<()> {
     let mut header = [0u8; 8];
     let read = read_up_to(&mut file, &mut header)?;
     if read == header.len() && is_encrypted(&header) {
-        return Err(Error::data("文档已加密或受密码保护，请先取消密码保护后再提交。"));
+        return Err(Error::data(t!("docx.encryptedCommit")));
     }
     let names = zip_entry_names(&mut file).map_err(|_| not_docx())?;
     if !names.iter().any(|n| n == "[Content_Types].xml") || !names.iter().any(|n| n == "word/document.xml") {
@@ -156,11 +156,11 @@ fn ordinal_utf16(a: &str, b: &str) -> std::cmp::Ordering {
 
 fn from_hex(text: &str) -> Result<Vec<u8>> {
     if !text.len().is_multiple_of(2) {
-        return Err(Error::data("无法读取此仓库的版本元数据。"));
+        return Err(Error::data(t!("docx.badMeta")));
     }
     (0..text.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(|_| Error::data("无法读取此仓库的版本元数据。")))
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(|_| Error::data(t!("docx.badMeta"))))
         .collect()
 }
 
@@ -169,7 +169,7 @@ fn is_hex64(value: &str) -> bool {
 }
 
 pub fn parse_meta(text: &str) -> Result<DocxMeta> {
-    let invalid = || Error::data("无法读取此仓库的版本元数据。");
+    let invalid = || Error::data(t!("docx.badMeta"));
     let lines: Vec<&str> = text.split('\n').collect();
     if lines.len() < 2 || lines[0] != MAGIC || !lines[1].starts_with(FINGERPRINT_PREFIX) {
         return Err(invalid());
@@ -204,13 +204,13 @@ pub fn parse_meta(text: &str) -> Result<DocxMeta> {
 }
 
 pub fn validate_name(name: &str) -> Result<()> {
-    let bad = || Error::data("Word 文档中含有无法保存的部件名。");
+    let bad = || Error::data(t!("docx.badPartName"));
     if name.is_empty() || name.encode_utf16().count() > 4096 || name.starts_with('/') || name.contains('\\') || name.contains('"') {
         return Err(bad());
     }
     let lower = name.to_lowercase();
     if lower == META_NAME || lower.starts_with(&format!("{META_NAME}/")) {
-        return Err(Error::data("Word 文档包含与 WordGit 元数据同名的部件，暂时无法保存。"));
+        return Err(Error::data(t!("docx.metaNameClash")));
     }
     if name.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f) {
         return Err(bad());
@@ -325,7 +325,7 @@ impl<W: Write> ZipWriter<W> {
             self.output.write_all(&rest)?;
         }
         if entry.size > u32::MAX as u64 || entry.compressed > u32::MAX as u64 || entry.offset > u32::MAX as u64 {
-            return Err(Error::data("旧版文档部件过大，无法重建。"));
+            return Err(Error::data(t!("docx.legacyPartTooLarge")));
         }
         let crc = entry.crc.clone().finalize();
         let mut descriptor = Vec::with_capacity(16);
@@ -357,7 +357,7 @@ impl<W: Write> ZipWriter<W> {
     pub fn finish(mut self) -> Result<W> {
         let directory = self.output.written;
         if self.count > 0xFFFE || directory > u32::MAX as u64 {
-            return Err(Error::data("旧版文档过大，无法重建。"));
+            return Err(Error::data(t!("docx.legacyTooLarge")));
         }
         let central = std::mem::take(&mut self.central);
         self.output.write_all(&central)?;

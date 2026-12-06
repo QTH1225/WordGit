@@ -1,0 +1,1688 @@
+//! Lightweight semantic diff and local change summary for Word `.docx` (ZIP/OOXML) and
+//! Word Flat OPC XML (`WordOpenXML`) snapshots.
+//!
+//! Uses only the crates already in the workspace (`flate2`, `serde`) so builds stay `--locked`.
+
+use crate::zipread::{read_central_directory, seek_to_data, ZipCentralEntry};
+use crate::{docx, Error, Result};
+use flate2::read::DeflateDecoder;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
+use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::path::Path;
+
+const MAX_DOCUMENT_XML_BYTES: usize = 32 * 1024 * 1024;
+const MAX_AUX_XML_BYTES: usize = 8 * 1024 * 1024;
+const MAX_FLAT_OPC_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_DIFF_TEXT_CHARS: usize = 4800;
+const MAX_PARAGRAPH_SNIPPET_CHARS: usize = 240;
+const MAX_SECTIONS_REPORTED: usize = 6;
+const MAX_SECTION_STATS: usize = 12;
+const MAX_COMMENTS_REPORTED: usize = 20;
+const MAX_COMMENT_SNIPPET_CHARS: usize = 80;
+/// Label for paragraphs that come before the document's first heading.
+fn leading_section() -> String {
+    t!("diff.leadingSection")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paragraph {
+    pub heading: bool,
+    pub level: u8,
+    pub text: String,
+}
+
+/// One review comment: who wrote it, its plain text and whether it was marked done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub author: String,
+    pub text: String,
+    pub resolved: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DocContent {
+    pub paragraphs: Vec<Paragraph>,
+    pub tables: usize,
+    pub comments: Vec<Comment>,
+    pub equations: usize,
+    /// Map from lowercase media path (e.g. `word/media/image1.png`) to content fingerprint.
+    pub media: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommentChange {
+    pub author: String,
+    pub text: String,
+}
+
+/// Paragraph changes attributed to the heading they fall under.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SectionChange {
+    pub title: String,
+    pub added: usize,
+    pub removed: usize,
+    pub modified: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffSummary {
+    pub has_head: bool,
+    pub unchanged: bool,
+    pub format_only: bool,
+    pub added_paragraphs: usize,
+    pub removed_paragraphs: usize,
+    pub modified_paragraphs: usize,
+    pub media_added: usize,
+    pub media_removed: usize,
+    pub media_modified: usize,
+    pub tables_delta: i64,
+    pub comments_delta: i64,
+    pub equations_delta: i64,
+    pub changed_sections: Vec<String>,
+    /// Per-heading paragraph counts, in document order (at most [`MAX_SECTION_STATS`]).
+    pub sections: Vec<SectionChange>,
+    pub comments_added: Vec<CommentChange>,
+    pub comments_removed: Vec<CommentChange>,
+    pub comments_resolved: Vec<CommentChange>,
+    pub diff_text: String,
+    pub suggested_subject: String,
+    pub suggested_body: String,
+}
+
+impl DiffSummary {
+    /// Fast-path result when the working file checksum matches `HEAD`.
+    pub fn unchanged_from_head() -> Self {
+        Self {
+            has_head: true,
+            unchanged: true,
+            format_only: false,
+            added_paragraphs: 0,
+            removed_paragraphs: 0,
+            modified_paragraphs: 0,
+            media_added: 0,
+            media_removed: 0,
+            media_modified: 0,
+            tables_delta: 0,
+            comments_delta: 0,
+            equations_delta: 0,
+            changed_sections: Vec::new(),
+            sections: Vec::new(),
+            comments_added: Vec::new(),
+            comments_removed: Vec::new(),
+            comments_resolved: Vec::new(),
+            diff_text: t!("diff.unchanged"),
+            suggested_subject: String::new(),
+            suggested_body: String::new(),
+        }
+    }
+}
+
+/// Computes a semantic diff summary between an optional base document and a revised document.
+pub fn diff_files(base: Option<&Path>, revised: &Path, bytes_identical: bool) -> Result<DiffSummary> {
+    if bytes_identical && base.is_some() {
+        return Ok(DiffSummary::unchanged_from_head());
+    }
+    let new_doc = extract_document(revised)?;
+    let old_doc = match base {
+        Some(path) => Some(extract_document(path)?),
+        None => None,
+    };
+    Ok(summarize(old_doc.as_ref(), &new_doc, bytes_identical))
+}
+
+/// Extracts structured text and element statistics from a `.docx` ZIP or Flat OPC `.xml` file.
+pub fn extract_document(path: &Path) -> Result<DocContent> {
+    let mut file = File::open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Error::invalid(t!("fsutil.notFound", path = path.display()))
+        } else {
+            Error::Io(error)
+        }
+    })?;
+    let mut header = [0u8; 8];
+    let read = read_prefix(&mut file, &mut header)?;
+    if read == header.len() && docx::is_encrypted(&header) {
+        return Err(Error::data(t!("diff.encrypted")));
+    }
+    file.seek(SeekFrom::Start(0))?;
+    if read >= 4 && header[0] == 0x50 && header[1] == 0x4b {
+        return extract_from_zip(&mut file);
+    }
+    if looks_like_xml(&header[..read]) {
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        if len > MAX_FLAT_OPC_BYTES {
+            return Err(Error::data(t!("diff.snapshotTooLarge")));
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text)?;
+        return extract_from_flat_opc(&text);
+    }
+    Err(Error::data(t!("diff.notDocxOrSnapshot")))
+}
+
+fn read_prefix<R: Read>(reader: &mut R, buffer: &mut [u8]) -> std::io::Result<usize> {
+    let mut total = 0;
+    while total < buffer.len() {
+        let count = reader.read(&mut buffer[total..])?;
+        if count == 0 {
+            break;
+        }
+        total += count;
+    }
+    Ok(total)
+}
+
+fn looks_like_xml(prefix: &[u8]) -> bool {
+    let slice = if prefix.starts_with(&[0xEF, 0xBB, 0xBF]) { &prefix[3..] } else { prefix };
+    for &b in slice {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        return b == b'<';
+    }
+    false
+}
+
+/// Extracts content from raw `.docx` bytes (handy in tests).
+pub fn extract_from_bytes(bytes: &[u8]) -> Result<DocContent> {
+    if bytes.len() >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b {
+        extract_from_zip(&mut Cursor::new(bytes))
+    } else if looks_like_xml(&bytes[..bytes.len().min(16)]) {
+        let text = std::str::from_utf8(bytes).map_err(|_| Error::data(t!("diff.badSnapshotEncoding")))?;
+        extract_from_flat_opc(text)
+    } else {
+        Err(Error::data(t!("docx.notDocx")))
+    }
+}
+
+// ---- ZIP parts ---------------------------------------------------------------------------------
+
+fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
+    let entries = read_central_directory(stream).map_err(|_| Error::data(t!("docx.notDocx")))?;
+    let mut document_xml: Option<String> = None;
+    let mut styles_xml: Option<String> = None;
+    let mut comments_xml: Option<String> = None;
+    let mut comments_extended_xml: Option<String> = None;
+    let mut media = BTreeMap::new();
+
+    for entry in &entries {
+        let lower = entry.name.to_ascii_lowercase();
+        if lower == "word/document.xml" {
+            let bytes = read_zip_member(stream, entry, MAX_DOCUMENT_XML_BYTES)?;
+            document_xml = Some(String::from_utf8_lossy(&bytes).into_owned());
+        } else if lower == "word/styles.xml" {
+            if let Ok(bytes) = read_zip_member(stream, entry, MAX_AUX_XML_BYTES) {
+                styles_xml = Some(String::from_utf8_lossy(&bytes).into_owned());
+            }
+        } else if lower == "word/comments.xml" {
+            if let Ok(bytes) = read_zip_member(stream, entry, MAX_AUX_XML_BYTES) {
+                comments_xml = Some(String::from_utf8_lossy(&bytes).into_owned());
+            }
+        } else if lower == "word/commentsextended.xml" {
+            if let Ok(bytes) = read_zip_member(stream, entry, MAX_AUX_XML_BYTES) {
+                comments_extended_xml = Some(String::from_utf8_lossy(&bytes).into_owned());
+            }
+        } else if lower.starts_with("word/media/") && !lower.ends_with('/') {
+            let fp = ((entry.crc as u64) << 32) ^ entry.uncompressed_size;
+            media.insert(lower, fp);
+        }
+    }
+
+    let document_xml = document_xml.ok_or_else(|| Error::data(t!("diff.noDocumentPart")))?;
+    let heading_styles = styles_xml.as_deref().map(parse_heading_styles).unwrap_or_default();
+    let (paragraphs, tables, equations) = parse_document_xml(&document_xml, &heading_styles);
+    let comments = comments_xml
+        .as_deref()
+        .map(|xml| parse_comments(xml, comments_extended_xml.as_deref()))
+        .unwrap_or_default();
+    Ok(DocContent { paragraphs, tables, comments, equations, media })
+}
+
+fn read_zip_member<R: Read + Seek>(stream: &mut R, entry: &ZipCentralEntry, max_bytes: usize) -> Result<Vec<u8>> {
+    if entry.uncompressed_size > max_bytes as u64 {
+        return Err(Error::data(t!("diff.bodyTooLarge")));
+    }
+    seek_to_data(stream, entry).map_err(|_| Error::data(t!("diff.badPartHeader")))?;
+    let mut compressed = vec![0u8; entry.compressed_size as usize];
+    stream.read_exact(&mut compressed)?;
+    match entry.method {
+        0 => Ok(compressed),
+        8 => {
+            let mut decoder = DeflateDecoder::new(Cursor::new(compressed)).take((max_bytes + 1) as u64);
+            let mut out = Vec::with_capacity((entry.uncompressed_size as usize).min(max_bytes));
+            decoder.read_to_end(&mut out)?;
+            if out.len() > max_bytes {
+                return Err(Error::data(t!("diff.bodyTooLargeUnpacked")));
+            }
+            Ok(out)
+        }
+        _ => Err(Error::data(t!("diff.unsupportedMethod"))),
+    }
+}
+
+// ---- Flat OPC XML (`WordOpenXML`) reader -----------------------------------------------------
+
+fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
+    let mut document_xml: Option<&str> = None;
+    let mut styles_xml: Option<&str> = None;
+    let mut comments_xml: Option<&str> = None;
+    let mut comments_extended_xml: Option<&str> = None;
+    let mut media = BTreeMap::new();
+
+    let mut cursor = 0usize;
+    while let Some(rel) = xml[cursor..].find("<pkg:part") {
+        let start = cursor + rel;
+        let Some(tag_end_rel) = xml[start..].find('>') else { break };
+        let open_tag = &xml[start..start + tag_end_rel + 1];
+        let body_start = start + tag_end_rel + 1;
+        let Some(part_end_rel) = xml[body_start..].find("</pkg:part>") else { break };
+        let part_body = &xml[body_start..body_start + part_end_rel];
+        cursor = body_start + part_end_rel + "</pkg:part>".len();
+
+        let Some(raw_name) = attr_value(open_tag, "pkg:name") else { continue };
+        let lower = raw_name.trim_start_matches('/').to_ascii_lowercase();
+        if lower == "word/document.xml" {
+            document_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>").or(Some(part_body));
+        } else if lower == "word/styles.xml" {
+            styles_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>");
+        } else if lower == "word/comments.xml" {
+            comments_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>");
+        } else if lower == "word/commentsextended.xml" {
+            comments_extended_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>");
+        } else if lower.starts_with("word/media/") {
+            let payload = inner_tag_slice(part_body, "<pkg:binaryData>", "</pkg:binaryData>").unwrap_or("");
+            media.insert(lower, fnv1a_hash(payload.as_bytes()));
+        }
+    }
+
+    let document_xml = match document_xml {
+        Some(doc) => doc,
+        None if xml.contains("<w:document") => xml,
+        None => return Err(Error::data(t!("diff.snapshotNoBody"))),
+    };
+    let heading_styles = styles_xml.map(parse_heading_styles).unwrap_or_default();
+    let (paragraphs, tables, equations) = parse_document_xml(document_xml, &heading_styles);
+    let comments = comments_xml.map(|xml| parse_comments(xml, comments_extended_xml)).unwrap_or_default();
+    Ok(DocContent { paragraphs, tables, comments, equations, media })
+}
+
+fn inner_tag_slice<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let start = text.find(open)? + open.len();
+    let end = text[start..].find(close)? + start;
+    Some(&text[start..end])
+}
+
+fn fnv1a_hash(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+// ---- Lightweight OOXML parser ----------------------------------------------------------------
+
+fn parse_heading_styles(styles_xml: &str) -> HashSet<String> {
+    let mut result = HashSet::new();
+    let mut cursor = 0usize;
+    while let Some(rel) = styles_xml[cursor..].find("<w:style") {
+        let start = cursor + rel;
+        let next_char = styles_xml.as_bytes().get(start + 8).copied().unwrap_or(0);
+        if next_char != b' ' && next_char != b'>' && next_char != b'\t' && next_char != b'\r' && next_char != b'\n' {
+            cursor = start + 8;
+            continue;
+        }
+        let Some(tag_end_rel) = styles_xml[start..].find('>') else { break };
+        let open_tag = &styles_xml[start..start + tag_end_rel + 1];
+        let body_start = start + tag_end_rel + 1;
+        let Some(end_rel) = styles_xml[body_start..].find("</w:style>") else { break };
+        let body = &styles_xml[body_start..body_start + end_rel];
+        cursor = body_start + end_rel + "</w:style>".len();
+
+        let Some(style_id) = attr_value(open_tag, "w:styleId") else { continue };
+        let is_heading = body.contains("<w:outlineLvl")
+            || find_tag_attr(body, "<w:name", "w:val").is_some_and(|name| is_heading_name(&name));
+        if is_heading {
+            result.insert(style_id);
+        }
+    }
+    result
+}
+
+fn find_tag_attr(xml: &str, tag_prefix: &str, attr: &str) -> Option<String> {
+    let pos = xml.find(tag_prefix)?;
+    let end = xml[pos..].find('>')? + pos + 1;
+    attr_value(&xml[pos..end], attr)
+}
+
+fn is_heading_name(value: &str) -> bool {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("heading")
+        || lower == "title"
+        || lower == "subtitle"
+        || lower.starts_with("toc heading")
+        || trimmed.contains("标题")
+}
+
+fn heading_level_from_style(style_id: &str, heading_styles: &HashSet<String>) -> Option<u8> {
+    let trimmed = style_id.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("heading") {
+        if let Ok(level) = rest.trim().parse::<u8>() {
+            if (1..=9).contains(&level) {
+                return Some(level);
+            }
+        }
+        return Some(1);
+    }
+    if lower == "title" || lower == "subtitle" {
+        return Some(1);
+    }
+    if trimmed.starts_with("标题") {
+        let digits: String = trimmed.chars().filter(|c| c.is_ascii_digit()).collect();
+        return Some(digits.parse::<u8>().ok().filter(|&n| (1..=9).contains(&n)).unwrap_or(1));
+    }
+    if trimmed.len() == 1 {
+        if let Ok(level) = trimmed.parse::<u8>() {
+            if (1..=6).contains(&level) {
+                return Some(level);
+            }
+        }
+    }
+    if heading_styles.contains(trimmed) {
+        return Some(1);
+    }
+    None
+}
+
+struct ParagraphBuilder {
+    text: String,
+    heading: bool,
+    level: u8,
+}
+
+fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> (Vec<Paragraph>, usize, usize) {
+    let mut paragraphs = Vec::new();
+    let mut stack: Vec<ParagraphBuilder> = Vec::new();
+    let mut tables = 0usize;
+    let mut equations = 0usize;
+    let mut in_text = false;
+    let mut skip_depth = 0usize;
+
+    let bytes = xml.as_bytes();
+    let len = bytes.len();
+    let mut pos = 0usize;
+
+    while pos < len {
+        if bytes[pos] == b'<' {
+            // Skip comments, processing instructions, CDATA.
+            if xml[pos..].starts_with("<!--") {
+                pos = match xml[pos + 4..].find("-->") {
+                    Some(end) => pos + 4 + end + 3,
+                    None => len,
+                };
+                continue;
+            }
+            if xml[pos..].starts_with("<![CDATA[") {
+                let content_start = pos + 9;
+                if let Some(end) = xml[content_start..].find("]]>") {
+                    if in_text && skip_depth == 0 {
+                        if let Some(top) = stack.last_mut() {
+                            top.text.push_str(&xml[content_start..content_start + end]);
+                        }
+                    }
+                    pos = content_start + end + 3;
+                } else {
+                    pos = len;
+                }
+                continue;
+            }
+            let Some(rel_end) = xml[pos..].find('>') else { break };
+            let tag = &xml[pos + 1..pos + rel_end];
+            pos += rel_end + 1;
+
+            if tag.is_empty() || tag.starts_with('?') || tag.starts_with('!') {
+                continue;
+            }
+            let is_closing = tag.starts_with('/');
+            let is_self_closing = !is_closing && tag.ends_with('/');
+            let name_slice = if is_closing { &tag[1..] } else { tag };
+            let name_end = name_slice
+                .find(|c: char| c.is_ascii_whitespace() || c == '/')
+                .unwrap_or(name_slice.len());
+            let name = &name_slice[..name_end];
+
+            if is_closing {
+                match name {
+                    "w:del" | "w:moveFrom" | "w:instrText" | "w:delInstrText" | "w:delText" => {
+                        skip_depth = skip_depth.saturating_sub(1);
+                    }
+                    "w:t" | "m:t" => {
+                        in_text = false;
+                    }
+                    "w:p" => {
+                        in_text = false;
+                        if let Some(builder) = stack.pop() {
+                            let normalized = normalize_whitespace(&builder.text);
+                            if !normalized.is_empty() {
+                                paragraphs.push(Paragraph {
+                                    heading: builder.heading,
+                                    level: builder.level,
+                                    text: normalized,
+                                });
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
+            // Opening or self-closing tag
+            match name {
+                "w:del" | "w:moveFrom" | "w:instrText" | "w:delInstrText" | "w:delText" if !is_self_closing => {
+                    skip_depth += 1;
+                }
+                "w:tbl" if skip_depth == 0 => {
+                    tables += 1;
+                }
+                "m:oMath" if skip_depth == 0 => {
+                    equations += 1;
+                }
+                "w:p" if !is_self_closing => {
+                    stack.push(ParagraphBuilder { text: String::new(), heading: false, level: 0 });
+                }
+                "w:pStyle" if skip_depth == 0 => {
+                    if let (Some(top), Some(val)) = (stack.last_mut(), attr_value(tag, "w:val")) {
+                        if let Some(level) = heading_level_from_style(&val, heading_styles) {
+                            top.heading = true;
+                            top.level = level;
+                        }
+                    }
+                }
+                "w:outlineLvl" if skip_depth == 0 => {
+                    if let (Some(top), Some(val)) = (stack.last_mut(), attr_value(tag, "w:val")) {
+                        if let Ok(lvl) = val.trim().parse::<u8>() {
+                            if lvl < 9 {
+                                top.heading = true;
+                                top.level = lvl + 1;
+                            }
+                        }
+                    }
+                }
+                "w:t" | "m:t" if !is_self_closing => {
+                    in_text = true;
+                }
+                "w:tab" | "w:br" | "w:cr" if skip_depth == 0 => {
+                    if let Some(top) = stack.last_mut() {
+                        top.text.push(' ');
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            let next_tag = xml[pos..].find('<').map(|rel| pos + rel).unwrap_or(len);
+            if in_text && skip_depth == 0 {
+                if let Some(top) = stack.last_mut() {
+                    decode_xml_entities_into(&xml[pos..next_tag], &mut top.text);
+                }
+            }
+            pos = next_tag;
+        }
+    }
+
+    (paragraphs, tables, equations)
+}
+
+/// Finds every `<name ...>` opening tag (exact element name, not a longer one sharing the prefix),
+/// returning `(tag_start, tag_end_exclusive)` byte ranges.
+fn element_tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let open = format!("<{name}");
+    let mut cursor = 0usize;
+    std::iter::from_fn(move || {
+        while let Some(rel) = xml[cursor..].find(&open) {
+            let start = cursor + rel;
+            cursor = start + open.len();
+            let next = xml.as_bytes().get(cursor).copied().unwrap_or(0);
+            if !(next.is_ascii_whitespace() || next == b'>' || next == b'/') {
+                continue;
+            }
+            let end = xml[start..].find('>').map(|e| start + e + 1)?;
+            cursor = end;
+            return Some((start, end));
+        }
+        None
+    })
+}
+
+/// Comments with author, text and the "done" flag Word keeps in `commentsExtended.xml`, matched
+/// through the `w14:paraId` of each comment's last paragraph.
+fn parse_comments(comments_xml: &str, extended_xml: Option<&str>) -> Vec<Comment> {
+    let mut done: HashSet<String> = HashSet::new();
+    if let Some(extended) = extended_xml {
+        for (start, end) in element_tags(extended, "w15:commentEx") {
+            let tag = &extended[start..end];
+            let finished = attr_value(tag, "w15:done").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            if let (true, Some(id)) = (finished, attr_value(tag, "w15:paraId")) {
+                done.insert(id.to_ascii_uppercase());
+            }
+        }
+    }
+    let mut comments = Vec::new();
+    for (start, end) in element_tags(comments_xml, "w:comment") {
+        let tag = &comments_xml[start..end];
+        let author = attr_value(tag, "w:author").unwrap_or_default().trim().to_string();
+        let body = if tag.ends_with("/>") {
+            ""
+        } else {
+            match comments_xml[end..].find("</w:comment>") {
+                Some(close) => &comments_xml[end..end + close],
+                None => &comments_xml[end..],
+            }
+        };
+        let (paragraphs, _, _) = parse_document_xml(body, &HashSet::new());
+        let text = paragraphs.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+        let last_para = element_tags(body, "w:p")
+            .filter_map(|(s, e)| attr_value(&body[s..e], "w14:paraId"))
+            .last()
+            .map(|id| id.to_ascii_uppercase());
+        let resolved = last_para.is_some_and(|id| done.contains(&id));
+        comments.push(Comment { author, text, resolved });
+    }
+    comments
+}
+
+fn attr_value(tag: &str, name: &str) -> Option<String> {
+    let bytes = tag.as_bytes();
+    let needle = name.as_bytes();
+    let mut search = 0usize;
+    while let Some(rel) = tag[search..].find(name) {
+        let idx = search + rel;
+        let boundary_ok = idx == 0 || bytes[idx - 1].is_ascii_whitespace() || bytes[idx - 1] == b'<';
+        let after = idx + needle.len();
+        search = after;
+        if !boundary_ok || after >= bytes.len() {
+            continue;
+        }
+        let mut cursor = after;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] != b'=' {
+            continue;
+        }
+        cursor += 1;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() {
+            return None;
+        }
+        let quote = bytes[cursor];
+        if quote != b'"' && quote != b'\'' {
+            continue;
+        }
+        cursor += 1;
+        let start = cursor;
+        while cursor < bytes.len() && bytes[cursor] != quote {
+            cursor += 1;
+        }
+        if cursor <= bytes.len() {
+            let mut decoded = String::new();
+            decode_xml_entities_into(&tag[start..cursor], &mut decoded);
+            return Some(decoded);
+        }
+    }
+    None
+}
+
+fn decode_xml_entities_into(input: &str, out: &mut String) {
+    if !input.contains('&') {
+        out.push_str(input);
+        return;
+    }
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find('&') {
+        let amp = pos + rel;
+        out.push_str(&input[pos..amp]);
+        if let Some(semi_rel) = input[amp..].find(';') {
+            let entity = &input[amp + 1..amp + semi_rel];
+            match entity {
+                "amp" => out.push('&'),
+                "lt" => out.push('<'),
+                "gt" => out.push('>'),
+                "quot" => out.push('"'),
+                "apos" => out.push('\''),
+                _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                    if let Some(ch) = u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32) {
+                        out.push(ch);
+                    }
+                }
+                _ if entity.starts_with('#') => {
+                    if let Some(ch) = entity[1..].parse::<u32>().ok().and_then(char::from_u32) {
+                        out.push(ch);
+                    }
+                }
+                _ => {
+                    out.push('&');
+                    out.push_str(entity);
+                    out.push(';');
+                }
+            }
+            pos = amp + semi_rel + 1;
+        } else {
+            out.push('&');
+            pos = amp + 1;
+        }
+    }
+    out.push_str(&input[pos..]);
+}
+
+fn normalize_whitespace(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last_space = true;
+    for ch in text.chars() {
+        if ch.is_whitespace() || ch == '\u{00A0}' {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        } else {
+            out.push(ch);
+            last_space = false;
+        }
+    }
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut iter = text.chars();
+    let collected: String = iter.by_ref().take(max_chars).collect();
+    if iter.next().is_some() {
+        format!("{collected}…")
+    } else {
+        collected
+    }
+}
+
+// ---- Semantic paragraph diff & summary -------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiffOp {
+    Equal(usize, usize),
+    Delete(usize),
+    Insert(usize),
+}
+
+pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bool) -> DiffSummary {
+    let Some(old) = old else {
+        return summarize_initial(new);
+    };
+    if bytes_identical {
+        return DiffSummary::unchanged_from_head();
+    }
+
+    let old_sections = assign_sections(&old.paragraphs);
+    let new_sections = assign_sections(&new.paragraphs);
+
+    let old_lines: Vec<&str> = old.paragraphs.iter().map(|p| p.text.as_str()).collect();
+    let new_lines: Vec<&str> = new.paragraphs.iter().map(|p| p.text.as_str()).collect();
+    let ops = diff_lines(&old_lines, &new_lines);
+
+    let mut added_paragraphs = 0usize;
+    let mut removed_paragraphs = 0usize;
+    let mut modified_paragraphs = 0usize;
+    let mut changed_sections: Vec<String> = Vec::new();
+    let mut seen_sections: HashSet<String> = HashSet::new();
+    let mut sections: Vec<SectionChange> = Vec::new();
+
+    // Group contiguous delete/insert runs into hunks.
+    let mut hunks: Vec<(Option<String>, Vec<&str>, Vec<&str>)> = Vec::new();
+    let mut i = 0usize;
+    while i < ops.len() {
+        if matches!(ops[i], DiffOp::Equal(_, _)) {
+            i += 1;
+            continue;
+        }
+        let mut dels: Vec<(usize, &str)> = Vec::new();
+        let mut ins: Vec<(usize, &str)> = Vec::new();
+        while i < ops.len() && !matches!(ops[i], DiffOp::Equal(_, _)) {
+            match ops[i] {
+                DiffOp::Delete(oi) => dels.push((oi, old_lines[oi])),
+                DiffOp::Insert(ni) => ins.push((ni, new_lines[ni])),
+                DiffOp::Equal(_, _) => unreachable!(),
+            }
+            i += 1;
+        }
+        let paired = dels.len().min(ins.len());
+        modified_paragraphs += paired;
+        removed_paragraphs += dels.len() - paired;
+        added_paragraphs += ins.len() - paired;
+
+        let section = ins
+            .first()
+            .and_then(|&(ni, _)| new_sections[ni].clone())
+            .or_else(|| dels.first().and_then(|&(oi, _)| old_sections[oi].clone()));
+        if let Some(sec) = &section {
+            if seen_sections.insert(sec.clone()) && changed_sections.len() < MAX_SECTIONS_REPORTED {
+                changed_sections.push(sec.clone());
+            }
+        }
+        let title = section.clone().unwrap_or_else(leading_section);
+        let index = match sections.iter().position(|s| s.title == title) {
+            Some(index) => Some(index),
+            None if sections.len() < MAX_SECTION_STATS => {
+                sections.push(SectionChange { title, added: 0, removed: 0, modified: 0 });
+                Some(sections.len() - 1)
+            }
+            None => None,
+        };
+        if let Some(stats) = index.map(|i| &mut sections[i]) {
+            stats.modified += paired;
+            stats.removed += dels.len() - paired;
+            stats.added += ins.len() - paired;
+        }
+        hunks.push((
+            section,
+            dels.into_iter().map(|(_, s)| s).collect(),
+            ins.into_iter().map(|(_, s)| s).collect(),
+        ));
+    }
+
+    let mut media_added = 0usize;
+    let mut media_removed = 0usize;
+    let mut media_modified = 0usize;
+    for (name, fp) in &new.media {
+        match old.media.get(name) {
+            None => media_added += 1,
+            Some(old_fp) if old_fp != fp => media_modified += 1,
+            Some(_) => {}
+        }
+    }
+    for name in old.media.keys() {
+        if !new.media.contains_key(name) {
+            media_removed += 1;
+        }
+    }
+
+    let tables_delta = new.tables as i64 - old.tables as i64;
+    let comments_delta = new.comments.len() as i64 - old.comments.len() as i64;
+    let equations_delta = new.equations as i64 - old.equations as i64;
+    let comment_changes = compare_comments(&old.comments, &new.comments);
+
+    let has_semantic_change = added_paragraphs > 0
+        || removed_paragraphs > 0
+        || modified_paragraphs > 0
+        || media_added > 0
+        || media_removed > 0
+        || media_modified > 0
+        || tables_delta != 0
+        || comments_delta != 0
+        || !comment_changes.is_empty()
+        || equations_delta != 0;
+
+    let format_only = !has_semantic_change;
+
+    let stats_line = format_stats_line(
+        modified_paragraphs,
+        added_paragraphs,
+        removed_paragraphs,
+        media_added,
+        media_removed,
+        media_modified,
+        tables_delta,
+        equations_delta,
+        &comment_changes,
+    );
+
+    let diff_text = if format_only {
+        t!("diff.formatOnly")
+    } else {
+        build_diff_text(&changed_sections, &stats_line, &comment_changes, &hunks)
+    };
+
+    let (suggested_subject, suggested_body) = if format_only {
+        (t!("diff.formatSubject"), t!("diff.formatBody"))
+    } else {
+        build_local_suggestion(
+            &changed_sections,
+            modified_paragraphs,
+            added_paragraphs,
+            removed_paragraphs,
+            media_added,
+            media_removed,
+            media_modified,
+            tables_delta,
+            equations_delta,
+            &comment_changes,
+            &hunks,
+            &stats_line,
+        )
+    };
+
+    DiffSummary {
+        has_head: true,
+        unchanged: false,
+        format_only,
+        added_paragraphs,
+        removed_paragraphs,
+        modified_paragraphs,
+        media_added,
+        media_removed,
+        media_modified,
+        tables_delta,
+        comments_delta,
+        equations_delta,
+        changed_sections,
+        sections,
+        comments_added: comment_changes.added,
+        comments_removed: comment_changes.removed,
+        comments_resolved: comment_changes.resolved,
+        diff_text,
+        suggested_subject,
+        suggested_body,
+    }
+}
+
+#[derive(Default)]
+struct CommentChanges {
+    added: Vec<CommentChange>,
+    removed: Vec<CommentChange>,
+    resolved: Vec<CommentChange>,
+}
+
+impl CommentChanges {
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.resolved.is_empty()
+    }
+}
+
+fn comment_change(comment: &Comment) -> CommentChange {
+    CommentChange { author: comment.author.clone(), text: truncate_chars(&comment.text, MAX_COMMENT_SNIPPET_CHARS) }
+}
+
+/// Matches comments by author and text (ids are renumbered whenever Word saves), so an edited
+/// comment shows up as one removed and one added.
+fn compare_comments(old: &[Comment], new: &[Comment]) -> CommentChanges {
+    let mut remaining: HashMap<(&str, &str), Vec<bool>> = HashMap::new();
+    for comment in old {
+        remaining.entry((comment.author.as_str(), comment.text.as_str())).or_default().push(comment.resolved);
+    }
+    let mut changes = CommentChanges::default();
+    for comment in new {
+        let key = (comment.author.as_str(), comment.text.as_str());
+        let matched = remaining.get_mut(&key).and_then(|flags| {
+            // Prefer pairing with an old comment in the same state, so a resolve is not misread.
+            let at = flags.iter().position(|&r| r == comment.resolved).unwrap_or(0);
+            (!flags.is_empty()).then(|| flags.remove(at))
+        });
+        match matched {
+            None => changes.added.push(comment_change(comment)),
+            Some(was_resolved) if comment.resolved && !was_resolved => changes.resolved.push(comment_change(comment)),
+            Some(_) => {}
+        }
+    }
+    for comment in old {
+        let key = (comment.author.as_str(), comment.text.as_str());
+        if let Some(flags) = remaining.get_mut(&key) {
+            if flags.pop().is_some() {
+                changes.removed.push(comment_change(comment));
+            }
+        }
+    }
+    for list in [&mut changes.added, &mut changes.removed, &mut changes.resolved] {
+        list.truncate(MAX_COMMENTS_REPORTED);
+    }
+    changes
+}
+
+fn summarize_initial(doc: &DocContent) -> DiffSummary {
+    let headings: Vec<String> = doc
+        .paragraphs
+        .iter()
+        .filter(|p| p.heading)
+        .map(|p| truncate_chars(&p.text, 36))
+        .take(10)
+        .collect();
+
+    let mut diff_text = String::new();
+    diff_text.push_str(&t!("diff.initialHeader"));
+    diff_text.push('\n');
+    diff_text.push_str(&t!(
+        "diff.initialStats",
+        paragraphs = doc.paragraphs.len(),
+        pictures = doc.media.len(),
+        tables = doc.tables,
+        equations = doc.equations,
+        comments = doc.comments.len()
+    ));
+    diff_text.push('\n');
+    if !headings.is_empty() {
+        diff_text.push_str(&t!("diff.outline"));
+        diff_text.push('\n');
+        for h in &headings {
+            diff_text.push_str("- ");
+            diff_text.push_str(h);
+            diff_text.push('\n');
+        }
+    }
+    diff_text.push_str(&t!("diff.excerpt"));
+    diff_text.push('\n');
+    let mut used = diff_text.chars().count();
+    for para in doc.paragraphs.iter().take(16) {
+        let snippet = truncate_chars(&para.text, MAX_PARAGRAPH_SNIPPET_CHARS);
+        let line = if para.heading { format!("## {snippet}\n") } else { format!("{snippet}\n") };
+        let line_chars = line.chars().count();
+        if used + line_chars > MAX_DIFF_TEXT_CHARS {
+            diff_text.push_str(&t!("diff.excerptOmitted"));
+            break;
+        }
+        diff_text.push_str(&line);
+        used += line_chars;
+    }
+
+    let suggested_subject = t!("diff.initialSubject");
+    let list_separator = t!("diff.listSeparator");
+    let excerpt_separator = t!("diff.excerptSeparator");
+    let mut body_parts = Vec::new();
+    if headings.len() == 1 {
+        body_parts.push(t!("diff.topic", topic = headings[0]));
+    } else if headings.len() > 1 {
+        let outline: Vec<&str> = headings.iter().take(6).map(String::as_str).collect();
+        body_parts.push(t!("diff.mainSections", sections = outline.join(&list_separator)));
+    }
+
+    let excerpts: Vec<String> = doc
+        .paragraphs
+        .iter()
+        .filter(|p| !p.heading)
+        .map(|p| truncate_chars(&p.text, 68))
+        .take(3)
+        .collect();
+    if !excerpts.is_empty() {
+        body_parts.push(t!("diff.contentSummary", summary = truncate_chars(&excerpts.join(&excerpt_separator), 180)));
+    } else if headings.is_empty() && !doc.paragraphs.is_empty() {
+        let fallback: Vec<String> = doc.paragraphs.iter().map(|p| truncate_chars(&p.text, 68)).take(2).collect();
+        body_parts.push(t!("diff.contentSummary", summary = truncate_chars(&fallback.join(&excerpt_separator), 180)));
+    }
+
+    if doc.paragraphs.is_empty() && doc.media.is_empty() && doc.tables == 0 && doc.equations == 0 && doc.comments.is_empty() {
+        body_parts.push(t!("diff.blankInitial"));
+    } else {
+        let mut counts = vec![t!("diff.countParagraphs", n = doc.paragraphs.len())];
+        if !doc.media.is_empty() {
+            counts.push(t!("diff.countPictures", n = doc.media.len()));
+        }
+        if doc.tables > 0 {
+            counts.push(t!("diff.countTables", n = doc.tables));
+        }
+        if doc.equations > 0 {
+            counts.push(t!("diff.countEquations", n = doc.equations));
+        }
+        if !doc.comments.is_empty() {
+            counts.push(t!("diff.countComments", n = doc.comments.len()));
+        }
+        body_parts.push(t!("diff.overview", counts = counts.join(&list_separator)));
+    }
+
+    DiffSummary {
+        has_head: false,
+        unchanged: false,
+        format_only: false,
+        added_paragraphs: doc.paragraphs.len(),
+        removed_paragraphs: 0,
+        modified_paragraphs: 0,
+        media_added: doc.media.len(),
+        media_removed: 0,
+        media_modified: 0,
+        tables_delta: doc.tables as i64,
+        comments_delta: doc.comments.len() as i64,
+        equations_delta: doc.equations as i64,
+        changed_sections: headings.into_iter().take(MAX_SECTIONS_REPORTED).collect(),
+        sections: Vec::new(),
+        comments_added: doc.comments.iter().take(MAX_COMMENTS_REPORTED).map(comment_change).collect(),
+        comments_removed: Vec::new(),
+        comments_resolved: Vec::new(),
+        diff_text: diff_text.trim_end().to_string(),
+        suggested_subject,
+        suggested_body: body_parts.join("\n"),
+    }
+}
+
+fn assign_sections(paragraphs: &[Paragraph]) -> Vec<Option<String>> {
+    let mut current: Option<String> = None;
+    let mut result = Vec::with_capacity(paragraphs.len());
+    for para in paragraphs {
+        if para.heading {
+            current = Some(truncate_chars(&para.text, 32));
+        }
+        result.push(current.clone());
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_stats_line(
+    modified: usize,
+    added: usize,
+    removed: usize,
+    media_added: usize,
+    media_removed: usize,
+    media_modified: usize,
+    tables_delta: i64,
+    equations_delta: i64,
+    comments: &CommentChanges,
+) -> String {
+    let mut parts = Vec::new();
+    if modified > 0 {
+        parts.push(t!("diff.statModified", n = modified));
+    }
+    if added > 0 {
+        parts.push(t!("diff.statAdded", n = added));
+    }
+    if removed > 0 {
+        parts.push(t!("diff.statRemoved", n = removed));
+    }
+    if media_added > 0 {
+        parts.push(t!("diff.statPicturesAdded", n = media_added));
+    }
+    if media_removed > 0 {
+        parts.push(t!("diff.statPicturesRemoved", n = media_removed));
+    }
+    if media_modified > 0 {
+        parts.push(t!("diff.statPicturesReplaced", n = media_modified));
+    }
+    if tables_delta > 0 {
+        parts.push(t!("diff.statTablesAdded", n = tables_delta));
+    } else if tables_delta < 0 {
+        parts.push(t!("diff.statTablesRemoved", n = -tables_delta));
+    }
+    if equations_delta > 0 {
+        parts.push(t!("diff.statEquationsAdded", n = equations_delta));
+    } else if equations_delta < 0 {
+        parts.push(t!("diff.statEquationsRemoved", n = -equations_delta));
+    }
+    if !comments.added.is_empty() {
+        parts.push(t!("diff.statCommentsAdded", n = comments.added.len()));
+    }
+    if !comments.resolved.is_empty() {
+        parts.push(t!("diff.statCommentsResolved", n = comments.resolved.len()));
+    }
+    if !comments.removed.is_empty() {
+        parts.push(t!("diff.statCommentsRemoved", n = comments.removed.len()));
+    }
+    parts.join(&t!("diff.separator"))
+}
+
+/// Lists comment changes as `+ author: text` (added), `✓` (resolved) and `- ` (removed).
+fn comment_lines(comments: &CommentChanges) -> String {
+    let mut out = String::new();
+    let anonymous = t!("diff.anonymous");
+    for (mark, list) in [("+", &comments.added), ("✓", &comments.resolved), ("-", &comments.removed)] {
+        for change in list.iter().take(8) {
+            let author = if change.author.is_empty() { anonymous.as_str() } else { change.author.as_str() };
+            out.push_str(&t!("diff.commentLine", mark, author, text = change.text));
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn build_diff_text(
+    changed_sections: &[String],
+    stats_line: &str,
+    comments: &CommentChanges,
+    hunks: &[(Option<String>, Vec<&str>, Vec<&str>)],
+) -> String {
+    let mut out = String::new();
+    if !stats_line.is_empty() {
+        out.push_str(&t!("diff.statsLabel", stats = stats_line));
+        out.push('\n');
+    }
+    if !changed_sections.is_empty() {
+        out.push_str(&t!("diff.sectionsLabel", sections = changed_sections.join(&t!("diff.listSeparator"))));
+        out.push('\n');
+    }
+    if !comments.is_empty() {
+        out.push_str("\n## ");
+        out.push_str(&t!("diff.commentsHeading"));
+        out.push('\n');
+        out.push_str(&comment_lines(comments));
+    }
+    let mut used = out.chars().count();
+    let mut last_section: Option<&str> = None;
+    let mut omitted = 0usize;
+
+    for (index, (section, dels, ins)) in hunks.iter().enumerate() {
+        let mut block = String::new();
+        if section.as_deref() != last_section {
+            if let Some(sec) = section.as_deref() {
+                block.push_str("\n## ");
+                block.push_str(sec);
+                block.push('\n');
+            }
+            last_section = section.as_deref();
+        }
+        for line in dels {
+            block.push_str("- ");
+            block.push_str(&truncate_chars(line, MAX_PARAGRAPH_SNIPPET_CHARS));
+            block.push('\n');
+        }
+        for line in ins {
+            block.push_str("+ ");
+            block.push_str(&truncate_chars(line, MAX_PARAGRAPH_SNIPPET_CHARS));
+            block.push('\n');
+        }
+        let block_chars = block.chars().count();
+        if used + block_chars > MAX_DIFF_TEXT_CHARS {
+            omitted = hunks.len() - index;
+            break;
+        }
+        out.push_str(&block);
+        used += block_chars;
+    }
+    if omitted > 0 {
+        out.push('\n');
+        out.push_str(&t!("diff.hunksOmitted", n = omitted));
+    }
+    out.trim().to_string()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_local_suggestion(
+    changed_sections: &[String],
+    modified: usize,
+    added: usize,
+    removed: usize,
+    media_added: usize,
+    media_removed: usize,
+    media_modified: usize,
+    tables_delta: i64,
+    equations_delta: i64,
+    comments: &CommentChanges,
+    hunks: &[(Option<String>, Vec<&str>, Vec<&str>)],
+    stats_line: &str,
+) -> (String, String) {
+    let verb = if added > 0 && modified == 0 && removed == 0 {
+        t!("diff.verbAdd")
+    } else if removed > 0 && modified == 0 && added == 0 {
+        t!("diff.verbTrim")
+    } else {
+        t!("diff.verbUpdate")
+    };
+    let separator = t!("diff.separator");
+
+    let subject = if !changed_sections.is_empty() {
+        let shown = match changed_sections {
+            [only] => t!("diff.oneSection", name = truncate_chars(only, 14)),
+            [first, second, ..] => t!("diff.twoSections", first = truncate_chars(first, 14), second = truncate_chars(second, 14)),
+            [] => String::new(),
+        };
+        let suffix = if changed_sections.len() > 2 {
+            t!("diff.moreSections", n = changed_sections.len())
+        } else {
+            String::new()
+        };
+        let extra = if media_added > 0 && modified == 0 && added == 0 {
+            t!("diff.picturesAddedNote", n = media_added)
+        } else {
+            String::new()
+        };
+        format!("{}{suffix}{extra}", t!("diff.sectionSubject", verb, sections = shown))
+    } else if modified == 0 && added == 0 && removed == 0 {
+        if media_added > 0 || media_removed > 0 || media_modified > 0 {
+            t!("diff.subjectPictures")
+        } else if !comments.is_empty() {
+            let mut parts = Vec::new();
+            if !comments.added.is_empty() {
+                parts.push(t!("diff.commentsAddedShort", n = comments.added.len()));
+            }
+            if !comments.resolved.is_empty() {
+                parts.push(t!("diff.commentsResolvedShort", n = comments.resolved.len()));
+            }
+            if !comments.removed.is_empty() {
+                parts.push(t!("diff.commentsRemovedShort", n = comments.removed.len()));
+            }
+            t!("diff.subjectComments", parts = parts.join(&separator))
+        } else if tables_delta != 0 {
+            t!("diff.subjectTables")
+        } else if equations_delta != 0 {
+            t!("diff.subjectEquations")
+        } else {
+            t!("diff.subjectContent")
+        }
+    } else if let Some(first_added) = hunks.iter().find_map(|(_, _, ins)| ins.first().copied()) {
+        if modified + added + removed <= 2 {
+            t!("diff.subjectFirstAdded", verb, text = truncate_chars(first_added, 24))
+        } else {
+            t!("diff.subjectStats", stats = stats_line)
+        }
+    } else {
+        t!("diff.subjectStats", stats = stats_line)
+    };
+
+    let mut body = Vec::new();
+    if !changed_sections.is_empty() {
+        body.push(t!("diff.bodySections", sections = changed_sections.join(&t!("diff.listSeparator"))));
+    }
+    if !stats_line.is_empty() {
+        body.push(t!("diff.bodyStats", stats = stats_line));
+    }
+    if let Some(first) = comments.resolved.first().or_else(|| comments.added.first()) {
+        let text = truncate_chars(&first.text, 40);
+        body.push(if comments.resolved.is_empty() { t!("diff.bodyCommentAdded", text) } else { t!("diff.bodyCommentResolved", text) });
+    }
+    (truncate_chars(&subject, 52), body.join("\n"))
+}
+
+// ---- Bounded LCS / anchor diff ---------------------------------------------------------------
+
+fn diff_lines(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
+    let mut prefix = 0usize;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while prefix + suffix < old.len()
+        && prefix + suffix < new.len()
+        && old[old.len() - 1 - suffix] == new[new.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let mut ops = Vec::with_capacity(old.len().max(new.len()));
+    for idx in 0..prefix {
+        ops.push(DiffOp::Equal(idx, idx));
+    }
+
+    let old_mid = &old[prefix..old.len() - suffix];
+    let new_mid = &new[prefix..new.len() - suffix];
+    diff_middle(old_mid, new_mid, prefix, prefix, &mut ops);
+
+    for k in 0..suffix {
+        ops.push(DiffOp::Equal(old.len() - suffix + k, new.len() - suffix + k));
+    }
+    ops
+}
+
+fn diff_middle(old: &[&str], new: &[&str], old_offset: usize, new_offset: usize, out: &mut Vec<DiffOp>) {
+    if old.is_empty() {
+        for j in 0..new.len() {
+            out.push(DiffOp::Insert(new_offset + j));
+        }
+        return;
+    }
+    if new.is_empty() {
+        for i in 0..old.len() {
+            out.push(DiffOp::Delete(old_offset + i));
+        }
+        return;
+    }
+    if old.len().saturating_mul(new.len()) <= 1_000_000 {
+        lcs_diff(old, new, old_offset, new_offset, out);
+        return;
+    }
+
+    // Large rewrite fallback: anchor on unique matching lines (patience-style), then diff gaps.
+    let anchors = unique_lcs_anchors(old, new);
+    if anchors.is_empty() {
+        for i in 0..old.len() {
+            out.push(DiffOp::Delete(old_offset + i));
+        }
+        for j in 0..new.len() {
+            out.push(DiffOp::Insert(new_offset + j));
+        }
+        return;
+    }
+    let mut oi = 0usize;
+    let mut ni = 0usize;
+    for (ao, an) in anchors {
+        let gap_old = &old[oi..ao];
+        let gap_new = &new[ni..an];
+        if gap_old.len().saturating_mul(gap_new.len()) <= 250_000 {
+            lcs_diff(gap_old, gap_new, old_offset + oi, new_offset + ni, out);
+        } else {
+            for k in 0..gap_old.len() {
+                out.push(DiffOp::Delete(old_offset + oi + k));
+            }
+            for k in 0..gap_new.len() {
+                out.push(DiffOp::Insert(new_offset + ni + k));
+            }
+        }
+        out.push(DiffOp::Equal(old_offset + ao, new_offset + an));
+        oi = ao + 1;
+        ni = an + 1;
+    }
+    let tail_old = &old[oi..];
+    let tail_new = &new[ni..];
+    if tail_old.len().saturating_mul(tail_new.len()) <= 250_000 {
+        lcs_diff(tail_old, tail_new, old_offset + oi, new_offset + ni, out);
+    } else {
+        for k in 0..tail_old.len() {
+            out.push(DiffOp::Delete(old_offset + oi + k));
+        }
+        for k in 0..tail_new.len() {
+            out.push(DiffOp::Insert(new_offset + ni + k));
+        }
+    }
+}
+
+fn lcs_diff(old: &[&str], new: &[&str], old_offset: usize, new_offset: usize, out: &mut Vec<DiffOp>) {
+    let m = old.len();
+    let n = new.len();
+    let stride = n + 1;
+    let mut dp = vec![0u32; (m + 1) * stride];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i * stride + j] = if old[i] == new[j] {
+                dp[(i + 1) * stride + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)])
+            };
+        }
+    }
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < m && j < n {
+        if old[i] == new[j] {
+            out.push(DiffOp::Equal(old_offset + i, new_offset + j));
+            i += 1;
+            j += 1;
+        } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
+            out.push(DiffOp::Delete(old_offset + i));
+            i += 1;
+        } else {
+            out.push(DiffOp::Insert(new_offset + j));
+            j += 1;
+        }
+    }
+    while i < m {
+        out.push(DiffOp::Delete(old_offset + i));
+        i += 1;
+    }
+    while j < n {
+        out.push(DiffOp::Insert(new_offset + j));
+        j += 1;
+    }
+}
+
+fn unique_lcs_anchors(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
+    let mut old_pos: HashMap<&str, Option<usize>> = HashMap::new();
+    for (i, &line) in old.iter().enumerate() {
+        old_pos.entry(line).and_modify(|slot| *slot = None).or_insert(Some(i));
+    }
+    let mut new_pos: HashMap<&str, Option<usize>> = HashMap::new();
+    for (j, &line) in new.iter().enumerate() {
+        new_pos.entry(line).and_modify(|slot| *slot = None).or_insert(Some(j));
+    }
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for (i, &line) in old.iter().enumerate() {
+        if matches!(old_pos.get(line), Some(Some(oi)) if *oi == i) {
+            if let Some(Some(j)) = new_pos.get(line) {
+                pairs.push((i, *j));
+            }
+        }
+    }
+    if pairs.is_empty() {
+        return Vec::new();
+    }
+    // Longest increasing subsequence on `j` (new index).
+    let mut tails: Vec<usize> = Vec::new(); // indices into `pairs`
+    let mut prev: Vec<Option<usize>> = vec![None; pairs.len()];
+    for idx in 0..pairs.len() {
+        let j = pairs[idx].1;
+        let pos = tails.partition_point(|&tail_idx| pairs[tail_idx].1 < j);
+        if pos > 0 {
+            prev[idx] = Some(tails[pos - 1]);
+        }
+        if pos == tails.len() {
+            tails.push(idx);
+        } else {
+            tails[pos] = idx;
+        }
+    }
+    let mut result = Vec::with_capacity(tails.len());
+    let mut cur = tails.last().copied();
+    while let Some(idx) = cur {
+        result.push(pairs[idx]);
+        cur = prev[idx];
+    }
+    result.reverse();
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::docx::ZipWriter;
+
+    fn build_docx(document_xml: &str, styles_xml: Option<&str>, comments_xml: Option<&str>, media: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Vec::new());
+        let mut parts: Vec<(String, Vec<u8>)> = vec![
+            ("[Content_Types].xml".into(), b"<Types/>".to_vec()),
+            ("_rels/.rels".into(), b"<Relationships/>".to_vec()),
+            ("word/document.xml".into(), document_xml.as_bytes().to_vec()),
+        ];
+        if let Some(s) = styles_xml {
+            parts.push(("word/styles.xml".into(), s.as_bytes().to_vec()));
+        }
+        if let Some(c) = comments_xml {
+            parts.push(("word/comments.xml".into(), c.as_bytes().to_vec()));
+        }
+        for (name, bytes) in media {
+            parts.push(((*name).into(), bytes.to_vec()));
+        }
+        for (name, body) in parts {
+            let mut entry = zip.start_entry(&name).unwrap();
+            zip.write_entry(&mut entry, &body).unwrap();
+            zip.end_entry(entry).unwrap();
+        }
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn extracts_headings_paragraphs_entities_and_skips_deleted_text() {
+        let styles = r#"<w:styles><w:style w:styleId="a3"><w:name w:val="heading 1"/></w:style></w:styles>"#;
+        let doc = r#"<w:document><w:body>
+            <w:p><w:pPr><w:pStyle w:val="a3"/></w:pPr><w:r><w:t>第一章 引言 &amp; 背景</w:t></w:r></w:p>
+            <w:p><w:r><w:t>保留文字</w:t></w:r><w:del><w:r><w:delText>已删内容</w:delText></w:r></w:del><w:r><w:instrText>HYPERLINK</w:instrText></w:r></w:p>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>表格数据</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            <w:p><m:oMath><m:r><m:t>E=mc^2</m:t></m:r></m:oMath></w:p>
+        </w:body></w:document>"#;
+        let comments = r#"<w:comments><w:comment w:id="1"/><w:comment w:id="2"/></w:comments>"#;
+        let bytes = build_docx(doc, Some(styles), Some(comments), &[("word/media/image1.png", b"png1")]);
+        let content = extract_from_bytes(&bytes).unwrap();
+        assert_eq!(content.tables, 1);
+        assert_eq!(content.comments.len(), 2);
+        assert_eq!(content.equations, 1);
+        assert_eq!(content.media.len(), 1);
+        assert!(content.paragraphs[0].heading);
+        assert_eq!(content.paragraphs[0].text, "第一章 引言 & 背景");
+        assert_eq!(content.paragraphs[1].text, "保留文字");
+        assert_eq!(content.paragraphs[2].text, "表格数据");
+        assert_eq!(content.paragraphs[3].text, "E=mc^2");
+    }
+
+    #[test]
+    fn summarizes_initial_commit() {
+        let doc = r#"<w:document><w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>毕业论文开题报告</w:t></w:r></w:p>
+            <w:p><w:r><w:t>本文研究力学仿真优化方法。</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let bytes = build_docx(doc, None, None, &[("word/media/fig1.png", b"img")]);
+        let content = extract_from_bytes(&bytes).unwrap();
+        let summary = summarize(None, &content, false);
+        assert!(!summary.has_head);
+        assert_eq!(summary.added_paragraphs, 2);
+        assert_eq!(summary.media_added, 1);
+        assert_eq!(summary.suggested_subject, "文档初始化");
+        assert!(summary.suggested_body.contains("毕业论文开题报告"));
+        assert!(summary.suggested_body.contains("力学仿真优化方法"));
+        assert!(summary.diff_text.contains("[首次提交 / 初始版本]"));
+    }
+
+    #[test]
+    fn detects_section_scoped_edits_and_media_changes() {
+        let v1 = build_docx(
+            r#"<w:document><w:body>
+                <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1 引言</w:t></w:r></w:p>
+                <w:p><w:r><w:t>旧引言正文。</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>2 实验方法</w:t></w:r></w:p>
+                <w:p><w:r><w:t>采用标准试件。</w:t></w:r></w:p>
+            </w:body></w:document>"#,
+            None,
+            None,
+            &[("word/media/image1.png", b"old")],
+        );
+        let v2 = build_docx(
+            r#"<w:document><w:body>
+                <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1 引言</w:t></w:r></w:p>
+                <w:p><w:r><w:t>旧引言正文。</w:t></w:r></w:p>
+                <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>2 实验方法</w:t></w:r></w:p>
+                <w:p><w:r><w:t>采用改进型复合试件。</w:t></w:r></w:p>
+                <w:p><w:r><w:t>补充了温度控制说明。</w:t></w:r></w:p>
+            </w:body></w:document>"#,
+            None,
+            Some(r#"<w:comments><w:comment w:id="0"/></w:comments>"#),
+            &[("word/media/image1.png", b"old"), ("word/media/image2.png", b"new")],
+        );
+        let c1 = extract_from_bytes(&v1).unwrap();
+        let c2 = extract_from_bytes(&v2).unwrap();
+        let summary = summarize(Some(&c1), &c2, false);
+        assert!(summary.has_head);
+        assert!(!summary.format_only);
+        assert_eq!(summary.modified_paragraphs, 1);
+        assert_eq!(summary.added_paragraphs, 1);
+        assert_eq!(summary.removed_paragraphs, 0);
+        assert_eq!(summary.media_added, 1);
+        assert_eq!(summary.comments_delta, 1);
+        assert_eq!(summary.changed_sections, vec!["2 实验方法"]);
+        assert!(summary.suggested_subject.contains("2 实验方法"));
+        assert!(summary.diff_text.contains("- 采用标准试件。"));
+        assert!(summary.diff_text.contains("+ 采用改进型复合试件。"));
+    }
+
+    #[test]
+    fn detects_format_only_changes() {
+        let v1 = build_docx(r#"<w:document><w:body><w:p><w:r><w:t>同样的文字</w:t></w:r></w:p></w:body></w:document>"#, None, None, &[]);
+        let v2 = build_docx(
+            r#"<w:document><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>同样的文字</w:t></w:r></w:p></w:body></w:document>"#,
+            None,
+            None,
+            &[],
+        );
+        let summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2).unwrap(), false);
+        assert!(summary.format_only);
+        assert_eq!(summary.suggested_subject, "调整格式与排版");
+    }
+
+    #[test]
+    fn reads_flat_opc_word_open_xml_snapshot() {
+        let opc = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+          <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/xml">
+            <pkg:xmlData>
+              <w:document><w:body>
+                <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>未保存章节</w:t></w:r></w:p>
+                <w:p><w:r><w:t>刚写完的一段草稿。</w:t></w:r></w:p>
+              </w:body></w:document>
+            </pkg:xmlData>
+          </pkg:part>
+          <pkg:part pkg:name="/word/media/image1.png" pkg:contentType="image/png">
+            <pkg:binaryData>iVBORw0KGgo=</pkg:binaryData>
+          </pkg:part>
+        </pkg:package>"#;
+        let doc = extract_from_bytes(opc.as_bytes()).unwrap();
+        assert_eq!(doc.paragraphs.len(), 2);
+        assert!(doc.paragraphs[0].heading);
+        assert_eq!(doc.paragraphs[1].text, "刚写完的一段草稿。");
+        assert_eq!(doc.media.len(), 1);
+    }
+
+    #[test]
+    fn large_diff_is_truncated_cleanly() {
+        let mut old_xml = String::from("<w:document><w:body>");
+        let mut new_xml = String::from("<w:document><w:body>");
+        for idx in 0..80 {
+            old_xml.push_str(&format!("<w:p><w:r><w:t>旧段落 {idx}：{}</w:t></w:r></w:p>", "甲".repeat(80)));
+            new_xml.push_str(&format!("<w:p><w:r><w:t>新段落 {idx}：{}</w:t></w:r></w:p>", "乙".repeat(80)));
+        }
+        old_xml.push_str("</w:body></w:document>");
+        new_xml.push_str("</w:body></w:document>");
+        let c1 = extract_from_bytes(&build_docx(&old_xml, None, None, &[])).unwrap();
+        let c2 = extract_from_bytes(&build_docx(&new_xml, None, None, &[])).unwrap();
+        let summary = summarize(Some(&c1), &c2, false);
+        assert!(summary.diff_text.chars().count() <= MAX_DIFF_TEXT_CHARS + 60);
+    }
+
+    fn comment(id: &str, author: &str, para: &str, text: &str) -> String {
+        format!(r#"<w:comment w:id="{id}" w:author="{author}"><w:p w14:paraId="{para}"><w:r><w:t>{text}</w:t></w:r></w:p></w:comment>"#)
+    }
+
+    #[test]
+    fn reports_comment_content_resolution_and_section_stats() {
+        let body = r#"<w:document><w:body>
+            <w:p><w:r><w:t>摘要文字。</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1 引言</w:t></w:r></w:p>
+            <w:p><w:r><w:t>引言正文。</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let edited = r#"<w:document><w:body>
+            <w:p><w:r><w:t>摘要文字（修订）。</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1 引言</w:t></w:r></w:p>
+            <w:p><w:r><w:t>引言正文。</w:t></w:r></w:p>
+            <w:p><w:r><w:t>新增一段。</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let old_comments = format!(
+            "<w:comments>{}{}</w:comments>",
+            comment("0", "导师", "1A2B3C4D", "请补充文献"),
+            comment("1", "同学", "00000001", "这句有歧义")
+        );
+        let new_comments = format!(
+            "<w:comments>{}{}</w:comments>",
+            comment("3", "导师", "1A2B3C4D", "请补充文献"),
+            comment("4", "导师", "00000002", "图 2 &amp; 表 1 不一致")
+        );
+        let extended = br#"<w15:commentsEx><w15:commentEx w15:paraId="1a2b3c4d" w15:done="1"/></w15:commentsEx>"#;
+        let v1 = build_docx(body, None, Some(&old_comments), &[]);
+        let v2 = build_docx(edited, None, Some(&new_comments), &[("word/commentsExtended.xml", extended)]);
+        let c1 = extract_from_bytes(&v1).unwrap();
+        let c2 = extract_from_bytes(&v2).unwrap();
+        assert_eq!(c2.comments[0], Comment { author: "导师".into(), text: "请补充文献".into(), resolved: true });
+        let summary = summarize(Some(&c1), &c2, false);
+        assert_eq!(summary.comments_resolved, vec![CommentChange { author: "导师".into(), text: "请补充文献".into() }]);
+        assert_eq!(summary.comments_added, vec![CommentChange { author: "导师".into(), text: "图 2 & 表 1 不一致".into() }]);
+        assert_eq!(summary.comments_removed, vec![CommentChange { author: "同学".into(), text: "这句有歧义".into() }]);
+        assert_eq!(
+            summary.sections,
+            vec![
+                SectionChange { title: leading_section(), added: 0, removed: 0, modified: 1 },
+                SectionChange { title: "1 引言".into(), added: 1, removed: 0, modified: 0 },
+            ]
+        );
+        assert!(summary.diff_text.contains("✓ 导师：请补充文献"));
+        assert!(summary.diff_text.contains("- 同学：这句有歧义"));
+        assert!(summary.diff_text.contains("解决 1 条批注"));
+    }
+
+    #[test]
+    fn comment_only_change_is_not_format_only() {
+        let body = r#"<w:document><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>"#;
+        let old = build_docx(body, None, Some(&format!("<w:comments>{}</w:comments>", comment("0", "甲", "AA", "旧意见"))), &[]);
+        let new = build_docx(body, None, Some(&format!("<w:comments>{}</w:comments>", comment("0", "甲", "AA", "新意见"))), &[]);
+        let summary = summarize(Some(&extract_from_bytes(&old).unwrap()), &extract_from_bytes(&new).unwrap(), false);
+        assert!(!summary.format_only);
+        assert_eq!(summary.comments_delta, 0);
+        assert_eq!(summary.suggested_subject, "处理批注（新增 1 条，删除 1 条）");
+    }
+}

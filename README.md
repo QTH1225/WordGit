@@ -14,6 +14,12 @@
 </p>
 
 <p align="center">
+  <strong>简体中文</strong> ·
+  <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <a href="https://qth1225.github.io/WordGit/"><strong>官网与在线手册</strong></a> ·
   <a href="#界面展示">界面展示</a> ·
   <a href="#安装与环境要求">下载安装</a> ·
   <a href="#快速上手">快速上手</a> ·
@@ -22,85 +28,90 @@
   <a href="#项目结构">项目结构</a>
 </p>
 
-WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你可以在编辑器里提交修改、查看历史、合并返稿，也可以通过 GitHub 或 Gitee 与协作者同步。
+WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你可以在编辑器里提交修改、查看历史、合并返稿，也可以通过 GitHub、Gitee 或自建的 Gitea / GitLab 与协作者同步。
 
 - **版本历史**：在提交图中查看分支和旧版，选择提交后预览、对比或恢复。
 - **返稿审阅**：基于送审版本生成修订合并稿，在侧栏处理批注和修订。原始返稿与合并结果都可在提交图中追溯。
 - **多人协作**：一份稿件关联一个远程仓库。双方都有修改时，可以在合并稿里确认后再提交。
+- **项目管理**：把文件夹设为项目后，其中多个目录下的多份稿件共用一个仓库和一个远程仓库，各自保留独立的分支与版本，可一次获取或推送整个项目，也可批量提交多份稿件。
 
 > [!CAUTION]
 > 您是自己文档项目的**唯一负责人**。<br>因此对于文档的重要修改以及关键项目节点，您应该**提前备份**，避免插件问题造成的损失或者数据丢失。<br>开发者不对因软件 Bug、意外崩溃、系统环境异常或用户误操作导致的文档损坏、内容丢失或历史记录破坏承担任何责任。
 
 ## 界面展示
 
-<table width="100%">
+<p align="center">
+  <a href="docs/assets/word-overview.png"><img src="docs/assets/word-overview.png" alt="WordGit 完整 Word 编辑器全景（顶部功能区、左侧项目侧栏、正文修订与右侧提交图）" width="100%"></a>
+</p>
+
+<table>
   <tr>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>批&#8288;注&#8288;与&#8288;修&#8288;订</strong><br>
       查看批注和修订，按类型筛选，点击记录跳转到正文。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/review-pane.png"><img src="docs/assets/review-pane.png" alt="WordGit 批注与修订" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/review-pane.png"><img src="docs/assets/review-pane.png" alt="WordGit 批注与修订" width="240"></a>
     </td>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>提&#8288;交&#8288;图&#8288;与&#8288;远&#8288;程&#8288;协&#8288;作</strong><br>
       查看分支、提交记录和同步状态，可预览旧版或对比当前稿。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/commit-graph.png"><img src="docs/assets/commit-graph.png" alt="WordGit 提交图与远程协作" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/commit-graph.png"><img src="docs/assets/commit-graph.png" alt="WordGit 提交图与远程协作" width="240"></a>
     </td>
   </tr>
   <tr>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>提&#8288;交&#8288;版&#8288;本</strong><br>
       填写提交标题和可选说明，保存当前稿的一个版本。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/commit-dialog.png"><img src="docs/assets/commit-dialog.png" alt="WordGit 提交版本" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/commit-dialog.png"><img src="docs/assets/commit-dialog.png" alt="WordGit 提交版本" width="240"></a>
     </td>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>新&#8288;建&#8288;分&#8288;支</strong><br>
       从提交图选择起始版本，再创建分支。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/create-branch-dialog.png"><img src="docs/assets/create-branch-dialog.png" alt="WordGit 新建分支" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/create-branch-dialog.png"><img src="docs/assets/create-branch-dialog.png" alt="WordGit 新建分支" width="240"></a>
     </td>
   </tr>
   <tr>
-    <td width="19%" align="left" valign="middle">
+    <td width="128" align="left" valign="middle">
       <strong>返&#8288;稿&#8288;合&#8288;并</strong><br>
       选定返稿文件和送审版本，生成修订合并稿。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/review-merge-dialog.png"><img src="docs/assets/review-merge-dialog.png" alt="WordGit 返稿合并" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/review-merge-dialog.png"><img src="docs/assets/review-merge-dialog.png" alt="WordGit 返稿合并" width="240"></a>
     </td>
-    <td width="19%" align="left" valign="middle">
-      <strong>关&#8288;联&nbsp;GitHub&nbsp;仓&#8288;库</strong><br>
-      填写仓库地址和远程分支，连接协作仓库。
+    <td width="128" align="left" valign="middle">
+      <strong>关&#8288;联&#8288;远&#8288;程&#8288;仓&#8288;库</strong><br>
+      填写仓库地址和远程分支，连接 GitHub、Gitee 或自建 Git 服务器上的协作仓库。
     </td>
-    <td width="31%" align="center" valign="middle">
-      <a href="docs/assets/link-repository-dialog.png"><img src="docs/assets/link-repository-dialog.png" alt="WordGit 关联 GitHub 仓库" width="100%"></a>
+    <td width="240" align="center" valign="middle">
+      <a href="docs/assets/link-repository-dialog.png"><img src="docs/assets/link-repository-dialog.png" alt="WordGit 关联远程仓库" width="240"></a>
     </td>
   </tr>
 </table>
 
 ## 安装与环境要求
 
-从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载对应的安装包。Windows 安装包可部署 Word 和 WPS 文字加载项，Linux x86_64 包适用于 WPS 文字。
+从 [在线下载中心（支持切换版本直装）](https://qth1225.github.io/WordGit/guide/installation) 或 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 直接下载对应系统的安装包：
 
-| 平台 | 安装包 | 安装入口 |
+| 平&#8288;台 | 直&#8288;连&#8288;下&#8288;载&#8288;安&#8288;装&#8288;包&#8288;（v0.15.0） | 安&#8288;装&#8288;入&#8288;口 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | `WordGit-0.14.0-Setup.exe` 或 `WordGit-0.14.0-windows.zip` | 图形安装程序或 [WPS 独立安装](docs/WPS.md#安装windows) |
-| Linux x86_64 | `WordGit-0.14.0-linux-x86_64.tar.gz` | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
-| macOS 12+（Apple Silicon / Intel） | `WordGit-0.14.0-macos-universal.tar.gz` | 适用于 WPS 文字。解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装说明](docs/MACOS.md) |
+| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.15.0-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-Setup.exe) 或 [`WordGit-0.15.0-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-windows.zip) | 双击图形安装程序，或查看 [WPS 独立安装](docs/WPS.md#安装windows) |
+| Linux&nbsp;x86_64 | [`WordGit-0.15.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-linux-x86_64.tar.gz) | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
+| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.15.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-macos-universal.tar.gz) | 解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装](docs/MACOS.md) |
 
 ### Windows 安装要求
 
-| 环境 | 要求 |
+| 环&#8288;境 | 要&#8288;求 |
 | --- | --- |
-| 系统 | Windows 10 / 11 x64 |
+| 系&#8288;统 | Windows 10 / 11 x64 |
 | 编&#8288;辑&#8288;器 | 图形安装程序要求安装桌面版 Microsoft Word，可同时部署 WPS 文字加载项。仅使用 WPS 时见 [WPS 独立安装](docs/WPS.md#安装windows) |
-| Git | [Git for Windows 2.51+](https://git-scm.com/install/windows) |
+| Git | 无需单独安装。电脑上已有 Git 2.46+ 时直接使用；否则安装程序会自动下载精简版 MinGit（约 50 MB，优先华为云 / npmmirror 国内镜像，校验 SHA-256，只供 WordGit 使用）。离线电脑可在安装程序中点击“离线安装 Git”，选择在别处下载好的 `MinGit-*-64-bit.zip` |
 | 运&#8288;行&#8288;时 | [.NET Framework 4.8+](https://dotnet.microsoft.com/download/dotnet-framework/net48) |
 
 版本历史、分支、返稿合并和远程同步由随安装包部署的 Rust 内核 `wordgit.exe` 完成。安装后会启动内核，内核退出后可由 Word 自动拉起。Windows 内核已静态链接 VC++ 运行库，安装包无需另外安装 VC++ 运行库或 Rust 工具链。
@@ -111,7 +122,7 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 4. 阅读 [插件使用免责声明](docs/INSTALL-DISCLAIMER.md)。同意后勾选 **我同意**，点击 **继续安装**。
 5. 重新打开 Word，进入顶部 **WordGit** 选项卡。选项卡缺失时可按文档排查。 [加载项排查](#没有看到-wordgit-选项卡时)
 
-ZIP 包的用法相同。完整解压 `WordGit-0.14.0-windows.zip`，运行其中的 `WordGit.Setup.exe`。也可以双击 `Install.cmd` 安装或用 `Check.cmd` 检查环境。
+ZIP 包的用法相同。完整解压 `WordGit-0.15.0-windows.zip`，运行其中的 `WordGit.Setup.exe`。也可以双击 `Install.cmd` 安装或用 `Check.cmd` 检查环境。
 
 安装作用于当前 Windows 用户。升级时直接运行新版安装程序，已有提交、分支和审阅稿继续保留。卸载可从 Windows“已安装的应用”或安装程序进入，历史数据也会保留。
 
@@ -128,10 +139,10 @@ WordGit 是 Word 的 COM 加载项，**不需要在 Word 里手动添加文件**
 
 安装程序只写当前用户（HKCU）的注册表，不需要管理员权限：
 
-| 注册项 | 作用 |
+| 注&#8288;册&#8288;项 | 作&#8288;用 |
 | --- | --- |
 | `Software\Classes\CLSID\{C5707F76-F46F-4A11-800B-18E7D98377D3}` 与 `WordGit.Connect` | 把插件登记为 COM 组件，指向 `%LOCALAPPDATA%\WordGit\app\WordGit.<版本>.<哈希>.dll`。 |
-| `Software\Classes\CLSID\{F55EC3C1-B725-4ED8-9CA6-ED51D07C3361}` 与 `WordGit.HistoryPane` | 右侧“批注、修订与提交”窗格的控件。 |
+| `Software\Classes\CLSID\{F55EC3C1-B725-4ED8-9CA6-ED51D07C3361}` 与 `WordGit.HistoryPane` | 右侧“提交图”任务窗格的控件。 |
 | `Software\Microsoft\Office\Word\Addins\WordGit.Connect` | 告诉 Word 有这个加载项；`LoadBehavior = 3` 表示 Word 启动时自动载入。 |
 
 安装程序会读取 `WINWORD.EXE` 判断 Word 是 32 位还是 64 位，再写入对应的注册表视图，所以两种 Word 使用同一个安装包。
@@ -148,14 +159,14 @@ WordGit 是 Word 的 COM 加载项，**不需要在 Word 里手动添加文件**
 
 ### 没有看到 WordGit 选项卡时
 
-| 情况 | 处理 |
+| 情&#8288;况 | 处&#8288;理 |
 | --- | --- |
-| 加载项被取消勾选 | **文件 → 选项 → 加载项**，底部“管理”选择 **COM 加载项** → **转到**，勾选 **WordGit** → **确定**。 |
-| 被 Word 自动禁用（Word 启动时崩溃或加载过慢后会这样做） | 同一页面“管理”选择 **禁用项目** → **转到**，选中 WordGit → **启用**，然后重启 Word，再按上一行勾选。 |
-| 环境不完整 | 双击 ZIP 包中的 `Check.cmd`，或在安装程序中点击“检查环境”，确认 Word、Git for Windows 与 .NET Framework 4.8；缺什么装什么，再重新运行安装程序。 |
-| 单位电脑开启了“要求应用程序加载项由受信任的发布者签名” | 当前安装包未做代码签名，会被该策略拦截（位置：**文件 → 选项 → 信任中心 → 信任中心设置 → 加载项**）。这项通常由管理员统一设置，需请管理员放行。 |
-| 以安全模式启动 Word（如 `winword /safe`） | 安全模式不载入任何加载项，请正常启动 Word。 |
-| 刚升级完 | 确认已关闭所有 Word 窗口后再运行新版安装程序；仍不出现时重新运行一次 **安装 / 更新**。 |
+| 加&#8288;载&#8288;项&#8288;被&#8288;取&#8288;消&#8288;勾&#8288;选 | **文件 → 选项 → 加载项**，底部“管理”选择 **COM 加载项** → **转到**，勾选 **WordGit** → **确定**。 |
+| 被&nbsp;Word&nbsp;自&#8288;动&#8288;禁&#8288;用<br>（启&#8288;动&#8288;崩&#8288;溃&#8288;或&#8288;加&#8288;载&#8288;过&#8288;慢） | 同一页面“管理”选择 **禁用项目** → **转到**，选中 WordGit → **启用**，然后重启 Word，再按上一行勾选。 |
+| 环&#8288;境&#8288;不&#8288;完&#8288;整 | 双击 ZIP 包中的 `Check.cmd`，或在安装程序中点击“检查环境”，确认 Word 与 .NET Framework 4.8；缺什么装什么，再重新运行安装程序。Git 下载失败时，可在 Word 或 WPS（Windows）的 **设置 → 更新与诊断 → 安装 / 修复 Git** 重新下载或选择本地压缩包。 |
+| 单&#8288;位&#8288;开&#8288;启&#8288;签&#8288;名&#8288;策&#8288;略<br>（要&#8288;求&#8288;受&#8288;信&#8288;任&#8288;发&#8288;布&#8288;者&#8288;签&#8288;名） | 当前安装包未做代码签名，会被该策略拦截（位置：**文件 → 选项 → 信任中心 → 信任中心设置 → 加载项**）。这项通常由管理员统一设置，需请管理员放行。 |
+| 安&#8288;全&#8288;模&#8288;式&#8288;启&#8288;动&nbsp;Word<br>（如 `winword /safe`） | 安全模式不载入任何加载项，请正常启动 Word。 |
+| 刚&#8288;升&#8288;级&#8288;完 | 确认已关闭所有 Word 窗口后再运行新版安装程序；仍不出现时重新运行一次 **安装 / 更新**。 |
 
 不要在“COM 加载项”对话框中用 **添加** 按钮浏览 WordGit 的 DLL：.NET 编写的加载项需要上面的注册表登记，直接添加 DLL 文件无效。
 
@@ -175,16 +186,16 @@ WPS 文字用户可在 **工具 → WPS 加载项** 查看 WordGit 的启用状�
 
 ## 功能区
 
-| 分组 | 用法 |
+| 分&#8288;组 | 用&#8288;法 |
 | --- | --- |
-| 本地提交 | 提交当前稿，在**提交图**中查看历史、预览旧版或对比当前稿。 |
-| 分支 | 从一个提交新建分支。工作完成后，合并分支并清理已合入的其他分支。 |
-| 比较与审阅 | **对比版本**支持比较当前稿和旧版，按住 Ctrl 可选两个历史版本。收到审阅稿后用**返稿合并**。 |
-| 远程协作 | **关联仓库**连接当前稿，**克隆稿件**将仓库历史还原为本地 DOCX。日常用**获取**查看远程进展，用**拉取**合入远程修改，再**推送**本地提交。 |
-| 取回版本 | **另存旧版**生成新文件，**恢复旧版**写回当前稿并生成一条新提交。 |
-| 关于与更新 | 查看当前版本、检查更新或迁移数据目录。关于窗口可单独开启 Beta 更新提醒。 |
+| 提&#8288;交&#8288;与&#8288;审&#8288;阅 | 提交当前稿，在**提交图**中查看历史；收到审阅稿后用**返稿合并**，用**对比版本**比较当前稿和旧版（按住 Ctrl 可选两版）。 |
+| 分&#8288;支 | 从任意提交**新建分支**；通过右侧紧凑按钮**切换分支**、**合并分支**，或**删除分支**清理已合入分支。 |
+| 历&#8288;史&#8288;旧&#8288;版 | **预览版本**只读查看旧版，**另存旧版**导出为新文件，**恢复旧版**写回当前稿并生成新提交。 |
+| 项&#8288;目&#8288;管&#8288;理 | **项目侧栏**在左侧浏览项目目录与已打开文档，**项目概览**将文件夹设为多稿件项目并集中查看状态、批量提交与同步。 |
+| 远&#8288;程&#8288;协&#8288;作 | 日常用**拉取**合入远程修改、用**推送**上传本地提交；紧凑入口提供**获取**、**关联仓库**和**克隆仓库**。 |
+| WordGit | 点击 **设置** 打开 5 页统一设置中心：切换中英界面语言（Word 内实时生效）与深浅色主题、分别勾选启动默认展开项目侧栏或提交图、填写提交署名与防丢提醒、配置并测试 AI 摘要、查看空间占用/清理临时缓存/迁移数据目录、检查更新/修复 Git/导出诊断包，以及查看关于信息与恢复默认设置。 |
 
-在右侧窗格点击批注或修订即可跳到正文。处理一条修订后会定位到下一条，合并稿审阅完毕后点 **完成合并**。 [使用说明](docs/USAGE.md)
+在右侧窗格点击批注或修订即可跳到正文。处理一条修订后会定位到下一条，合并稿审阅完毕后点 **完成合并**。当前稿有未提交修改且距上次提交超过设定时间（默认 60 分钟）时，侧栏会温和提醒提交。 [使用说明](docs/USAGE.md)
 
 ## 项目结构
 
@@ -193,42 +204,41 @@ WordGit/
 ├─ crates/
 │  ├─ wordgit-core/     版本历史内核：分块快照、分支、返稿合并、远程同步与崩溃恢复
 │  └─ wordgit/          本地服务 wordgit.exe：HTTP 接口、安装与命令行
-├─ src/                 Word 界面插件、侧栏，以及 Word 原生对比与修订合并
-├─ addin-wps/           WPS 文字 JS 加载项
-├─ packaging/           独立安装程序及其界面验证
+├─ addins/
+│  ├─ word/             Word .NET COM 插件、侧栏，以及原生对比与修订合并
+│  ├─ wps/              WPS 文字 JS 加载项（Win / Linux / macOS）
+│  └─ installer/        Windows 独立安装程序及其界面验证
+├─ shared/              功能区唯一定义（ribbon.json）与多语言资源（i18n/zh-CN、en）
 ├─ tests/               内核联调、界面、侧栏首帧和安装测试
 ├─ docs/
 │  ├─ assets/           README 图片资源
 │  ├─ USAGE.md          完整使用流程
 │  ├─ DEVELOPMENT.md    构建、测试和开发说明
 │  ├─ WPS.md            WPS 文字加载项说明
+│  ├─ MACOS.md          macOS 安装与使用说明
 │  └─ RELEASING.md      打包、发布与验证记录
-├─ .github/             CI、CodeQL、PR 与 Issue 模板
+├─ website/             官方网站与在线使用手册（VitePress，自动部署至 GitHub Pages）
+├─ docker/              Linux 开发容器与 WPS 端到端测试环境
+├─ .github/             CI、CodeQL、Pages 自动部署、CONTRIBUTING 与 PR/Issue 模板
 ├─ scripts/
-│  ├─ build.ps1          编译内核与界面插件并运行测试
-│  ├─ package.ps1        打包 Windows EXE 和 ZIP
-│  ├─ install.ps1        安装、升级和卸载
-│  ├─ Install.cmd、Check.cmd、Uninstall.cmd
-│  ├─ dev.ps1、dev.sh    在 Linux 开发容器中检查、测试和打包（与 CI 相同）
-│  └─ Linux 打包、发布说明生成和 GitHub 发布脚本
-├─ docker/
-│  ├─ dev/              Linux 开发容器（版本取自仓库根目录的版本文件）
-│  └─ wps-linux/        Linux WPS 文字端到端测试环境
-├─ bin/                 编译与测试输出（生成）
-├─ dist/                发布包（生成）
-├─ Cargo.toml、Cargo.lock、rust-toolchain.toml、.node-version、.python-version
-├─ README.md
+│  ├─ build.ps1         编译内核与界面插件并运行测试
+│  ├─ package.ps1       打包 Windows EXE 和 ZIP
+│  ├─ install.ps1       安装、升级和卸载
+│  ├─ toolchains/       固定 Node / Python / MinGit 版本配置
+│  └─ Linux / macOS 打包、发布说明生成和 GitHub 发布脚本
+├─ Cargo.toml、Cargo.lock、rust-toolchain.toml
+├─ README.md、README.en.md、CHANGELOG.md
 └─ LICENSE
 ```
 
 `crates/wordgit-core` 负责与 Git 仓库打交道的一切：分块快照、提交、分支、返稿合并、远程同步、存储整理和崩溃恢复；`crates/wordgit` 把它包装成本地 HTTP 服务（只监听 `127.0.0.1`，口令写在 `%LOCALAPPDATA%\WordGit\service.json`）。Word 与 WPS 的加载项都只是这个服务的客户端。
 
-`src/` 中的主要模块：
+`addins/word/` 中的主要模块：
 
 <details>
 <summary>查看 Word 加载项的源码模块</summary>
 
-| 文件 | 职责 |
+| 文&#8288;件 | 职&#8288;责 |
 | --- | --- |
 | `AddIn.cs` | 插件入口、WordGit 功能区和各项操作的流程，经本地服务调用内核。 |
 | `ServiceClient.cs`、`ServiceModels.cs` | 发现服务端口与口令、请求重试，以及请求与响应的数据模型。 |
@@ -239,21 +249,23 @@ WordGit/
 | `ReturnReviewDecisions.cs`、`ReviewCommentStatus.cs`、`TrackedReviewSnapshot.cs` | 多次返稿合并的接受/拒绝处理、批注状态恢复与修订追踪。 |
 | `RemoteDialog.cs`、`ImportReviewDialog.cs` | 远程连接、返稿导入与合并选项。 |
 | `Dialogs.cs`、`DialogPlacement.cs` | 提交标题和详细内容、分支和历史操作对话框、居中显示的进度窗口。 |
-| `AppInfo.cs`、`AboutDialog.cs`、`UpdateChecker.cs` | 版本信息、作者链接和更新检查。 |
+| `AppInfo.cs`、`AboutDialog.cs`、`UpdateChecker.cs` | 版本信息、作者链接、更新检查与导出诊断包。 |
+| `SettingsDialog.cs` | 5 页统一设置中心：常规与外观（语言/主题/启动默认侧栏/署名/防丢提醒）、AI 摘要、存储与维护、更新与诊断、关于与恢复默认，经内核读写共用设置。 |
 
 </details>
 
 ## 数据位置与备份
 
-| 目录 | 内容 |
+| 目&#8288;录 | 内&#8288;容 |
 | --- | --- |
 | `%LOCALAPPDATA%\WordGit\app` | 界面插件、Rust 内核 `wordgit.exe` 和安装维护程序。 |
 | `%LOCALAPPDATA%\WordGit\service.json` | 内核当前端口与口令；加载项据此连接，两处不一致时重启编辑器即可。 |
+| `%LOCALAPPDATA%\WordGit\settings.json` | Word 与 WPS 共用的设置；AI 摘要的 API Key 用 Windows DPAPI 加密，绑定当前用户。 |
 | `<数据目录>\repositories` | 稿件的 Git 历史仓库。默认数据目录是 `%LOCALAPPDATA%\WordGit`。 |
 | `%LOCALAPPDATA%\WordGit\sessions` | 预览、对比和合并审阅文件；一天前的残留会自动清理。 |
 | `%LOCALAPPDATA%\WordGit\logs` | 出错记录 `wordgit.log`（超过 1 MB 自动轮转），反馈问题时请附上。日志中的用户目录写作 `%USERPROFILE%`。 |
 
-在 Word 或 WPS 的 **WordGit → 数据目录** 中可以更改存放位置。WordGit 会校验并迁移全部历史，Word 和 WPS 共用这项设置。正在使用的审阅稿和预览继续保存在 `sessions`。
+在 Word 或 WPS 的 **WordGit → 设置 → 存储与维护** 中可以查看空间占用、一键清理临时缓存或更改历史存放位置。WordGit 会校验并迁移全部历史，Word 和 WPS 共用这项设置。正在使用的审阅稿和预览继续保存在 `sessions`。
 
 历史按稿件的完整路径关联。稿件改名或移动后会对应新的历史位置，原历史仓库仍保留。
 
@@ -295,14 +307,23 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1 -T
 
 ## 贡献与反馈
 
-- **报告问题**时请附上 WordGit 版本、操作系统、Word 或 WPS 版本，以及复现步骤和报错。与特定文档有关时，可附一份可共享的测试稿。 [提交 Issue](https://github.com/QTH1225/WordGit/issues/new/choose)
-- **提交改进**时可以补充功能、修复问题或改进文档。Pull Request 中请说明改动和验证方式。 [开发说明](docs/DEVELOPMENT.md)
+- **报告问题**时请附上 WordGit 版本、操作系统、Word 或 WPS 版本，以及复现步骤和报错。最方便的是在 **设置 → 更新与诊断** 中点击 **导出诊断包**，把生成的脱敏 `.zip` 一起附上（已去除用户目录、令牌、API Key 和远程地址中的登录信息，不含稿件内容）。与特定文档有关时，可附一份可共享的测试稿。 [提交 Issue](https://github.com/QTH1225/WordGit/issues/new/choose)
+- **提交改进**时可以补充功能、修复问题或改进文档。Pull Request 流程与开发约定请见 [CONTRIBUTING.md](.github/CONTRIBUTING.md) 与 [开发说明](docs/DEVELOPMENT.md)。
 
 ## 许可证
 
 Copyright (C) 2026 QTH1225。
 
 本项目采用 GNU General Public License v3.0（SPDX：`GPL-3.0-only`）。使用、修改和再分发遵循 [LICENSE](LICENSE)。分发安装包时，同时提供对应版本的完整源码和构建脚本。
+
+## 赞赏与支持
+
+WordGit 是完全免费且开源的项目。如果它帮你节省了改稿、回溯历史或合并返稿的时间，欢迎点一个 Star，或微信扫码请作者喝杯咖啡，感谢支持！
+
+<p align="center">
+  <img src="docs/assets/sponsor-qr.jpg" alt="微命书生的赞赏码" width="360">
+</p>
+
 
 ## Star History
 

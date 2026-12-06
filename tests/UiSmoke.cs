@@ -15,6 +15,8 @@ namespace WordGit
             try
             {
                 Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                PaneTheme.Override = PaneTheme.Light;
                 // The pane talks to the core; keep it away from real history.
                 if (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WORDGIT_HOME")))
                     Environment.SetEnvironmentVariable("WORDGIT_HOME", Path.Combine(Path.GetTempPath(), "wordgit-ui-" + Guid.NewGuid().ToString("N")));
@@ -29,46 +31,58 @@ namespace WordGit
                     RevisionFor(three, new[] { four }, day.AddMinutes(-8), "导师审阅版", "review"),
                     RevisionFor(four, new string[0], day.AddHours(-1), "初稿", "v0.1")
                 };
+                var graph = KernelGraph(items);
+                VerifyKernelGraph(graph);
                 VerifyCommitDialog(args[0]);
                 VerifyDialogPlacement();
+                VerifyWorkspaceCloseDialog(args[0]);
                 VerifyDataDirectoryDialog(args[0]);
-                using (var history = new HistoryDialog("论文独创性声明.docx", items, true, one, "main",
-                    new[] { "main", "review" }, branch => branch == "review" ? new List<Revision> { items[2], items[3] } : items))
+                using (var history = new HistoryDialog("论文独创性声明.docx", graph, true, one, "main",
+                    PaneView("当前分支  main").BranchFilter, branch => branch == "review" ? Linear(items[2], items[3]) : graph))
                 {
                     Render(history, Path.Combine(args[0], "history-graph.png"));
                     history.Size = history.MinimumSize;
                     Render(history, Path.Combine(args[0], "history-graph-min.png"));
                     var grid = Descendants(history).OfType<DataGridView>().Single();
+                    if ((string)grid.Rows[1].Cells[2].Value != items[1].ShortId || (string)grid.Rows[1].Cells[4].Value != items[1].DateText)
+                        throw new InvalidOperationException("Version list did not show the kernel's short id and time");
                     grid.Rows[2].Selected = true;
-                    var buttons = Descendants(history).OfType<Button>().ToArray();
-                    if (buttons.Single(button => button.Text == "打开预览").Enabled || !buttons.Single(button => button.Text == "对比版本").Enabled)
+                    if (Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.Preview)).Enabled ||
+                        !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.Compare)).Enabled)
                         throw new InvalidOperationException("Invalid actions for multi-selection");
                     var filter = Descendants(history).OfType<ComboBox>().Single();
-                    filter.SelectedItem = "review";
-                    if (grid.RowCount != 2 || !buttons.Single(button => button.Text == "切换分支").Enabled ||
-                        !buttons.Single(button => button.Text == "合并分支…").Enabled)
+                    if (filter.Items.Count != 3 || filter.Text != "全部分支")
+                        throw new InvalidOperationException("Version list did not show the kernel's branch filter");
+                    SelectBranch(filter, "review");
+                    if (grid.RowCount != 2 || history.SelectedBranch != "review" ||
+                        !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.SwitchBranch)).Enabled ||
+                        !Named<Button>(history, HistoryDialog.ButtonName(HistoryAction.MergeBranch)).Enabled)
                         throw new InvalidOperationException("Invalid filtered branch state");
                     Render(history, Path.Combine(args[0], "history-branch-min.png"));
                 }
-                VerifyRibbon();
-                VerifyRemoteUi(args[0], items);
-                VerifyImportReview(args[0], items);
+                VerifyRibbon(Path.GetDirectoryName(Path.GetFullPath(args[0])));
+                VerifyAiSettingsAndDiffDialogs(args[0]);
+                VerifyRemoteUi(args[0], items, graph);
+                VerifyImportReview(args[0], items, graph);
                 VerifyAboutDialog(args[0]);
+                VerifyGitSetupDialog();
                 VerifyUpdateDialog(args[0]);
+                VerifyDarkDialogs(args[0], items, graph);
                 VerifyBackgroundOperationCancel();
-                VerifyHistoryPane(args[0], items, one, three);
+                VerifyHistoryPane(args[0], items, graph, one, three);
                 VerifySavedWorkingCopy();
                 VerifyRevisionActions(args[0]);
-                VerifyAsyncHistoryPane(args[0], items);
-                VerifyPaneReuse(items);
+                VerifyAsyncHistoryPane(args[0], graph);
+                VerifyPaneReuse(graph);
+                VerifyPaneDocking();
                 VerifyMergeDraftPane(args[0], one, three);
-                using (var compare = new HistoryDialog("论文独创性声明.docx", items, true, one, command: HistoryAction.Compare))
+                using (var compare = new HistoryDialog("论文独创性声明.docx", graph, true, one, command: HistoryAction.Compare))
                 {
                     compare.Size = compare.MinimumSize;
                     Render(compare, Path.Combine(args[0], "compare-picker.png"));
                     var grid = Descendants(compare).OfType<DataGridView>().Single();
                     var button = (Button)compare.AcceptButton;
-                    if (!grid.MultiSelect || button.Text != "对比版本" || Descendants(compare).OfType<Button>().Count() != 2)
+                    if (!grid.MultiSelect || button.Name != HistoryDialog.ButtonName(HistoryAction.Compare) || Descendants(compare).OfType<Button>().Count() != 2)
                         throw new InvalidOperationException("Compare entry should show only its own action and Cancel");
                     compare.Show();
                     grid.Rows[2].Selected = true;
@@ -77,7 +91,7 @@ namespace WordGit
                         compare.Basis.Id != three || compare.Other.Id != one)
                         throw new InvalidOperationException("Compare entry did not return the two chosen revisions");
                 }
-                using (var create = new HistoryDialog("论文独创性声明.docx", items, true, three, command: HistoryAction.CreateBranch))
+                using (var create = new HistoryDialog("论文独创性声明.docx", graph, true, three, command: HistoryAction.CreateBranch))
                 {
                     create.Show();
                     var grid = Descendants(create).OfType<DataGridView>().Single();
@@ -95,7 +109,7 @@ namespace WordGit
                     if ((string)branchChoice.SelectedItem != "review" || ((Button)picker.AcceptButton).Text != "生成修订稿")
                         throw new InvalidOperationException("Invalid branch merge picker");
                 }
-                Console.WriteLine("PASS: Ribbon XML and callbacks, focused version and branch pickers, history pane, graph selection, default and minimum-size layouts.");
+                Console.WriteLine("PASS: Ribbon XML and callbacks, focused version and branch pickers, history pane, kernel graph rows, graph selection, default and minimum-size layouts.");
             }
             catch (Exception error)
             {
@@ -104,12 +118,72 @@ namespace WordGit
             }
         }
 
+        private static void VerifyWorkspaceCloseDialog(string output)
+        {
+            using (var dialog = new WorkspaceCloseDialog(3))
+            {
+                Render(dialog, Path.Combine(output, "workspace-close.png"));
+                dialog.Show();
+                Application.DoEvents();
+                var check = Descendants(dialog).OfType<CheckBox>().Single();
+                VerifyWorkspaceCloseControls(dialog);
+                if (check.Checked || ((Button)dialog.AcceptButton).Name != "closeCurrentTab")
+                    throw new InvalidOperationException("Window close must start with a fresh checkbox and a current-tab default");
+                ((Button)dialog.AcceptButton).PerformClick();
+                if (dialog.DialogResult != DialogResult.OK || dialog.Choice != WorkspaceCloseAction.Current || dialog.Remember)
+                    throw new InvalidOperationException("The current-tab choice should not be remembered by default");
+            }
+            using (var dialog = new WorkspaceCloseDialog(3))
+            {
+                dialog.Show();
+                Descendants(dialog).OfType<CheckBox>().Single().Checked = true;
+                Named<Button>(dialog, "closeAllTabs").PerformClick();
+                if (dialog.DialogResult != DialogResult.OK || dialog.Choice != WorkspaceCloseAction.All || !dialog.Remember)
+                    throw new InvalidOperationException("The all-tabs choice should carry the checked remember option");
+            }
+            using (var dialog = new WorkspaceCloseDialog(3))
+            {
+                dialog.Show();
+                Descendants(dialog).OfType<CheckBox>().Single().Checked = true;
+                ((Button)dialog.CancelButton).PerformClick();
+                if (dialog.DialogResult != DialogResult.Cancel || dialog.Choice != WorkspaceCloseAction.Ask)
+                    throw new InvalidOperationException("Cancelling a close dialog should not choose an action");
+            }
+            using (var dialog = new WorkspaceCloseDialog(12))
+            using (var larger = new Font(dialog.Font.FontFamily, dialog.Font.Size * 1.5f))
+            {
+                dialog.Font = larger;
+                Render(dialog, Path.Combine(output, "workspace-close-large.png"));
+                dialog.Show();
+                Application.DoEvents();
+                VerifyWorkspaceCloseControls(dialog);
+            }
+            Console.WriteLine("PASS: close choices, remember checkbox, and full button edges at normal and large text sizes.");
+        }
+
+        private static void VerifyWorkspaceCloseControls(WorkspaceCloseDialog dialog)
+        {
+            var controls = Descendants(dialog).Where(control => control is Label || control is Button || control is CheckBox).ToArray();
+            if (controls.Length != 5) throw new InvalidOperationException("Close-window controls are missing");
+            foreach (var control in controls)
+            {
+                var bounds = control.Parent.RectangleToScreen(control.Bounds);
+                for (var container = control.Parent; container != null; container = container.Parent)
+                    if (!container.RectangleToScreen(container.ClientRectangle).Contains(bounds))
+                        throw new InvalidOperationException("Clipped close-window control: " + control.Text);
+                if (control is Button && dialog.ClientSize.Height - dialog.RectangleToClient(bounds).Bottom < 8)
+                    throw new InvalidOperationException("Close-window button is missing its bottom margin: " + control.Text);
+            }
+        }
+
         private static void VerifyCommitDialog(string output)
         {
             TextBox subject, body;
             using (var form = Dialogs.CommitForm("提交到「论文独创性声明.docx」 · main", "", out subject, out body))
             {
-                var submit = Descendants(form).OfType<Button>().Single(button => button.Text == "提交");
+                if (DialogLayout.AppIcon == null || !ReferenceEquals(form.Icon, DialogLayout.AppIcon))
+                    throw new InvalidOperationException("Commit dialog is missing the embedded WordGit brand icon");
+                var submit = Named<Button>(form, "commitAccept");
                 if (submit.Enabled || subject.Multiline || !body.Multiline || !body.AcceptsReturn)
                     throw new InvalidOperationException("Commit title/body inputs are invalid");
                 body.Text = "补充试验条件。";
@@ -141,6 +215,204 @@ namespace WordGit
                     throw new InvalidOperationException("The branch-name dialog acquired a commit body field");
                 Render(branch, Path.Combine(output, "create-branch-input.png"));
             }
+            // A merge draft's commit dialog comes entirely from the kernel's status view.
+            var merge = StatusView.From(KernelJson("{ 'pendingMerge': true, 'commitDialog': { 'title': '完成合并到「论文.docx」 · main', " +
+                "'defaultMessage': '合并审阅稿', 'ok': '完成合并' } }")).CommitDialog;
+            using (var form = Dialogs.CommitForm(merge.Title, merge.DefaultMessage, out subject, out body, false, null, merge.Ok))
+            {
+                if (subject.Text != "合并审阅稿" || Named<Button>(form, "commitAccept").Text != "完成合并" ||
+                    Named<Label>(form, "commitHeading").Text != "完成合并到「论文.docx」 · main")
+                    throw new InvalidOperationException("The merge commit dialog did not show the kernel's texts");
+            }
+            // A merge/collaboration conflict carries its dialog title and heading.
+            var plan = CollaborationPlan.From(KernelJson("{ 'decisions': [], 'conflicts': [ { 'original': '原文 很长', 'local': '本地改法', " +
+                "'remote': '远端改法', 'title': 'WordGit · 处理冲突 1 / 2', 'heading': '双方修改了同一处 · 原文「原文 很长」' } ] }"));
+            using (var conflict = CollaborationReview.ConflictForm(plan.Conflicts[0]))
+            {
+                Render(conflict, Path.Combine(output, "collaboration-conflict.png"));
+                if (conflict.Text != "WordGit · 处理冲突 1 / 2" || Named<Label>(conflict, "conflictHeading").Text != "双方修改了同一处 · 原文「原文 很长」")
+                    throw new InvalidOperationException("The conflict dialog did not show the kernel's title and heading");
+            }
+            using (var form = Dialogs.CommitForm("提交到「论文独创性声明.docx」 · main", "", out subject, out body, false,
+                token => System.Threading.Tasks.Task.FromResult(new CommitSuggestion
+                {
+                    Subject = "更新「2 实验方法」",
+                    Body = "- 涉及章节：2 实验方法\n- 变更概览：修改 1 段，新增 2 段",
+                    UsedAi = false,
+                    StatusNote = "已按本地改动生成；点击「AI 设置…」可接入大模型。"
+                })))
+            {
+                Render(form, Path.Combine(output, "commit-dialog-ai.png"));
+                VerifyNoOverlap(form);
+                form.Show();
+                Application.DoEvents();
+                var generate = Named<Button>(form, "generateCommitMessage");
+                var settings = Named<Button>(form, "aiSettings");
+                if (!generate.Visible || !settings.Visible)
+                    throw new InvalidOperationException("AI commit assistant buttons are not visible");
+                generate.PerformClick();
+                var deadline = DateTime.UtcNow.AddSeconds(3);
+                while (String.IsNullOrEmpty(subject.Text) && DateTime.UtcNow < deadline) Application.DoEvents();
+                if (subject.Text != "更新「2 实验方法」" || !body.Text.Contains("变更概览"))
+                    throw new InvalidOperationException("Commit suggestion button did not populate subject and details");
+                var originalFont = form.Font;
+                using (var larger = new Font(originalFont.FontFamily, 13.5f))
+                {
+                    form.Font = larger;
+                    try
+                    {
+                        Render(form, Path.Combine(output, "commit-dialog-ai-large.png"));
+                        VerifyNoOverlap(form);
+                    }
+                    finally { form.Font = originalFont; }
+                }
+                form.Size = form.MinimumSize;
+                Render(form, Path.Combine(output, "commit-dialog-ai-min.png"));
+                VerifyNoOverlap(form);
+            }
+        }
+
+        private static AppSettings DemoSettings()
+        {
+            return new AppSettings
+            {
+                Languages = new[] { "zh-CN", "en" }, Theme = "auto", AuthorName = "张三", AuthorEmail = "zhang@example.com",
+                AiBaseUrl = "https://api.deepseek.com/v1", AiModel = "deepseek-chat", AiLanguage = "en", AiExtraPrompt = "提及章节编号",
+                HasApiKey = true, AutoCheckUpdates = true, AutoOpenWorkspace = true, AutoOpenHistory = false, ReminderMinutes = 60
+            };
+        }
+
+        private static void VerifyAiSettingsAndDiffDialogs(string output)
+        {
+            using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
+            {
+                Render(dialog, Path.Combine(output, "ai-settings.png"));
+                VerifyNoOverlap(dialog);
+                var originalFont = dialog.Font;
+                using (var larger = new Font(originalFont.FontFamily, 13.5f))
+                {
+                    dialog.Font = larger;
+                    try
+                    {
+                        Render(dialog, Path.Combine(output, "ai-settings-large.png"));
+                        VerifyNoOverlap(dialog);
+                    }
+                    finally { dialog.Font = originalFont; }
+                }
+                dialog.Show();
+                Application.DoEvents();
+                var testButton = Named<Button>(dialog, "testAiConnection");
+                if (!testButton.Visible || !testButton.Enabled)
+                    throw new InvalidOperationException("AI connection test button is not visible or enabled");
+                var keyBox = Named<TextBox>(dialog, "apiKey");
+                var showCheck = Named<CheckBox>(dialog, "showApiKey");
+                if (!keyBox.UseSystemPasswordChar) throw new InvalidOperationException("API Key must be masked by default");
+                if (keyBox.Text.Length != 0 || !Named<Label>(dialog, "apiKeyKept").Visible)
+                    throw new InvalidOperationException("A stored API key must not be shown, only noted as kept");
+                showCheck.Checked = true;
+                if (keyBox.UseSystemPasswordChar) throw new InvalidOperationException("Show key checkbox did not reveal the API Key");
+                if (Named<TextBox>(dialog, "aiExtraPrompt").Text != "提及章节编号")
+                    throw new InvalidOperationException("AI extra prompt did not load from settings");
+
+                // Saving without typing a key keeps the stored one (no apiKey in the patch).
+                Dictionary<string, object> sent = null;
+                dialog.SaveSettings = patch => { sent = patch; return DemoSettings(); };
+                if (!dialog.Accept() || sent == null)
+                    throw new InvalidOperationException("Settings dialog did not accept valid input");
+                var sentAi = (Dictionary<string, object>)sent["ai"];
+                var sentUpdates = (Dictionary<string, object>)sent["updates"];
+                var sentPanes = (Dictionary<string, object>)sent["panes"];
+                if (sentAi.ContainsKey("apiKey") || (string)sentAi["language"] != "en" || (string)sentAi["extraPrompt"] != "提及章节编号" ||
+                    (string)((Dictionary<string, object>)sent["author"])["email"] != "zhang@example.com" ||
+                    (string)sent["language"] != "auto" || (string)sent["theme"] != "auto" || !(bool)sentUpdates["autoCheck"] ||
+                    !(bool)sentPanes["autoOpenWorkspace"] || (bool)sentPanes["autoOpenHistory"])
+                    throw new InvalidOperationException("Settings dialog did not build the expected patch");
+            }
+            using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
+            {
+                dialog.Show();
+                Application.DoEvents();
+                Named<Button>(dialog, "clearAiSettings").PerformClick();
+                Dictionary<string, object> sent = null;
+                dialog.SaveSettings = patch => { sent = patch; return new AppSettings(); };
+                if (!dialog.Accept() || !(bool)((Dictionary<string, object>)sent["ai"])["clear"])
+                    throw new InvalidOperationException("Clear AI configuration button did not clear the settings");
+            }
+            using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.General))
+            {
+                dialog.Show();
+                Application.DoEvents();
+                Render(dialog, Path.Combine(output, "settings-general.png"));
+                VerifyNoOverlap(dialog);
+                if (Named<ComboBox>(dialog, "settingsTheme").Items.Count != 3 ||
+                    !Named<Label>(dialog, "settingsNavVersion").Text.Contains(AppInfo.DisplayVersion))
+                    throw new InvalidOperationException("Theme selector or sidebar version footer is missing");
+                var autoWs = Named<CheckBox>(dialog, "autoOpenWorkspace");
+                var autoHist = Named<CheckBox>(dialog, "autoOpenHistory");
+                if (!autoWs.Checked || autoHist.Checked)
+                    throw new InvalidOperationException("Startup pane checkboxes did not reflect initial settings independently");
+                autoWs.Checked = false;
+                autoHist.Checked = true;
+                var toggledPatch = dialog.BuildPatch();
+                var toggledPanes = toggledPatch == null ? null : (Dictionary<string, object>)toggledPatch["panes"];
+                if (toggledPanes == null || (bool)toggledPanes["autoOpenWorkspace"] || !(bool)toggledPanes["autoOpenHistory"])
+                    throw new InvalidOperationException("Startup pane checkboxes did not update the patch independently");
+                Named<TextBox>(dialog, "authorEmail").Text = "not an email";
+                string warned = null;
+                dialog.Warning = message => warned = message;
+                if (dialog.BuildPatch() != null || warned != UiText.SettingsAuthorEmailInvalid)
+                    throw new InvalidOperationException("Invalid email was accepted");
+                foreach (var page in new[] { SettingsPage.Storage, SettingsPage.Updates, SettingsPage.About })
+                {
+                    dialog.ShowPage((int)page);
+                    if (!dialog.Visible) dialog.Show();
+                    Application.DoEvents();
+                    if (page == SettingsPage.About && (!Named<Button>(dialog, "resetSettings").Visible || !Named<PictureBox>(dialog, "settingsSponsorQr").Visible))
+                        throw new InvalidOperationException("Reset to defaults button or sponsor QR is missing on the About page");
+                    Render(dialog, Path.Combine(output, "settings-" + page.ToString().ToLowerInvariant() + ".png"));
+                    VerifyNoOverlap(dialog);
+                }
+                Dictionary<string, object> resetPatch = null;
+                dialog.ConfirmReset = () => true;
+                dialog.SaveSettings = patch => { resetPatch = patch; return new AppSettings { Languages = new[] { "zh-CN", "en" } }; };
+                if (!dialog.ResetToDefaults() || resetPatch == null || !(bool)resetPatch["reset"] ||
+                    Named<TextBox>(dialog, "authorEmail").Text.Length != 0 ||
+                    Named<CheckBox>(dialog, "autoOpenWorkspace").Checked ||
+                    Named<CheckBox>(dialog, "autoOpenHistory").Checked)
+                    throw new InvalidOperationException("Reset to defaults did not send reset patch or clear form fields");
+            }
+            var tempSettings = Path.Combine(output, "startup-panes-check.json");
+            try
+            {
+                File.WriteAllText(tempSettings, "{\"panes\":{\"autoOpenWorkspace\":false,\"autoOpenHistory\":true}}");
+                bool readWs, readHist;
+                SharedSettings.ReadStartupPanesFromFile(tempSettings, out readWs, out readHist);
+                if (readWs || !readHist)
+                    throw new InvalidOperationException("SharedSettings.ReadStartupPanesFromFile did not parse independent pane flags");
+            }
+            finally { if (File.Exists(tempSettings)) File.Delete(tempSettings); }
+            var summary = new DiffSummary
+            {
+                HasHead = true,
+                ModifiedParagraphs = 2,
+                AddedParagraphs = 1,
+                ChangedSections = new[] { "2 实验方法" },
+                SuggestedSubject = "更新「2 实验方法」",
+                DiffText = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述",
+                Title = "WordGit · 变更摘要",
+                Heading = "论文.docx · 提交 1a2b3c4d",
+                Subtitle = "建议标题：更新「2 实验方法」",
+                Text = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述"
+            };
+            using (var diffDialog = new DiffSummaryDialog(summary))
+            {
+                Render(diffDialog, Path.Combine(output, "diff-summary-dialog.png"));
+                VerifyNoOverlap(diffDialog);
+                if (diffDialog.Text != summary.Title || Named<Label>(diffDialog, "summaryHeading").Text != summary.Heading ||
+                    Named<Label>(diffDialog, "summarySubtitle").Text != summary.Subtitle ||
+                    Named<TextBox>(diffDialog, "summaryText").Text != summary.Text.Replace("\n", Environment.NewLine))
+                    throw new InvalidOperationException("Change summary dialog did not render the kernel view");
+            }
         }
 
         private static void VerifyDataDirectoryDialog(string output)
@@ -150,10 +422,10 @@ namespace WordGit
             {
                 Render(dialog, Path.Combine(output, "data-directory-dialog.png"));
                 VerifyNoOverlap(dialog);
-                var directory = Descendants(dialog).OfType<TextBox>().Single();
-                var browse = Descendants(dialog).OfType<Button>().Single(button => button.AccessibleName == "选择文件夹");
-                var move = Descendants(dialog).OfType<Button>().Single(button => button.Text == "迁移历史");
-                if (directory.Text != path || directory.ReadOnly || directory.BackColor != SystemColors.Window ||
+                var directory = Named<TextBox>(dialog, "dataDirectory");
+                var browse = Named<Button>(dialog, "browseDataDirectory");
+                var move = Named<Button>(dialog, "moveDataDirectory");
+                if (directory.Text != path || directory.ReadOnly || directory.BackColor != PaneTheme.Light.Surface ||
                     directory.ClientSize.Height < directory.Font.Height || !browse.Enabled || browse.Left <= directory.Right ||
                     move.Enabled || dialog.SelectedDirectory != null ||
                     ((Button)dialog.CancelButton).DialogResult != DialogResult.Cancel)
@@ -171,9 +443,9 @@ namespace WordGit
             }
             using (var dialog = new DataDirectoryDialog(path, false))
             {
-                var directory = Descendants(dialog).OfType<TextBox>().Single();
+                var directory = Named<TextBox>(dialog, "dataDirectory");
                 if (directory.Text != path || !directory.ReadOnly ||
-                    Descendants(dialog).OfType<Button>().Single(button => button.AccessibleName == "选择文件夹").Enabled)
+                    Named<Button>(dialog, "browseDataDirectory").Enabled)
                     throw new InvalidOperationException("A busy WordGit must still display the current directory");
             }
         }
@@ -208,13 +480,13 @@ namespace WordGit
                 owner.Show();
                 var gate = new System.Threading.Tasks.TaskCompletionSource<string>();
                 Dialogs.ShowBackgroundOperation(owner, "居中测试", () => gate.Task);
-                var dialog = Application.OpenForms.Cast<Form>().Single(form => form.Text == "WordGit · 居中测试");
+                var dialog = Application.OpenForms.Cast<Form>().Single(form => form.Name == "backgroundOperation");
                 Application.DoEvents();
                 var expected = DialogPlacement.CenteredBounds(dialog.Size, owner.Bounds, Screen.FromControl(owner).WorkingArea);
                 if (Math.Abs(dialog.Left - expected.Left) > 2 || Math.Abs(dialog.Top - expected.Top) > 2)
                     throw new InvalidOperationException("The modeless status dialog was not centered on its document owner");
                 gate.SetResult("完成。");
-                PumpUntil(() => Descendants(dialog).OfType<Button>().Single(button => button.Text == "关闭").Enabled);
+                PumpUntil(() => Named<Button>(dialog, "operationClose").Enabled);
                 dialog.Close();
             }
             var clipped = DialogPlacement.CenteredBounds(new Size(460, 220), new Rectangle(-3000, -900, 500, 300),
@@ -223,10 +495,11 @@ namespace WordGit
                 throw new InvalidOperationException("The centered dialog escaped its monitor");
         }
 
-        private static void VerifyHistoryPane(string output, List<Revision> items, string mainTip, string reviewTip)
+        private static void VerifyHistoryPane(string output, List<Revision> items, CommitHistory graph, string mainTip, string reviewTip)
         {
             var current = "main";
-            var state = WorkingCopyState.Clean;
+            var state = CleanCopy;
+            var saved = true;
             var selected = new List<string>();
             using (var host = new Form { ClientSize = new Size(420, 520), ForeColor = Color.White })
             using (var pane = new HistoryPane { Dock = DockStyle.Fill })
@@ -234,10 +507,10 @@ namespace WordGit
                 host.Controls.Add(pane);
                 pane.Bind(() => new HistoryPaneData
                 {
-                    DocumentPath = @"C:\test\论文.docx", HistoryPath = @"C:\test\论文.docx", Branch = current,
-                    Head = current == "main" ? mainTip : reviewTip, Branches = new[] { "main", "review" },
-                    Load = filter => filter == "review" ? new List<Revision> { items[2], items[3] } : items,
-                    WorkingState = () => state,
+                    DocumentPath = @"C:\test\论文.docx", HistoryPath = @"C:\test\论文.docx",
+                    Head = current == "main" ? mainTip : reviewTip, View = PaneView("当前分支  " + current),
+                    Load = filter => filter == "review" ? Linear(items[2], items[3]) : graph,
+                    WorkingState = () => state, IsSaved = () => saved,
                     LoadReviewItems = () => new List<DocumentReviewItem> {
                         DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 2, Author = "导师", Text = "请补充试验条件。", ScopeStart = 12 }),
                         DocumentReviewItem.ForComment(new DocumentComment { Index = 2, Page = 5, Author = "作者", Text = "这一段需要核对数据。", ScopeStart = 80 }),
@@ -252,9 +525,9 @@ namespace WordGit
                     selected.Add(action + ":" + first + ":" + second);
                 });
                 pane.Reload();
-                var commentList = Descendants(pane).OfType<ListBox>().Single();
+                var commentList = Named<ListBox>(pane, "reviewList");
                 if (commentList.Items.Count != 5) throw new InvalidOperationException("Review list is incomplete");
-                var reviewFilter = Descendants(pane).OfType<ComboBox>().Single(box => box.AccessibleName == "筛选批注与修订");
+                var reviewFilter = Named<ComboBox>(pane, "reviewFilter");
                 reviewFilter.SelectedItem = "修订";
                 if (commentList.Items.Count != 3) throw new InvalidOperationException("Revision filter is incomplete");
                 commentList.SelectedIndex = 0;
@@ -266,12 +539,18 @@ namespace WordGit
                 reviewFilter.SelectedItem = "全部";
                 selected.Clear();
                 Render(host, Path.Combine(output, "history-pane.png"));
-                if (Descendants(pane).OfType<Button>().Any(button => button.ForeColor != SystemColors.ControlText))
+                if (Descendants(pane).OfType<Button>().Any(button => button.BackColor.GetBrightness() > 0.6f && button.ForeColor.GetBrightness() > 0.6f))
                     throw new InvalidOperationException("The pane inherited dark theme text on its light surface");
-                var grid = Descendants(pane).OfType<DataGridView>().Single();
-                var filterBox = Descendants(pane).OfType<ComboBox>().Single(box => box.AccessibleName == "筛选分支");
-                var preview = Descendants(pane).OfType<Button>().Single(button => button.Text == "预览");
-                var compare = Descendants(pane).OfType<Button>().Single(button => button.Text == "对比当前稿");
+                if (Descendants(pane).Any(control => (control.Text ?? "").Contains(AppInfo.Author)))
+                    throw new InvalidOperationException("The history pane should not display the author footer");
+                if (Descendants(pane).OfType<SplitContainer>().Single().Panel1Collapsed)
+                    throw new InvalidOperationException("Review section should auto-expand when items are present");
+                if (new[] { "fetchRemote", "pullRemote", "pushRemote" }.Any(name => Named<Button>(pane, name).Visible))
+                    throw new InvalidOperationException("Unlinked remote should collapse sync buttons to one row");
+                var grid = Named<DataGridView>(pane, "commitGraph");
+                var filterBox = Named<ComboBox>(pane, "branchFilter");
+                var preview = Named<Button>(pane, "preview");
+                var compare = Named<Button>(pane, "compare");
                 host.Opacity = 0;
                 host.Show();
                 preview.PerformClick();
@@ -280,44 +559,189 @@ namespace WordGit
                 if (preview.Enabled || compare.Text != "对比所选版本" ||
                     !selected.SequenceEqual(new[] { "Preview:" + mainTip + ":", "Compare:" + reviewTip + ":" + mainTip }))
                     throw new InvalidOperationException("History pane sent the wrong revisions");
-                filterBox.SelectedItem = "review";
-                if (grid.RowCount != 2 || Descendants(pane).OfType<Label>().All(label => label.Text != "当前分支  main"))
+                var branchLabel = Named<Label>(pane, "paneBranch");
+                var workingLabel = Named<Label>(pane, "paneWorkingState");
+                if (filterBox.Text != "全部分支" || filterBox.Items.Count != 3)
+                    throw new InvalidOperationException("The pane did not list the kernel's branch filter");
+                SelectBranch(filterBox, "review");
+                if (grid.RowCount != 2 || branchLabel.Text != "当前分支  main")
                     throw new InvalidOperationException("Branch filtering changed the current branch");
-                var compareLatest = Descendants(pane).OfType<Button>().Single(button => button.Text == "对比最新提交");
+                var compareLatest = Named<Button>(pane, "compareLatest");
                 compareLatest.PerformClick();
                 if (selected.Last() != "CompareLatest::")
                     throw new InvalidOperationException("Latest comparison must ignore the selected row and filter");
-                var commit = Descendants(pane).OfType<Button>().Single(button => button.Text == "提交版本");
+                var commit = Named<Button>(pane, "commit");
                 commit.PerformClick();
-                if (!commit.Enabled || selected.Last() != "Commit::")
+                if (!commit.Enabled || commit.Text != "提交版本" || selected.Last() != "Commit::")
                     throw new InvalidOperationException("Pane commit must target its current document and branch");
-                var import = Descendants(pane).OfType<Button>().Single(button => button.Text == "返稿合并");
+                var import = Named<Button>(pane, "importReview");
                 import.PerformClick();
                 if (!import.Enabled || selected.Last() != "ImportReview::")
                     throw new InvalidOperationException("Pane review import did not target its document");
-                state = WorkingCopyState.Unsaved;
-                pane.UpdateWorkingState();
-                if (Descendants(pane).OfType<Label>().All(label => label.Text != "有未保存修改"))
-                    throw new InvalidOperationException("Unsaved status was not displayed");
-                state = WorkingCopyState.Changed;
-                pane.UpdateWorkingState();
-                if (Descendants(pane).OfType<Label>().All(label => label.Text != "有未提交修改"))
-                    throw new InvalidOperationException("Uncommitted status was not displayed");
+                // The kernel's working lines are shown verbatim; Word's saved flag picks one of the two.
+                PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "与最新提交一致"; });
+                if (workingLabel.ForeColor != PaneTheme.Light.CleanInk)
+                    throw new InvalidOperationException("The clean tone was not mapped to the clean ink");
+                saved = false;
+                PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "有未保存修改"; });
+                if (workingLabel.ForeColor != PaneTheme.Light.DirtyInk)
+                    throw new InvalidOperationException("Unsaved status was not displayed with the dirty ink");
+                saved = true;
+                state = ChangedCopy;
+                PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "有未提交修改"; });
                 current = "review";
                 pane.Reload();
-                if ((string)filterBox.SelectedItem != "review" || Descendants(pane).OfType<Label>().All(label => label.Text != "当前分支  review"))
+                if (SelectedBranchValue(filterBox) != "review" || branchLabel.Text != "当前分支  review")
                     throw new InvalidOperationException("History pane did not refresh the current branch");
                 host.ClientSize = new Size(300, 440);
                 Render(host, Path.Combine(output, "history-pane-narrow.png"));
+                // Simulate high-DPI (150%+) font scaling inside Word and verify no compact button truncates.
+                host.ClientSize = new Size(540, 760);
+                using (var scaledFont = new Font(pane.Font.FontFamily, pane.Font.Size * 1.55f))
+                {
+                    var originalFont = pane.Font;
+                    pane.Font = scaledFont;
+                    try
+                    {
+                        Render(host, Path.Combine(output, "history-pane-hidpi.png"));
+                        var hiSplit = Descendants(pane).OfType<SplitContainer>().Single();
+                        if (hiSplit.SplitterDistance < (int)(hiSplit.Height * 0.35))
+                            throw new InvalidOperationException("Expanded review height did not scale proportionally on tall pane");
+                        foreach (var button in Descendants(pane).OfType<Button>().Where(b => b.Visible))
+                        {
+                            var textWidth = TextRenderer.MeasureText(button.Text, button.Font).Width;
+                            if (button.Width < textWidth + 10)
+                                throw new InvalidOperationException("Button text truncated at high DPI: " + button.Text +
+                                    " (width=" + button.Width + ", text=" + textWidth + ")");
+                        }
+                    }
+                    finally { pane.Font = originalFont; }
+                }
             }
+            // Verify the empty-document state: review auto-collapses, remote stays 1 row, graph gets primary space.
+            using (var host = new Form { ClientSize = new Size(340, 640), ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\独立备忘.docx", HistoryPath = @"C:\test\独立备忘.docx",
+                    Head = null, View = PaneView("当前分支  main", filter: "[ { 'value': '', 'label': '全部分支' } ]"),
+                    Load = filter => CommitHistory.Empty, WorkingState = () => NoCommitCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>()
+                }, (path, action, first, second) => { });
+                host.Show();
+                pane.Reload();
+                if (!Descendants(pane).OfType<SplitContainer>().Single().Panel1Collapsed)
+                    throw new InvalidOperationException("Empty review section did not auto-collapse");
+                if (Named<Label>(pane, "paneWorkingState").Text != "尚无提交" || Named<Label>(pane, "remoteStatus").Text != "尚未关联远程仓库" ||
+                    Named<Label>(pane, "remoteStatus").ForeColor != PaneTheme.Light.MutedInk || Named<ComboBox>(pane, "branchFilter").Enabled)
+                    throw new InvalidOperationException("The empty document did not show the kernel's lines");
+                // Verify 0->1 empty onboarding card and CTA button
+                var emptyCard = Named<Panel>(pane, "emptyOnboardingCard");
+                var emptyCta = Named<Button>(pane, "emptyFirstCommit");
+                if (!emptyCard.Visible || !emptyCta.Visible || !emptyCta.Enabled)
+                    throw new InvalidOperationException("Empty-history onboarding card or CTA button did not appear");
+                Render(host, Path.Combine(output, "history-pane-empty.png"));
+                var emptyGrid = Descendants(pane).OfType<DataGridView>().Single();
+                if (emptyGrid.Height < 300)
+                    throw new InvalidOperationException("Empty history graph did not reclaim collapsed review space");
+
+                // Switch live to dark theme and verify surface contrast and empty-state rendering.
+                PaneTheme.Override = PaneTheme.Dark;
+                try
+                {
+                    pane.RefreshTheme();
+                    if (pane.BackColor.GetBrightness() > 0.3f || pane.ForeColor.GetBrightness() < 0.7f)
+                        throw new InvalidOperationException("History pane did not apply dark theme colors");
+                    Render(host, Path.Combine(output, "history-pane-empty-dark.png"));
+                }
+                finally { PaneTheme.Override = PaneTheme.Light; }
+            }
+            // Verify commit search, milestone/merge filtering, milestone badge painting, and gentle OneDrive notice.
+            var savedOneDrive = Environment.GetEnvironmentVariable("OneDriveCommercial");
+            Environment.SetEnvironmentVariable("OneDriveCommercial", @"C:\Users\alice\OneDrive");
+            try
+            {
+                using (var host = new Form { ClientSize = new Size(420, 680), ShowInTaskbar = false })
+                using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+                {
+                    var day = DateTimeOffset.Now;
+                    var tagged = new List<Revision>
+                    {
+                        RevisionFor(new string('1', 40), new[] { new string('2', 40), new string('3', 40) }, day, "合并导师审阅稿", "HEAD -> main"),
+                        RevisionFor(new string('2', 40), new[] { new string('4', 40) }, day.AddMinutes(-5), "完善第3章实验方法", "tag: 一审送审"),
+                        RevisionFor(new string('3', 40), new[] { new string('4', 40) }, day.AddMinutes(-8), "导师批注版", "review"),
+                        RevisionFor(new string('4', 40), new string[0], day.AddHours(-1), "文档初始化")
+                    };
+                    var taggedGraph = KernelGraph(tagged);
+                    host.Controls.Add(pane);
+                    pane.Bind(() => new HistoryPaneData
+                    {
+                        DocumentPath = @"C:\Users\alice\OneDrive\毕业论文.docx",
+                        HistoryPath = @"C:\Users\alice\OneDrive\毕业论文.docx",
+                        Head = tagged[0].Id,
+                        View = PaneView("当前分支  main"),
+                        Load = filter => taggedGraph,
+                        WorkingState = () => CleanCopy,
+                        LoadReviewItems = () => new List<DocumentReviewItem>()
+                    }, (path, action, first, second) => { });
+                    host.Show();
+                    pane.Reload();
+                    if (!Named<Panel>(pane, "oneDriveBanner").Visible)
+                        throw new InvalidOperationException("OneDrive notice banner did not appear for a OneDrive document");
+                    var search = Named<TextBox>(pane, "commitSearch");
+                    var kind = Named<ComboBox>(pane, "commitKindFilter");
+                    var grid = Named<DataGridView>(pane, "commitGraph");
+                    if (grid.RowCount != 4) throw new InvalidOperationException("Unexpected initial commit count");
+                    search.Text = "一审";
+                    if (grid.RowCount != 1 || !Named<Label>(pane, "paneStatus").Text.Contains("匹配 1 / 4"))
+                        throw new InvalidOperationException("Commit search did not filter by milestone tag");
+                    search.Text = "";
+                    kind.SelectedIndex = 1; // 仅里程碑
+                    if (grid.RowCount != 1) throw new InvalidOperationException("Milestone filter did not isolate tagged commits");
+                    Render(host, Path.Combine(output, "history-pane-milestones.png"));
+                    kind.SelectedIndex = 2; // 仅合并
+                    if (grid.RowCount != 1) throw new InvalidOperationException("Merge filter did not isolate merge commits");
+                    kind.SelectedIndex = 0;
+                    if (grid.RowCount != 4) throw new InvalidOperationException("Clearing filter did not restore full commit list");
+                }
+            }
+            finally { Environment.SetEnvironmentVariable("OneDriveCommercial", savedOneDrive); }
+            // Render dark theme with populated commits, expanded review list, and linked remote.
+            PaneTheme.Override = PaneTheme.Dark;
+            try
+            {
+                using (var host = new Form { ClientSize = new Size(420, 680), ShowInTaskbar = false })
+                using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+                {
+                    host.Controls.Add(pane);
+                    pane.Bind(() => new HistoryPaneData
+                    {
+                        DocumentPath = @"C:\test\论文.docx", HistoryPath = @"C:\test\论文.docx",
+                        Head = mainTip, View = PaneView("当前分支  main", LinkedRemote),
+                        Load = filter => graph, WorkingState = () => ChangedCopy,
+                        Remote = new RemoteState { Url = "https://github.com/owner/paper.git" },
+                        LoadReviewItems = () => new List<DocumentReviewItem> {
+                            DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 2, Author = "导师", Text = "请补充试验条件。", ScopeStart = 12 }),
+                            new DocumentReviewItem { Index = 1, Page = 3, Author = "作者", Text = "新增试验方法。", ScopeStart = 40, RevisionType = 1 }
+                        }
+                    }, (path, action, first, second) => { });
+                    pane.Reload();
+                    Render(host, Path.Combine(output, "history-pane-dark.png"));
+                    if (Descendants(pane).OfType<Button>().Any(b => b.Visible && b.Enabled && b.ForeColor.GetBrightness() < 0.7f))
+                        throw new InvalidOperationException("Dark theme history button has dark unreadable text");
+                }
+            }
+            finally { PaneTheme.Override = PaneTheme.Light; }
         }
 
-        private static HistoryPaneData AsyncPaneData(List<Revision> items, string branch)
+        private static HistoryPaneData AsyncPaneData(CommitHistory items, string branch)
         {
             return new HistoryPaneData {
                 DocumentPath = @"C:\test\异步稿件.docx", HistoryPath = @"C:\test\异步稿件.docx",
-                Branch = branch, Head = items[0].Id, Branches = new[] { "main", "review" },
-                Load = filter => items, WorkingState = () => WorkingCopyState.Clean,
+                Head = items.Revisions[0].Id, View = PaneView("当前分支  " + branch), Working = CleanCopy,
+                Load = filter => items, WorkingState = () => CleanCopy,
                 LoadReviewItems = () => new List<DocumentReviewItem>()
             };
         }
@@ -333,7 +757,7 @@ namespace WordGit
             if (!complete()) throw new InvalidOperationException("Asynchronous pane check timed out at line " + line);
         }
 
-        private static void VerifyAsyncHistoryPane(string output, List<Revision> items)
+        private static void VerifyAsyncHistoryPane(string output, CommitHistory items)
         {
             var uiThread = System.Threading.Thread.CurrentThread.ManagedThreadId;
             var metadata = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
@@ -355,12 +779,13 @@ namespace WordGit
                 var pending = pane.ReloadAsync();
                 var dispatchMs = clock.ElapsedMilliseconds;
                 PumpUntil(() => ticks > 0);
-                var frame = Descendants(pane).Single(control => control.AccessibleName == "WordGit 正在加载");
+                var frame = Descendants(pane).OfType<PaneLoadingFrame>().Single();
                 if (!frame.Visible || frame.Bounds != pane.ClientRectangle)
                     throw new InvalidOperationException("The initial loading surface did not cover the pane");
                 Render(host, Path.Combine(output, "history-loading.png"));
                 host.Show();
-                if (pending.IsCompleted || Descendants(pane).OfType<Button>().Single(button => button.Text == "提交版本").Enabled)
+                var commit = Named<Button>(pane, "commit");
+                if (pending.IsCompleted || commit.Enabled)
                     throw new InvalidOperationException("The pane did not remain responsive while metadata was pending");
 
                 var saved = true;
@@ -382,7 +807,7 @@ namespace WordGit
                         throw new InvalidOperationException("Document hashing ran on the UI thread");
                     workingEntered.Set();
                     if (!workingRelease.Wait(4000)) throw new InvalidOperationException("Working-state gate timed out");
-                    return WorkingCopyState.Clean;
+                    return CleanCopy;
                 };
                 metadata.SetResult(snapshot);
                 PumpUntil(() => graphEntered.IsSet);
@@ -394,9 +819,8 @@ namespace WordGit
                 pending.GetAwaiter().GetResult();
                 saved = false;
                 workingRelease.Set();
-                PumpUntil(() => Descendants(pane).OfType<Label>().Any(label => label.Text == "有未保存修改"));
-                if (frame.Visible || Descendants(pane).OfType<DataGridView>().Single().RowCount != items.Count ||
-                    !Descendants(pane).OfType<Button>().Single(button => button.Text == "提交版本").Enabled)
+                PumpUntil(() => Named<Label>(pane, "paneWorkingState").Text == "有未保存修改");
+                if (frame.Visible || Named<DataGridView>(pane, "commitGraph").RowCount != items.Count || !commit.Enabled)
                     throw new InvalidOperationException("The asynchronous pane did not apply its result");
 
                 host.ClientSize = new Size(300, 520);
@@ -420,7 +844,7 @@ namespace WordGit
                 stale.SetResult(AsyncPaneData(items, "main"));
                 PumpUntil(() => older.IsCompleted);
                 older.GetAwaiter().GetResult();
-                if (!Descendants(pane).OfType<Label>().Any(label => label.Text == "当前分支  review"))
+                if (Named<Label>(pane, "paneBranch").Text != "当前分支  review")
                     throw new InvalidOperationException("An older request replaced the newest branch");
 
                 var failed = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
@@ -430,7 +854,7 @@ namespace WordGit
                 failed.SetException(new IOException("读取失败测试"));
                 PumpUntil(() => failedLoad.IsCompleted);
                 failedLoad.GetAwaiter().GetResult();
-                if (frame.Visible || !Descendants(pane).OfType<Label>().Any(label => label.Text == "读取失败测试"))
+                if (frame.Visible || Named<Label>(pane, "paneStatus").Text != "读取失败测试")
                     throw new InvalidOperationException("A failed request left the loading cover stuck");
 
                 var closing = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
@@ -451,21 +875,21 @@ namespace WordGit
             {
                 File.WriteAllText(path, "first");
                 var modified = File.GetLastWriteTimeUtc(path);
-                var state = "clean";
+                var state = CleanCopy;
                 var reads = 0;
                 var copy = new WorkingCopy(path, () => { reads++; return state; });
-                if (copy.State() != WorkingCopyState.Clean || copy.State() != WorkingCopyState.Clean || reads != 1)
+                if (copy.State() != CleanCopy || copy.State() != CleanCopy || reads != 1)
                     throw new InvalidOperationException("An unchanged saved file caused repeated checks");
-                state = "changed";
+                state = ChangedCopy;
                 File.WriteAllText(path, "newer");
                 File.SetLastWriteTimeUtc(path, modified.AddSeconds(1));
-                if (copy.State() != WorkingCopyState.Changed || copy.State() != WorkingCopyState.Changed || reads != 2)
+                if (copy.State() != ChangedCopy || copy.State() != ChangedCopy || reads != 2)
                     throw new InvalidOperationException("A same-size save did not refresh the working state");
             }
             finally { File.Delete(path); }
         }
 
-        private static void VerifyPaneReuse(List<Revision> items)
+        private static void VerifyPaneReuse(CommitHistory items)
         {
             using (var host = new Form { ClientSize = new Size(420, 720), Opacity = 0, ShowInTaskbar = false })
             {
@@ -492,11 +916,11 @@ namespace WordGit
                     var data = AsyncPaneData(items, "main");
                     data.InitialHistory = items;
                     result.SetResult(data);
-                    var submit = Descendants(pane).OfType<Button>().Single(button => button.Text == "提交版本");
+                    var submit = Named<Button>(pane, "commit");
                     PumpUntil(() => !frame.Visible && submit.Enabled);
-                    var filter = Descendants(pane).OfType<ComboBox>().Single(box => box.Items.Contains("review"));
-                    filter.SelectedItem = "review";
-                    var preview = Descendants(pane).OfType<Button>().Single(button => button.Text == "预览");
+                    var filter = Named<ComboBox>(pane, "branchFilter");
+                    SelectBranch(filter, "review");
+                    var preview = Named<Button>(pane, "preview");
                     PumpUntil(() => preview.Enabled);
                     var grid = Descendants(pane).OfType<DataGridView>().Single();
                     grid.CurrentCell = grid.Rows[2].Cells[1];
@@ -505,7 +929,7 @@ namespace WordGit
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     for (var i = 0; i < 10; i++) panes.Show(window, path, load, open);
                     Application.DoEvents();
-                    if (reads != 1 || frame.Visible || (string)filter.SelectedItem != "review" ||
+                    if (reads != 1 || frame.Visible || SelectedBranchValue(filter) != "review" ||
                         grid.SelectedRows.Count != 1 || grid.SelectedRows[0].Index != 2)
                         throw new InvalidOperationException("Showing an open pane reloaded or reset its selection");
                     Console.WriteLine("PASS: ten repeated pane clicks " + clock.ElapsedMilliseconds + " ms, zero extra loads.");
@@ -545,6 +969,33 @@ namespace WordGit
             }
         }
 
+        private static void VerifyPaneDocking()
+        {
+            using (var host = new Form { Opacity = 0, ShowInTaskbar = false })
+            {
+                host.Show();
+                var factory = new PaneTestFactory(host);
+                using (var panes = new TaskPanes(factory))
+                {
+                    var window = new PaneTestWindow { Hwnd = host.Handle.ToInt32() };
+                    panes.ShowWorkspace(window, 0, control => { });
+                    panes.Show(window, @"C:\test\文档.docx",
+                        () => System.Threading.Tasks.Task.FromResult(new HistoryPaneData()), null);
+                    if (factory.Workspace.DockPosition != 0 || factory.Workspace.DockPositionRestrict != 1 ||
+                        factory.Pane.DockPosition != 2 || factory.Pane.DockPositionRestrict != 1)
+                        throw new InvalidOperationException("Workspace and history panes did not open on their fixed sides");
+
+                    // Simulate Word restoring the previous docking on window activation.
+                    factory.Workspace.RestoreHostDock(2);
+                    factory.Pane.RestoreHostDock(0);
+                    panes.RestoreDocking(window.Hwnd);
+                    if (factory.Workspace.DockPosition != 0 || factory.Workspace.DockPositionRestrict != 1 ||
+                        factory.Pane.DockPosition != 2 || factory.Pane.DockPositionRestrict != 1 || factory.Creates != 2)
+                        throw new InvalidOperationException("Changing windows did not restore both fixed sides");
+                }
+            }
+        }
+
         private static void VerifyMergeDraftPane(string output, string head, string sourceTip)
         {
             using (var host = new Form { ClientSize = new Size(420, 720), Opacity = 0, ShowInTaskbar = false })
@@ -560,9 +1011,8 @@ namespace WordGit
                 application.ActiveWindow = originalWindow;
                 application.Windows = new List<PaneTestWindow> { originalWindow, draftWindow };
 
-                const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                 var connect = new Connect();
-                typeof(Connect).GetField("application", fields).SetValue(connect, (object)application);
+                connect.Context.App = application;
                 var factory = new PaneTestFactory(host);
                 connect.CTPFactoryAvailable(factory);
                 Array custom = null;
@@ -571,7 +1021,7 @@ namespace WordGit
                     // The core owns the sidecar now; the add-in only reads it through status.
                     File.WriteAllLines(resultPath + ".wordgit", new[] { original, head, "main", "review", sourceTip });
                     draft.FullName = resultPath;
-                    typeof(Connect).GetMethod("ShowMergePane", fields).Invoke(connect, new object[] { draft });
+                    connect.Merges.ShowMergePane(draft);
                     if (factory.Creates != 1 || !factory.Pane.Visible || !factory.Pane.Control.CanReuse(resultPath) ||
                         !File.ReadAllLines(resultPath + ".wordgit").SequenceEqual(new[] { original, head, "main", "review", sourceTip }))
                         throw new InvalidOperationException("The saved merge draft did not get its own visible review pane");
@@ -608,8 +1058,9 @@ namespace WordGit
             {
                 host.Controls.Add(pane);
                 pane.Bind(() => new HistoryPaneData {
-                    DocumentPath = @"C:\test\审阅.docx", HistoryPath = @"C:\test\审阅.docx", Branch = "main",
-                    Branches = new string[0], Load = branch => new List<Revision>(), WorkingState = () => WorkingCopyState.Unsaved,
+                    DocumentPath = @"C:\test\审阅.docx", HistoryPath = @"C:\test\审阅.docx",
+                    View = PaneView(merging ? "合入分支  main" : "当前分支  main", merging: merging),
+                    Load = branch => CommitHistory.Empty, WorkingState = () => WorkingFor("review", "合并审阅稿", "dirty"),
                     LoadReviewItems = () => {
                         if (failReviewRead) throw new NullReferenceException("模拟 Word 读取修订时返回空对象");
                         return pending.ToList();
@@ -619,7 +1070,7 @@ namespace WordGit
                         return signature;
                     },
                     NavigateReviewItem = item => navigated.Add(item.Text),
-                    CanResolveRevisions = editable, MergeTargetBranch = merging ? "main" : null,
+                    CanResolveRevisions = editable,
                     DocumentRevisionCount = () => nativeCount,
                     ResolveReviewItem = (item, accept) => {
                         if (fail) return false;
@@ -637,17 +1088,17 @@ namespace WordGit
                 });
                 host.Show();
                 pane.Reload();
-                var finish = Descendants(pane).OfType<Button>().Single(button => button.Text == "完成合并");
-                var labels = Descendants(pane).OfType<Label>().ToList();
-                var reviewFilter = Descendants(pane).OfType<ComboBox>().Single(box => box.AccessibleName == "筛选批注与修订");
+                var finish = Named<Button>(pane, "commit");
+                var reviewTitle = Named<Label>(pane, "reviewTitle");
+                var reviewFilter = Named<ComboBox>(pane, "reviewFilter");
                 reviewFilter.SelectedItem = "批注";
-                if (finish.Enabled || labels.All(label => label.Text != "剩余修订 3 条 · 批注 1") ||
-                    labels.All(label => label.Text != "合入分支  main"))
+                if (finish.Enabled || finish.Text != "完成合并" || reviewTitle.Text != "剩余修订 3 条 · 批注 1" ||
+                    Named<Label>(pane, "paneBranch").Text != "合入分支  main" || Named<Label>(pane, "paneWorkingState").Text != "合并审阅稿")
                     throw new InvalidOperationException("Filtering comments hid the pending revisions or enabled merge");
                 reviewFilter.SelectedItem = "全部";
-                var list = Descendants(pane).OfType<ListBox>().Single();
-                var acceptButton = Descendants(pane).OfType<Button>().Single(button => button.Text == "接受");
-                var rejectButton = Descendants(pane).OfType<Button>().Single(button => button.Text == "拒绝");
+                var list = Named<ListBox>(pane, "reviewList");
+                var acceptButton = Named<Button>(pane, "acceptRevision");
+                var rejectButton = Named<Button>(pane, "rejectRevision");
                 list.SelectedIndex = 0;
                 if (acceptButton.Enabled || rejectButton.Enabled) throw new InvalidOperationException("A comment can be resolved as a revision");
                 list.SelectedIndex = 1;
@@ -656,7 +1107,7 @@ namespace WordGit
                 host.Show();
                 acceptButton.PerformClick();
                 if (decisions.Single() != "accept:新增方法" || navigated.Last() != "重复段落" || list.SelectedIndex != 1 ||
-                    labels.All(label => label.Text != "剩余修订 2 条 · 批注 1") || finish.Enabled)
+                    reviewTitle.Text != "剩余修订 2 条 · 批注 1" || finish.Enabled)
                     throw new InvalidOperationException("Accept did not update the remaining count or advance to the next revision");
                 fail = true;
                 var navigationCount = navigated.Count;
@@ -669,22 +1120,17 @@ namespace WordGit
                     throw new InvalidOperationException("Reject did not advance to the next revision");
                 acceptButton.PerformClick();
                 if (pending.Count != 1 || list.SelectedIndex != -1 || acceptButton.Enabled || rejectButton.Enabled ||
-                    Descendants(pane).OfType<Label>().All(label => label.Text != "修订已全部处理。"))
+                    Named<Label>(pane, "reviewStatus").Text != "修订已全部处理。")
                     throw new InvalidOperationException("Finished revisions left an enabled action or lost a comment");
-                if (!finish.Enabled || labels.All(label => label.Text != "剩余修订 0 条 · 批注 1"))
+                if (!finish.Enabled || reviewTitle.Text != "剩余修订 0 条 · 批注 1")
                     throw new InvalidOperationException("Remaining comments should not block a finished merge");
-                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-                var poll = typeof(HistoryPane).GetMethod("PollReviewItems", flags);
-                Action refreshReview = () => {
-                    typeof(HistoryPane).GetField("commentPoll", flags).SetValue(pane, 3);
-                    poll.Invoke(pane, null);
-                };
-                var commitGraph = Descendants(pane).OfType<DataGridView>().Single();
+                Action refreshReview = pane.PollReviewSignatureNow;
+                var commitGraph = Named<DataGridView>(pane, "commitGraph");
                 signature = "changed";
                 failReviewRead = true;
                 refreshReview();
                 if (finish.Enabled || list.Enabled || list.Items.Count != 1 || !commitGraph.Enabled ||
-                    labels.All(label => label.Text != "批注与修订 · 稍后重试"))
+                    reviewTitle.Text != "批注与修订 · 稍后重试")
                     throw new InvalidOperationException("A failed timed revision read escaped, cleared the pane or enabled an unsafe merge");
                 failReviewRead = false;
                 failReviewSignature = true;
@@ -694,7 +1140,7 @@ namespace WordGit
                 failReviewSignature = false;
                 refreshReview();
                 if (!finish.Enabled || !list.Enabled || list.Items.Count != 1 ||
-                    labels.All(label => label.Text != "剩余修订 0 条 · 批注 1"))
+                    reviewTitle.Text != "剩余修订 0 条 · 批注 1")
                     throw new InvalidOperationException("The next successful poll did not restore the review list or its actions");
                 Console.WriteLine("PASS: the commit pane survives null objects during timed review reads and recovers on the next poll.");
                 nativeCount = 1;
@@ -726,7 +1172,7 @@ namespace WordGit
                 if (acceptButton.Enabled || rejectButton.Enabled) throw new InvalidOperationException("Read-only review actions are enabled");
                 host.ClientSize = new Size(300, 440);
                 Render(host, Path.Combine(output, "revision-actions-narrow.png"));
-                var graph = Descendants(pane).OfType<DataGridView>().Single();
+                var graph = Named<DataGridView>(pane, "commitGraph");
                 if (graph.Height < pane.Font.Height + 8) throw new InvalidOperationException("Review actions hid the commit graph");
                 merging = false;
                 pane.Reload();
@@ -735,84 +1181,292 @@ namespace WordGit
             }
         }
 
-        private static void VerifyRibbon()
+        private sealed class RibbonTestControl : IRibbonControl
         {
-            VerifyRibbonMarkup(Connect.RibbonMarkup(true), true);
-            VerifyRibbonMarkup(Connect.RibbonMarkup(false), false);
-            if (new Connect().GetCustomUI("Microsoft.Word.Document") != Connect.RibbonMarkup(true))
-                throw new InvalidOperationException("Ribbon without a host must default to native icons");
+            public string Id { get; set; }
+            public object Context { get { return null; } }
+            public string Tag { get { return null; } }
         }
 
-        private static void VerifyRibbonMarkup(string markup, bool nativeIcons)
+        private sealed class StubRibbonUI : IRibbonUI
+        {
+            internal int Invalidations;
+            public void Invalidate() { Invalidations++; }
+            public void InvalidateControl(string controlId) { }
+        }
+
+        private static void VerifyRibbon(string repoRoot)
+        {
+            var binDir = Path.Combine(repoRoot, "bin");
+            VerifyRibbonMarkup(RibbonView.Markup());
+            var connect = new Connect();
+            if (connect.GetCustomUI("Microsoft.Word.Document") != RibbonView.Markup())
+                throw new InvalidOperationException("Ribbon without a host must return the Word markup");
+            var stubRibbon = new StubRibbonUI();
+            connect.OnRibbonLoad(stubRibbon);
+            connect.Context.InvalidateRibbon();
+            if (stubRibbon.Invalidations != 1)
+                throw new InvalidOperationException("Ribbon invalidation did not invoke IRibbonUI.Invalidate()");
+            if (!connect.OnWordGitTabShown(null))
+                throw new InvalidOperationException("Ribbon tab callback must keep WordGitSettings enabled");
+            if (typeof(IWordGitActions).GetMethod("OnMergeReview") != null || typeof(IWordGitActions).GetMethod("OnCheckUpdates") != null)
+                throw new InvalidOperationException("Ribbon callbacks without a button must stay removed");
+            if (typeof(IWordGitActions).GetMethod("GetImage") == null || connect.GetImage(null) == null ||
+                typeof(IWordGitActions).GetMethod("OnRibbonLoad") == null ||
+                typeof(IWordGitActions).GetMethod("GetLabel") == null ||
+                typeof(IWordGitActions).GetMethod("GetSupertip") == null)
+                throw new InvalidOperationException("Ribbon dynamic COM callbacks are missing");
+            if (RibbonMarkup.ButtonIds.Contains("WordGitAbout") || !RibbonMarkup.ButtonIds.Contains("WordGitSettings"))
+                throw new InvalidOperationException("WordGitAbout should be merged into WordGitSettings in the Ribbon");
+
+            // Switching language in memory must update GetLabel / GetSupertip immediately for IRibbonUI.Invalidate().
+            var savedEnvLang = Environment.GetEnvironmentVariable("WORDGIT_LANGUAGE");
+            var savedCode = UiLanguage.Code;
+            try
+            {
+                if (UiText.PaneTitle != "提交图")
+                    throw new InvalidOperationException("Chinese history pane title must be 提交图");
+                Environment.SetEnvironmentVariable("WORDGIT_LANGUAGE", null);
+                UiLanguage.Apply("en");
+                if (UiText.PaneTitle != "Commit Graph" ||
+                    connect.GetLabel(new RibbonTestControl { Id = "WordGitVersions" }) != "Commit & Review" ||
+                    connect.GetLabel(new RibbonTestControl { Id = "WordGitInformation" }) != "WordGit" ||
+                    connect.GetLabel(new RibbonTestControl { Id = "WordGitSettings" }) != "Settings" ||
+                    !connect.GetSupertip(new RibbonTestControl { Id = "WordGitSettings" }).Contains("settings"))
+                    throw new InvalidOperationException("Ribbon GetLabel/GetSupertip or pane title did not switch to English live");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("WORDGIT_LANGUAGE", null);
+                UiLanguage.Apply(savedCode);
+                Environment.SetEnvironmentVariable("WORDGIT_LANGUAGE", savedEnvLang);
+            }
+
+            // Both ribbons are generated from shared/ribbon.json: same tab, groups, sizes, tooltips and buttons in the same order.
+            var word = new System.Xml.XmlDocument();
+            word.LoadXml(RibbonView.Markup());
+            var wps = new System.Xml.XmlDocument();
+            wps.Load(Path.Combine(repoRoot, "addins", "wps", "ribbon.xml"));
+            Func<System.Xml.XmlDocument, bool, string[]> ids = (document, dynamicText) => document.SelectNodes("//*[@id]").Cast<System.Xml.XmlElement>()
+                .Select(node =>
+                {
+                    var id = node.GetAttribute("id");
+                    var tip = dynamicText ? (node.LocalName == "button" ? connect.GetSupertip(new RibbonTestControl { Id = id }) : "") : node.GetAttribute("supertip");
+                    return node.LocalName + ":" + id + ":" + node.GetAttribute("size") + ":" + tip;
+                }).ToArray();
+            if (!ids(word, true).SequenceEqual(ids(wps, false)) || ids(word, true).Length != 26)
+                throw new InvalidOperationException("Word and WPS ribbons differ in ids, sizes, order or tooltips");
+
+            // Every button must have a unique icon, return a valid IPictureDisp, and render with transparent corners in light & dark themes.
+            var seenIcons = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var buttonId in RibbonMarkup.ButtonIds)
+            {
+                bool large;
+                var icon = RibbonMarkup.IconOf(buttonId, out large);
+                if (!seenIcons.Add(icon))
+                    throw new InvalidOperationException("Duplicate Ribbon icon assigned to " + buttonId + ": " + icon);
+                if (connect.GetImage(new RibbonTestControl { Id = buttonId }) == null)
+                    throw new InvalidOperationException("Ribbon GetImage callback returned null for " + buttonId);
+                foreach (var dark in new[] { false, true })
+                using (var bitmap = RibbonIcons.BitmapFor(icon, large ? 48 : 24, large, dark))
+                {
+                    var opaque = 0;
+                    for (var y = 0; y < bitmap.Height; y++)
+                        for (var x = 0; x < bitmap.Width; x++)
+                            if (bitmap.GetPixel(x, y).A > 0) opaque++;
+                    if (opaque < (large ? 60 : 18))
+                        throw new InvalidOperationException("Custom Ribbon icon is empty: " + icon);
+                    if (bitmap.GetPixel(0, 0).A != 0 || bitmap.GetPixel(bitmap.Width - 1, bitmap.Height - 1).A != 0)
+                        throw new InvalidOperationException("Custom Ribbon icon lost alpha transparency: " + icon);
+                }
+            }
+            if (Directory.Exists(binDir))
+            {
+                RenderRibbonPreview(word, Path.Combine(binDir, "ribbon-preview-light.png"), false);
+                RenderRibbonPreview(word, Path.Combine(binDir, "ribbon-preview-dark.png"), true);
+            }
+        }
+
+        private static void RenderRibbonPreview(System.Xml.XmlDocument ribbon, string outputPath, bool dark)
+        {
+            var bg = dark ? Color.FromArgb(38, 38, 38) : Color.FromArgb(243, 244, 246);
+            var sep = dark ? Color.FromArgb(68, 68, 68) : Color.FromArgb(212, 216, 222);
+            var textFg = dark ? Color.FromArgb(236, 236, 236) : Color.FromArgb(34, 40, 49);
+            var groupFg = dark ? Color.FromArgb(156, 163, 175) : Color.FromArgb(107, 114, 128);
+            var groups = ribbon.GetElementsByTagName("group").Cast<System.Xml.XmlElement>().ToArray();
+            using (var font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point))
+            using (var groupFont = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular, GraphicsUnit.Point))
+            using (var canvas = new Bitmap(1320, 126))
+            using (var g = Graphics.FromImage(canvas))
+            {
+                g.Clear(bg);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                var x = 14;
+                foreach (var grp in groups)
+                {
+                    var groupStart = x;
+                    var buttons = grp.ChildNodes.OfType<System.Xml.XmlElement>().Where(n => n.LocalName == "button").ToArray();
+                    var idx = 0;
+                    while (idx < buttons.Length)
+                    {
+                        var btn = buttons[idx];
+                        bool large;
+                        var icon = RibbonMarkup.IconOf(btn.GetAttribute("id"), out large);
+                        if (large)
+                        {
+                            var caption = RibbonMarkup.LabelOf(btn.GetAttribute("id")).Replace("\u2060", "");
+                            var textWidth = Math.Max(52, TextRenderer.MeasureText(caption, font).Width + 10);
+                            using (var bmp = RibbonIcons.BitmapFor(icon, 36, true, dark))
+                                g.DrawImage(bmp, x + (textWidth - 36) / 2, 10, 36, 36);
+                            TextRenderer.DrawText(g, caption, font, new Rectangle(x, 50, textWidth, 44), textFg, bg,
+                                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+                            x += textWidth + 4;
+                            idx++;
+                        }
+                        else
+                        {
+                            var colWidth = 0;
+                            var count = 0;
+                            while (idx + count < buttons.Length && count < 3 && buttons[idx + count].GetAttribute("size") == "normal")
+                            {
+                                var cap = RibbonMarkup.LabelOf(buttons[idx + count].GetAttribute("id")).Replace("\u2060", "");
+                                colWidth = Math.Max(colWidth, 24 + TextRenderer.MeasureText(cap, font).Width + 10);
+                                count++;
+                            }
+                            for (var row = 0; row < count; row++)
+                            {
+                                var sub = buttons[idx + row];
+                                bool subLarge;
+                                var subIcon = RibbonMarkup.IconOf(sub.GetAttribute("id"), out subLarge);
+                                var cap = RibbonMarkup.LabelOf(sub.GetAttribute("id")).Replace("\u2060", "");
+                                var ry = 10 + row * 28;
+                                using (var bmp = RibbonIcons.BitmapFor(subIcon, 18, false, dark))
+                                    g.DrawImage(bmp, x + 2, ry + 3, 18, 18);
+                                TextRenderer.DrawText(g, cap, font, new Rectangle(x + 24, ry, colWidth - 24, 24), textFg, bg,
+                                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                            }
+                            x += colWidth + 6;
+                            idx += count;
+                        }
+                    }
+                    var groupCaption = RibbonMarkup.LabelOf(grp.GetAttribute("id"));
+                    var groupWidth = Math.Max(x - groupStart, TextRenderer.MeasureText(groupCaption, groupFont).Width + 12);
+                    x = groupStart + groupWidth;
+                    TextRenderer.DrawText(g, groupCaption, groupFont, new Rectangle(groupStart, 98, groupWidth, 22), groupFg, bg,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                    x += 8;
+                    using (var pen = new Pen(sep, 1f))
+                        g.DrawLine(pen, x, 10, x, 114);
+                    x += 10;
+                }
+                using (var cropped = new Bitmap(Math.Min(canvas.Width, x + 6), canvas.Height))
+                using (var cg = Graphics.FromImage(cropped))
+                {
+                    cg.DrawImage(canvas, 0, 0);
+                    cropped.Save(outputPath);
+                }
+            }
+        }
+
+        private static void VerifyRibbonMarkup(string markup)
         {
             var ribbon = new System.Xml.XmlDocument();
             ribbon.LoadXml(markup);
+            if (ribbon.DocumentElement == null || ribbon.DocumentElement.GetAttribute("onLoad") != "OnRibbonLoad")
+                throw new InvalidOperationException("Word ribbon XML must declare onLoad=\"OnRibbonLoad\" for live invalidation");
             var tab = ribbon.GetElementsByTagName("tab").Cast<System.Xml.XmlElement>().Single();
             if (tab.GetAttribute("label") != "WordGit")
                 throw new InvalidOperationException("Unexpected WordGit tab label");
             var groups = tab.ChildNodes.OfType<System.Xml.XmlElement>().Where(node => node.LocalName == "group").ToArray();
-            if (!groups.Select(group => group.GetAttribute("label")).SequenceEqual(new[] { "本地提交", "分支", "比较与审阅", "远程协作", "取回版本", "关于与更新" }))
+            if (groups.Any(group => group.GetAttribute("getLabel") != "GetLabel" || !String.IsNullOrEmpty(group.GetAttribute("label"))))
+                throw new InvalidOperationException("Ribbon groups must use getLabel=\"GetLabel\" for live language switching");
+            if (!groups.Select(group => RibbonMarkup.LabelOf(group.GetAttribute("id"))).SequenceEqual(new[] { "提交与审阅", "分支", "历史旧版", "项目管理", "远程协作", "WordGit" }))
                 throw new InvalidOperationException("Unexpected Ribbon group order");
             if (groups.Any(group => group.ChildNodes.OfType<System.Xml.XmlElement>().Any(node => node.GetAttribute("onAction") == "OnCompressHistory")))
                 throw new InvalidOperationException("Storage optimization is exposed as a primary Ribbon button");
             var buttons = ribbon.GetElementsByTagName("button").Cast<System.Xml.XmlElement>().ToArray();
             var callbacks = buttons.Select(button => button.GetAttribute("onAction")).ToArray();
             if (buttons.Length != 19 || callbacks.Distinct().Count() != 19 || !callbacks.Contains("OnDeleteBranch") ||
-                callbacks.Contains("OnMergeReview") ||
+                callbacks.Contains("OnMergeReview") || callbacks.Contains("OnCheckUpdates") || callbacks.Contains("OnAbout") ||
+                buttons.Any(button => button.GetAttribute("getLabel") != "GetLabel" || button.GetAttribute("getSupertip") != "GetSupertip") ||
                 !buttons.Any(button => button.GetAttribute("id") == "WordGitImportReview" &&
-                    button.GetAttribute("label").Replace("\u2060", "").Replace("\u200B", "") == "返稿合并") ||
-                !buttons.Any(button => button.GetAttribute("label").Replace('\u00A0', ' ') == "WordGit " + AppInfo.DisplayVersion && button.GetAttribute("onAction") == "OnAbout") ||
-                !callbacks.Contains("OnCheckUpdates") || !callbacks.Contains("OnImportReview") ||
-                !buttons.Any(button => button.GetAttribute("onAction") == "OnDataDirectory" &&
-                    button.GetAttribute("label") == "数\u2060据\u200B目\u2060录") ||
-                new[] { "OnLinkRemote", "OnCloneRemote", "OnFetchRemote", "OnPullRemote", "OnPushRemote" }.Any(action => !callbacks.Contains(action)) ||
+                    RibbonMarkup.LabelOf(button.GetAttribute("id")) == "返稿\n合并" && button.GetAttribute("size") == "large") ||
+                !buttons.Any(button => button.GetAttribute("id") == "WordGitWorkspace" &&
+                    RibbonMarkup.LabelOf(button.GetAttribute("id")) == "项目\n侧栏" && button.GetAttribute("size") == "large") ||
+                !buttons.Any(button => button.GetAttribute("id") == "WordGitProject" &&
+                    RibbonMarkup.LabelOf(button.GetAttribute("id")) == "项目\n概览" && button.GetAttribute("size") == "large") ||
+                !callbacks.Contains("OnImportReview") ||
+                !buttons.Any(button => button.GetAttribute("onAction") == "OnSettings" &&
+                    button.GetAttribute("getEnabled") == "OnWordGitTabShown" &&
+                    RibbonMarkup.LabelOf(button.GetAttribute("id")).Replace("\u2060", "") == "设置" && button.GetAttribute("size") == "large") ||
+                callbacks.Contains("OnDataDirectory") ||
+                new[] { "OnWorkspace", "OnProject", "OnLinkRemote", "OnCloneRemote", "OnFetchRemote", "OnPullRemote", "OnPushRemote" }.Any(action => !callbacks.Contains(action)) ||
                 callbacks.Contains("OnCompressHistory") || ribbon.GetElementsByTagName("menu").Cast<System.Xml.XmlElement>().Any(menu => menu.GetAttribute("id") == "WordGitMaintenance") ||
-                buttons.Any(button => String.IsNullOrEmpty(button.GetAttribute("imageMso")) == String.IsNullOrEmpty(button.GetAttribute("getImage"))) ||
+                buttons.Any(button => !String.IsNullOrEmpty(button.GetAttribute("imageMso")) || button.GetAttribute("getImage") != "GetImage") ||
                 callbacks.Any(callback => typeof(IWordGitActions).GetMethod(callback) == null || typeof(Connect).GetMethod(callback) == null))
                 throw new InvalidOperationException("Missing Ribbon button, icon, or COM callback");
-            foreach (var pair in new[]
-                {
-                    new { Id = "WordGitHistory", Word = "ViewOutlineView", Wps = "FileProperties" },
-                    new { Id = "WordGitPreview", Word = "FilePrintPreview", Wps = "FileOpen" },
-                    new { Id = "WordGitCreateBranch", Word = "FileNew", Wps = "FileSaveAs" },
-                    new { Id = "WordGitSwitchBranch", Word = "WindowSwitchWindowsMenuWord", Wps = "Refresh" },
-                    new { Id = "WordGitMergeBranch", Word = "ReviewAcceptChange", Wps = "HyperlinkInsert" },
-                    new { Id = "WordGitDeleteBranch", Word = "ReviewRejectChange", Wps = "Delete" },
-                    new { Id = "WordGitCompare", Word = "ReviewCompareMenu", Wps = "Copy" }
-                })
+            // Large 4-CJK-character captions wrap cleanly after the 2nd character; normal buttons stay single-line.
+            foreach (var button in buttons)
             {
-                var button = buttons.Single(item => item.GetAttribute("id") == pair.Id);
-                var expected = nativeIcons ? pair.Word : pair.Wps;
-                if (button.GetAttribute("imageMso") != expected)
-                    throw new InvalidOperationException("Wrong native icon for " + pair.Id);
+                var label = RibbonMarkup.LabelOf(button.GetAttribute("id"));
+                var size = button.GetAttribute("size");
+                var plain = label.Replace("\u2060", "").Replace("\u200B", "").Replace("\n", "").Replace("\r", "");
+                if (size == "normal")
+                {
+                    if (label.Contains("\n") || label.Contains("\r"))
+                        throw new InvalidOperationException("Normal-sized Ribbon button must stay on one line: " + button.GetAttribute("id"));
+                }
+                else if (plain.Length == 4 && plain.All(ch => ch >= 0x4E00 && ch <= 0x9FFF))
+                {
+                    if (label != plain.Substring(0, 2) + "\n" + plain.Substring(2, 2))
+                        throw new InvalidOperationException("Four-character large Ribbon label must break after the 2nd character: " + button.GetAttribute("id"));
+                }
             }
         }
 
-        private static void VerifyRemoteUi(string output, List<Revision> items)
+        private static void VerifyRemoteUi(string output, List<Revision> items, CommitHistory graph)
         {
             foreach (var clone in new[] { false, true })
-            using (var dialog = new RemoteDialog(clone, clone ? null : "https://github.com/owner/paper.git", "main"))
+            using (var dialog = new RemoteDialog(clone, clone ? null : "https://github.com/owner/paper.git", "main", clone ? null : "毕业设计"))
             {
                 Render(dialog, Path.Combine(output, clone ? "remote-clone.png" : "remote-link.png"));
+                if (!clone && !Descendants(dialog).OfType<Label>().Any(label => label.Text.Contains("毕业设计")))
+                    throw new InvalidOperationException("Project link dialog does not name the project");
                 dialog.Url.Text = "https://github.com/owner/paper";
-                dialog.DocumentPath.Text = Path.Combine(output, "远程克隆的新稿件.docx");
+                dialog.Folder.Text = Path.Combine(output, "远程克隆");
                 dialog.Size = dialog.MinimumSize;
                 Render(dialog, Path.Combine(output, clone ? "remote-clone-min.png" : "remote-link-min.png"));
-                var note = Descendants(dialog).OfType<TextBox>().Single(box => box.Multiline);
+                var note = Descendants(dialog).OfType<Label>().Single(label => label.Name == "remoteNote");
                 if (note.Bottom > ((Button)dialog.AcceptButton).Parent.Top)
                     throw new InvalidOperationException("Remote instructions overlap buttons");
+                using (var scaled = new Font(dialog.Font.FontFamily, dialog.Font.Size * 1.55f))
+                {
+                    var originalFont = dialog.Font;
+                    dialog.Font = scaled;
+                    try
+                    {
+                        Render(dialog, Path.Combine(output, clone ? "remote-clone-hidpi.png" : "remote-link-hidpi.png"));
+                        if (note.Bottom > ((Button)dialog.AcceptButton).Parent.Top ||
+                            dialog.ClientSize.Height < note.Parent.Height)
+                            throw new InvalidOperationException("Remote dialog clipped instructions at high DPI");
+                    }
+                    finally { dialog.Font = originalFont; }
+                }
                 dialog.Show();
                 ((Button)dialog.AcceptButton).PerformClick();
-                if (dialog.Options == null || dialog.Options.Url != "https://github.com/owner/paper" || dialog.Options.Branch != "main")
+                if (dialog.Options == null || dialog.Options.Url != "https://github.com/owner/paper" || dialog.Options.Branch != "main" ||
+                    (clone && dialog.Options.Folder != Path.Combine(output, "远程克隆")))
                     throw new InvalidOperationException("Remote dialog lost connection options");
             }
+            VerifyProjectDialogs(output);
             var actions = new List<HistoryAction>();
             string lastFilter = null;
             var data = new HistoryPaneData {
-                DocumentPath = @"C:\test\当前稿.docx", HistoryPath = @"C:\test\当前稿.docx", Branch = "main", Head = items[0].Id,
-                Branches = new[] { "main", ReferenceText.RemotePrefix + "main" },
-                Load = filter => { lastFilter = filter; return filter == null ? items : items.Take(2).ToList(); },
-                WorkingState = () => WorkingCopyState.Clean,
+                DocumentPath = @"C:\test\当前稿.docx", HistoryPath = @"C:\test\当前稿.docx", Head = items[0].Id,
+                View = PaneView("当前分支  main", LinkedRemote, "[ { 'value': '', 'label': '全部分支' }, { 'value': 'main', 'label': 'main' }, " +
+                    "{ 'value': 'refs/remotes/origin/main', 'label': '远程 origin/main' } ]"),
+                Load = filter => { lastFilter = filter; return filter == null ? graph : Linear(items[0], items[1]); },
+                WorkingState = () => CleanCopy,
                 LoadReviewItems = () => new List<DocumentReviewItem>(),
                 Remote = new RemoteState { Url = "https://github.com/owner/paper.git", RemoteBranch = "main", RemoteTip = items[2].Id, LocalTip = items[0].Id, Ahead = 2, Behind = 1 }
             };
@@ -823,30 +1477,305 @@ namespace WordGit
                 pane.Bind(() => data, (path, action, first, second) => actions.Add(action));
                 pane.Reload();
                 Render(host, Path.Combine(output, "remote-history-pane.png"));
-                if (!Descendants(pane).OfType<Label>().Any(label => label.Text.Contains("领先 2 / 落后 1")))
-                    throw new InvalidOperationException("Remote synchronization state is missing");
+                var remoteLine = Named<Label>(pane, "remoteStatus");
+                if (remoteLine.Text != "项目「论文」 · origin/main · 领先 2 / 落后 1" || remoteLine.ForeColor != PaneTheme.Light.Ink)
+                    throw new InvalidOperationException("Remote synchronization line is not the kernel's");
                 host.Show();
-                foreach (var label in new[] { "获取", "拉取", "推送" })
-                    Descendants(pane).OfType<Button>().Single(button => button.Text == label).PerformClick();
+                foreach (var name in new[] { "fetchRemote", "pullRemote", "pushRemote" })
+                    Named<Button>(pane, name).PerformClick();
                 if (!actions.SequenceEqual(new[] { HistoryAction.FetchRemote, HistoryAction.PullRemote, HistoryAction.PushRemote }))
                     throw new InvalidOperationException("Remote buttons sent the wrong actions");
-                var filter = Descendants(pane).OfType<ComboBox>().Single(box => box.AccessibleName == "筛选分支");
-                filter.SelectedItem = ReferenceText.RemotePrefix + "main";
-                if (lastFilter != ReferenceText.RemotePrefix + "main" || Descendants(pane).OfType<DataGridView>().Single().RowCount != 2)
+                var filter = Named<ComboBox>(pane, "branchFilter");
+                SelectBranch(filter, "refs/remotes/origin/main");
+                if (filter.Text != "远程 origin/main" || lastFilter != "refs/remotes/origin/main" || Named<DataGridView>(pane, "commitGraph").RowCount != 2)
                     throw new InvalidOperationException("Remote branch view did not load its own history");
                 host.ClientSize = new Size(300, 520);
                 Render(host, Path.Combine(output, "remote-history-narrow.png"));
                 data.DocumentPath = @"C:\test\合并稿.docx";
                 pane.Reload();
-                if (Descendants(pane).OfType<Button>().Any(button =>
-                    new[] { "关联", "获取", "拉取", "推送" }.Contains(button.Text) && button.Enabled))
+                if (new[] { "linkRemote", "fetchRemote", "pullRemote", "pushRemote" }.Any(name =>
+                    Named<Button>(pane, name).Enabled))
                     throw new InvalidOperationException("Unfinished review can synchronize as the source document");
             }
         }
 
-        private static void VerifyImportReview(string output, List<Revision> items)
+        private static void VerifyProjectDialogs(string output)
         {
-            using (var picker = new HistoryDialog("论文.docx", items, true, items[1].Id, command: HistoryAction.Merge))
+            using (var dialog = ProjectDialog.ForFolder(output))
+            {
+                dialog.Size = dialog.MinimumSize;
+                Render(dialog, Path.Combine(output, "project-create.png"));
+                VerifyNoOverlap(dialog);
+                var note = Descendants(dialog).OfType<Label>().Single(label => label.Name == "projectNote");
+                if (Descendants(dialog).OfType<TextBox>().Any(box => box.Multiline))
+                    throw new InvalidOperationException("Project creation note should not use a scrolling TextBox");
+                using (var scaled = new Font(dialog.Font.FontFamily, dialog.Font.Size * 1.55f))
+                {
+                    var originalFont = dialog.Font;
+                    dialog.Font = scaled;
+                    try
+                    {
+                        Render(dialog, Path.Combine(output, "project-create-hidpi.png"));
+                        VerifyNoOverlap(dialog);
+                        if (note.Bottom > ((Button)dialog.AcceptButton).Parent.Top ||
+                            dialog.ClientSize.Height < note.Parent.Height)
+                            throw new InvalidOperationException("Project creation dialog clipped note at high DPI");
+                    }
+                    finally { dialog.Font = originalFont; }
+                }
+                dialog.Show();
+                ((Button)dialog.AcceptButton).PerformClick();
+                if (dialog.Action != ProjectAction.Create || dialog.SelectedFolder != Path.GetFullPath(output))
+                    throw new InvalidOperationException("Project creation lost the folder");
+            }
+            // A project/status `project` as views.rs fills it in.
+            const string files =
+                "{ 'id': 'thesis-1111', 'path': '论文.docx', 'branch': 'main', 'workingState': 'clean', " +
+                "  'view': { 'local': '与最新提交一致', 'remote': '领先 1 / 落后 0', 'state': '与最新提交一致 · 领先 1 / 落后 0', 'tone': 'normal' } }, " +
+                "{ 'id': 'ch1-2222', 'path': '章节/第一章.docx', 'branch': '老师返稿', 'workingState': 'changed', " +
+                "  'view': { 'local': '有未提交修改', 'remote': '尚未推送', 'state': '有未提交修改 · 尚未推送', 'tone': 'normal' } }";
+            const string missing =
+                ", { 'id': 'old-3333', 'path': '旧稿.docx', 'branch': 'main', 'workingState': 'missing', " +
+                "  'view': { 'local': '文件不在原位置', 'remote': null, 'state': '文件不在原位置', 'tone': 'warning' } }";
+            Func<string, ProjectOverview> project = extra => ProjectOverview.From(KernelJson(
+                "{ 'root': 'C:\\\\稿件\\\\毕业设计', 'url': 'https://git.example.com/team/thesis.git', 'untracked': [ '附录/草稿.docx' ], " +
+                "'files': [ " + files + extra + " ], " +
+                "'incoming': [ { 'id': '答辩-3fa2', 'path': '答辩/答辩稿.docx', 'blocked': false, " +
+                "  'view': { 'local': '尚未获取', 'remote': '协作者新增', 'state': '协作者新增 · 尚未获取', 'tone': 'muted' } } ], " +
+                "'view': { 'name': '毕业设计', 'title': 'WordGit · 项目「毕业设计」', 'folder': '项目文件夹：C:\\\\稿件\\\\毕业设计', " +
+                "  'remote': '远程仓库：https://git.example.com/team/thesis.git', " +
+                "  'untracked': { 'local': '尚未提交', 'remote': null, 'state': '尚未提交', 'tone': 'muted' } } }"));
+            var overview = project("");
+            using (var dialog = ProjectDialog.ForProject(overview))
+            {
+                Render(dialog, Path.Combine(output, "project-overview.png"));
+                dialog.Size = dialog.MinimumSize;
+                Render(dialog, Path.Combine(output, "project-overview-min.png"));
+                var list = dialog.Documents;
+                if (list.Items.Count != 4 || list.Items[0].SubItems[3].Text != "领先 1 / 落后 0" || list.Items[1].SubItems[3].Text != "尚未推送" ||
+                    list.Items[2].SubItems[2].Text != "尚未获取" || list.Items[2].SubItems[3].Text != "协作者新增" ||
+                    list.Items[3].SubItems[2].Text != "尚未提交" || list.Items[3].SubItems[3].Text != "—" ||
+                    list.Items[2].Tag != null || (string)list.Items[3].Tag != @"C:\稿件\毕业设计\附录\草稿.docx")
+                    throw new InvalidOperationException("Project overview lists the wrong documents");
+                if (dialog.Text != "WordGit · 项目「毕业设计」" || Named<Label>(dialog, "projectFolder").Text != @"项目文件夹：C:\稿件\毕业设计" ||
+                    Named<Label>(dialog, "projectRemote").Text != "远程仓库：https://git.example.com/team/thesis.git" ||
+                    list.Items[2].ForeColor != PaneTheme.Light.MutedInk)
+                    throw new InvalidOperationException("Project overview did not show the kernel's texts");
+                if (!Named<Button>(dialog, "projectFetch").Enabled || !Named<Button>(dialog, "projectPush").Enabled ||
+                    !Named<Button>(dialog, "projectReceive").Enabled ||
+                    Named<Button>(dialog, "projectOpen").Enabled || Named<Button>(dialog, "projectRelink").Enabled)
+                    throw new InvalidOperationException("Project actions are enabled wrongly");
+                dialog.Show();
+                list.Items[1].Selected = true;
+                Named<Button>(dialog, "projectOpen").PerformClick();
+                if (dialog.Action != ProjectAction.Open || dialog.SelectedDocument != @"C:\稿件\毕业设计\章节\第一章.docx")
+                    throw new InvalidOperationException("Project overview opened the wrong document");
+            }
+            overview = project(missing);
+            using (var dialog = ProjectDialog.ForProject(overview))
+            {
+                dialog.Show();
+                var list = dialog.Documents;
+                list.Items[2].Selected = true;
+                if (Named<Button>(dialog, "projectOpen").Enabled || !Named<Button>(dialog, "projectRelink").Enabled ||
+                    list.Items[2].SubItems[3].Text != "—" || list.Items[2].ForeColor != PaneTheme.Light.DirtyInk)
+                    throw new InvalidOperationException("Missing project file must enable relink and disable open");
+            }
+            VerifyWorkspacePane(output);
+        }
+
+        private static void VerifyWorkspacePane(string output)
+        {
+            VerifyWorkspaceTabTracker();
+            using (var host = new Form { ClientSize = new Size(340, 620), ShowInTaskbar = false })
+            using (var pane = new WorkspacePane { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(pane);
+                var cache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var selectedFolders = new List<string>();
+                // workspace/list responses as the kernel sends them (views.rs adds every `view`).
+                var inProject = true;
+                var project = "'project': { 'root': 'C:\\\\稿件\\\\毕业设计', 'url': 'https://git.example.com/team/thesis.git', 'missingCount': 1, " +
+                    "'view': { 'label': 'WordGit 项目 · 已关联远程 · 1 份待关联', 'tone': 'warning', " +
+                    "'tooltip': '项目目录：C:\\\\稿件\\\\毕业设计\\n远程：https://git.example.com/team/thesis.git' } }";
+                var appendix = WorkspaceListing.From(KernelJson("{ 'entries': [ { 'name': '实验数据.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\附录\\\\实验数据.docx', " +
+                    "'directory': false, 'gitState': 'clean', 'ahead': 0, 'behind': 0, " +
+                    "'view': { 'badge': '', 'tone': 'normal', 'tooltip': '状态：与最新提交一致' } } ] }"));
+                Func<WorkspaceListing> top = () => WorkspaceListing.From(KernelJson("{ 'truncated': true, 'limit': 500, 'total': 520, 'entries': [ " +
+                    "{ 'name': '附录', 'path': 'C:\\\\稿件\\\\毕业设计\\\\附录', 'directory': true }, " +
+                    "{ 'name': '论文.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\论文.docx', 'directory': false, 'gitState': 'changed', 'ahead': 1, 'behind': 0, " +
+                    "  'view': { 'badge': '● ↑1', 'tone': 'dirty', 'tooltip': '状态：有未提交修改\\n领先远程 1 个版本' } }, " +
+                    "{ 'name': '草稿.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\草稿.docx', 'directory': false, 'gitState': 'untracked', 'ahead': 0, 'behind': 0, " +
+                    "  'view': { 'badge': '未提交', 'tone': 'muted', 'tooltip': '状态：尚未纳入版本' } } ]" +
+                    (inProject ? ", " + project : "") + " }"));
+                var tabs = new[]
+                {
+                    new WorkspaceTab(@"C:\稿件\毕业设计\论文.docx", true),
+                    new WorkspaceTab(@"C:\稿件\甲方\论文.docx", true),
+                    WorkspaceTab.Section("最近关闭"),
+                    new WorkspaceTab(@"C:\稿件\毕业设计\旧稿.docx", false),
+                };
+                var callbacks = new WorkspaceHost
+                {
+                    ReadFolder = folder => folder == @"C:\稿件\毕业设计\附录" ? appendix : top(),
+                    ReadTabs = () => tabs,
+                    ActiveFile = () => @"C:\稿件\毕业设计\论文.docx",
+                    OpenFile = (p, r) => { },
+                    CloseFile = p => { },
+                    RemoveHistory = p => { },
+                    ClearHistory = () => { },
+                    SelectFolder = f => selectedFolders.Add(f),
+                    OpenProject = (f, isProj) => { },
+                    PickDocument = () => { },
+                    RefreshTree = () => { },
+                };
+                pane.Configure(@"C:\稿件\毕业设计", expanded, cache, callbacks, null);
+                host.Opacity = 0;
+                host.Show();
+                var tree = Descendants(pane).OfType<TreeView>().Single();
+                // 5 children: "..（上级目录）" + 1 subfolder + 2 files + truncation notice.
+                PumpUntil(() => tree.Nodes[0].Nodes.Count == 5);
+                if (!tree.Nodes[0].IsExpanded || !tree.Nodes[0].Nodes[0].IsVisible ||
+                    tree.Nodes[0].Nodes[0].Text != "..（上级目录）")
+                    throw new InvalidOperationException("Workspace tree did not render the parent directory item");
+                var pathBox = Named<TextBox>(pane, "folderPath");
+                if (pathBox.Text != @"C:\稿件\毕业设计" || !pathBox.ReadOnly)
+                    throw new InvalidOperationException("Workspace path box did not show the full current folder path");
+                var list = Descendants(pane).OfType<ListBox>().Single();
+                if (list.Items.Count != 4 || !((WorkspaceTab)list.Items[2]).IsSection)
+                    throw new InvalidOperationException("Workspace tabs did not render the history section divider");
+                var projectButton = Named<Button>(pane, "projectOverview");
+                if (!projectButton.Visible)
+                    throw new InvalidOperationException("Workspace project bar should be visible inside a WordGit project");
+                var projectLine = Named<Label>(pane, "projectStatus");
+                Func<string, TreeNode> fileNode = name => tree.Nodes[0].Nodes.Cast<TreeNode>()
+                    .Single(node => node.Tag is WorkspaceEntry && ((WorkspaceEntry)node.Tag).Name == name);
+                var paper = fileNode("论文.docx");
+                var draftNode = fileNode("草稿.docx");
+                if (projectLine.Text != "WordGit 项目 · 已关联远程 · 1 份待关联" || projectLine.ForeColor != PaneTheme.Light.DirtyInk ||
+                    !tree.ShowNodeToolTips ||
+                    paper.Text != "论文.docx  ● ↑1" || paper.ForeColor != PaneTheme.Light.DirtyInk ||
+                    paper.ToolTipText != "状态：有未提交修改\n领先远程 1 个版本" ||
+                    draftNode.Text != "草稿.docx  未提交" || draftNode.ForeColor != PaneTheme.Light.MutedInk ||
+                    draftNode.ToolTipText != "状态：尚未纳入版本" ||
+                    !String.IsNullOrEmpty(tree.Nodes[0].Nodes[0].ToolTipText) || !String.IsNullOrEmpty(tree.Nodes[0].Nodes[1].ToolTipText))
+                    throw new InvalidOperationException("Workspace pane did not show the kernel's badges, tones and state tooltips without folder paths");
+                if (Descendants(pane).OfType<Button>().Any(b => b.Name == "currentFolder" || b.Text == "↑"))
+                    throw new InvalidOperationException("Toolbar should not contain redundant current-folder or up buttons");
+                // Activating the parent entry goes up, activating a subfolder enters it, activating root is a no-op.
+                var subFolderNode = tree.Nodes[0].Nodes[1];
+                pane.Activate(tree.Nodes[0].Nodes[0]);
+                if (selectedFolders.LastOrDefault() != @"C:\稿件")
+                    throw new InvalidOperationException("Activating parent tree node did not navigate to the parent directory");
+                pane.Activate(subFolderNode);
+                if (selectedFolders.LastOrDefault() != @"C:\稿件\毕业设计\附录")
+                    throw new InvalidOperationException("Double-clicking subfolder node did not enter the subfolder");
+                var countBeforeRoot = selectedFolders.Count;
+                pane.Activate(tree.Nodes[0]);
+                if (selectedFolders.Count != countBeforeRoot)
+                    throw new InvalidOperationException("Activating the root folder should not re-enter itself");
+                // Single-click toggle expands the subfolder in place.
+                pane.ToggleAfterClick(subFolderNode);
+                PumpUntil(() => subFolderNode.IsExpanded && subFolderNode.Nodes.Count == 1 && subFolderNode.Nodes[0].Text == "实验数据.docx");
+                // Right-click menu on a subfolder offers entering it.
+                var cancelArgs = new System.ComponentModel.CancelEventArgs();
+                var contextMenu = pane.TreeMenuFor(subFolderNode, cancelArgs);
+                if (cancelArgs.Cancel || contextMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "enterFolder"))
+                    throw new InvalidOperationException("Subfolder context menu did not include enter-folder item");
+                Render(host, Path.Combine(output, "workspace-pane.png"));
+
+                // Switch live to dark theme and verify workspace pane dark rendering.
+                PaneTheme.Override = PaneTheme.Dark;
+                try
+                {
+                    pane.RefreshTheme();
+                    if (pane.BackColor.GetBrightness() > 0.3f || tree.BackColor.GetBrightness() > 0.3f)
+                        throw new InvalidOperationException("Workspace pane did not apply dark theme colors");
+                    Render(host, Path.Combine(output, "workspace-pane-dark.png"));
+                }
+                finally { PaneTheme.Override = PaneTheme.Light; pane.RefreshTheme(); }
+
+                // Non-project folder hides the project bar completely (Scheme A).
+                inProject = false;
+                host.Show();
+                pane.ReloadTreeInPlace();
+                PumpUntil(() => tree.Nodes[0].Nodes.Count == 5 && !projectButton.Visible);
+                Render(host, Path.Combine(output, "workspace-pane-plain.png"));
+                Console.WriteLine("PASS: workspace pane renders tree parent node, wide path bar, conditional project bar, git badges, truncation note, and history divider.");
+            }
+        }
+
+        private static void VerifyWorkspaceTabTracker()
+        {
+            // Same-named documents get the shortest folder suffix that tells them apart; unique names get none.
+            var hints = WorkspaceTab.FolderHints(new[]
+            {
+                new WorkspaceTab(@"C:\稿件\甲方\资料\报告.docx", true),
+                new WorkspaceTab(@"C:\稿件\乙方\资料\报告.docx", true),
+                new WorkspaceTab(@"D:\归档\报告.docx", false),
+                WorkspaceTab.Section("最近关闭"),
+                new WorkspaceTab(@"C:\稿件\方案.docx", false),
+                new WorkspaceTab(@"C:\稿件\论文.docx", true),
+                new WorkspaceTab(@"C:\备份\论文.DOCX", false),
+            });
+            string unique;
+            if (hints.Count != 5 || hints[@"C:\稿件\甲方\资料\报告.docx"] != @"甲方\资料" || hints[@"C:\稿件\乙方\资料\报告.docx"] != @"乙方\资料" ||
+                hints[@"D:\归档\报告.docx"] != @"D:\归档" || hints[@"C:\稿件\论文.docx"] != "稿件" || hints[@"C:\备份\论文.DOCX"] != "备份" ||
+                hints.TryGetValue(@"C:\稿件\方案.docx", out unique))
+                throw new InvalidOperationException("Workspace tab folder hints are wrong: " + String.Join("; ", hints.Select(pair => pair.Key + "=" + pair.Value)));
+
+            var persisted = new List<string>();
+            var tracker = new WorkspaceTabTracker(() => new[] { @"C:\docs\old.docx" }, items => { persisted = items.ToList(); }, 3);
+            var a = @"C:\docs\a.docx";
+            var b = @"C:\docs\b.docx";
+            var c = @"C:\docs\c.docx";
+            var d = @"C:\docs\d.docx";
+
+            // Initial sync with 3 open tabs and 1 persisted history item.
+            var tabs = tracker.Sync(new[] { a, b, c }, a);
+            if (tabs.Length != 5 || !tabs[3].IsSection || tabs[4].Path != @"C:\docs\old.docx")
+                throw new InvalidOperationException("Initial workspace tab layout is wrong");
+
+            // Adjacent selection: closing middle selects next, closing last selects previous.
+            if (tracker.NextOpenAfterClosing(new[] { a, b, c }, b) != c ||
+                tracker.NextOpenAfterClosing(new[] { a, b, c }, c) != b ||
+                tracker.NextOpenAfterClosing(new[] { a }, a) != null)
+                throw new InvalidOperationException("Adjacent tab selection after closing is wrong");
+
+            // Close a then b -> history MRU must be [b, a, old].
+            tracker.RecordClosed(a);
+            tracker.RecordClosed(b);
+            tabs = tracker.Sync(new[] { c }, c);
+            if (!persisted.SequenceEqual(new[] { b, a, @"C:\docs\old.docx" }) ||
+                tabs.Length != 5 || tabs[2].Path != b || tabs[3].Path != a)
+                throw new InvalidOperationException("Closed documents did not move to history in MRU order");
+
+            // Reopen a -> a appends after c (does not jump before c) and leaves history [b, old].
+            tabs = tracker.Sync(new[] { c, a }, a);
+            if (tabs[0].Path != c || tabs[1].Path != a || !persisted.SequenceEqual(new[] { b, @"C:\docs\old.docx" }))
+                throw new InvalidOperationException("Reopened document jumped order or stayed in history");
+
+            // History cap (maxHistory = 3) evicts oldest when closing a, c, d.
+            tracker.RecordClosed(a);
+            tracker.RecordClosed(c);
+            tracker.RecordClosed(d);
+            if (!persisted.SequenceEqual(new[] { d, c, a }))
+                throw new InvalidOperationException("Workspace history cap did not evict oldest items");
+
+            // Remove single history item and clear all.
+            tracker.RemoveHistory(c);
+            if (!persisted.SequenceEqual(new[] { d, a }))
+                throw new InvalidOperationException("Removing a single history item failed");
+            tracker.ClearHistory();
+            if (persisted.Count != 0)
+                throw new InvalidOperationException("Clearing workspace history failed");
+            Console.WriteLine("PASS: workspace tab MRU ordering, reopen append, adjacent close handoff, cap, remove, and clear.");
+        }
+
+        private static void VerifyImportReview(string output, List<Revision> items, CommitHistory graph)
+        {
+            using (var picker = new HistoryDialog("论文.docx", graph, true, items[1].Id, command: HistoryAction.Merge))
             {
                 picker.Show();
                 var grid = Descendants(picker).OfType<DataGridView>().Single();
@@ -868,12 +1797,14 @@ namespace WordGit
                 {
                     if (((Button)dialog.AcceptButton).Enabled || dialog.BasisPicker.SelectedIndex != 0)
                         throw new InvalidOperationException("The submission basis must not default to a commit");
+                    if ((string)dialog.BasisPicker.Items[4] != items[3].Label)
+                        throw new InvalidOperationException("The submission basis list did not show the kernel's revision label");
                     Render(dialog, Path.Combine(output, "returned-draft-empty.png"));
                     dialog.FilePath.Text = file;
-                    var saveDraft = Descendants(dialog).OfType<Button>().Single(button => button.Text == "仅保存为分支");
+                    var saveDraft = Named<Button>(dialog, "saveReviewOnly");
                     if (((Button)dialog.AcceptButton).Enabled || saveDraft.Enabled)
                         throw new InvalidOperationException("Choosing only the return file enabled the workflow");
-                    var target = Descendants(dialog).OfType<TextBox>().Single(box => box.AccessibleName == "合入分支");
+                    var target = Named<TextBox>(dialog, "targetBranch");
                     if (!target.ReadOnly || target.Text != "main") throw new InvalidOperationException("The checked-out target branch is not visible");
                     dialog.BasisPicker.SelectedIndex = 4;
                     if (!dialog.BranchName.Text.StartsWith("review-", StringComparison.Ordinal))
@@ -887,14 +1818,14 @@ namespace WordGit
                     if (!keep) dialog.BranchName.Text = "";
                     Render(dialog, Path.Combine(output, "返稿合并-" + mode + ".png"));
                     dialog.Show();
-                    var historical = Descendants(dialog).OfType<LinkLabel>().Single(link => link.Text == "合并两个历史版本…");
+                    var historical = Named<LinkLabel>(dialog, "historicalMerge");
                     var scroll = Descendants(dialog).OfType<Panel>().Single(panel => panel.AutoScroll);
                     var linkBounds = dialog.RectangleToClient(historical.Parent.RectangleToScreen(historical.Bounds));
                     var scrollBounds = dialog.RectangleToClient(scroll.Parent.RectangleToScreen(scroll.Bounds));
                     if (!historical.Visible || !dialog.ClientRectangle.Contains(linkBounds) || linkBounds.Top < scrollBounds.Bottom)
                         throw new InvalidOperationException("Historical merge link is clipped by the scrolling form");
-                    var merge = (Button)dialog.AcceptButton;
-                    var saveOnly = Descendants(dialog).OfType<Button>().Single(button => button.Text == "仅保存为分支");
+                    var merge = Named<Button>(dialog, "createMergeDraft");
+                    var saveOnly = Named<Button>(dialog, "saveReviewOnly");
                     if (dialog.BranchName.Visible != keep || !dialog.Reviewer.Visible || saveOnly.Visible != keep || !merge.Enabled)
                         throw new InvalidOperationException("Optional review branch settings did not follow the checkbox");
                     foreach (var button in Descendants(dialog).OfType<Button>().Where(button => button.Visible))
@@ -911,31 +1842,69 @@ namespace WordGit
             finally { File.Delete(file); }
         }
 
+        // The kernel's git_missing code leads to the download offer; the dialog's choices are found by
+        // their stable control names.
+        private static void VerifyGitSetupDialog()
+        {
+            Func<string, ServiceException> kernelError = json => ServiceException.FromResponse(KernelJson(json), 400);
+            var missing = kernelError("{ 'error': '找不到 Git。', 'kind': 'invalid', 'code': 'git_missing', 'hint': '重新执行这项操作，并在提示中选择「自动下载」安装 MinGit。' }");
+            if (!GitSetup.IsMissingGit(missing) || !GitSetup.IsMissingGit(new InvalidOperationException("外层", missing)) ||
+                GitSetup.IsMissingGit(kernelError("{ 'error': '找不到 Git 历史中的版本', 'kind': 'invalid', 'code': 'invalid', 'hint': null }")) ||
+                GitSetup.IsMissingGit(new InvalidOperationException("找不到 Git。")))
+                throw new InvalidOperationException("Missing-Git detection must follow the kernel's error code only");
+            using (var dialog = new GitSetupDialog("这项操作需要 Git。"))
+            {
+                dialog.Show();
+                var names = Descendants(dialog).OfType<Button>().Select(button => button.Name).OrderBy(name => name).ToArray();
+                if (!names.SequenceEqual(new[] { "gitSetupCancel", "gitSetupDownload", "gitSetupLocal" }))
+                    throw new InvalidOperationException("Git setup dialog has unexpected buttons: " + String.Join(",", names));
+                if (!Named<Label>(dialog, "gitSetupIntro").Text.StartsWith("这项操作需要 Git。"))
+                    throw new InvalidOperationException("Git setup dialog lost the reason");
+                Named<Button>(dialog, "gitSetupDownload").PerformClick();
+                if (dialog.DialogResult != DialogResult.OK || dialog.Archive != null)
+                    throw new InvalidOperationException("Choosing download did not close the dialog with no archive");
+            }
+            Console.WriteLine("PASS: missing Git is detected and the setup dialog offers download, local archive and cancel.");
+        }
+
         private static void VerifyAboutDialog(string output)
         {
             var pending = new System.Threading.Tasks.TaskCompletionSource<UpdateResult>();
             var calls = 0;
-            using (var dialog = new AboutDialog(token => { calls++; return pending.Task; }))
+            var diagnosticsCalls = 0;
+            using (var dialog = new AboutDialog(token => { calls++; return pending.Task; }, () => { diagnosticsCalls++; return "=== WordGit 诊断信息 ===\n版本：测试"; }))
             {
                 var links = Descendants(dialog).OfType<LinkLabel>().ToList();
                 var urls = new[] { AppInfo.AuthorUrl, AppInfo.LicenseUrl, AppInfo.ProjectUrl, AppInfo.ReleasesUrl, AppInfo.IssuesUrl };
                 if (!links.Select(link => (string)link.Tag).SequenceEqual(urls) ||
                     links.Any(link => link.Text.Contains("://")) || links.Single(link => (string)link.Tag == AppInfo.ProjectUrl).Text != "GitHub 仓库")
                     throw new InvalidOperationException("About dialog lost a named link or shows a raw URL");
-                var status = Descendants(dialog).OfType<Label>().Single(label => label.Name == "updateStatus");
+                var status = Named<Label>(dialog, "updateStatus");
                 VerifyAboutContent(dialog);
-                if (status.Visible || Descendants(dialog).OfType<Button>().Count() != 2 ||
-                    !Descendants(dialog).OfType<Label>().Any(label => label.Text == "版本 " + AppInfo.DisplayVersion))
-                    throw new InvalidOperationException("About overview has redundant content or lacks the current version");
+                var aboutButtons = Descendants(dialog).OfType<Button>().ToList();
+                if (status.Visible || aboutButtons.Count != 6 || !aboutButtons.Any(button => button.Name == "installGit") ||
+                    !aboutButtons.Any(button => button.Name == "exportDiagnostics") ||
+                    Named<Label>(dialog, "aboutVersion").Text != "版本 " + AppInfo.DisplayVersion)
+                    throw new InvalidOperationException("About overview has unexpected buttons or lacks the current version");
                 Render(dialog, Path.Combine(output, "about-dialog.png"));
-                dialog.Font = new Font(dialog.Font.FontFamily, 18f);
-                VerifyAboutContent(dialog);
-                Render(dialog, Path.Combine(output, "about-dialog-largest-font.png"));
-                dialog.Font = SystemFonts.MessageBoxFont;
+                var origFont = dialog.Font;
+                using (var largeFont = new Font(origFont.FontFamily, 18f))
+                {
+                    dialog.Font = largeFont;
+                    try
+                    {
+                        VerifyAboutContent(dialog);
+                        Render(dialog, Path.Combine(output, "about-dialog-largest-font.png"));
+                    }
+                    finally { dialog.Font = origFont; }
+                }
                 dialog.Show();
+                var copied = dialog.CopyDiagnostics();
+                if (diagnosticsCalls != 1 || !copied.Contains("WordGit 诊断信息") || !status.Visible)
+                    throw new InvalidOperationException("Copy diagnostics did not generate report or show status");
                 var running = dialog.CheckForUpdatesAsync();
                 var duplicate = dialog.CheckForUpdatesAsync();
-                var check = Descendants(dialog).OfType<Button>().Single(button => button.Text == "检查更新");
+                var check = Descendants(dialog).OfType<Button>().Single(button => button.Name == "checkUpdates");
                 if (calls != 1 || running.IsCompleted || check.Enabled || !status.Visible)
                     throw new InvalidOperationException("Update check blocked the UI or did not show progress");
                 pending.SetResult(new UpdateResult(UpdateState.Available,
@@ -946,9 +1915,16 @@ namespace WordGit
                     throw new InvalidOperationException("Update result was not displayed");
                 VerifyAboutContent(dialog);
                 Render(dialog, Path.Combine(output, "about-update-result.png"));
-                dialog.Font = new Font(dialog.Font.FontFamily, 18f);
-                VerifyAboutContent(dialog);
-                Render(dialog, Path.Combine(output, "about-update-large-font.png"));
+                using (var largeFont = new Font(origFont.FontFamily, 18f))
+                {
+                    dialog.Font = largeFont;
+                    try
+                    {
+                        VerifyAboutContent(dialog);
+                        Render(dialog, Path.Combine(output, "about-update-large-font.png"));
+                    }
+                    finally { dialog.Font = origFont; }
+                }
             }
             var cancellation = new System.Threading.Tasks.TaskCompletionSource<UpdateResult>();
             var closing = new AboutDialog(token => {
@@ -976,17 +1952,17 @@ namespace WordGit
                 Application.DoEvents();
                 var versions = Descendants(dialog).OfType<Label>().Single(label => label.Name == "releaseVersions");
                 var notes = Descendants(dialog).OfType<TextBox>().Single(box => box.Name == "releaseNotes");
-                var download = Descendants(dialog).OfType<Button>().Single(button => button.Text == "下载更新");
-                var later = Descendants(dialog).OfType<Button>().Single(button => button.Text == "稍后提醒");
-                var skip = Descendants(dialog).OfType<Button>().Single(button => button.Text == "忽略此版本");
+                var download = Descendants(dialog).OfType<Button>().Single(button => button.Name == "downloadUpdate");
+                var later = Descendants(dialog).OfType<Button>().Single(button => button.Name == "remindLater");
+                var skip = Descendants(dialog).OfType<Button>().Single(button => button.Name == "skipVersion");
                 if (versions.Text != result.Message || !notes.ReadOnly || !notes.Text.Contains("更新日志") ||
                     !download.Visible || !download.Enabled)
                     throw new InvalidOperationException("Update popup lacks version, notes or download");
                 if (skip.Left != 0 || later.Left <= skip.Right ||
                     download.Right != download.Parent.ClientSize.Width || download.Left <= later.Right)
                     throw new InvalidOperationException("Update actions are not aligned to the left and right edges");
-                if (download.UseVisualStyleBackColor || download.BackColor != SystemColors.Highlight ||
-                    download.ForeColor != SystemColors.HighlightText || !later.Focused)
+                if (download.UseVisualStyleBackColor || download.BackColor != PaneTheme.Light.PrimaryBg ||
+                    download.ForeColor != Color.White || !later.Focused)
                     throw new InvalidOperationException("Download must have its primary color independently of keyboard focus");
                 VerifyNoOverlap(dialog);
                 Render(dialog, Path.Combine(output, "update-dialog.png"));
@@ -1000,10 +1976,181 @@ namespace WordGit
                 dialog.Show();
                 Application.DoEvents();
                 VerifyNoOverlap(dialog);
-                var skip = Descendants(dialog).OfType<Button>().Single(button => button.Text == "忽略此版本");
+                var skip = Descendants(dialog).OfType<Button>().Single(button => button.Name == "skipVersion");
                 skip.PerformClick();
                 if (ignored != result.Version || dialog.Visible)
                     throw new InvalidOperationException("Ignore must save the offered version and close the window");
+            }
+        }
+
+        private static void VerifyDarkDialogs(string output, List<Revision> items, CommitHistory graph)
+        {
+            using (var lightMsg = ThemedMessageBox.CreateForm("是否确定将当前文档恢复为所选旧版？", "WordGit",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2))
+            {
+                Render(lightMsg, Path.Combine(output, "messagebox-light.png"));
+                VerifyNoOverlap(lightMsg);
+                if (lightMsg.BackColor != PaneTheme.Light.Canvas || !ReferenceEquals(lightMsg.ActiveControl, Named<Button>(lightMsg, "messageNo")))
+                    throw new InvalidOperationException("Light themed message box did not honor theme and safe default button");
+            }
+
+            PaneTheme.Override = PaneTheme.Dark;
+            try
+            {
+                using (var dialog = ProjectDialog.ForFolder(output))
+                {
+                    Render(dialog, Path.Combine(output, "project-create-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "ProjectDialog.ForFolder");
+                    var note = Named<Label>(dialog, "projectNote");
+                    if (note.ForeColor != PaneTheme.Dark.MutedInk || ((Button)dialog.AcceptButton).BackColor != PaneTheme.Dark.PrimaryBg)
+                        throw new InvalidOperationException("Dark project create dialog missing muted note or primary accent button");
+                    // Live refresh back to Light must update all controls cleanly.
+                    PaneTheme.Override = PaneTheme.Light;
+                    try
+                    {
+                        DialogTheme.Refresh(dialog);
+                        if (dialog.BackColor != PaneTheme.Light.Canvas || note.ForeColor != PaneTheme.Light.MutedInk)
+                            throw new InvalidOperationException("Live theme refresh did not switch dialog back to light");
+                    }
+                    finally { PaneTheme.Override = PaneTheme.Dark; }
+                }
+
+                var overview = ProjectOverview.From(KernelJson(
+                    "{ 'root': 'C:\\\\稿件\\\\毕业设计', 'url': 'https://git.example.com/team/thesis.git', 'untracked': [ '附录/草稿.docx' ], " +
+                    "'files': [ { 'id': 'thesis-1111', 'path': '论文.docx', 'branch': 'main', 'workingState': 'clean', " +
+                    "  'view': { 'local': '与最新提交一致', 'remote': '领先 1 / 落后 0', 'state': '与最新提交一致', 'tone': 'normal' } }, " +
+                    "  { 'id': 'old-3333', 'path': '旧稿.docx', 'branch': 'main', 'workingState': 'missing', " +
+                    "  'view': { 'local': '文件不在原位置', 'remote': null, 'state': '文件不在原位置', 'tone': 'warning' } } ], " +
+                    "'incoming': [], 'view': { 'name': '毕业设计', 'title': 'WordGit · 项目「毕业设计」', " +
+                    "'folder': '项目文件夹：C:\\\\稿件\\\\毕业设计', 'remote': '远程仓库：https://git.example.com/team/thesis.git', " +
+                    "'untracked': { 'local': '尚未提交', 'remote': null, 'state': '尚未提交', 'tone': 'muted' } } }"));
+                using (var dialog = ProjectDialog.ForProject(overview))
+                {
+                    Render(dialog, Path.Combine(output, "project-overview-dark.png"));
+                    VerifyDarkSurface(dialog, "ProjectDialog.ForProject");
+                    if (dialog.Documents.BackColor != PaneTheme.Dark.Surface ||
+                        dialog.Documents.Items[1].ForeColor != PaneTheme.Dark.DirtyInk ||
+                        dialog.Documents.Items[2].ForeColor != PaneTheme.Dark.MutedInk)
+                        throw new InvalidOperationException("Dark project overview list did not apply dark surface and tones");
+                }
+
+                TextBox subject, body;
+                using (var dialog = Dialogs.CommitForm("提交到「毕业论文.docx」 · main", "完善第 3 章实验分析", out subject, out body, false,
+                    token => System.Threading.Tasks.Task.FromResult(new CommitSuggestion { Subject = "更新", Body = "" })))
+                {
+                    Render(dialog, Path.Combine(output, "commit-dialog-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "CommitForm");
+                    if (Named<Button>(dialog, "commitAccept").BackColor != PaneTheme.Dark.PrimaryBg)
+                        throw new InvalidOperationException("Dark commit dialog missing primary button color");
+                }
+
+                using (var dialog = new RemoteDialog(true, "https://github.com/QTH1225/WordGit.git", "main"))
+                {
+                    Render(dialog, Path.Combine(output, "remote-clone-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "RemoteDialog");
+                }
+
+                using (var dialog = new ImportReviewDialog(Path.Combine(output, "论文.docx"), items, "main", new[] { "main", "review" }))
+                {
+                    Render(dialog, Path.Combine(output, "import-review-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "ImportReviewDialog");
+                }
+
+                using (var dialog = new AboutDialog())
+                {
+                    Render(dialog, Path.Combine(output, "about-dialog-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "AboutDialog");
+                }
+
+                using (var dialog = new DataDirectoryDialog(@"F:\试验文档\WordGit 提交历史", true))
+                {
+                    Render(dialog, Path.Combine(output, "data-directory-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "DataDirectoryDialog");
+                }
+
+                var update = new UpdateResult(UpdateState.Available, "当前版本 0.14.0  →  新版本 0.15.0",
+                    "0.15.0", "优化深浅色弹窗主题适配。", AppInfo.ReleasesUrl + "/download/v0.15.0/WordGit-0.15.0-Setup.exe");
+                using (var dialog = new UpdateDialog(update, version => true))
+                {
+                    Render(dialog, Path.Combine(output, "update-dialog-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "UpdateDialog");
+                }
+
+                using (var dialog = new WorkspaceCloseDialog(3))
+                {
+                    Render(dialog, Path.Combine(output, "workspace-close-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "WorkspaceCloseDialog");
+                }
+
+                using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.General))
+                {
+                    Render(dialog, Path.Combine(output, "settings-general-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "SettingsDialog.General");
+                    dialog.ShowPage((int)SettingsPage.Ai);
+                    Application.DoEvents();
+                    Render(dialog, Path.Combine(output, "ai-settings-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "SettingsDialog.Ai");
+                    dialog.ShowPage((int)SettingsPage.About);
+                    Application.DoEvents();
+                    Render(dialog, Path.Combine(output, "settings-about-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "SettingsDialog.About");
+                }
+
+                using (var dialog = new HistoryDialog("毕业论文.docx", graph, true, items[0].Id, "main",
+                    PaneView("当前分支  main").BranchFilter))
+                {
+                    Render(dialog, Path.Combine(output, "history-graph-dark.png"));
+                    VerifyDarkSurface(dialog, "HistoryDialog");
+                }
+
+                using (var dialog = new GitSetupDialog("当前未检测到 Git。"))
+                {
+                    Render(dialog, Path.Combine(output, "git-setup-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "GitSetupDialog");
+                }
+
+                using (var darkMsg = ThemedMessageBox.CreateForm("当前文件夹不存在，请重新选择有效的项目目录。", "WordGit",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning))
+                {
+                    Render(darkMsg, Path.Combine(output, "messagebox-dark.png"));
+                    VerifyNoOverlap(darkMsg);
+                    VerifyDarkSurface(darkMsg, "ThemedMessageBox");
+                }
+            }
+            finally { PaneTheme.Override = PaneTheme.Light; }
+            Console.WriteLine("PASS: adaptive dark & light dialog themes, live refresh, and themed message boxes.");
+        }
+
+        private static void VerifyDarkSurface(Form dialog, string name)
+        {
+            if (dialog.BackColor != PaneTheme.Dark.Canvas || dialog.ForeColor != PaneTheme.Dark.Ink)
+                throw new InvalidOperationException(name + " did not apply dark canvas/ink colors");
+            foreach (var box in Descendants(dialog).OfType<TextBoxBase>().Where(control => control.Visible))
+            {
+                if (box.BackColor.GetBrightness() > 0.3f || box.ForeColor.GetBrightness() < 0.7f)
+                    throw new InvalidOperationException(name + " TextBox has light background or dark unreadable text in dark mode");
+            }
+            foreach (var button in Descendants(dialog).OfType<Button>().Where(control => control.Visible && control.Enabled))
+            {
+                if (button.ForeColor.GetBrightness() < 0.7f)
+                    throw new InvalidOperationException(name + " button has dark unreadable text in dark mode: " + button.Text);
+            }
+            foreach (var label in Descendants(dialog).OfType<Label>().Where(control => control.Visible && !(control is LinkLabel)))
+            {
+                if (label.ForeColor.GetBrightness() < 0.5f)
+                    throw new InvalidOperationException(name + " label has dark unreadable text in dark mode: " + label.Text);
             }
         }
         private static void VerifyAboutContent(AboutDialog dialog)
@@ -1028,9 +2175,9 @@ namespace WordGit
                 token.Register(() => gate.TrySetCanceled());
                 return gate.Task;
             }, () => finished++);
-            var dialog = Application.OpenForms.OfType<Form>().Last(form => form.Text == "WordGit · 取消测试");
-            var cancel = Descendants(dialog).OfType<Button>().Single(button => button.Text == "取消");
-            var close = Descendants(dialog).OfType<Button>().Single(button => button.Text == "关闭");
+            var dialog = Application.OpenForms.OfType<Form>().Last(form => form.Name == "backgroundOperation");
+            var cancel = Descendants(dialog).OfType<Button>().Single(button => button.Name == "operationCancel");
+            var close = Descendants(dialog).OfType<Button>().Single(button => button.Name == "operationClose");
             cancel.PerformClick();
             var deadline = DateTime.UtcNow.AddSeconds(5);
             while (!close.Enabled && DateTime.UtcNow < deadline) Application.DoEvents();
@@ -1041,11 +2188,11 @@ namespace WordGit
             Application.DoEvents();
 
             Dialogs.ShowBackgroundOperation(null, "普通测试", () => System.Threading.Tasks.Task.FromResult("完成。"));
-            var plain = Application.OpenForms.OfType<Form>().Last(form => form.Text == "WordGit · 普通测试");
-            if (Descendants(plain).OfType<Button>().Any(button => button.Text == "取消"))
+            var plain = Application.OpenForms.OfType<Form>().Last(form => form.Name == "backgroundOperation");
+            if (Descendants(plain).OfType<Button>().Any(button => button.Name == "operationCancel"))
                 throw new InvalidOperationException("Non-cancellable operation shows a cancel button");
             deadline = DateTime.UtcNow.AddSeconds(5);
-            var plainClose = Descendants(plain).OfType<Button>().Single(button => button.Text == "关闭");
+            var plainClose = Descendants(plain).OfType<Button>().Single(button => button.Name == "operationClose");
             while (!plainClose.Enabled && DateTime.UtcNow < deadline) Application.DoEvents();
             if (!plainClose.Enabled || !Descendants(plain).OfType<TextBox>().Single().Text.Contains("完成。"))
                 throw new InvalidOperationException("Background operation did not finish");
@@ -1053,10 +2200,64 @@ namespace WordGit
             Application.DoEvents();
         }
 
+        // A history entry as the kernel sends it, with its display fields (shortId, dateText, label, meta).
         private static Revision RevisionFor(string id, string[] parents, DateTimeOffset date, string title, params string[] refs)
         {
-            return new Revision { Id = id, Parents = parents, References = refs, Author = "测试作者", Date = date,
-                Subject = title, Message = title + "\r\n\r\n保留原稿排版并记录关键修改。" };
+            var dateText = date.ToString("yyyy-MM-dd HH:mm");
+            var revision = Revision.From(KernelJson("{ 'id': '" + id + "', 'author': '测试作者', 'date': '" + date.ToString("o") + "', " +
+                "'subject': '" + title + "', 'shortId': '" + id.Substring(0, 8) + "', 'dateText': '" + dateText + "', " +
+                "'label': '" + id.Substring(0, 8) + " · " + dateText + " · " + title + "', " +
+                "'meta': '" + id.Substring(0, 8) + " · 测试作者 · " + dateText + "' }"));
+            revision.Parents = parents;
+            revision.References = refs;
+            revision.Message = title + "\r\n\r\n保留原稿排版并记录关键修改。";
+            return revision;
+        }
+
+        // Kernel JSON written with single quotes (none of the fixtures contains one).
+        private static Dictionary<string, object> KernelJson(string json)
+        {
+            return Json.Parse(json.Replace('\'', '"'));
+        }
+
+        // Fixture lines exactly as crates/wordgit/src/views.rs writes them.
+        private const string UnlinkedRemote = "{ 'label': '尚未关联远程仓库', 'tone': 'muted', 'tooltip': '尚未关联远程仓库' }";
+        private const string LinkedRemote = "{ 'label': '项目「论文」 · origin/main · 领先 2 / 落后 1', 'tone': 'normal', " +
+            "'tooltip': '项目内所有稿件共用这个远程仓库。\\nhttps://github.com/owner/paper.git\\norigin/main · 领先 2 / 落后 1\\n同步数量以最近一次获取为准。' }";
+        private const string MainAndReview = "[ { 'value': '', 'label': '全部分支' }, { 'value': 'main', 'label': 'main' }, { 'value': 'review', 'label': 'review' } ]";
+        private const string CommitLine = "{ 'label': '提交版本', 'tooltip': '保存当前文档，并提交到当前分支。' }";
+        private const string FinishLine = "{ 'label': '完成合并', 'tooltip': '处理完剩余修订后，确认并提交合并结果。' }";
+
+        // The `view` of a status response for the pane.
+        private static StatusView PaneView(string branch, string remote = UnlinkedRemote, string filter = MainAndReview, bool merging = false)
+        {
+            return StatusView.From(KernelJson("{ 'pendingMerge': " + (merging ? "true" : "false") + ", " +
+                "'branch': { 'label': '" + branch + "', 'tone': 'normal', 'tooltip': '" + branch + "' }, " +
+                "'remote': " + remote + ", 'commit': " + (merging ? FinishLine : CommitLine) + ", 'branchFilter': " + filter + " }"));
+        }
+
+        // workingState and workingView of a status response; Unsaved is the same for every state.
+        private static WorkingView WorkingFor(string state, string label, string tone)
+        {
+            return WorkingView.From(KernelJson("{ 'workingState': '" + state + "', 'workingView': { " +
+                "'saved': { 'label': '" + label + "', 'tone': '" + tone + "', 'tooltip': '" + label + "' }, " +
+                "'unsaved': { 'label': '有未保存修改', 'tone': 'dirty', 'tooltip': '有未保存修改' } } }"));
+        }
+
+        private static readonly WorkingView CleanCopy = WorkingFor("clean", "与最新提交一致", "clean");
+        private static readonly WorkingView ChangedCopy = WorkingFor("changed", "有未提交修改", "dirty");
+        private static readonly WorkingView NoCommitCopy = WorkingFor("noCommit", "尚无提交", "muted");
+
+        // Selects the branch filter entry whose kernel value is `value`.
+        private static void SelectBranch(ComboBox filter, string value)
+        {
+            filter.SelectedItem = filter.Items.Cast<BranchOption>().Single(option => option.Value == value);
+        }
+
+        private static string SelectedBranchValue(ComboBox filter)
+        {
+            var option = filter.SelectedItem as BranchOption;
+            return option == null ? null : option.Value;
         }
 
         private static IEnumerable<Control> Descendants(Control parent)
@@ -1068,6 +2269,67 @@ namespace WordGit
             }
         }
 
+        // Controls are found by their stable Name, never by their (Chinese) caption.
+        private static T Named<T>(Control root, string name) where T : Control
+        {
+            return Descendants(root).OfType<T>().Single(control => control.Name == name);
+        }
+
+        // The lane layout the kernel (crates/wordgit-core/src/graph.rs) returns for the four fixture
+        // revisions: the head merges two branches that both start from the root. Parsed from the
+        // service's snake_case JSON so the add-in's reader is exercised too.
+        private static CommitHistory KernelGraph(List<Revision> items)
+        {
+            const string json = @"{ ""graph"": [
+                { ""node"": 0, ""node_color"": 0, ""columns"": 2, ""is_head"": true, ""edges"": [
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 1, ""end"": 2 },
+                    { ""from"": 0, ""to"": 1, ""color"": 1, ""start"": 1, ""end"": 2 } ] },
+                { ""node"": 0, ""node_color"": 0, ""columns"": 2, ""is_head"": false, ""edges"": [
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 0, ""end"": 1 },
+                    { ""from"": 1, ""to"": 1, ""color"": 1, ""start"": 0, ""end"": 2 },
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 1, ""end"": 2 } ] },
+                { ""node"": 1, ""node_color"": 1, ""columns"": 2, ""is_head"": false, ""edges"": [
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 0, ""end"": 2 },
+                    { ""from"": 1, ""to"": 1, ""color"": 1, ""start"": 0, ""end"": 1 },
+                    { ""from"": 1, ""to"": 0, ""color"": 0, ""start"": 1, ""end"": 2 } ] },
+                { ""node"": 0, ""node_color"": 0, ""columns"": 1, ""is_head"": false, ""edges"": [
+                    { ""from"": 0, ""to"": 0, ""color"": 0, ""start"": 0, ""end"": 1 } ] }
+            ] }";
+            return new CommitHistory(items, GraphRow.List(Json.Parse(json), "graph"));
+        }
+
+        // The kernel's layout for a straight line of revisions: one lane, each row joining the next.
+        private static CommitHistory Linear(params Revision[] revisions)
+        {
+            var rows = new List<GraphRow>();
+            for (var index = 0; index < revisions.Length; index++)
+            {
+                var row = new GraphRow { Columns = 1, IsHead = index == 0 };
+                if (index > 0) row.Edges.Add(new GraphEdge(0, 0, 0, 0, 1));
+                if (index < revisions.Length - 1) row.Edges.Add(new GraphEdge(0, 0, 0, 1, 2));
+                rows.Add(row);
+            }
+            return new CommitHistory(revisions.ToList(), rows);
+        }
+
+        // The add-in paints the kernel rows as they are: same expectations as graph.rs's own test.
+        private static void VerifyKernelGraph(CommitHistory graph)
+        {
+            var rows = graph.Graph;
+            if (rows.Count != 4 || graph.Lanes != 2 || !rows[0].IsHead || rows[0].Columns != 2 ||
+                rows[1].Node != 0 || rows[2].Node != 1 || rows[2].NodeColor != 1 || rows[3].Node != 0 || rows[3].Columns != 1)
+                throw new InvalidOperationException("Kernel graph rows were not read as sent");
+            var joins = rows[2].Edges.Where(edge => edge.Start == 1).ToArray();
+            if (joins.Length != 1 || joins[0].To != 0 || joins[0].From != 1 || joins[0].End != 2)
+                throw new InvalidOperationException("A branch joining an existing lane lost its edge");
+            var missing = graph.Row(rows.Count);
+            if (missing.Columns != 1 || missing.Edges.Count != 0 || missing.IsHead)
+                throw new InvalidOperationException("A revision without a kernel row must draw as a lone node");
+            if (CommitHistory.Empty.Lanes != 1 || CommitHistory.Empty.Count != 0)
+                throw new InvalidOperationException("An empty history must still reserve one lane");
+            Console.WriteLine("PASS: kernel graph rows are parsed from snake_case JSON and painted without a local layout.");
+        }
+
         private static void Render(Form form, string path)
         {
             form.ShowInTaskbar = false;
@@ -1077,7 +2339,7 @@ namespace WordGit
             form.PerformLayout();
             foreach (var control in Descendants(form)) { var handle = control.Handle; }
             form.PerformLayout();
-            foreach (var control in Descendants(form).Where(control => control is Button || control is Label))
+            foreach (var control in Descendants(form).Where(control => control.Visible && (control is Button || control is Label)))
                 if (!control.Parent.ClientRectangle.Contains(control.Bounds) ||
                     control.Height < TextRenderer.MeasureText(control.Text, control.Font).Height)
                     throw new InvalidOperationException("Clipped control: " + control.Text);
@@ -1115,12 +2377,19 @@ namespace WordGit
     {
         private readonly Form host;
         internal PaneTestNative Pane;
+        internal PaneTestNative Workspace;
         internal int Creates;
         internal PaneTestFactory(Form host) { this.host = host; }
         public object CreateCTP(string controlId, string title, object window)
         {
             Creates++;
-            Pane = new PaneTestNative { Control = new HistoryPane { Dock = DockStyle.Fill } };
+            if (controlId == WorkspacePane.ProgId)
+            {
+                Workspace = new PaneTestNative(new WorkspacePane(), 2);
+                host.Controls.Add((Control)Workspace.ContentControl);
+                return Workspace;
+            }
+            Pane = new PaneTestNative(new HistoryPane { Dock = DockStyle.Fill }, 0);
             host.Controls.Add(Pane.Control);
             return Pane;
         }
@@ -1128,11 +2397,41 @@ namespace WordGit
 
     internal sealed class PaneTestNative
     {
-        internal HistoryPane Control;
-        public object ContentControl { get { return Control; } }
-        public int DockPosition { get; set; }
+        private readonly Control control;
+        private readonly int savedDock;
+        private int dockPosition = 2;
+        internal HistoryPane Control { get { return (HistoryPane)control; } }
+        public object ContentControl { get { return control; } }
+
+        internal PaneTestNative(Control control, int savedDock)
+        {
+            this.control = control;
+            this.savedDock = savedDock;
+        }
+
+        public int DockPosition
+        {
+            get { return dockPosition; }
+            set
+            {
+                if (DockPositionRestrict == 1) throw new InvalidOperationException("The pane dock is locked");
+                dockPosition = value;
+            }
+        }
+
+        public int DockPositionRestrict { get; set; }
         public int Width { get; set; }
-        public bool Visible { get { return Control.Visible; } set { Control.Visible = value; } }
-        public void Delete() { Control.Dispose(); }
+        public bool Visible
+        {
+            get { return control.Visible; }
+            set
+            {
+                control.Visible = value;
+                if (value) RestoreHostDock(savedDock);
+            }
+        }
+
+        internal void RestoreHostDock(int position) { dockPosition = position; }
+        public void Delete() { control.Dispose(); }
     }
 }

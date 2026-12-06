@@ -7,3 +7,6 @@ dist/
 docker/wps-linux/cache/
 docker/wps-linux/out/
 .DS_Store
+website/node_modules/
+website/.vitepress/cache/
+website/.vitepress/dist/

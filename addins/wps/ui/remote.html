@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+</head>
+<body class="dialog">
+    <div class="grow">
+        <p id="hint" class="hint"></p>
+        <div class="field"><label data-text="remote.url"></label><input id="url" type="text" data-text-placeholder="remote.urlPlaceholder"></div>
+        <div class="field"><label id="branchLabel" data-text="remote.branch"></label><input id="branch" type="text" value="main"></div>
+        <div id="folderField" class="field" style="display:none"><label data-text="remote.folder"></label>
+            <div class="row"><input id="folder" type="text"><button id="browse" data-text="common.choose"></button></div></div>
+        <div id="error" class="error"></div>
+    </div>
+    <div class="buttons">
+        <button id="cancel" data-text="common.cancel"></button>
+        <button id="ok" class="primary" data-text="common.ok"></button>
+    </div>
+    <script>
+        WordGit.applyText();
+        var data = WordGit.dialogData();
+        var $ = function (id) { return document.getElementById(id); };
+        $("url").value = data.url || "";
+        $("branch").value = data.branch || "main";
+        if (data.clone) {
+            $("hint").textContent = WordGit.T("remote.cloneNote") + WordGit.T("remote.cloneLogin");
+            $("branchLabel").textContent = WordGit.T("remote.branchClone");
+            $("folderField").style.display = "grid";
+            var home = WordGit.homePath();
+            $("folder").value = home ? home.replace(/[\\/]$/, "") + (home.indexOf("\\") >= 0 ? "\\" : "/") + WordGit.T("remote.defaultFolder") : "";
+            $("ok").textContent = WordGit.T("remote.clone");
+        } else {
+            $("hint").textContent = (data.project ? WordGit.T("remote.projectIntro", data.project) : WordGit.T("remote.documentIntro")) +
+                WordGit.T("remote.linkNote");
+            $("ok").textContent = WordGit.T("remote.linkFetch");
+        }
+        $("browse").onclick = function () {
+            var path = WordGit.pickFolder(WordGit.T("remote.pickFolder"), $("folder").value);
+            if (path) $("folder").value = path;
+        };
+        $("ok").onclick = function () {
+            var url = $("url").value.trim(), branch = $("branch").value.trim();
+            if (!/^(https?:\/\/[^\/\s]+\/\S+|ssh:\/\/[^@\/\s]+@[^\/\s]+\/\S+|[^@:\/\s]+@[^:\/\s]+:\S+)$/i.test(url)) {
+                $("error").textContent = WordGit.T("remote.badUrl"); return;
+            }
+            if (!branch) { $("error").textContent = WordGit.T("remote.needBranch"); return; }
+            var result = { url: url, branch: branch };
+            if (data.clone) {
+                result.folder = $("folder").value.trim();
+                if (!result.folder) { $("error").textContent = WordGit.T("remote.needFolder"); return; }
+            }
+            WordGit.finishDialog(result);
+        };
+        $("cancel").onclick = function () { WordGit.finishDialog(null); };
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape") WordGit.finishDialog(null); });
+        $("url").focus();
+    </script>
+</body>
+</html>

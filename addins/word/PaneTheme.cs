@@ -1,0 +1,429 @@
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace WordGit
+{
+    internal sealed class PaneTheme
+    {
+        // Set only by UI tests to deterministically render both themes on any host machine.
+        internal static PaneTheme Override { get; set; }
+        // User's configured theme preference from SharedSettings: "auto", "light", or "dark".
+        internal static string Preference = "auto";
+
+        internal readonly bool IsDark;
+        internal readonly Color Canvas;
+        internal readonly Color Surface;
+        internal readonly Color CardBg;
+        internal readonly Color StripBg;
+        internal readonly Color Splitter;
+        internal readonly Color Border;
+        internal readonly Color GridLine;
+        internal readonly Color Ink;
+        internal readonly Color MutedInk;
+        internal readonly Color Accent;
+        internal readonly Color SelectionBg;
+        internal readonly Color SelectionStrongBg;
+        internal readonly Color SelectionStrongFg;
+        internal readonly Color BtnBg;
+        internal readonly Color BtnHover;
+        internal readonly Color BtnDown;
+        internal readonly Color BtnBorder;
+        internal readonly Color BtnDisabledBg;
+        internal readonly Color BtnDisabledFg;
+        internal readonly Color BtnDisabledBorder;
+        internal readonly Color PrimaryBg;
+        internal readonly Color PrimaryHover;
+        internal readonly Color PrimaryBorder;
+        internal readonly Color PrimaryDisabledBg;
+        internal readonly Color PrimaryDisabledFg;
+        internal readonly Color PrimaryDisabledBorder;
+        internal readonly Color CleanInk;
+        internal readonly Color DirtyInk;
+        internal readonly Color ErrorInk;
+        internal readonly Color CommentAccent;
+        internal readonly Color InsertAccent;
+        internal readonly Color DeleteAccent;
+        internal readonly Color FormatAccent;
+        internal readonly Color RefTagBg;
+        internal readonly Color RefTagFg;
+        internal readonly Color RefTagBorder;
+        internal readonly Color MilestoneBg;
+        internal readonly Color MilestoneFg;
+        internal readonly Color MilestoneBorder;
+        internal readonly Color NoticeBg;
+        internal readonly Color NoticeFg;
+        internal readonly Color NoticeBorder;
+        internal readonly Color Placeholder;
+
+        internal static readonly PaneTheme Light = new PaneTheme(
+            isDark: false,
+            canvas: Color.FromArgb(245, 247, 250),
+            surface: Color.White,
+            cardBg: Color.White,
+            stripBg: Color.FromArgb(234, 239, 246),
+            splitter: Color.FromArgb(226, 232, 240),
+            border: Color.FromArgb(216, 223, 233),
+            gridLine: Color.FromArgb(224, 229, 236),
+            ink: Color.FromArgb(31, 42, 57),
+            mutedInk: Color.FromArgb(95, 110, 130),
+            accent: Color.FromArgb(37, 99, 194),
+            selectionBg: Color.FromArgb(225, 237, 254),
+            selectionStrongBg: Color.FromArgb(0, 120, 212),
+            selectionStrongFg: Color.White,
+            btnBg: Color.White,
+            btnHover: Color.FromArgb(238, 244, 255),
+            btnDown: Color.FromArgb(224, 235, 252),
+            btnBorder: Color.FromArgb(204, 212, 224),
+            btnDisabledBg: Color.FromArgb(241, 244, 248),
+            btnDisabledFg: Color.FromArgb(126, 138, 154),
+            btnDisabledBorder: Color.FromArgb(224, 229, 236),
+            primaryBg: Color.FromArgb(37, 99, 194),
+            primaryHover: Color.FromArgb(48, 113, 212),
+            primaryBorder: Color.FromArgb(29, 82, 165),
+            primaryDisabledBg: Color.FromArgb(219, 227, 238),
+            primaryDisabledFg: Color.FromArgb(115, 130, 150),
+            primaryDisabledBorder: Color.FromArgb(204, 214, 228),
+            cleanInk: Color.FromArgb(34, 125, 72),
+            dirtyInk: Color.FromArgb(176, 106, 14),
+            errorInk: Color.FromArgb(185, 50, 45),
+            commentAccent: Color.SteelBlue,
+            insertAccent: Color.SeaGreen,
+            deleteAccent: Color.Firebrick,
+            formatAccent: Color.DarkViolet,
+            refTagBg: Color.AliceBlue,
+            refTagFg: Color.SlateGray,
+            refTagBorder: Color.SlateGray,
+            milestoneBg: Color.FromArgb(254, 243, 199),
+            milestoneFg: Color.FromArgb(146, 64, 14),
+            milestoneBorder: Color.FromArgb(245, 158, 11),
+            noticeBg: Color.FromArgb(255, 248, 232),
+            noticeFg: Color.FromArgb(140, 82, 12),
+            noticeBorder: Color.FromArgb(236, 200, 126),
+            placeholder: Color.FromArgb(228, 233, 241));
+
+        internal static readonly PaneTheme Dark = new PaneTheme(
+            isDark: true,
+            canvas: Color.FromArgb(38, 38, 38),
+            surface: Color.FromArgb(30, 30, 30),
+            cardBg: Color.FromArgb(45, 45, 45),
+            stripBg: Color.FromArgb(48, 48, 48),
+            splitter: Color.FromArgb(58, 58, 58),
+            border: Color.FromArgb(68, 68, 68),
+            gridLine: Color.FromArgb(52, 52, 52),
+            ink: Color.FromArgb(236, 236, 236),
+            mutedInk: Color.FromArgb(164, 170, 178),
+            accent: Color.FromArgb(100, 162, 248),
+            selectionBg: Color.FromArgb(44, 65, 94),
+            selectionStrongBg: Color.FromArgb(43, 91, 158),
+            selectionStrongFg: Color.White,
+            btnBg: Color.FromArgb(54, 54, 54),
+            btnHover: Color.FromArgb(68, 68, 68),
+            btnDown: Color.FromArgb(78, 78, 78),
+            btnBorder: Color.FromArgb(82, 82, 82),
+            btnDisabledBg: Color.FromArgb(44, 44, 44),
+            btnDisabledFg: Color.FromArgb(118, 122, 128),
+            btnDisabledBorder: Color.FromArgb(60, 60, 60),
+            primaryBg: Color.FromArgb(47, 114, 212),
+            primaryHover: Color.FromArgb(62, 130, 229),
+            primaryBorder: Color.FromArgb(38, 96, 184),
+            primaryDisabledBg: Color.FromArgb(46, 58, 76),
+            primaryDisabledFg: Color.FromArgb(128, 144, 168),
+            primaryDisabledBorder: Color.FromArgb(60, 74, 96),
+            cleanInk: Color.FromArgb(90, 196, 132),
+            dirtyInk: Color.FromArgb(240, 176, 76),
+            errorInk: Color.FromArgb(242, 116, 116),
+            commentAccent: Color.FromArgb(105, 169, 232),
+            insertAccent: Color.FromArgb(90, 196, 132),
+            deleteAccent: Color.FromArgb(242, 116, 116),
+            formatAccent: Color.FromArgb(192, 139, 245),
+            refTagBg: Color.FromArgb(38, 56, 78),
+            refTagFg: Color.FromArgb(154, 194, 237),
+            refTagBorder: Color.FromArgb(77, 115, 158),
+            milestoneBg: Color.FromArgb(59, 47, 24),
+            milestoneFg: Color.FromArgb(252, 211, 77),
+            milestoneBorder: Color.FromArgb(180, 83, 9),
+            noticeBg: Color.FromArgb(56, 46, 26),
+            noticeFg: Color.FromArgb(242, 198, 114),
+            noticeBorder: Color.FromArgb(118, 92, 42),
+            placeholder: Color.FromArgb(58, 58, 58));
+
+        private PaneTheme(bool isDark, Color canvas, Color surface, Color cardBg, Color stripBg, Color splitter, Color border,
+            Color gridLine, Color ink, Color mutedInk, Color accent, Color selectionBg, Color selectionStrongBg, Color selectionStrongFg,
+            Color btnBg, Color btnHover, Color btnDown, Color btnBorder, Color btnDisabledBg, Color btnDisabledFg, Color btnDisabledBorder,
+            Color primaryBg, Color primaryHover, Color primaryBorder, Color primaryDisabledBg, Color primaryDisabledFg, Color primaryDisabledBorder,
+            Color cleanInk, Color dirtyInk, Color errorInk, Color commentAccent, Color insertAccent, Color deleteAccent, Color formatAccent,
+            Color refTagBg, Color refTagFg, Color refTagBorder,
+            Color milestoneBg, Color milestoneFg, Color milestoneBorder,
+            Color noticeBg, Color noticeFg, Color noticeBorder, Color placeholder)
+        {
+            IsDark = isDark;
+            Canvas = canvas;
+            Surface = surface;
+            CardBg = cardBg;
+            StripBg = stripBg;
+            Splitter = splitter;
+            Border = border;
+            GridLine = gridLine;
+            Ink = ink;
+            MutedInk = mutedInk;
+            Accent = accent;
+            SelectionBg = selectionBg;
+            SelectionStrongBg = selectionStrongBg;
+            SelectionStrongFg = selectionStrongFg;
+            BtnBg = btnBg;
+            BtnHover = btnHover;
+            BtnDown = btnDown;
+            BtnBorder = btnBorder;
+            BtnDisabledBg = btnDisabledBg;
+            BtnDisabledFg = btnDisabledFg;
+            BtnDisabledBorder = btnDisabledBorder;
+            PrimaryBg = primaryBg;
+            PrimaryHover = primaryHover;
+            PrimaryBorder = primaryBorder;
+            PrimaryDisabledBg = primaryDisabledBg;
+            PrimaryDisabledFg = primaryDisabledFg;
+            PrimaryDisabledBorder = primaryDisabledBorder;
+            CleanInk = cleanInk;
+            DirtyInk = dirtyInk;
+            ErrorInk = errorInk;
+            CommentAccent = commentAccent;
+            InsertAccent = insertAccent;
+            DeleteAccent = deleteAccent;
+            FormatAccent = formatAccent;
+            RefTagBg = refTagBg;
+            RefTagFg = refTagFg;
+            RefTagBorder = refTagBorder;
+            MilestoneBg = milestoneBg;
+            MilestoneFg = milestoneFg;
+            MilestoneBorder = milestoneBorder;
+            NoticeBg = noticeBg;
+            NoticeFg = noticeFg;
+            NoticeBorder = noticeBorder;
+            Placeholder = placeholder;
+        }
+
+        // The ink of a kernel tone (views.rs): normal, muted, accent, clean, dirty, warning, error.
+        // Warning shares the dirty ink; an unknown tone reads as normal text.
+        internal Color ToneInk(string tone)
+        {
+            switch (tone)
+            {
+                case "muted": return MutedInk;
+                case "accent": return Accent;
+                case "clean": return CleanInk;
+                case "dirty":
+                case "warning": return DirtyInk;
+                case "error": return ErrorInk;
+                default: return Ink;
+            }
+        }
+
+        internal static PaneTheme Current()
+        {
+            if (Override != null) return Override;
+            if (String.Equals(Preference, "dark", StringComparison.OrdinalIgnoreCase)) return Dark;
+            if (String.Equals(Preference, "light", StringComparison.OrdinalIgnoreCase)) return Light;
+            return IsOfficeDark() ? Dark : Light;
+        }
+
+        // Office UI Theme DWORD values (Office 2016/2019/2021/365):
+        //   0 = Colorful, 3 = Dark Gray, 4 = Black, 5 = White, 6/7 = Use system setting.
+        internal static bool IsOfficeDark()
+        {
+            var officeTheme = ReadDword(@"Software\Microsoft\Office\16.0\Common", "UI Theme")
+                ?? ReadDword(@"Software\Microsoft\Office\15.0\Common", "UI Theme");
+            if (officeTheme.HasValue)
+            {
+                if (officeTheme.Value == 3 || officeTheme.Value == 4) return true;
+                if (officeTheme.Value == 0 || officeTheme.Value == 5) return false;
+            }
+            var lightApps = ReadDword(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme");
+            return lightApps.HasValue && lightApps.Value == 0;
+        }
+
+        private static int? ReadDword(string subKey, string name)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(subKey))
+                {
+                    if (key == null) return null;
+                    var value = key.GetValue(name);
+                    if (value is int) return (int)value;
+                    if (value != null) return Convert.ToInt32(value);
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        internal static void ConfigureButton(Button button, bool primary, Func<PaneTheme> getTheme)
+        {
+            button.UseCompatibleTextRendering = false;
+            button.UseVisualStyleBackColor = false;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            button.Tag = primary ? "primary" : "secondary";
+            Action sync = () => ApplyButtonColors(button, getTheme(), primary);
+            button.EnabledChanged += (sender, args) => sync();
+            // WinForms paints disabled flat button text with a light emboss shadow that looks
+            // washed out on dark surfaces; draw crisp flat disabled text cleanly in dark mode.
+            button.Paint += (sender, args) =>
+            {
+                var theme = getTheme();
+                if (button.Enabled || !theme.IsDark) return;
+                var rect = button.ClientRectangle;
+                var bg = primary ? theme.PrimaryDisabledBg : theme.BtnDisabledBg;
+                var border = primary ? theme.PrimaryDisabledBorder : theme.BtnDisabledBorder;
+                var fg = primary ? theme.PrimaryDisabledFg : theme.BtnDisabledFg;
+                using (var fill = new SolidBrush(bg))
+                    args.Graphics.FillRectangle(fill, rect);
+                using (var pen = new Pen(border))
+                    args.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, rect.Width - 1), Math.Max(0, rect.Height - 1));
+                var textBounds = new Rectangle(rect.X + 2, rect.Y, Math.Max(0, rect.Width - 4), rect.Height);
+                var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+                if (button.AutoEllipsis) flags |= TextFormatFlags.EndEllipsis;
+                TextRenderer.DrawText(args.Graphics, button.Text, button.Font, textBounds, fg, flags);
+            };
+            sync();
+        }
+
+        internal static void ApplyButtonColors(Button button, PaneTheme theme, bool primary)
+        {
+            button.FlatAppearance.MouseOverBackColor = primary ? theme.PrimaryHover : theme.BtnHover;
+            button.FlatAppearance.MouseDownBackColor = primary ? theme.PrimaryBorder : theme.BtnDown;
+            if (primary)
+            {
+                button.BackColor = button.Enabled ? theme.PrimaryBg : theme.PrimaryDisabledBg;
+                button.ForeColor = button.Enabled ? Color.White : theme.PrimaryDisabledFg;
+                button.FlatAppearance.BorderColor = button.Enabled ? theme.PrimaryBorder : theme.PrimaryDisabledBorder;
+            }
+            else
+            {
+                button.BackColor = button.Enabled ? theme.BtnBg : theme.BtnDisabledBg;
+                button.ForeColor = button.Enabled ? theme.Ink : theme.BtnDisabledFg;
+                button.FlatAppearance.BorderColor = button.Enabled ? theme.BtnBorder : theme.BtnDisabledBorder;
+            }
+            button.Invalidate();
+        }
+
+        internal static void ApplyMenuTheme(ContextMenuStrip menu, PaneTheme theme)
+        {
+            menu.BackColor = theme.IsDark ? theme.CardBg : Color.White;
+            menu.ForeColor = theme.Ink;
+            menu.Renderer = theme.IsDark ? (ToolStripRenderer)new DarkMenuRenderer(theme) : new ToolStripProfessionalRenderer();
+        }
+
+        internal static void ApplyScrollbarTheme(Control control, bool dark)
+        {
+            if (control == null || control.IsDisposed || !control.IsHandleCreated) return;
+            try { SetWindowTheme(control.Handle, dark ? "DarkMode_Explorer" : "Explorer", null); }
+            catch { }
+            foreach (Control child in control.Controls)
+                if (child is ScrollBar) ApplyScrollbarTheme(child, dark);
+        }
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+        private sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+        {
+            private readonly PaneTheme theme;
+
+            internal DarkMenuRenderer(PaneTheme theme) : base(new DarkColorTable(theme))
+            {
+                this.theme = theme;
+                RoundedEdges = false;
+            }
+
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs args)
+            {
+                args.TextColor = args.Item.Enabled ? theme.Ink : theme.BtnDisabledFg;
+                base.OnRenderItemText(args);
+            }
+        }
+
+        private sealed class DarkColorTable : ProfessionalColorTable
+        {
+            private readonly PaneTheme theme;
+            internal DarkColorTable(PaneTheme theme) { this.theme = theme; }
+            public override Color ToolStripDropDownBackground { get { return theme.CardBg; } }
+            public override Color MenuBorder { get { return theme.Border; } }
+            public override Color MenuItemBorder { get { return theme.SelectionBg; } }
+            public override Color MenuItemSelected { get { return theme.SelectionBg; } }
+            public override Color MenuItemSelectedGradientBegin { get { return theme.SelectionBg; } }
+            public override Color MenuItemSelectedGradientEnd { get { return theme.SelectionBg; } }
+            public override Color ImageMarginGradientBegin { get { return theme.CardBg; } }
+            public override Color ImageMarginGradientMiddle { get { return theme.CardBg; } }
+            public override Color ImageMarginGradientEnd { get { return theme.CardBg; } }
+            public override Color SeparatorDark { get { return theme.Border; } }
+            public override Color SeparatorLight { get { return theme.CardBg; } }
+        }
+    }
+
+    internal sealed class ThemedComboBox : ComboBox
+    {
+        private const int WM_PAINT = 0x000F;
+        private const int WM_PRINT = 0x0317;
+        private const int WM_PRINTCLIENT = 0x0318;
+        private PaneTheme theme = PaneTheme.Light;
+
+        internal void ApplyTheme(PaneTheme next)
+        {
+            theme = next ?? PaneTheme.Light;
+            BackColor = theme.Surface;
+            ForeColor = theme.Ink;
+            Invalidate();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (!theme.IsDark) return;
+            if (m.Msg == WM_PAINT)
+            {
+                using (var graphics = Graphics.FromHwnd(Handle))
+                    PaintDarkSurface(graphics);
+            }
+            else if ((m.Msg == WM_PRINT || m.Msg == WM_PRINTCLIENT) && m.WParam != IntPtr.Zero)
+            {
+                try
+                {
+                    using (var graphics = Graphics.FromHdc(m.WParam))
+                        PaintDarkSurface(graphics);
+                }
+                catch { }
+            }
+        }
+
+        private void PaintDarkSurface(Graphics graphics)
+        {
+            var bg = Enabled ? theme.BtnBg : theme.BtnDisabledBg;
+            var border = Enabled ? theme.BtnBorder : theme.BtnDisabledBorder;
+            var fg = Enabled ? theme.Ink : theme.BtnDisabledFg;
+            using (var fill = new SolidBrush(bg))
+                graphics.FillRectangle(fill, 0, 0, Width, Height);
+            using (var pen = new Pen(border))
+                graphics.DrawRectangle(pen, 0, 0, Math.Max(0, Width - 1), Math.Max(0, Height - 1));
+            var arrowWidth = SystemInformation.VerticalScrollBarWidth;
+            var textRect = new Rectangle(6, 0, Math.Max(0, Width - arrowWidth - 8), Height);
+            var text = SelectedItem == null ? "" : GetItemText(SelectedItem);
+            TextRenderer.DrawText(graphics, text, Font, textRect, fg,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            var cx = Width - arrowWidth / 2f - 1f;
+            var cy = Height / 2f;
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var arrowPen = new Pen(fg, 1.4f))
+                graphics.DrawLines(arrowPen, new[]
+                {
+                    new PointF(cx - 3.5f, cy - 1.5f),
+                    new PointF(cx, cy + 2f),
+                    new PointF(cx + 3.5f, cy - 1.5f)
+                });
+        }
+    }
+}

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+    <style>
+        #title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #text { flex: 1; min-height: 0; resize: none; margin-top: 4px; }
+    </style>
+</head>
+<body class="dialog">
+    <h3 id="title"></h3>
+    <p id="subtitle" class="hint"></p>
+    <textarea id="text" readonly data-text-aria="summary.contentName"></textarea>
+    <div class="buttons">
+        <button id="close" data-text="common.close"></button>
+        <button id="copy" class="primary" data-text="summary.copy"></button>
+    </div>
+    <script>
+        // Mirrors Word's DiffSummaryDialog: heading, suggested subject and the read-only summary.
+        WordGit.applyText();
+        var data = WordGit.dialogData(), $ = function (id) { return document.getElementById(id); };
+        $("title").textContent = $("title").title = data.title || "";
+        $("subtitle").textContent = data.subtitle || "";
+        $("text").value = data.text || "";
+        $("copy").onclick = async function () {
+            var text = $("text").value;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+                else {
+                    $("text").select();
+                    if (!document.execCommand("copy")) throw new Error("copy");
+                }
+                $("copy").textContent = WordGit.T("summary.copied");
+            } catch (e) {
+                $("text").focus();
+                $("text").select();
+                $("subtitle").textContent = WordGit.T("summary.copyFailed", WordGit.modKey);
+            }
+        };
+        $("close").onclick = function () { WordGit.finishDialog(null); };
+        document.addEventListener("keydown", function (e) {
+            if (e.key === "Escape") WordGit.finishDialog(null);
+        });
+        $("close").focus();
+    </script>
+</body>
+</html>

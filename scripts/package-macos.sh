@@ -42,10 +42,11 @@ trap 'rm -rf -- "$scratch"' EXIT
 payload="$scratch/$name"
 mkdir -p -- "$payload/docs" "$output"
 install -m 755 -- "$kernel" "$payload/wordgit"
-cp -R -- "$root/addin-wps" "$payload/addin-wps"
-cp -- "$root/LICENSE" "$root/README.md" "$payload/"
+cp -R -- "$root/addins/wps" "$payload/addin-wps"
+cp -- "$root/LICENSE" "$root/README.md" "$root/README.en.md" "$payload/"
 cp -- "$root/docs/WPS.md" "$root/docs/MACOS.md" "$root/docs/USAGE.md" \
-      "$root/docs/DEVELOPMENT.md" "$root/docs/RELEASING.md" "$root/docs/INSTALL-DISCLAIMER.md" "$payload/docs/"
+      "$root/docs/DEVELOPMENT.md" "$root/docs/RELEASING.md" "$root/docs/INSTALL-DISCLAIMER.md" \
+      "$root/docs/INSTALL-DISCLAIMER.en.md" "$payload/docs/"
 cp -R -- "$root/docs/assets" "$payload/docs/"
 
 cat > "$payload/install.sh" <<'EOF'
