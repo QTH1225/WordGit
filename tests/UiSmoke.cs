@@ -300,6 +300,9 @@ namespace WordGit
                 }
                 dialog.Show();
                 Application.DoEvents();
+                var testButton = Named<Button>(dialog, "testAiConnection");
+                if (!testButton.Visible || !testButton.Enabled)
+                    throw new InvalidOperationException("AI connection test button is not visible or enabled");
                 var keyBox = Named<TextBox>(dialog, "apiKey");
                 var showCheck = Named<CheckBox>(dialog, "showApiKey");
                 if (!keyBox.UseSystemPasswordChar) throw new InvalidOperationException("API Key must be masked by default");
@@ -583,12 +586,18 @@ namespace WordGit
                     Load = filter => CommitHistory.Empty, WorkingState = () => NoCommitCopy,
                     LoadReviewItems = () => new List<DocumentReviewItem>()
                 }, (path, action, first, second) => { });
+                host.Show();
                 pane.Reload();
                 if (!Descendants(pane).OfType<SplitContainer>().Single().Panel1Collapsed)
                     throw new InvalidOperationException("Empty review section did not auto-collapse");
                 if (Named<Label>(pane, "paneWorkingState").Text != "尚无提交" || Named<Label>(pane, "remoteStatus").Text != "尚未关联远程仓库" ||
                     Named<Label>(pane, "remoteStatus").ForeColor != PaneTheme.Light.MutedInk || Named<ComboBox>(pane, "branchFilter").Enabled)
                     throw new InvalidOperationException("The empty document did not show the kernel's lines");
+                // Verify 0->1 empty onboarding card and CTA button
+                var emptyCard = Named<Panel>(pane, "emptyOnboardingCard");
+                var emptyCta = Named<Button>(pane, "emptyFirstCommit");
+                if (!emptyCard.Visible || !emptyCta.Visible || !emptyCta.Enabled)
+                    throw new InvalidOperationException("Empty-history onboarding card or CTA button did not appear");
                 Render(host, Path.Combine(output, "history-pane-empty.png"));
                 var emptyGrid = Descendants(pane).OfType<DataGridView>().Single();
                 if (emptyGrid.Height < 300)
@@ -605,6 +614,56 @@ namespace WordGit
                 }
                 finally { PaneTheme.Override = PaneTheme.Light; }
             }
+            // Verify commit search, milestone/merge filtering, milestone badge painting, and gentle OneDrive notice.
+            var savedOneDrive = Environment.GetEnvironmentVariable("OneDriveCommercial");
+            Environment.SetEnvironmentVariable("OneDriveCommercial", @"C:\Users\alice\OneDrive");
+            try
+            {
+                using (var host = new Form { ClientSize = new Size(420, 680), ShowInTaskbar = false })
+                using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+                {
+                    var day = DateTimeOffset.Now;
+                    var tagged = new List<Revision>
+                    {
+                        RevisionFor(new string('1', 40), new[] { new string('2', 40), new string('3', 40) }, day, "合并导师审阅稿", "HEAD -> main"),
+                        RevisionFor(new string('2', 40), new[] { new string('4', 40) }, day.AddMinutes(-5), "完善第3章实验方法", "tag: 一审送审"),
+                        RevisionFor(new string('3', 40), new[] { new string('4', 40) }, day.AddMinutes(-8), "导师批注版", "review"),
+                        RevisionFor(new string('4', 40), new string[0], day.AddHours(-1), "文档初始化")
+                    };
+                    var taggedGraph = KernelGraph(tagged);
+                    host.Controls.Add(pane);
+                    pane.Bind(() => new HistoryPaneData
+                    {
+                        DocumentPath = @"C:\Users\alice\OneDrive\毕业论文.docx",
+                        HistoryPath = @"C:\Users\alice\OneDrive\毕业论文.docx",
+                        Head = tagged[0].Id,
+                        View = PaneView("当前分支  main"),
+                        Load = filter => taggedGraph,
+                        WorkingState = () => CleanCopy,
+                        LoadReviewItems = () => new List<DocumentReviewItem>()
+                    }, (path, action, first, second) => { });
+                    host.Show();
+                    pane.Reload();
+                    if (!Named<Panel>(pane, "oneDriveBanner").Visible)
+                        throw new InvalidOperationException("OneDrive notice banner did not appear for a OneDrive document");
+                    var search = Named<TextBox>(pane, "commitSearch");
+                    var kind = Named<ComboBox>(pane, "commitKindFilter");
+                    var grid = Named<DataGridView>(pane, "commitGraph");
+                    if (grid.RowCount != 4) throw new InvalidOperationException("Unexpected initial commit count");
+                    search.Text = "一审";
+                    if (grid.RowCount != 1 || !Named<Label>(pane, "paneStatus").Text.Contains("匹配 1 / 4"))
+                        throw new InvalidOperationException("Commit search did not filter by milestone tag");
+                    search.Text = "";
+                    kind.SelectedIndex = 1; // 仅里程碑
+                    if (grid.RowCount != 1) throw new InvalidOperationException("Milestone filter did not isolate tagged commits");
+                    Render(host, Path.Combine(output, "history-pane-milestones.png"));
+                    kind.SelectedIndex = 2; // 仅合并
+                    if (grid.RowCount != 1) throw new InvalidOperationException("Merge filter did not isolate merge commits");
+                    kind.SelectedIndex = 0;
+                    if (grid.RowCount != 4) throw new InvalidOperationException("Clearing filter did not restore full commit list");
+                }
+            }
+            finally { Environment.SetEnvironmentVariable("OneDriveCommercial", savedOneDrive); }
             // Render dark theme with populated commits, expanded review list, and linked remote.
             PaneTheme.Override = PaneTheme.Dark;
             try

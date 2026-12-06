@@ -51,6 +51,7 @@ button.small { padding: 2px 9px; }
 .tag { display: inline-block; padding: 0 6px; border-radius: 3px; background: var(--soft); color: var(--muted); font-size: 12px; margin-right: 4px; }
 .tag.branch { background: #e8f8f2; color: #1f8a5b; }
 .tag.remote { background: #fff3e8; color: #c46a1b; }
+.tag.milestone { background: #fef3c7; color: #92400e; }
 .tag.head { background: var(--accent-soft); color: var(--accent); }
 
 /* commit graph rows */
@@ -163,6 +164,16 @@ body.pane {
 .pane-remote-head #link { width: auto; min-width: 52px; padding-inline: 10px; height: 24px; flex-shrink: 0; }
 .pane .remote-buttons { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pane .remote-buttons[hidden] { display: none; }
+.pane-notice {
+    padding: 5px 8px;
+    border: 1px solid #ecc87e;
+    border-radius: 3px;
+    background: #fff8e8;
+    color: #8c520c;
+    font-size: 12px;
+    line-height: 1.4;
+}
+.pane-notice[hidden] { display: none; }
 
 .pane-review-bar {
     display: flex;
@@ -217,6 +228,55 @@ body.pane {
 }
 .pane-commits-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-width: 0; }
 .pane-commits-header select { width: 126px; height: 25px; flex-shrink: 0; }
+.pane-search-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pane-search-bar[hidden] { display: none; }
+.pane-search-box {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    height: 25px;
+    border: 1px solid var(--pane-btn-border);
+    border-radius: 3px;
+    background: #fff;
+    padding: 0 2px 0 6px;
+}
+.pane-search-box:focus-within { border-color: var(--pane-highlight); }
+.pane-search-box input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    padding: 0;
+    height: 23px;
+    font-size: 12px;
+    color: var(--pane-ink);
+}
+.pane-search-box input:focus { outline: none; }
+.pane button.pane-search-clear {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--pane-muted);
+    font-size: 14px;
+    line-height: 16px;
+    flex-shrink: 0;
+}
+.pane button.pane-search-clear[hidden] { display: none; }
+.pane-search-bar select { width: 82px; height: 25px; flex-shrink: 0; font-size: 12px; }
+.pane-empty-card {
+    padding: 18px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--pane-muted);
+}
+.pane-empty-card .empty-title { color: var(--pane-ink); font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+.pane-empty-card .empty-step { font-size: 12px; line-height: 1.5; }
+.pane-empty-card button { margin-top: 8px; padding-inline: 14px; }
 .pane-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .pane .graph { flex: 1; min-height: 60px; display: flex; flex-direction: column; }
 .pane .graph .empty {
@@ -251,6 +311,9 @@ body.pane {
     display: inline-flex; vertical-align: top; align-items: center; gap: 3px; max-width: calc(100% - 3px);
     border: 1px solid #778ca1; border-radius: 0; background: #f0f7ff; color: #52687d; margin: 1px 3px 0 0;
     font-size: 11px; line-height: 13px; padding: 0 4px 0 2px;
+}
+.pane .commit .tag.milestone {
+    border-color: #f59e0b; background: #fef3c7; color: #92400e;
 }
 .pane .tag svg { width: 12px; height: 12px; flex: none; }
 .pane .tag span { overflow: hidden; text-overflow: ellipsis; }
@@ -332,6 +395,8 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
         color: #8090a8;
     }
     .pane-remote { background: #2d2d2d; }
+    .pane-notice { background: #382e1a; border-color: #765c2a; color: #f2c672; }
+    .pane-search-box { background: #1e1e1e; border-color: #525252; }
     .pane .items, .pane .graph { background: #1e1e1e; }
     .pane-splitter { background: #3a3a3a; }
     .pane-splitter:hover, .pane-splitter:focus-visible { background: #4d6a94; }
@@ -340,6 +405,7 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
     .pane .review-item:hover, .pane .commit:hover { background: #2a2f38; }
     .pane .review-item.selected, .pane .commit.selected { background: #2b5b9e; color: #fff; }
     .pane .commit .tag { background: #26384e; color: #9ac2ed; border-color: #4d739e; }
+    .pane .commit .tag.milestone { background: #3b2f18; color: #fcd34d; border-color: #b45309; }
     .pane-menu { background: #2d2d2d; border-color: #444444; box-shadow: 0 4px 16px rgba(0, 0, 0, .45); }
     .pane-menu button:hover:not(:disabled) { background: #2c415e !important; color: #ececec !important; }
     .pane-menu button:disabled { color: #767a80 !important; }

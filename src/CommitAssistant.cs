@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Net;
 using System.Net.Http;
@@ -238,6 +239,83 @@ namespace WordGit
         {
             try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; }
             catch (NotSupportedException) { }
+        }
+
+        internal static Task<string> TestConnectionAsync(AiCommitSettings settings, CancellationToken cancellation)
+        {
+            return TestConnectionAsync(settings, SharedHttp, cancellation);
+        }
+
+        // A tiny chat request ("Reply OK") that checks the base URL, model and key; returns the
+        // success line or throws with an actionable message.
+        internal static async Task<string> TestConnectionAsync(AiCommitSettings settings, HttpClient client, CancellationToken cancellation)
+        {
+            if (settings == null || String.IsNullOrWhiteSpace(settings.BaseUrl))
+                throw new InvalidOperationException(UiText.AiTestNeedBaseUrl);
+            var endpoint = ResolveChatEndpoint(settings.BaseUrl);
+            var model = (settings.Model ?? "").Trim();
+            if (String.IsNullOrEmpty(model))
+                throw new InvalidOperationException(UiText.AiNeedModel);
+            var isLocal = AiCommitSettings.CheckLocalEndpoint(settings.BaseUrl);
+            if (!isLocal && String.IsNullOrWhiteSpace(settings.ApiKey))
+                throw new InvalidOperationException(UiText.AiNeedKey);
+
+            var payload = new Dictionary<string, object>
+            {
+                { "model", model },
+                { "temperature", 0.0 },
+                { "max_tokens", 8 },
+                {
+                    "messages", new object[]
+                    {
+                        new Dictionary<string, object> { { "role", "user" }, { "content", "Reply OK" } }
+                    }
+                }
+            };
+
+            EnsureTls12();
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                using (var request = new HttpRequestMessage(HttpMethod.Post, endpoint))
+                {
+                    request.Content = new StringContent(Json.Send(payload), Encoding.UTF8, "application/json");
+                    if (!String.IsNullOrWhiteSpace(settings.ApiKey))
+                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey.Trim());
+                    using (var response = await client.SendAsync(request, cancellation))
+                    {
+                        watch.Stop();
+                        var raw = await response.Content.ReadAsStringAsync();
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            var code = (int)response.StatusCode;
+                            if (code == 401 || code == 403)
+                                throw new InvalidOperationException(UiText.Format(UiText.AiTestUnauthorized, code));
+                            if (code == 404)
+                                throw new InvalidOperationException(UiText.AiTestNotFound);
+                            if (code == 429)
+                                throw new InvalidOperationException(UiText.AiTestRateLimited);
+                            Dictionary<string, object> parsed = null;
+                            try { parsed = Json.Parse(raw); }
+                            catch (InvalidOperationException) { parsed = null; }
+                            var apiError = ExtractApiError(parsed);
+                            throw new InvalidOperationException(String.IsNullOrEmpty(apiError)
+                                ? UiText.Format(UiText.AiHttpError, code)
+                                : UiText.Format(UiText.AiApiError, apiError));
+                        }
+                        return UiText.Format(UiText.AiTestOk, watch.ElapsedMilliseconds, model);
+                    }
+                }
+            }
+            catch (HttpRequestException)
+            {
+                throw new InvalidOperationException(isLocal ? UiText.AiTestLocalUnreachable : UiText.AiTestUnreachable);
+            }
+            catch (TaskCanceledException)
+            {
+                if (cancellation.IsCancellationRequested) throw;
+                throw new InvalidOperationException(UiText.AiTestTimeout);
+            }
         }
 
         internal static async Task<CommitSuggestion> GenerateAsync(DiffSummary diff, string documentName, CancellationToken cancellation)

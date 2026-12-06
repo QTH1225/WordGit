@@ -48,6 +48,12 @@ namespace WordGit
         internal readonly Color RefTagBg;
         internal readonly Color RefTagFg;
         internal readonly Color RefTagBorder;
+        internal readonly Color MilestoneBg;
+        internal readonly Color MilestoneFg;
+        internal readonly Color MilestoneBorder;
+        internal readonly Color NoticeBg;
+        internal readonly Color NoticeFg;
+        internal readonly Color NoticeBorder;
         internal readonly Color Placeholder;
 
         internal static readonly PaneTheme Light = new PaneTheme(
@@ -88,6 +94,12 @@ namespace WordGit
             refTagBg: Color.AliceBlue,
             refTagFg: Color.SlateGray,
             refTagBorder: Color.SlateGray,
+            milestoneBg: Color.FromArgb(254, 243, 199),
+            milestoneFg: Color.FromArgb(146, 64, 14),
+            milestoneBorder: Color.FromArgb(245, 158, 11),
+            noticeBg: Color.FromArgb(255, 248, 232),
+            noticeFg: Color.FromArgb(140, 82, 12),
+            noticeBorder: Color.FromArgb(236, 200, 126),
             placeholder: Color.FromArgb(228, 233, 241));
 
         internal static readonly PaneTheme Dark = new PaneTheme(
@@ -128,6 +140,12 @@ namespace WordGit
             refTagBg: Color.FromArgb(38, 56, 78),
             refTagFg: Color.FromArgb(154, 194, 237),
             refTagBorder: Color.FromArgb(77, 115, 158),
+            milestoneBg: Color.FromArgb(59, 47, 24),
+            milestoneFg: Color.FromArgb(252, 211, 77),
+            milestoneBorder: Color.FromArgb(180, 83, 9),
+            noticeBg: Color.FromArgb(56, 46, 26),
+            noticeFg: Color.FromArgb(242, 198, 114),
+            noticeBorder: Color.FromArgb(118, 92, 42),
             placeholder: Color.FromArgb(58, 58, 58));
 
         private PaneTheme(bool isDark, Color canvas, Color surface, Color cardBg, Color stripBg, Color splitter, Color border,
@@ -135,7 +153,9 @@ namespace WordGit
             Color btnBg, Color btnHover, Color btnDown, Color btnBorder, Color btnDisabledBg, Color btnDisabledFg, Color btnDisabledBorder,
             Color primaryBg, Color primaryHover, Color primaryBorder, Color primaryDisabledBg, Color primaryDisabledFg, Color primaryDisabledBorder,
             Color cleanInk, Color dirtyInk, Color errorInk, Color commentAccent, Color insertAccent, Color deleteAccent, Color formatAccent,
-            Color refTagBg, Color refTagFg, Color refTagBorder, Color placeholder)
+            Color refTagBg, Color refTagFg, Color refTagBorder,
+            Color milestoneBg, Color milestoneFg, Color milestoneBorder,
+            Color noticeBg, Color noticeFg, Color noticeBorder, Color placeholder)
         {
             IsDark = isDark;
             Canvas = canvas;
@@ -174,6 +194,12 @@ namespace WordGit
             RefTagBg = refTagBg;
             RefTagFg = refTagFg;
             RefTagBorder = refTagBorder;
+            MilestoneBg = milestoneBg;
+            MilestoneFg = milestoneFg;
+            MilestoneBorder = milestoneBorder;
+            NoticeBg = noticeBg;
+            NoticeFg = noticeFg;
+            NoticeBorder = noticeBorder;
             Placeholder = placeholder;
         }
 

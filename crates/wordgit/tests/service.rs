@@ -431,6 +431,22 @@ fn moves_history_without_invalidating_review_sessions() {
     let progress = api(&service, "operation/progress", json!({ "operation": "nonexistent-op" }));
     assert_eq!(progress.status, 200, "{:?}", progress.body);
     assert_eq!(progress.body["active"], false);
+
+    // Milestone tag create, decorate, duplicate rejection, and delete
+    let tagged = api(&service, "tag/create", json!({ "document": document, "name": "一审送审", "revision": first_id }));
+    assert_eq!(tagged.status, 200, "{:?}", tagged.body);
+    let duplicate_tag = api(&service, "tag/create", json!({ "document": document, "name": "一审送审", "revision": first_id }));
+    assert_eq!(duplicate_tag.status, 400);
+    let after_tag = api(&service, "history", json!({ "document": document }));
+    assert_eq!(after_tag.status, 200);
+    let has_tag = after_tag.body["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|rev| rev["references"].as_array().unwrap().iter().any(|r| r == "tag: 一审送审"));
+    assert!(has_tag, "history did not decorate commit with milestone tag: {:?}", after_tag.body);
+    let untagged = api(&service, "tag/delete", json!({ "document": document, "name": "一审送审" }));
+    assert_eq!(untagged.status, 200, "{:?}", untagged.body);
 }
 
 /// Settings shared by both editors: the signature reaches commits, the API key is stored

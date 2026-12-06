@@ -1,6 +1,9 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -32,8 +35,9 @@ namespace WordGit
                     return result.State == UpdateState.Unavailable ? 1 : 0;
                 }
                 Run().GetAwaiter().GetResult();
+                VerifyInstallerDownloadAndSha256().GetAwaiter().GetResult();
                 VerifyAiAndDiagnostics().GetAwaiter().GetResult();
-                Console.WriteLine("PASS: stable and Beta ordering, trusted download, malformed/draft releases, HTTP failures, cancellation, AI commit assistant, and diagnostics.");
+                Console.WriteLine("PASS: stable and Beta ordering, trusted download & SHA-256 verification, malformed/draft releases, HTTP failures, cancellation, AI connection test & commit assistant, OneDrive detection, and diagnostics.");
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
@@ -100,6 +104,112 @@ namespace WordGit
                 try { await UpdateChecker.CheckAsync(current, false, client, cancellation.Token); }
                 catch (OperationCanceledException) { cancelled = true; }
                 Require(cancelled, "Closing update window does not cancel the request");
+            }
+        }
+
+        private static async Task VerifyInstallerDownloadAndSha256()
+        {
+            var payload = new byte[4096];
+            payload[0] = (byte)'M';
+            payload[1] = (byte)'Z';
+            for (var i = 2; i < payload.Length; i++) payload[i] = (byte)(i % 251);
+            string expectedHash;
+            using (var sha = SHA256.Create())
+                expectedHash = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", "").ToLowerInvariant();
+
+            var sumsText = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  other.zip\n" +
+                expectedHash + " *WordGit-0.14.1-Setup.exe\n";
+            Require(UpdateChecker.ParseExpectedSha256(sumsText, "WordGit-0.14.1-Setup.exe") == expectedHash,
+                "ParseExpectedSha256 failed to match *filename format");
+            Require(UpdateChecker.ParseExpectedSha256(sumsText, "missing.exe") == null,
+                "ParseExpectedSha256 returned a hash for an unknown file");
+            Require(UpdateChecker.IsDirectInstallerUrl(AppInfo.ReleasesUrl + "/download/v0.14.1/WordGit-0.14.1-Setup.exe") &&
+                !UpdateChecker.IsDirectInstallerUrl(AppInfo.ReleasesUrl + "/tag/v0.14.1"),
+                "IsDirectInstallerUrl misclassified release links");
+            Require(UpdateChecker.IsTrustedDownloadHost(new Uri("https://release-assets.githubusercontent.com/file")) &&
+                !UpdateChecker.IsTrustedDownloadHost(new Uri("https://evil.invalid/file")),
+                "IsTrustedDownloadHost failed to filter hosts");
+
+            var downloadUrl = AppInfo.ReleasesUrl + "/download/v0.14.1/WordGit-0.14.1-Setup.exe";
+            var tempRoot = Path.Combine(Path.GetTempPath(), "wordgit-dl-smoke-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                var progressHits = 0;
+                var okHandler = new InstallerDownloadHandler(payload, sumsText, "https://release-assets.githubusercontent.com/WordGit-0.14.1-Setup.exe");
+                using (var client = new HttpClient(okHandler))
+                {
+                    var progress = new SyncProgress(p => progressHits++);
+                    var result = await UpdateChecker.DownloadInstallerAsync(downloadUrl, "0.14.1", progress, client, tempRoot, CancellationToken.None);
+                    Require(result != null && result.VerifiedSha256 && result.Sha256 == expectedHash &&
+                        File.Exists(result.FilePath) && progressHits > 0,
+                        "Verified installer download did not succeed or report progress");
+                }
+
+                // Tampered SHA256SUMS.txt must fail verification and leave no installer behind.
+                var badSums = new string('0', 64) + "  WordGit-0.14.1-Setup.exe\n";
+                var badHandler = new InstallerDownloadHandler(payload, badSums, "https://release-assets.githubusercontent.com/WordGit-0.14.1-Setup.exe");
+                var badDir = Path.Combine(tempRoot, "bad-sha");
+                using (var client = new HttpClient(badHandler))
+                {
+                    var failed = false;
+                    try { await UpdateChecker.DownloadInstallerAsync(downloadUrl, "0.14.1", null, client, badDir, CancellationToken.None); }
+                    catch (InvalidOperationException error) { failed = error.Message.Contains("SHA-256"); }
+                    Require(failed, "SHA-256 mismatch did not reject tampered installer");
+                    Require(!File.Exists(Path.Combine(badDir, "WordGit-0.14.1-Setup.exe")),
+                        "Tampered installer file was not cleaned up");
+                }
+
+                // Untrusted redirect host must be rejected.
+                var evilHandler = new InstallerDownloadHandler(payload, sumsText, "https://evil.invalid/WordGit-0.14.1-Setup.exe");
+                using (var client = new HttpClient(evilHandler))
+                {
+                    var blocked = false;
+                    try { await UpdateChecker.DownloadInstallerAsync(downloadUrl, "0.14.1", null, client, Path.Combine(tempRoot, "evil"), CancellationToken.None); }
+                    catch (InvalidOperationException) { blocked = true; }
+                    Require(blocked, "Untrusted redirect host was allowed during installer download");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, true); } catch { }
+            }
+        }
+
+        private sealed class SyncProgress : IProgress<UpdateDownloadProgress>
+        {
+            private readonly Action<UpdateDownloadProgress> report;
+            internal SyncProgress(Action<UpdateDownloadProgress> report) { this.report = report; }
+            public void Report(UpdateDownloadProgress value) { report(value); }
+        }
+
+        private sealed class InstallerDownloadHandler : HttpMessageHandler
+        {
+            private readonly byte[] payload;
+            private readonly string sums;
+            private readonly string redirectTarget;
+
+            internal InstallerDownloadHandler(byte[] payload, string sums, string redirectTarget)
+            {
+                this.payload = payload;
+                this.sums = sums;
+                this.redirectTarget = redirectTarget;
+            }
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
+            {
+                var url = request.RequestUri.AbsoluteUri;
+                if (url.EndsWith("/SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(sums, Encoding.UTF8) });
+                if (url == AppInfo.ReleasesUrl + "/download/v0.14.1/WordGit-0.14.1-Setup.exe")
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+                    redirect.Headers.Location = new Uri(redirectTarget);
+                    return Task.FromResult(redirect);
+                }
+                if (url == redirectTarget)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) });
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             }
         }
 
@@ -175,7 +285,38 @@ namespace WordGit
                 try { await CommitAssistant.GenerateAsync(diff, "论文.docx", remoteCfg, http, CancellationToken.None); }
                 catch (InvalidOperationException error) { failedMessage = error.Message; }
                 Require(failedMessage.Contains("Invalid API key"), "API error message was not extracted");
+
+                // AI connection probe (200 OK, 401 unauthorized, 404 bad model)
+                aiHandler.ReturnError = false;
+                aiHandler.ErrorStatus = HttpStatusCode.Unauthorized;
+                var okProbe = await CommitAssistant.TestConnectionAsync(remoteCfg, http, CancellationToken.None);
+                Require(okProbe.Contains("连接成功") && okProbe.Contains("ms") && okProbe.Contains("deepseek-chat"),
+                    "AI connection probe did not return latency and model summary: " + okProbe);
+
+                aiHandler.ReturnError = true;
+                aiHandler.ErrorStatus = HttpStatusCode.Unauthorized;
+                var authError = "";
+                try { await CommitAssistant.TestConnectionAsync(remoteCfg, http, CancellationToken.None); }
+                catch (InvalidOperationException error) { authError = error.Message; }
+                Require(authError.Contains("API Key") && authError.Contains("401"), "401 connection test error was not actionable: " + authError);
+
+                aiHandler.ErrorStatus = HttpStatusCode.NotFound;
+                var notFoundError = "";
+                try { await CommitAssistant.TestConnectionAsync(remoteCfg, http, CancellationToken.None); }
+                catch (InvalidOperationException error) { notFoundError = error.Message; }
+                Require(notFoundError.Contains("404"), "404 connection test error was not actionable: " + notFoundError);
             }
+
+            // OneDrive path detection (matches Windows OneDrive* environment variables)
+            var savedOneDrive = Environment.GetEnvironmentVariable("OneDriveCommercial");
+            try
+            {
+                Environment.SetEnvironmentVariable("OneDriveCommercial", @"C:\Users\alice\OneDrive - Example");
+                Require(WordDocuments.IsInOneDrive(@"C:\Users\alice\OneDrive - Example\paper.docx") &&
+                    !WordDocuments.IsInOneDrive(@"D:\Papers\thesis.docx"),
+                    "WordDocuments.IsInOneDrive misclassified paths");
+            }
+            finally { Environment.SetEnvironmentVariable("OneDriveCommercial", savedOneDrive); }
 
             // Diagnostics secret scrubbing & actionable hints
             var rawLog = "Authorization: Bearer abcdef1234567890 x-wordgit-token: tok999999 key=sk-1234567890abcdef https://alice:pass123@example.com/repo.git";
@@ -229,6 +370,7 @@ namespace WordGit
             internal bool SawBearer;
             internal string LastEndpoint;
             internal bool ReturnError;
+            internal HttpStatusCode ErrorStatus = HttpStatusCode.Unauthorized;
 
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
             {
@@ -237,7 +379,7 @@ namespace WordGit
                 SawBearer = request.Headers.Authorization != null && request.Headers.Authorization.Scheme == "Bearer";
                 if (ReturnError)
                 {
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                    return Task.FromResult(new HttpResponseMessage(ErrorStatus)
                     {
                         Content = new StringContent("{\"error\":{\"message\":\"Invalid API key\"}}")
                     });

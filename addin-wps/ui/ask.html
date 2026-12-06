@@ -42,8 +42,10 @@
             </div>
             <div class="row end" style="margin-top:8px">
                 <button id="aiClear" type="button" class="small" data-text="ai.clear"></button>
+                <button id="aiTest" type="button" class="small" data-text="ai.testButton"></button>
                 <button id="aiSave" type="button" class="small primary" data-text="settings.save"></button>
             </div>
+            <div id="aiTestStatus" class="ai-note"></div>
             <div class="ai-note" data-text="ai.offlineNote"></div>
         </div>
         <div id="detailBox" style="display:none; margin-top:10px">
@@ -120,6 +122,29 @@
             };
             aiToggle.onclick = function () {
                 aiPanel.style.display = aiPanel.style.display === "none" ? "block" : "none";
+            };
+            document.getElementById("aiTest").onclick = async function () {
+                var btn = document.getElementById("aiTest");
+                var out = document.getElementById("aiTestStatus");
+                errorBox.textContent = "";
+                btn.disabled = true;
+                btn.textContent = WordGit.T("ai.testing");
+                out.textContent = WordGit.T("ai.testSending");
+                try {
+                    var ok = await WordGit.testAiConnection({
+                        baseUrl: aiBaseUrl.value.trim(),
+                        model: aiModel.value.trim(),
+                        apiKey: aiKey.value.trim(),
+                        useStoredKey: !!(aiConfig && aiConfig.hasApiKey)
+                    });
+                    out.textContent = "✓ " + ok;
+                } catch (err) {
+                    out.textContent = "";
+                    errorBox.textContent = WordGit.errorText(err);
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = WordGit.T("ai.testButton");
+                }
             };
             document.getElementById("aiSave").onclick = async function () {
                 var url = aiBaseUrl.value.trim(), model = aiModel.value.trim(), key = aiKey.value.trim();

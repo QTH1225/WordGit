@@ -55,6 +55,9 @@ namespace WordGit
         private readonly ComboBox stylePicker = new ThemedComboBox { Name = "aiStyle", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private Label keyKept;
         private bool clearAi, applyingPreset;
+        private readonly Label testStatus = new Label { Name = "aiTestStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
+        private Button testButton;
+        private System.Threading.CancellationTokenSource testCancel;
 
         private readonly TextBox dataDirectory = new TextBox { Name = "settingsDataDirectory", ReadOnly = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0) };
         private readonly CheckBox betaUpdates = new CheckBox { Name = "betaUpdates", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
@@ -283,7 +286,7 @@ namespace WordGit
 
             var clear = DialogLayout.Button(UiText.AiClear);
             clear.Name = "clearAiSettings";
-            clear.Margin = new Padding(0, 10, 0, 4);
+            clear.Margin = new Padding(0, 0, 6, 4);
             clear.Click += (sender, args) =>
             {
                 clearAi = true;
@@ -292,10 +295,70 @@ namespace WordGit
                 baseUrlBox.Text = modelBox.Text = apiKeyBox.Text = "";
                 stylePicker.SelectedIndex = 0;
                 keyKept.Visible = false;
+                testStatus.Visible = false;
             };
-            Add(layout, clear);
+            testButton = DialogLayout.Button(UiText.AiTestButton);
+            testButton.Name = "testAiConnection";
+            testButton.Margin = new Padding(0, 0, 6, 4);
+            testButton.Click += async (sender, args) => await TestConnectionAsync();
+            var aiActions = DialogLayout.Buttons(false);
+            aiActions.Margin = new Padding(0, 10, 0, 0);
+            aiActions.WrapContents = true;
+            aiActions.Controls.Add(clear);
+            aiActions.Controls.Add(testButton);
+            Add(layout, aiActions);
+            wrapped.Add(testStatus);
+            Add(layout, testStatus);
             Add(layout, Note(current.SecretProtection == "dpapi" ? UiText.SettingsAiPrivacy : UiText.SettingsAiPrivacyFile));
+            FormClosed += (sender, args) =>
+            {
+                if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); testCancel = null; }
+            };
             return PageOf(layout);
+        }
+
+        // Sends a tiny request with the values as typed; an empty key field uses the stored key.
+        internal async Task TestConnectionAsync()
+        {
+            if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); }
+            testCancel = new System.Threading.CancellationTokenSource();
+            var token = testCancel.Token;
+            var candidate = new AiCommitSettings
+            {
+                BaseUrl = baseUrlBox.Text.Trim(),
+                Model = modelBox.Text.Trim(),
+                ApiKey = apiKeyBox.Text.Trim(),
+                Style = stylePicker.SelectedIndex == 1 ? "concise" : "detailed"
+            };
+            var useStoredKey = candidate.ApiKey.Length == 0 && current.HasApiKey && !clearAi;
+            testButton.Enabled = false;
+            testButton.Text = UiText.AiTesting;
+            testStatus.ForeColor = PaneTheme.Current().MutedInk;
+            testStatus.Text = UiText.AiTestSending;
+            testStatus.Visible = true;
+            try
+            {
+                if (useStoredKey) candidate.ApiKey = await Task.Run(() => ServiceClient.Connect().ApiKey());
+                var ok = await CommitAssistant.TestConnectionAsync(candidate, token);
+                if (IsDisposed) return;
+                testStatus.ForeColor = PaneTheme.Current().CleanInk;
+                testStatus.Text = "✓ " + ok;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error)
+            {
+                if (IsDisposed) return;
+                testStatus.ForeColor = PaneTheme.Current().ErrorInk;
+                testStatus.Text = "✕ " + error.Message;
+            }
+            finally
+            {
+                if (!IsDisposed)
+                {
+                    testButton.Enabled = true;
+                    testButton.Text = UiText.AiTestButton;
+                }
+            }
         }
 
         private Panel BuildStorage()

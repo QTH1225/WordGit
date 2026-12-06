@@ -766,14 +766,22 @@ namespace WordGit
         }
 
 
+        public static bool IsInOneDrive(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return false;
+            foreach (var folder in new[] { Environment.GetEnvironmentVariable("OneDrive"),
+                Environment.GetEnvironmentVariable("OneDriveCommercial"), Environment.GetEnvironmentVariable("OneDriveConsumer") })
+                if (!String.IsNullOrEmpty(folder) && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
+
         public static void EnsureReplaceable(string path)
         {
             if (path.StartsWith(@"\\", StringComparison.Ordinal))
                 throw new InvalidOperationException(UiText.DocumentNeedLocalCopy);
-            foreach (var folder in new[] { Environment.GetEnvironmentVariable("OneDrive"),
-                Environment.GetEnvironmentVariable("OneDriveCommercial"), Environment.GetEnvironmentVariable("OneDriveConsumer") })
-                if (!String.IsNullOrEmpty(folder) && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException(UiText.DocumentOneDrive);
+            if (IsInOneDrive(path))
+                throw new InvalidOperationException(UiText.DocumentOneDrive);
         }
 
         // Closes the working copy, lets the kernel swap in the file it prepared and publish the

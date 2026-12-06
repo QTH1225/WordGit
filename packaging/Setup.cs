@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -13,6 +16,171 @@ using Microsoft.Win32;
 
 namespace WordGitSetup
 {
+    internal static class SetupTheme
+    {
+        private const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
+        private const int DwmwaUseImmersiveDarkMode = 20;
+
+        internal static bool IsSystemDark()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    if (key == null) return false;
+                    var value = key.GetValue("AppsUseLightTheme");
+                    if (value is int) return (int)value == 0;
+                    if (value != null) return Convert.ToInt32(value) == 0;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        internal static Font CreateUiFont()
+        {
+            var fallback = SystemFonts.MessageBoxFont;
+            var size = fallback == null ? 9f : fallback.SizeInPoints;
+            try
+            {
+                var preferred = new Font("Microsoft YaHei UI", size, FontStyle.Regular, GraphicsUnit.Point);
+                if (String.Equals(preferred.Name, "Microsoft YaHei UI", StringComparison.OrdinalIgnoreCase))
+                    return preferred;
+                preferred.Dispose();
+            }
+            catch (ArgumentException) { }
+            return fallback ?? Control.DefaultFont;
+        }
+
+        internal static void Apply(Form form, Button primaryButton, Label mutedLabel = null)
+        {
+            var dark = IsSystemDark();
+            var canvas = dark ? Color.FromArgb(30, 30, 30) : Color.FromArgb(245, 247, 250);
+            var surface = dark ? Color.FromArgb(38, 38, 38) : Color.White;
+            var ink = dark ? Color.FromArgb(236, 236, 236) : Color.FromArgb(24, 34, 48);
+            var muted = dark ? Color.FromArgb(164, 170, 178) : Color.FromArgb(95, 108, 124);
+            var accent = dark ? Color.FromArgb(100, 162, 248) : Color.FromArgb(37, 99, 194);
+            var primaryBg = dark ? Color.FromArgb(43, 116, 214) : Color.FromArgb(34, 103, 193);
+            var primaryHover = dark ? Color.FromArgb(56, 130, 228) : Color.FromArgb(27, 89, 173);
+            var btnBg = dark ? Color.FromArgb(52, 52, 52) : Color.White;
+            var btnHover = dark ? Color.FromArgb(66, 66, 66) : Color.FromArgb(238, 242, 248);
+            var btnBorder = dark ? Color.FromArgb(80, 80, 80) : Color.FromArgb(203, 213, 225);
+
+            form.BackColor = canvas;
+            form.ForeColor = ink;
+            form.HandleCreated += (sender, args) => ApplyTitleBar(form, dark);
+            form.Shown += (sender, args) => ApplyTitleBar(form, dark);
+            if (form.IsHandleCreated) ApplyTitleBar(form, dark);
+
+            ApplyTree(form, primaryButton, mutedLabel, dark, canvas, surface, ink, muted, accent, primaryBg, primaryHover, btnBg, btnHover, btnBorder);
+        }
+
+        private static void ApplyTree(Control parent, Button primaryButton, Label mutedLabel, bool dark,
+            Color canvas, Color surface, Color ink, Color muted, Color accent,
+            Color primaryBg, Color primaryHover, Color btnBg, Color btnHover, Color btnBorder)
+        {
+            foreach (Control child in parent.Controls)
+            {
+                var button = child as Button;
+                if (button != null)
+                {
+                    var isPrimary = ReferenceEquals(button, primaryButton);
+                    button.UseCompatibleTextRendering = false;
+                    button.UseVisualStyleBackColor = false;
+                    button.FlatStyle = FlatStyle.Flat;
+                    button.FlatAppearance.BorderSize = 1;
+                    Action sync = () =>
+                    {
+                        if (button.Enabled)
+                        {
+                            button.BackColor = isPrimary ? primaryBg : btnBg;
+                            button.ForeColor = isPrimary ? Color.White : ink;
+                            button.FlatAppearance.BorderColor = isPrimary ? primaryBg : btnBorder;
+                            button.FlatAppearance.MouseOverBackColor = isPrimary ? primaryHover : btnHover;
+                            button.FlatAppearance.MouseDownBackColor = isPrimary ? primaryHover : btnHover;
+                        }
+                        else
+                        {
+                            button.BackColor = dark ? Color.FromArgb(44, 44, 44) : Color.FromArgb(241, 244, 248);
+                            button.ForeColor = dark ? Color.FromArgb(128, 134, 142) : Color.FromArgb(148, 163, 184);
+                            button.FlatAppearance.BorderColor = dark ? Color.FromArgb(66, 66, 66) : Color.FromArgb(218, 224, 232);
+                        }
+                    };
+                    button.EnabledChanged += (s, a) => sync();
+                    sync();
+                }
+                else if (child is LinkLabel)
+                {
+                    var link = (LinkLabel)child;
+                    link.UseCompatibleTextRendering = false;
+                    link.BackColor = Color.Transparent;
+                    link.ForeColor = ink;
+                    link.LinkColor = accent;
+                    link.ActiveLinkColor = accent;
+                    link.VisitedLinkColor = accent;
+                }
+                else if (child is Label)
+                {
+                    var label = (Label)child;
+                    label.UseCompatibleTextRendering = false;
+                    label.BackColor = Color.Transparent;
+                    label.ForeColor = ReferenceEquals(label, mutedLabel) ? muted : ink;
+                }
+                else if (child is CheckBox)
+                {
+                    var check = (CheckBox)child;
+                    check.UseCompatibleTextRendering = false;
+                    check.BackColor = Color.Transparent;
+                    check.ForeColor = ink;
+                }
+                else if (child is TextBoxBase)
+                {
+                    var box = (TextBoxBase)child;
+                    box.BackColor = surface;
+                    box.ForeColor = ink;
+                    box.BorderStyle = BorderStyle.FixedSingle;
+                    if (dark) ApplyDarkScrollbar(box);
+                }
+                else if (child is TableLayoutPanel || child is FlowLayoutPanel)
+                {
+                    child.BackColor = Color.Transparent;
+                    child.ForeColor = ink;
+                }
+
+                if (child.HasChildren)
+                    ApplyTree(child, primaryButton, mutedLabel, dark, canvas, surface, ink, muted, accent, primaryBg, primaryHover, btnBg, btnHover, btnBorder);
+            }
+        }
+
+        private static void ApplyTitleBar(Form form, bool dark)
+        {
+            if (form == null || form.IsDisposed || !form.IsHandleCreated) return;
+            var enabled = dark ? 1 : 0;
+            try
+            {
+                if (DwmSetWindowAttribute(form.Handle, DwmwaUseImmersiveDarkMode, ref enabled, Marshal.SizeOf(typeof(int))) != 0)
+                    DwmSetWindowAttribute(form.Handle, DwmwaUseImmersiveDarkModeBefore20H1, ref enabled, Marshal.SizeOf(typeof(int)));
+            }
+            catch (Exception) { }
+        }
+
+        private static void ApplyDarkScrollbar(Control control)
+        {
+            Action apply = () =>
+            {
+                if (!control.IsDisposed && control.IsHandleCreated)
+                    try { SetWindowTheme(control.Handle, "DarkMode_Explorer", null); } catch (Exception) { }
+            };
+            control.HandleCreated += (s, a) => apply();
+            apply();
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
+    }
     internal sealed class PackageFile
     {
         public string Path { get; set; }
@@ -162,14 +330,15 @@ namespace WordGitSetup
         private readonly Button browse = new Button { Text = "浏览…", AutoSize = true };
         private readonly TextBox dataDirectory = new TextBox { Dock = DockStyle.Fill, AccessibleName = "数据目录" };
         private readonly ProgressBar progress = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Style = ProgressBarStyle.Marquee };
-        private bool busy, removed;
+        private bool busy, waitingForEditors, removed;
+        private CancellationTokenSource waitCancel;
         private string gitArchive;
 
         public SetupForm(Payload payload, bool uninstallMode, bool checkEnvironment = true)
         {
             this.payload = payload;
             Text = "WordGit 安装与维护";
-            Font = SystemFonts.MessageBoxFont;
+            Font = SetupTheme.CreateUiFont();
             AutoScaleMode = AutoScaleMode.Font;
             try
             {
@@ -237,9 +406,30 @@ namespace WordGitSetup
             browse.Click += (sender, args) => BrowseDataDirectory();
             uninstall.Click += (sender, args) => Run("-Uninstall");
             check.Click += (sender, args) => Run("-CheckOnly");
-            close.Click += (sender, args) => Close();
-            FormClosing += (sender, args) => { if (busy) args.Cancel = true; };
-            FormClosed += (sender, args) => { if (removed) Program.ScheduleCleanup(); };
+            close.Click += (sender, args) =>
+            {
+                if (waitingForEditors && waitCancel != null)
+                {
+                    waitCancel.Cancel();
+                    return;
+                }
+                Close();
+            };
+            FormClosing += (sender, args) =>
+            {
+                if (waitingForEditors && waitCancel != null)
+                {
+                    waitCancel.Cancel();
+                    return;
+                }
+                if (busy) args.Cancel = true;
+            };
+            FormClosed += (sender, args) =>
+            {
+                if (waitCancel != null) { waitCancel.Cancel(); waitCancel.Dispose(); waitCancel = null; }
+                if (removed) Program.ScheduleCleanup();
+            };
+            SetupTheme.Apply(this, uninstallMode ? uninstall : install, locationHint);
             Load += (sender, args) => FitToContent(layout);
             if (!uninstallMode && checkEnvironment) Shown += (sender, args) => Run("-CheckOnly");
         }
@@ -318,6 +508,24 @@ namespace WordGitSetup
             parent.Controls.Add(link);
         }
 
+        private static string[] RunningEditorNames()
+        {
+            var running = new List<string>();
+            try
+            {
+                if (Process.GetProcessesByName("WINWORD").Length > 0)
+                    running.Add("Microsoft Word");
+            }
+            catch (Exception) { }
+            try
+            {
+                if (Process.GetProcessesByName("wps").Any(p => p.MainWindowHandle != IntPtr.Zero))
+                    running.Add("WPS 文字");
+            }
+            catch (Exception) { }
+            return running.ToArray();
+        }
+
         private async void Run(string mode, string selectedDirectory = null)
         {
             if (busy) return;
@@ -325,9 +533,32 @@ namespace WordGitSetup
             foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = false;
             browse.Enabled = dataDirectory.Enabled = false;
             progress.Visible = true;
-            log.Text = mode == "-Uninstall" ? "正在卸载插件，保留版本历史……" : mode == "-CheckOnly" ? "正在检查运行环境……" : "正在安装 WordGit……";
             try
             {
+                if (mode == "" || mode == "-Uninstall")
+                {
+                    var editors = RunningEditorNames();
+                    if (editors.Length > 0)
+                    {
+                        waitingForEditors = true;
+                        if (waitCancel != null) waitCancel.Dispose();
+                        waitCancel = new CancellationTokenSource();
+                        close.Text = "取消等待";
+                        close.Enabled = true;
+                        var actionName = mode == "-Uninstall" ? "卸载" : "安装";
+                        while (editors.Length > 0)
+                        {
+                            log.Text = "检测到以下编辑器正在运行：" + String.Join("、", editors) +
+                                "。\r\n请先保存文档并关闭所有窗口，关闭后将自动继续" + actionName + "……";
+                            await Task.Delay(750, waitCancel.Token);
+                            editors = RunningEditorNames();
+                        }
+                        waitingForEditors = false;
+                        close.Text = "关闭";
+                        close.Enabled = false;
+                    }
+                }
+                log.Text = mode == "-Uninstall" ? "正在卸载插件，保留版本历史……" : mode == "-CheckOnly" ? "正在检查运行环境……" : "正在安装 WordGit……";
                 var archive = mode == "" ? gitArchive : null;
                 Action<string> append = line =>
                 {
@@ -340,13 +571,22 @@ namespace WordGitSetup
                 log.Text = result.Output.Trim();
                 if (result.Code != 0) log.AppendText("\r\n\r\n操作未完成。请根据上面的提示处理后重试。");
             }
-            catch (Exception error) { log.Text = "操作未完成：" + error.Message; }
+            catch (OperationCanceledException)
+            {
+                if (!IsDisposed) log.Text = "已取消等待。保存并关闭编辑器后可随时重试。";
+            }
+            catch (Exception error) { if (!IsDisposed) log.Text = "操作未完成：" + error.Message; }
             finally
             {
+                waitingForEditors = false;
                 busy = false;
-                progress.Visible = false;
-                foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = true;
-                browse.Enabled = dataDirectory.Enabled = true;
+                if (!IsDisposed)
+                {
+                    progress.Visible = false;
+                    close.Text = "关闭";
+                    foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = true;
+                    browse.Enabled = dataDirectory.Enabled = true;
+                }
             }
         }
     }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +14,21 @@ using System.Xml;
 namespace WordGit
 {
     internal enum UpdateState { Available, Current, LocalNewer, NoRelease, RateLimited, Unavailable, Unsupported }
+
+    internal sealed class UpdateDownloadProgress
+    {
+        internal long Received;
+        internal long Total;
+        internal int Percent;
+        internal string Message;
+    }
+
+    internal sealed class DownloadedInstaller
+    {
+        internal string FilePath;
+        internal bool VerifiedSha256;
+        internal string Sha256;
+    }
 
     internal sealed class UpdateResult
     {
@@ -244,6 +260,202 @@ namespace WordGit
             if (notes.Length > 24000) notes = notes.Substring(0, 24000) + "\n…";
             return new UpdateResult(UpdateState.Available, UiText.Format(UiText.UpdateVersions, installed.Text, latest.Text),
                 latest.Text, notes, link);
+        }
+
+        internal static bool IsDirectInstallerUrl(string url)
+        {
+            return !String.IsNullOrEmpty(url) && AppInfo.IsAllowed(url) &&
+                url.StartsWith(AppInfo.ReleasesUrl + "/download/", StringComparison.Ordinal) &&
+                url.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsTrustedDownloadHost(Uri uri)
+        {
+            if (uri == null || !uri.IsAbsoluteUri || !String.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return false;
+            var host = uri.Host ?? "";
+            return String.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(host, "release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(host, "github-releases.githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string ParseExpectedSha256(string sumsContent, string fileName)
+        {
+            if (String.IsNullOrWhiteSpace(sumsContent) || String.IsNullOrWhiteSpace(fileName)) return null;
+            foreach (var raw in sumsContent.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var line = raw.Trim();
+                if (line.Length < 66) continue;
+                var match = Regex.Match(line, @"\A([0-9a-fA-F]{64})\s+\*?(.+)\z");
+                if (!match.Success) continue;
+                var name = Path.GetFileName(match.Groups[2].Value.Trim());
+                if (String.Equals(name, fileName, StringComparison.OrdinalIgnoreCase))
+                    return match.Groups[1].Value.ToLowerInvariant();
+            }
+            return null;
+        }
+
+        internal static async Task<DownloadedInstaller> DownloadInstallerAsync(
+            string downloadUrl, string version, IProgress<UpdateDownloadProgress> progress, CancellationToken cancellation)
+        {
+            using (var handler = new HttpClientHandler { AllowAutoRedirect = false, SslProtocols = SslProtocols.Tls12 })
+            using (var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) })
+                return await DownloadInstallerAsync(downloadUrl, version, progress, client, null, cancellation).ConfigureAwait(false);
+        }
+
+        internal static async Task<DownloadedInstaller> DownloadInstallerAsync(
+            string downloadUrl, string version, IProgress<UpdateDownloadProgress> progress,
+            HttpClient client, string destinationDirectory, CancellationToken cancellation)
+        {
+            if (!IsDirectInstallerUrl(downloadUrl))
+                throw new InvalidOperationException(UiText.UpdateUntrustedLink);
+
+            var fileName = Path.GetFileName(new Uri(downloadUrl).AbsolutePath);
+            if (String.IsNullOrEmpty(fileName))
+                throw new InvalidOperationException(UiText.UpdateBadFileName);
+
+            var folder = String.IsNullOrEmpty(destinationDirectory)
+                ? Path.Combine(Path.GetTempPath(), "WordGit-Update")
+                : destinationDirectory;
+            Directory.CreateDirectory(folder);
+            var targetPath = Path.Combine(folder, fileName);
+            var partPath = targetPath + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".part";
+
+            string expectedHash = null;
+            var slash = downloadUrl.LastIndexOf('/');
+            if (slash > 0)
+            {
+                var sumsUrl = downloadUrl.Substring(0, slash + 1) + "SHA256SUMS.txt";
+                if (progress != null)
+                    progress.Report(new UpdateDownloadProgress { Percent = -1, Message = UiText.UpdateReadingChecksums });
+                try
+                {
+                    using (var sumsResp = await SendTrustedGetAsync(client, sumsUrl, cancellation).ConfigureAwait(false))
+                    {
+                        if (sumsResp != null && sumsResp.IsSuccessStatusCode)
+                        {
+                            var text = await sumsResp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            expectedHash = ParseExpectedSha256(text, fileName);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception) { expectedHash = null; }
+            }
+
+            if (progress != null)
+                progress.Report(new UpdateDownloadProgress { Percent = 0, Message = UiText.UpdateConnecting });
+
+            try
+            {
+                using (var response = await SendTrustedGetAsync(client, downloadUrl, cancellation).ConfigureAwait(false))
+                {
+                    if (response == null || !response.IsSuccessStatusCode)
+                        throw new InvalidOperationException(UiText.Format(UiText.UpdateDownloadHttpFailed, response == null ? 0 : (int)response.StatusCode));
+
+                    var total = response.Content.Headers.ContentLength ?? -1L;
+                    long received = 0;
+                    var buffer = new byte[65536];
+                    var header = new byte[2];
+                    var headerRead = 0;
+                    var lastReport = Environment.TickCount - 500;
+                    string actualHash;
+
+                    using (var sha = SHA256.Create())
+                    using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var output = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        while (true)
+                        {
+                            var read = await input.ReadAsync(buffer, 0, buffer.Length, cancellation).ConfigureAwait(false);
+                            if (read <= 0) break;
+                            if (headerRead < 2)
+                            {
+                                var take = Math.Min(2 - headerRead, read);
+                                Buffer.BlockCopy(buffer, 0, header, headerRead, take);
+                                headerRead += take;
+                            }
+                            sha.TransformBlock(buffer, 0, read, null, 0);
+                            await output.WriteAsync(buffer, 0, read, cancellation).ConfigureAwait(false);
+                            received += read;
+
+                            var now = Environment.TickCount;
+                            if (progress != null && (unchecked(now - lastReport) >= 120 || (total > 0 && received >= total)))
+                            {
+                                lastReport = now;
+                                var pct = total > 0 ? (int)Math.Min(100, Math.Max(0, received * 100L / total)) : -1;
+                                var detail = total > 0
+                                    ? UiText.Format(UiText.UpdateDownloadingPercent, version ?? "", pct, FormatSize(received), FormatSize(total))
+                                    : UiText.Format(UiText.UpdateDownloadingBytes, version ?? "", FormatSize(received));
+                                progress.Report(new UpdateDownloadProgress { Received = received, Total = total, Percent = pct, Message = detail });
+                            }
+                        }
+                        sha.TransformFinalBlock(new byte[0], 0, 0);
+                        actualHash = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
+                    }
+
+                    if (received < 64 || headerRead < 2 || header[0] != 0x4D || header[1] != 0x5A)
+                        throw new InvalidOperationException(UiText.UpdateNotInstaller);
+
+                    if (!String.IsNullOrEmpty(expectedHash) && !String.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(UiText.UpdateChecksumFailed);
+
+                    if (File.Exists(targetPath))
+                    {
+                        try { File.Delete(targetPath); }
+                        catch (IOException) { targetPath = Path.Combine(folder, Path.GetFileNameWithoutExtension(fileName) + "-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".exe"); }
+                    }
+                    File.Move(partPath, targetPath);
+
+                    return new DownloadedInstaller
+                    {
+                        FilePath = targetPath,
+                        VerifiedSha256 = !String.IsNullOrEmpty(expectedHash),
+                        Sha256 = actualHash
+                    };
+                }
+            }
+            catch
+            {
+                try { if (File.Exists(partPath)) File.Delete(partPath); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
+        }
+
+        private static async Task<HttpResponseMessage> SendTrustedGetAsync(HttpClient client, string url, CancellationToken cancellation)
+        {
+            var current = new Uri(url);
+            for (var hop = 0; hop < 4; hop++)
+            {
+                if (!IsTrustedDownloadHost(current))
+                    throw new InvalidOperationException(UiText.Format(UiText.UpdateUntrustedRedirect, current.Host));
+                var request = new HttpRequestMessage(HttpMethod.Get, current);
+                request.Headers.UserAgent.ParseAdd("WordGit/" + AppInfo.DisplayVersion);
+                var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
+                var code = (int)response.StatusCode;
+                if (code >= 300 && code < 400 && response.Headers.Location != null)
+                {
+                    var next = response.Headers.Location.IsAbsoluteUri
+                        ? response.Headers.Location
+                        : new Uri(current, response.Headers.Location);
+                    response.Dispose();
+                    request.Dispose();
+                    current = next;
+                    continue;
+                }
+                request.Dispose();
+                return response;
+            }
+            throw new InvalidOperationException(UiText.UpdateTooManyRedirects);
+        }
+
+        private static string FormatSize(long bytes)
+        {
+            if (bytes >= 1024L * 1024L) return String.Format("{0:0.0} MB", bytes / (1024.0 * 1024.0));
+            return String.Format("{0} KB", Math.Max(1L, bytes / 1024L));
         }
 
         private static object Field(Dictionary<string, object> entry, string name)

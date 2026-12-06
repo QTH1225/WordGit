@@ -73,6 +73,8 @@ namespace WordGit
         private readonly Button fetchRemote = new Button { Name = "fetchRemote", Text = UiText.PaneFetch };
         private readonly Button pullRemote = new Button { Name = "pullRemote", Text = UiText.PanePull };
         private readonly Button pushRemote = new Button { Name = "pushRemote", Text = UiText.PanePush };
+        private readonly Panel oneDriveBanner;
+        private readonly Label oneDriveNotice = new Label { Name = "oneDriveNotice", Text = UiText.PaneOneDriveNotice, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
         private readonly TableLayoutPanel topPanel;
         private readonly TableLayoutPanel remoteCard;
         private readonly TableLayoutPanel remoteHeaderRow;
@@ -81,6 +83,18 @@ namespace WordGit
         private readonly TableLayoutPanel commentLayout;
         private readonly Panel commentsFrame;
         private readonly Panel graphFrame;
+        private readonly TableLayoutPanel commitSearchBar;
+        private readonly Panel commitSearchOuter;
+        private readonly Panel commitSearchInner;
+        private readonly TextBox commitSearch = new TextBox { Name = "commitSearch", BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, AccessibleName = UiText.PaneSearchName };
+        private readonly Label clearSearch = new Label { Name = "clearCommitSearch", Text = "×", Dock = DockStyle.Right, Width = 18, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, Visible = false };
+        private readonly ThemedComboBox commitKindFilter = new ThemedComboBox { Name = "commitKindFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 84, AccessibleName = UiText.PaneKindFilterName };
+        private readonly Panel emptyCard;
+        private readonly TableLayoutPanel emptyCardLayout;
+        private readonly Label emptyTitle = new Label { Name = "emptyTitle", Text = UiText.PaneEmptyTitle, AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
+        private readonly Label emptyStep1 = new Label { Text = UiText.PaneEmptyStep1, AutoSize = true, Margin = new Padding(0, 0, 0, 5) };
+        private readonly Label emptyStep2 = new Label { Text = UiText.PaneEmptyStep2, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+        private readonly Button emptyFirstCommit = new Button { Name = "emptyFirstCommit", Text = UiText.PaneEmptyAction, AutoSize = true, Padding = new Padding(12, 4, 12, 4), Margin = new Padding(0) };
         private readonly Button preview = new Button { Name = "preview", Text = UiText.PanePreview };
         private readonly Button compare = new Button { Name = "compare", Text = UiText.PaneCompareCurrent };
         private readonly ToolTip hints = new ToolTip();
@@ -146,9 +160,20 @@ namespace WordGit
         private Action<string, HistoryAction, string, string> openVersion;
         private HistoryPaneData data;
         private List<Revision> revisions = new List<Revision>();
+        private List<int> revisionSourceIndices = new List<int>();
         private CommitHistory commits = CommitHistory.Empty;
         private bool updating;
         private readonly UserPreferenceChangedEventHandler themePreferenceHandler;
+
+        private const int EM_SETCUEBANNER = 0x1501;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
+        private bool IsCommitFiltered
+        {
+            get { return !String.IsNullOrWhiteSpace(commitSearch.Text) || commitKindFilter.SelectedIndex > 0; }
+        }
 
         internal string DocumentPath { get { return data == null ? null : data.DocumentPath; } }
 
@@ -163,11 +188,11 @@ namespace WordGit
 
             Controls.Add(content);
 
-            // ---- Top block: document header, primary actions, compact remote card ----
+            // ---- Top block: document header, primary actions, compact remote card, optional OneDrive tip ----
             topPanel = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1, RowCount = 4, Padding = new Padding(10, 8, 10, 8),
+                ColumnCount = 1, RowCount = 5, Padding = new Padding(10, 8, 10, 8),
                 Margin = new Padding(0)
             };
             topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -175,6 +200,8 @@ namespace WordGit
             topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            topPanel.Resize += (sender, args) => FitOneDriveWidth();
 
             var header = new TableLayoutPanel
             {
@@ -283,6 +310,20 @@ namespace WordGit
             remoteCard.Controls.Add(remoteSyncRow, 0, 1);
             topPanel.Controls.Add(remoteCard, 0, 3);
 
+            oneDriveBanner = new Panel
+            {
+                Name = "oneDriveBanner",
+                Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(8, 5, 8, 5), Margin = new Padding(0, 6, 0, 0), Visible = false
+            };
+            oneDriveBanner.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(theme.NoticeBorder))
+                    args.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, oneDriveBanner.Width - 1), Math.Max(0, oneDriveBanner.Height - 1));
+            };
+            oneDriveBanner.Controls.Add(oneDriveNotice);
+            topPanel.Controls.Add(oneDriveBanner, 0, 4);
+
             // ---- Collapsible review header bar ----
             reviewToggleBar = new TableLayoutPanel
             {
@@ -389,10 +430,11 @@ namespace WordGit
             // ---- Commit history area (Panel2) ----
             commitLayout = new TableLayoutPanel
             {
-                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
                 Padding = new Padding(10, 7, 10, 8)
             };
             commitLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             commitLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -414,6 +456,51 @@ namespace WordGit
             commitsHeader.Controls.Add(commitsHeading, 0, 0);
             commitsHeader.Controls.Add(filter, 1, 0);
             commitLayout.Controls.Add(commitsHeader, 0, 0);
+
+            commitSearchBar = new TableLayoutPanel
+            {
+                Name = "commitSearchBar",
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 5, 0, 0), Visible = false
+            };
+            commitSearchBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            commitSearchBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            commitSearchOuter = new Panel
+            {
+                Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 0, 6, 0),
+                Height = Font.Height + 10, MinimumSize = new Size(80, Font.Height + 10)
+            };
+            commitSearchInner = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 3, 2, 2) };
+            commitSearch.HandleCreated += (sender, args) => ApplySearchCueBanner();
+            commitSearch.TextChanged += (sender, args) =>
+            {
+                clearSearch.Visible = !String.IsNullOrEmpty(commitSearch.Text);
+                if (!updating) ApplyCommitFilter(null);
+            };
+            commitSearch.KeyDown += (sender, args) =>
+            {
+                if (args.KeyCode == Keys.Escape && !String.IsNullOrEmpty(commitSearch.Text))
+                {
+                    args.SuppressKeyPress = true;
+                    commitSearch.Text = "";
+                }
+            };
+            clearSearch.Click += (sender, args) =>
+            {
+                commitSearch.Text = "";
+                commitSearch.Focus();
+            };
+            commitSearchInner.Controls.Add(commitSearch);
+            commitSearchInner.Controls.Add(clearSearch);
+            commitSearchOuter.Controls.Add(commitSearchInner);
+            commitKindFilter.Items.AddRange(new object[] { UiText.PaneFilterAll, UiText.PaneKindMilestone, UiText.PaneKindMerge });
+            commitKindFilter.SelectedIndex = 0;
+            commitKindFilter.Margin = new Padding(0);
+            commitKindFilter.DrawItem += (sender, args) => PaintComboItem(commitKindFilter, args);
+            commitKindFilter.SelectedIndexChanged += (sender, args) => { if (!updating) ApplyCommitFilter(null); };
+            commitSearchBar.Controls.Add(commitSearchOuter, 0, 0);
+            commitSearchBar.Controls.Add(commitKindFilter, 1, 0);
+            commitLayout.Controls.Add(commitSearchBar, 0, 1);
 
             graph.RowTemplate.Height = 3 * Font.Height + 21;
             graph.Columns.Add(new DataGridViewTextBoxColumn { Width = 42, MinimumWidth = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
@@ -441,17 +528,45 @@ namespace WordGit
             BuildCommitContextMenu();
             graph.ContextMenuStrip = commitMenu;
             graphFrame = BorderFrame(graph, new Padding(0, 6, 0, 0));
-            commitLayout.Controls.Add(graphFrame, 0, 1);
+
+            emptyCard = new Panel
+            {
+                Name = "emptyOnboardingCard",
+                Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(16, 18, 16, 14), Visible = false
+            };
+            emptyCardLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1, RowCount = 4, Margin = new Padding(0)
+            };
+            emptyCardLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (var row = 0; row < 4; row++) emptyCardLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            emptyTitle.Font = boldFont;
+            PaneTheme.ConfigureButton(emptyFirstCommit, true, () => theme);
+            emptyFirstCommit.Enabled = false;
+            emptyFirstCommit.Click += (sender, args) =>
+            {
+                if (openVersion != null && data != null) openVersion(DocumentPath, HistoryAction.Commit, null, null);
+            };
+            emptyCardLayout.Controls.Add(emptyTitle, 0, 0);
+            emptyCardLayout.Controls.Add(emptyStep1, 0, 1);
+            emptyCardLayout.Controls.Add(emptyStep2, 0, 2);
+            emptyCardLayout.Controls.Add(emptyFirstCommit, 0, 3);
+            emptyCard.Controls.Add(emptyCardLayout);
+            emptyCard.Resize += (sender, args) => FitEmptyCardWidth();
+            graphFrame.Controls.Add(emptyCard);
+            emptyCard.BringToFront();
+            commitLayout.Controls.Add(graphFrame, 0, 2);
 
             var selectionActions = ButtonGrid(2, preview, compare);
             selectionActions.Margin = new Padding(0, 6, 0, 0);
             preview.Click += (sender, args) => OpenSelected(false);
             compare.Click += (sender, args) => OpenSelected(true);
-            commitLayout.Controls.Add(selectionActions, 0, 2);
+            commitLayout.Controls.Add(selectionActions, 0, 3);
 
             status.MaximumSize = new Size(StatusWidth(), 0);
             commitLayout.Resize += (sender, args) => FitStatusWidth();
-            commitLayout.Controls.Add(status, 0, 3);
+            commitLayout.Controls.Add(status, 0, 4);
             bodySplit.Panel2.Controls.Add(commitLayout);
 
             // Docking order: Fill first, then bottom-to-top Top docks.
@@ -522,6 +637,9 @@ namespace WordGit
             remoteHeaderRow.BackColor = theme.CardBg;
             remoteSyncRow.BackColor = theme.CardBg;
             remoteStatus.ForeColor = theme.ToneInk(remoteTone);
+            oneDriveBanner.BackColor = theme.NoticeBg;
+            oneDriveNotice.BackColor = theme.NoticeBg;
+            oneDriveNotice.ForeColor = theme.NoticeFg;
             reviewToggleBar.BackColor = theme.StripBg;
             reviewChevron.BackColor = theme.StripBg;
             reviewExpandHint.ForeColor = theme.MutedInk;
@@ -533,8 +651,20 @@ namespace WordGit
             bodySplit.Panel2.BackColor = theme.Canvas;
             commentLayout.BackColor = theme.Canvas;
             commitLayout.BackColor = theme.Canvas;
+            commitSearchBar.BackColor = theme.Canvas;
+            commitSearchOuter.BackColor = theme.Border;
+            commitSearchInner.BackColor = theme.Surface;
+            commitSearch.BackColor = theme.Surface;
+            commitSearch.ForeColor = theme.Ink;
+            clearSearch.BackColor = theme.Surface;
+            clearSearch.ForeColor = theme.MutedInk;
             commentsFrame.BackColor = theme.Border;
             graphFrame.BackColor = theme.Border;
+            emptyCard.BackColor = theme.Surface;
+            emptyCardLayout.BackColor = theme.Surface;
+            emptyTitle.ForeColor = theme.Ink;
+            emptyStep1.ForeColor = theme.MutedInk;
+            emptyStep2.ForeColor = theme.MutedInk;
             comments.BackColor = theme.Surface;
             comments.ForeColor = theme.Ink;
             reviewStatus.ForeColor = theme.MutedInk;
@@ -543,6 +673,7 @@ namespace WordGit
 
             filter.ApplyTheme(theme);
             reviewFilter.ApplyTheme(theme);
+            commitKindFilter.ApplyTheme(theme);
 
             graph.BackgroundColor = theme.Surface;
             graph.GridColor = theme.GridLine;
@@ -552,6 +683,7 @@ namespace WordGit
             graph.DefaultCellStyle.SelectionForeColor = theme.SelectionStrongFg;
 
             PaneTheme.ApplyButtonColors(commit, theme, true);
+            PaneTheme.ApplyButtonColors(emptyFirstCommit, theme, true);
             foreach (var button in new[] { refresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare })
                 PaneTheme.ApplyButtonColors(button, theme, false);
 
@@ -567,12 +699,22 @@ namespace WordGit
             PaneTheme.ApplyScrollbarTheme(graph, theme.IsDark);
             PaneTheme.ApplyScrollbarTheme(filter, theme.IsDark);
             PaneTheme.ApplyScrollbarTheme(reviewFilter, theme.IsDark);
+            PaneTheme.ApplyScrollbarTheme(commitKindFilter, theme.IsDark);
+            PaneTheme.ApplyScrollbarTheme(emptyCard, theme.IsDark);
+        }
+
+        private void ApplySearchCueBanner()
+        {
+            if (commitSearch.IsDisposed || !commitSearch.IsHandleCreated) return;
+            try { SendMessage(commitSearch.Handle, EM_SETCUEBANNER, (IntPtr)1, UiText.PaneSearchPlaceholder); }
+            catch { }
         }
 
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             ApplyControlScrollbars();
+            ApplySearchCueBanner();
         }
 
         private void PaintComboItem(ComboBox box, DrawItemEventArgs args)
@@ -600,6 +742,7 @@ namespace WordGit
                 boldFont = new Font(Font, FontStyle.Bold);
                 branch.Font = boldFont;
                 commitsHeading.Font = boldFont;
+                emptyTitle.Font = boldFont;
                 previous.Dispose();
                 ApplyFontMetrics();
             }
@@ -621,19 +764,26 @@ namespace WordGit
             commitsHeading.Height = Font.Height + 8;
             reviewFilter.ItemHeight = Font.Height + 4;
             filter.ItemHeight = Font.Height + 4;
+            commitKindFilter.ItemHeight = Font.Height + 4;
             reviewFilter.Width = Math.Max(72, TextRenderer.MeasureText(UiText.PaneFilterAll, Font).Width + Font.Height * 3);
             filter.Width = Math.Max(126, TextRenderer.MeasureText(UiText.PaneAllBranches, Font).Width + Font.Height * 4);
+            commitKindFilter.Width = Math.Max(82, TextRenderer.MeasureText(UiText.PaneKindMilestone, Font).Width + Font.Height * 2 + 8);
+            commitSearchOuter.Height = compactHeight;
+            commitSearchOuter.MinimumSize = new Size(80, compactHeight);
             comments.ItemHeight = 3 * Font.Height + 12;
             var rowHeight = 3 * Font.Height + 21;
             graph.RowTemplate.Height = rowHeight;
             foreach (DataGridViewRow row in graph.Rows) row.Height = rowHeight;
             foreach (var button in new[] { refresh, linkRemote, acceptRevision, rejectRevision })
                 button.MinimumSize = new Size(0, compactHeight);
+            emptyFirstCommit.MinimumSize = new Size(0, primaryHeight);
             foreach (var button in new[] { commit, compareLatest, importReview, fetchRemote, pullRemote, pushRemote, preview, compare })
             {
                 button.MinimumSize = new Size(0, primaryHeight);
                 button.Height = primaryHeight;
             }
+            FitOneDriveWidth();
+            FitEmptyCardWidth();
         }
 
         protected override CreateParams CreateParams
@@ -661,10 +811,22 @@ namespace WordGit
             restoreItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.Restore);
             var branchItem = new ToolStripMenuItem(UiText.PaneMenuBranch);
             branchItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.CreateBranch);
+            var tagItem = new ToolStripMenuItem(UiText.PaneMenuTag);
+            tagItem.Click += (sender, args) => RunSingleRevisionAction(HistoryAction.CreateTag);
+            var deleteTagItem = new ToolStripMenuItem(UiText.PaneMenuDeleteTag);
+            deleteTagItem.Click += (sender, args) =>
+            {
+                var chosen = deleteTagItem.Tag as string;
+                var selected = Selected();
+                if (chosen != null && selected.Length == 1 && openVersion != null)
+                    openVersion(DocumentPath, HistoryAction.DeleteTag, selected[0].Id, chosen);
+            };
 
             commitMenu.Items.AddRange(new ToolStripItem[]
             {
-                previewItem, compareItem, summaryItem, new ToolStripSeparator(), exportItem, restoreItem, branchItem
+                previewItem, compareItem, summaryItem, new ToolStripSeparator(),
+                exportItem, restoreItem, branchItem, new ToolStripSeparator(),
+                tagItem, deleteTagItem
             });
             commitMenu.Opening += (sender, args) =>
             {
@@ -683,6 +845,37 @@ namespace WordGit
                 exportItem.Enabled = count == 1;
                 restoreItem.Enabled = count == 1 && original;
                 branchItem.Enabled = count == 1 && original;
+                tagItem.Enabled = count == 1 && original;
+                deleteTagItem.DropDownItems.Clear();
+                deleteTagItem.Tag = null;
+                var tags = count == 1 ? MilestoneTags(selected[0]) : new string[0];
+                if (tags.Length == 0 || !original)
+                {
+                    deleteTagItem.Text = UiText.PaneMenuDeleteTag;
+                    deleteTagItem.Enabled = false;
+                }
+                else if (tags.Length == 1)
+                {
+                    deleteTagItem.Text = UiText.PaneMenuDeleteTag + "「" + tags[0] + "」";
+                    deleteTagItem.Tag = tags[0];
+                    deleteTagItem.Enabled = true;
+                }
+                else
+                {
+                    deleteTagItem.Text = UiText.PaneMenuDeleteTag;
+                    deleteTagItem.Enabled = true;
+                    var revisionId = selected[0].Id;
+                    foreach (var tag in tags)
+                    {
+                        var tagName = tag;
+                        var sub = new ToolStripMenuItem(tagName);
+                        sub.Click += (s, e) =>
+                        {
+                            if (openVersion != null) openVersion(DocumentPath, HistoryAction.DeleteTag, revisionId, tagName);
+                        };
+                        deleteTagItem.DropDownItems.Add(sub);
+                    }
+                }
             };
         }
 
@@ -1034,6 +1227,9 @@ namespace WordGit
             comments.Enabled = reviewFilter.Enabled = false;
             graph.Enabled = false;
             filter.Enabled = false;
+            commitSearch.Enabled = commitKindFilter.Enabled = false;
+            emptyFirstCommit.Enabled = false;
+            emptyCard.Visible = false;
             commit.Enabled = importReview.Enabled = compareLatest.Enabled = false;
             linkRemote.Enabled = fetchRemote.Enabled = pullRemote.Enabled = pushRemote.Enabled = false;
             preview.Enabled = compare.Enabled = false;
@@ -1046,7 +1242,8 @@ namespace WordGit
                 if (!CurrentLoad(generation)) return;
                 data = next;
                 requestedPath = next.DocumentPath;
-                if (!String.Equals(previousPath, DocumentPath, StringComparison.OrdinalIgnoreCase))
+                var documentChanged = !String.Equals(previousPath, DocumentPath, StringComparison.OrdinalIgnoreCase);
+                if (documentChanged)
                 {
                     previousFilter = null;
                     previousSelection = new Revision[0];
@@ -1056,10 +1253,18 @@ namespace WordGit
                 updating = true;
                 try
                 {
+                    if (documentChanged)
+                    {
+                        commitSearch.Text = "";
+                        clearSearch.Visible = false;
+                        commitKindFilter.SelectedIndex = 0;
+                    }
                     var view = data.View ?? new StatusView();
                     ShowLine(branch, view.Branch, null);
                     filename.Text = Path.GetFileName(data.HistoryPath);
                     hints.SetToolTip(filename, null);
+                    oneDriveBanner.Visible = !String.IsNullOrEmpty(data.DocumentPath) && WordDocuments.IsInOneDrive(data.DocumentPath);
+                    FitOneDriveWidth();
                     filter.Items.Clear();
                     filter.Items.AddRange(view.BranchFilter);
                     var previous = Array.FindIndex(view.BranchFilter, option => option.Branch != null && option.Branch == previousFilter);
@@ -1078,6 +1283,7 @@ namespace WordGit
                 data = null;
                 branch.Text = UiText.PaneNoBranch;
                 filename.Text = "";
+                oneDriveBanner.Visible = false;
                 ShowGraph(CommitHistory.Empty, new string[0]);
                 graphError = error.Message;
                 UpdateStatusText(error.Message, true);
@@ -1090,6 +1296,7 @@ namespace WordGit
                     loading = false;
                     graphLoading = false;
                     graph.Enabled = true;
+                    commitSearch.Enabled = commitKindFilter.Enabled = data != null;
                     comments.Enabled = reviewFilter.Enabled = data != null;
                 }
             }
@@ -1103,6 +1310,7 @@ namespace WordGit
                 hints.SetToolTip(commit, commitView.Tooltip);
             }
             commit.Enabled = data != null && !merging;
+            emptyFirstCommit.Enabled = data != null && !merging;
             importReview.Enabled = data != null && data.Head != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
             compareLatest.Enabled = data != null && data.Head != null;
             var original = data != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
@@ -1115,6 +1323,7 @@ namespace WordGit
             var canPushOrPull = canFetchRemote && data.Head != null;
             fetchRemote.Enabled = canFetchRemote;
             pullRemote.Enabled = pushRemote.Enabled = canPushOrPull;
+            UpdateEmptyCard();
             ShowSelection();
             // Reveal the graph as soon as it is ready: the review list needs a slow Word pass,
             // so it must not hold the whole pane on the loading surface.
@@ -1440,6 +1649,8 @@ namespace WordGit
                 {
                     graphLoading = false;
                     graph.Enabled = true;
+                    commitSearch.Enabled = commitKindFilter.Enabled = data != null;
+                    UpdateEmptyCard();
                     ShowSelection();
                 }
             }
@@ -1448,42 +1659,146 @@ namespace WordGit
         // The kernel lays out the lanes; the pane only sizes the graph column and paints the rows.
         private void ShowGraph(CommitHistory history, string[] keep)
         {
+            commits = history ?? CommitHistory.Empty;
+            ApplyCommitFilter(keep ?? new string[0]);
+        }
+
+        private void ApplyCommitFilter(string[] keep)
+        {
+            if (keep == null) keep = Selected().Select(item => item.Id).ToArray();
+            var query = (commitSearch.Text ?? "").Trim();
+            var kindIndex = commitKindFilter.SelectedIndex;
+            var filtered = IsCommitFiltered;
+            commitSearchBar.Visible = commits.Count > 0 || filtered;
+
+            var nextRevisions = new List<Revision>();
+            var nextIndices = new List<int>();
+            var all = commits.Revisions;
+            for (var i = 0; i < all.Count; i++)
+            {
+                var item = all[i];
+                if (!filtered || MatchesCommitFilter(item, query, kindIndex))
+                {
+                    nextRevisions.Add(item);
+                    nextIndices.Add(i);
+                }
+            }
+
             updating = true;
             try
             {
                 graph.RowCount = 0;
-                commits = history;
-                var entries = history.Revisions;
-                revisions = entries;
+                revisions = nextRevisions;
+                revisionSourceIndices = nextIndices;
                 using (var graphics = CreateGraphics())
                 {
-                    var lanes = history.Lanes;
+                    var lanes = filtered ? 1 : commits.Lanes;
                     graph.Columns[0].Width = Math.Max(30, (int)Math.Ceiling((15 + 14 * lanes) * graphics.DpiX / 96));
                 }
-                graph.RowCount = entries.Count;
-                if (entries.Count > 0)
+                graph.RowCount = nextRevisions.Count;
+                if (nextRevisions.Count > 0)
                 {
-                    var index = Math.Max(0, entries.FindIndex(item => keep.Contains(item.Id)));
+                    var index = Math.Max(0, nextRevisions.FindIndex(item => keep.Contains(item.Id)));
                     graph.CurrentCell = graph.Rows[index].Cells[1];
                     graph.ClearSelection();
                     graph.Rows[index].Selected = true;
                     foreach (var id in keep)
                     {
-                        var i = entries.FindIndex(item => item.Id == id);
+                        var i = nextRevisions.FindIndex(item => item.Id == id);
                         if (i >= 0) graph.Rows[i].Selected = true;
                     }
                 }
             }
             finally { updating = false; }
+            UpdateEmptyCard();
             graph.Invalidate();
             ShowSelection();
         }
 
+        private static string[] MilestoneTags(Revision revision)
+        {
+            if (revision == null || revision.References == null || revision.References.Length == 0) return new string[0];
+            var result = new List<string>();
+            foreach (var reference in revision.References)
+            {
+                if (reference != null && reference.StartsWith("tag: ", StringComparison.Ordinal))
+                    result.Add(reference.Substring(5));
+            }
+            return result.ToArray();
+        }
+
+        private static bool MatchesCommitFilter(Revision revision, string query, int kindIndex)
+        {
+            if (revision == null) return false;
+            if (kindIndex == 1 && MilestoneTags(revision).Length == 0) return false;
+            if (kindIndex == 2 && (revision.Parents == null || revision.Parents.Length < 2)) return false;
+            if (String.IsNullOrEmpty(query)) return true;
+            var terms = query.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (var term in terms)
+            {
+                var matched = ContainsIgnoreCase(revision.Subject, term) ||
+                    ContainsIgnoreCase(revision.Message, term) ||
+                    ContainsIgnoreCase(revision.Author, term) ||
+                    ContainsIgnoreCase(revision.ShortId, term) ||
+                    ContainsIgnoreCase(revision.Id, term) ||
+                    AnyReferenceContains(revision.References, term);
+                if (!matched) return false;
+            }
+            return true;
+        }
+
+        private static bool ContainsIgnoreCase(string text, string value)
+        {
+            return !String.IsNullOrEmpty(text) && text.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool AnyReferenceContains(string[] references, string value)
+        {
+            if (references == null) return false;
+            foreach (var reference in references)
+                if (ContainsIgnoreCase(reference, value)) return true;
+            return false;
+        }
+
+        private void UpdateEmptyCard()
+        {
+            var show = !loading && !graphLoading && graphError == null && data != null &&
+                commits.Count == 0 && !IsCommitFiltered && !data.PendingMerge;
+            if (emptyCard.Visible != show || graph.Visible == show)
+            {
+                emptyCard.Visible = show;
+                graph.Visible = !show;
+                if (show)
+                {
+                    FitEmptyCardWidth();
+                    emptyCard.BringToFront();
+                }
+            }
+        }
+
+        private void FitOneDriveWidth()
+        {
+            if (topPanel == null || oneDriveBanner == null) return;
+            var available = Math.Max(160, topPanel.ClientSize.Width - topPanel.Padding.Horizontal - oneDriveBanner.Padding.Horizontal - 4);
+            if (oneDriveNotice.MaximumSize.Width != available)
+                oneDriveNotice.MaximumSize = new Size(available, 0);
+        }
+
+        private void FitEmptyCardWidth()
+        {
+            if (emptyCard == null) return;
+            var available = Math.Max(140, emptyCard.ClientSize.Width - emptyCard.Padding.Horizontal - 4);
+            if (emptyTitle.MaximumSize.Width != available) emptyTitle.MaximumSize = new Size(available, 0);
+            if (emptyStep1.MaximumSize.Width != available) emptyStep1.MaximumSize = new Size(available, 0);
+            if (emptyStep2.MaximumSize.Width != available) emptyStep2.MaximumSize = new Size(available, 0);
+        }
+
         private void PaintEmptyGraph(object sender, PaintEventArgs args)
         {
-            if (revisions.Count > 0) return;
+            if (revisions.Count > 0 || emptyCard.Visible) return;
             var text = graphError != null ? UiText.PaneLoadFailed :
-                ((loading || graphLoading) ? UiText.PaneLoadingCommits : UiText.PaneEmpty);
+                ((loading || graphLoading) ? UiText.PaneLoadingCommits :
+                (IsCommitFiltered ? UiText.PaneNoMatches : UiText.PaneEmpty));
             var bounds = graph.ClientRectangle;
             bounds.Inflate(-16, -12);
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
@@ -1497,7 +1812,18 @@ namespace WordGit
             if (args.RowIndex < 0 || args.RowIndex >= revisions.Count) return;
             if (args.ColumnIndex == 0)
             {
-                CommitGraph.Paint(args, commits.Row(args.RowIndex), 14, theme.IsDark);
+                GraphRow row;
+                if (!IsCommitFiltered)
+                {
+                    row = commits.Row(args.RowIndex);
+                }
+                else
+                {
+                    var sourceIndex = args.RowIndex < revisionSourceIndices.Count ? revisionSourceIndices[args.RowIndex] : args.RowIndex;
+                    var sourceRow = commits.Row(sourceIndex);
+                    row = new GraphRow { Node = 0, NodeColor = sourceRow.NodeColor, Columns = 1, IsHead = sourceRow.IsHead };
+                }
+                CommitGraph.Paint(args, row, 14, theme.IsDark);
                 return;
             }
             args.PaintBackground(args.ClipBounds, true);
@@ -1527,14 +1853,16 @@ namespace WordGit
             var x = area.Left;
             foreach (var reference in references)
             {
+                var isTag = reference.StartsWith("tag: ", StringComparison.Ordinal);
                 var name = reference.Replace("HEAD -> ", "").Replace("tag: ", "");
                 var remaining = area.Right - x;
                 if (remaining < 30) break;
                 var width = Math.Min(remaining, TextRenderer.MeasureText(name, Font).Width + 34);
                 var box = new Rectangle(x, area.Top, width - 3, area.Height - 1);
-                var color = selected ? theme.SelectionStrongFg : theme.RefTagFg;
-                var borderColor = selected ? theme.SelectionStrongFg : theme.RefTagBorder;
-                using (var fill = new SolidBrush(selected ? theme.SelectionStrongBg : theme.RefTagBg))
+                var bgColor = selected ? theme.SelectionStrongBg : (isTag ? theme.MilestoneBg : theme.RefTagBg);
+                var color = selected ? theme.SelectionStrongFg : (isTag ? theme.MilestoneFg : theme.RefTagFg);
+                var borderColor = selected ? theme.SelectionStrongFg : (isTag ? theme.MilestoneBorder : theme.RefTagBorder);
+                using (var fill = new SolidBrush(bgColor))
                     graphics.FillRectangle(fill, box);
                 using (var pen = new Pen(borderColor))
                 {
@@ -1542,10 +1870,26 @@ namespace WordGit
                     var unit = box.Height / 16f;
                     var left = x + 4 * unit;
                     var top = box.Top + 3 * unit;
-                    graphics.DrawPolygon(pen, new[] { new PointF(left, top), new PointF(left + 6 * unit, top),
-                        new PointF(left + 11 * unit, top + 5 * unit), new PointF(left + 6 * unit, top + 10 * unit),
-                        new PointF(left, top + 10 * unit) });
-                    graphics.DrawEllipse(pen, left + 2 * unit, top + 3 * unit, 2 * unit, 2 * unit);
+                    if (isTag)
+                    {
+                        var pennant = new[]
+                        {
+                            new PointF(left + unit, top),
+                            new PointF(left + 8 * unit, top),
+                            new PointF(left + 8 * unit, top + 10 * unit),
+                            new PointF(left + 4.5f * unit, top + 7 * unit),
+                            new PointF(left + unit, top + 10 * unit)
+                        };
+                        using (var marker = new SolidBrush(color))
+                            graphics.FillPolygon(marker, pennant);
+                    }
+                    else
+                    {
+                        graphics.DrawPolygon(pen, new[] { new PointF(left, top), new PointF(left + 6 * unit, top),
+                            new PointF(left + 11 * unit, top + 5 * unit), new PointF(left + 6 * unit, top + 10 * unit),
+                            new PointF(left, top + 10 * unit) });
+                        graphics.DrawEllipse(pen, left + 2 * unit, top + 3 * unit, 2 * unit, 2 * unit);
+                    }
                 }
                 TextRenderer.DrawText(graphics, name, Font, new Rectangle(x + 20, box.Top, Math.Max(1, box.Width - 22), box.Height),
                     color, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter |
@@ -1582,6 +1926,7 @@ namespace WordGit
             compare.Text = count == 2 ? UiText.PaneCompareSelected : UiText.PaneCompareCurrent;
             if (graphError != null) UpdateStatusText(graphError, true);
             else if (loading || graphLoading) UpdateStatusText(UiText.PaneLoadingCommits, false);
+            else if (IsCommitFiltered) UpdateStatusText(UiText.Format(UiText.PaneFilteredCount, revisions.Count, commits.Count), false);
             else if (revisions.Count == 0) UpdateStatusText("", false);
             else if (count > 2) UpdateStatusText(UiText.PaneCompareOneOrTwo, false);
             else UpdateStatusText(UiText.Format(UiText.PaneCount, revisions.Count), false);

@@ -6,6 +6,7 @@
     var COLORS = ["#3370ff", "#2ea121", "#f0820f", "#c71585", "#008b8b", "#8a2be2"];
     var LANE = 14, LEFT = 10;
     var TAG_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h6l6 6-6 6-6-6z" fill="none" stroke="currentColor"/><circle cx="5" cy="5" r="1" fill="currentColor"/></svg>';
+    var MILESTONE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h8v12l-4-3-4 3z" fill="currentColor"/></svg>';
 
     function lanesSvg(row, columns, height) {
         var width = LEFT * 2 + Math.max(1, columns || row.columns) * LANE;
@@ -27,8 +28,11 @@
         return (revision.references || []).map(function (ref) {
             var label = ref.replace(/^HEAD -> /, "");
             if (label === "HEAD") return "";
-            var kind = label.indexOf("origin/") === 0 ? "remote" : "branch";
-            var content = pane ? TAG_ICON + "<span>" + WG.escape(label.replace(/^tag: /, "")) + "</span>" : WG.escape(label);
+            var isTag = label.indexOf("tag: ") === 0;
+            var text = isTag ? label.slice(5) : label;
+            var kind = isTag ? "milestone" : (label.indexOf("origin/") === 0 ? "remote" : "branch");
+            var icon = isTag ? MILESTONE_ICON : TAG_ICON;
+            var content = pane ? icon + "<span>" + WG.escape(text) + "</span>" : WG.escape(text);
             return '<span class="tag ' + kind + '">' + content + "</span>";
         }).join("");
     }
@@ -41,7 +45,7 @@
         }).slice(0, 2);
         container.onclick = container.ondblclick = container.onkeydown = null;
         if (!history.length) {
-            container.innerHTML = '<div class="empty">' + WG.escape(options.empty || WG.T("pane.empty")) + "</div>";
+            container.innerHTML = options.emptyHtml || ('<div class="empty">' + WG.escape(options.empty || WG.T("pane.empty")) + "</div>");
             return { selected: function () { return []; } };
         }
         var columns = options.pane ? Math.max.apply(null, graph.map(function (row) { return row.columns; }).concat(1)) : 0;

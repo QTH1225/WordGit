@@ -256,6 +256,51 @@
         return { subject: subject, detail: detail };
     }
 
+    // A tiny chat request ("Reply OK") that checks the base URL, model and key. An empty key
+    // uses the key the kernel stores (`useStoredKey`), fetched only for this request.
+    WG.testAiConnection = async function (cfg) {
+        var url = String((cfg && cfg.baseUrl) || "").trim();
+        var model = String((cfg && cfg.model) || "").trim();
+        var key = String((cfg && cfg.apiKey) || "").trim();
+        if (!/^https?:\/\//i.test(url)) throw new Error(WG.T("ai.badUrl"));
+        if (!model) throw new Error(WG.T("ai.needModel"));
+        var local = WG.isLocalAiUrl(url);
+        if (!key && cfg && cfg.useStoredKey) key = String((await WG.call("settings/secret", {})).apiKey || "");
+        if (!local && !key) throw new Error(WG.T("ai.needKey"));
+        var base = url.replace(/\/+$/, "");
+        var endpoint = /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
+        var headers = { "Content-Type": "application/json" };
+        if (key) headers["Authorization"] = "Bearer " + key;
+        var started = Date.now();
+        var response;
+        try {
+            response = await fetch(endpoint, {
+                method: "POST",
+                headers: headers,
+                body: JSON.stringify({
+                    model: model,
+                    temperature: 0,
+                    max_tokens: 8,
+                    messages: [{ role: "user", content: "Reply OK" }]
+                })
+            });
+        } catch (e) {
+            throw new Error(WG.T(local ? "ai.testLocalUnreachable" : "ai.testUnreachable"));
+        }
+        var elapsed = Date.now() - started;
+        var data = {};
+        try { data = await response.json(); } catch (e) { data = {}; }
+        if (!response.ok) {
+            if (response.status === 401 || response.status === 403)
+                throw new Error(WG.T("ai.testUnauthorized", response.status));
+            if (response.status === 404) throw new Error(WG.T("ai.testNotFound"));
+            if (response.status === 429) throw new Error(WG.T("ai.testRateLimited"));
+            var errMsg = (data && data.error && data.error.message) || data.error || ("HTTP " + response.status);
+            throw new Error(WG.T("ai.apiError", errMsg));
+        }
+        return WG.T("ai.testOk", elapsed, model);
+    };
+
     WG.generateCommitMessage = async function (documentPath, snapshotPath, documentName, cachedDiff) {
         var diff = cachedDiff || await WG.call("version/diff-summary", {
             document: documentPath,

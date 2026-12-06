@@ -36,6 +36,7 @@
                 <button id="push" disabled data-text="pane.push" data-text-title="pane.pushTip"></button>
             </div>
         </div>
+        <div id="oneDriveNotice" class="pane-notice" hidden data-text="pane.oneDriveNotice"></div>
     </header>
 
     <div id="reviewToggleBar" class="pane-review-bar" role="button" tabindex="0" aria-expanded="false" data-text-title="pane.reviewToggleTip">
@@ -64,6 +65,17 @@
                     <strong class="pane-ellipsis" data-text="pane.commits"></strong>
                     <select id="branchFilter" data-text-aria="pane.branchFilter" disabled><option value="" data-text="pane.allBranches"></option></select>
                 </div>
+                <div id="commitSearchBar" class="pane-search-bar" hidden>
+                    <div class="pane-search-box">
+                        <input id="commitSearch" type="text" data-text-placeholder="pane.searchPlaceholder" data-text-aria="pane.searchName">
+                        <button id="clearCommitSearch" type="button" class="pane-search-clear" data-text-title="pane.clearSearch" hidden>×</button>
+                    </div>
+                    <select id="commitKindFilter" data-text-aria="pane.kindFilterName">
+                        <option value="all" data-text="pane.filterAll"></option>
+                        <option value="milestone" data-text="pane.kindMilestone"></option>
+                        <option value="merge" data-text="pane.kindMerge"></option>
+                    </select>
+                </div>
                 <div id="graph" class="graph" role="listbox" data-text-aria="pane.commitsName" aria-multiselectable="true">
                     <div class="empty" data-text="pane.loadingCommits"></div>
                 </div>
@@ -84,6 +96,9 @@
         <button type="button" role="menuitem" data-action="export" data-text="pane.menuExport"></button>
         <button type="button" role="menuitem" data-action="restore" data-text="pane.menuRestore"></button>
         <button type="button" role="menuitem" data-action="createBranch" data-text="pane.menuBranch"></button>
+        <div class="pane-menu-sep" role="separator"></div>
+        <button type="button" role="menuitem" data-action="createTag" data-text="pane.menuTag"></button>
+        <button type="button" role="menuitem" data-action="deleteTag" id="menuDeleteTag" data-text="pane.menuDeleteTag"></button>
     </div>
 
     <script>WordGit.applyText();</script>

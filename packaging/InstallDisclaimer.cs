@@ -15,7 +15,7 @@ namespace WordGitSetup
             var lines = File.ReadAllLines(Path.Combine(payloadRoot, DocumentPath));
             var title = lines[0].Substring("### ".Length);
             Text = "WordGit 安装";
-            Font = SystemFonts.MessageBoxFont;
+            Font = SetupTheme.CreateUiFont();
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
@@ -78,6 +78,14 @@ namespace WordGitSetup
             AcceptButton = proceed;
             CancelButton = cancel;
             ActiveControl = body;
+            SetupTheme.Apply(this, proceed);
+            if (SetupTheme.IsSystemDark())
+            {
+                body.SelectAll();
+                body.SelectionColor = Color.FromArgb(236, 236, 236);
+                body.Select(0, 0);
+                body.ScrollToCaret();
+            }
         }
 
         private static void FormatBody(RichTextBox body, string[] lines)

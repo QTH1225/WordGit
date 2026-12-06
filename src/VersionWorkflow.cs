@@ -230,6 +230,26 @@ namespace WordGit
             return true;
         }
 
+        internal bool CreateTag(string path, string revision)
+        {
+            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.TagCreatePrompt, revision.Substring(0, 8)), "", true,
+                null, UiText.TagCreateAccept, UiText.TagNameLabel, UiText.TagCreateTip, "WordGit · " + UiText.TagNameLabel);
+            if (name == null) return false;
+            using (AddInContext.Busy())
+                context.Notice(Kernel.CreateTag(path, name, revision));
+            return true;
+        }
+
+        internal bool DeleteTag(string path, string tagName)
+        {
+            if (String.IsNullOrWhiteSpace(tagName)) return false;
+            if (ThemedMessageBox.Show(Word.Owner, UiText.Format(UiText.TagDeleteConfirm, tagName), UiText.TagDeleteTitle,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+            using (AddInContext.Busy())
+                context.Notice(Kernel.DeleteTag(path, tagName));
+            return true;
+        }
+
         // The confirmation, naming the branch's last commit, comes from branch/deletable.
         private void DeleteBranch(ServiceClient client, string path, DeletableBranch target)
         {
