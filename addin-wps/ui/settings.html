@@ -132,6 +132,31 @@
         .about-links { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 6px 0 10px; }
         .about-links a { font-size: 13px; }
         .about-links a:hover { text-decoration: underline; }
+        .sponsor-card {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            gap: 8px;
+            padding: 14px 16px 18px;
+            margin: 10px 0 12px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--soft);
+        }
+        .sponsor-card img {
+            width: 240px;
+            height: 240px;
+            margin-top: 4px;
+            border-radius: 8px;
+            background: #fff;
+            border: 1px solid var(--line);
+            flex-shrink: 0;
+            display: block;
+            object-fit: contain;
+        }
+        .sponsor-card h4 { margin: 0 !important; }
+        .sponsor-card .hint { margin: 0; max-width: 420px; line-height: 1.55; }
         #storageStatus, #cacheStatus, #diagStatus, #aiTestStatus, #resetStatus { overflow-wrap: anywhere; font-size: 12px; margin: 4px 0; }
         .ok { color: var(--ok); }
         .footer {
@@ -353,6 +378,12 @@
                         <a id="linkIssues" href="#" data-text="about.issues"></a>
                     </div>
                     <p class="hint" data-text="about.author"></p>
+
+                    <div class="sponsor-card">
+                        <h4 data-text="settings.sponsorHeading"></h4>
+                        <p class="hint" data-text="settings.sponsorNote"></p>
+                        <img src="../images/sponsor-qr.jpg" alt="Sponsor QR Code">
+                    </div>
 
                     <h4 data-text="settings.resetHeading"></h4>
                     <p class="hint" data-text="settings.resetNote"></p>
@@ -786,14 +817,18 @@
         };
 
         // ---- about & reset ----
-        var docsUrl = (current.effectiveLanguage === "en")
-            ? "https://qth1225.github.io/WordGit/en/"
-            : "https://qth1225.github.io/WordGit/";
-        function bindLink(id, url) {
+        function currentDocsUrl() {
+            return (current.effectiveLanguage === "en")
+                ? "https://qth1225.github.io/WordGit/en/"
+                : "https://qth1225.github.io/WordGit/";
+        }
+        function bindLink(id, urlOrFn) {
             var el = $(id);
-            el.title = url;
+            el.title = typeof urlOrFn === "function" ? urlOrFn() : urlOrFn;
             el.onclick = async function (e) {
                 e.preventDefault();
+                var url = typeof urlOrFn === "function" ? urlOrFn() : urlOrFn;
+                el.title = url;
                 if (WordGit.openFolder(url)) return;
                 try { window.open(url, "_blank"); } catch (err) {
                     try { await WordGit.copyText(url); } catch (c) { /* ignore */ }
@@ -801,7 +836,7 @@
                 }
             };
         }
-        bindLink("linkDocs", docsUrl);
+        bindLink("linkDocs", currentDocsUrl);
         bindLink("linkRepo", "https://github.com/QTH1225/WordGit");
         bindLink("linkReleases", "https://github.com/QTH1225/WordGit/releases");
         bindLink("linkIssues", "https://github.com/QTH1225/WordGit/issues");

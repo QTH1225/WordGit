@@ -90,7 +90,7 @@
         await step("ribbon.buttons", async function () {
             // ribbon.xml and js/ribbon-buttons.js come from ui/ribbon.json; every button must reach a flow.
             var ids = Object.keys(WG.ribbonButtons || {});
-            check(ids.length === 20, "功能区按钮数：" + ids.length);
+            check(ids.length === 19, "功能区按钮数：" + ids.length);
             var missing = ids.filter(function (id) { return typeof WG[WG.ribbonButtons[id].action] !== "function"; });
             check(!missing.length, "按钮没有对应流程：" + missing.join(","));
             check(WG.T("common.cancel") === "取消" && WG.T("branch.onlyOne", "main") === "当前只有「main」分支。请先新建分支。", "共用文字");

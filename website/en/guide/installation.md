@@ -21,9 +21,9 @@ If you're not sure which file to download, find your situation in the table belo
 ::: tip Verify the integrity of downloaded files (recommended)
 Every release includes `SHA256SUMS.txt` (Linux and macOS packages also come with separate `.sha256` files). All hashes are generated and verified automatically by the release pipeline:
 
-- **Windows (PowerShell)**: `Get-FileHash .\WordGit-0.14.0-Setup.exe -Algorithm SHA256`
-- **Linux**: `sha256sum -c WordGit-0.14.0-linux-x86_64.tar.gz.sha256`
-- **macOS**: `shasum -a 256 -c WordGit-0.14.0-macos-universal.tar.gz.sha256`
+- **Windows (PowerShell)**: `Get-FileHash .\WordGit-0.15.0-Setup.exe -Algorithm SHA256`
+- **Linux**: `sha256sum -c WordGit-0.15.0-linux-x86_64.tar.gz.sha256`
+- **macOS**: `shasum -a 256 -c WordGit-0.15.0-macos-universal.tar.gz.sha256`
 :::
 
 ---
@@ -41,7 +41,7 @@ Every release includes `SHA256SUMS.txt` (Linux and macOS packages also come with
 
 ::: info Windows SmartScreen warnings and installing Git offline
 - **Handling SmartScreen**: the open-source release packages are not currently signed with a commercial code-signing certificate. If double-clicking `Setup.exe` for the first time shows "Windows protected your PC", make sure the package came from the official GitHub Releases page, then click **More info → Run anyway**.
-- **Installing Git on an intranet-only / offline computer**: if the target computer cannot reach the internet and does not already have Git 2.46+, download the official `MinGit-*-64-bit.zip` on a connected computer, copy it over, and click **Install Git Offline** (离线安装 Git) in the setup wizard (or, after installation, go to **WordGit → About → Install / Repair Git** and choose the archive). You can also set the user environment variable `WORDGIT_GIT` to the absolute path of any `git.exe`.
+- **Installing Git on an intranet-only / offline computer**: if the target computer cannot reach the internet and does not already have Git 2.46+, download the official `MinGit-*-64-bit.zip` on a connected computer, copy it over, and click **Install Git Offline** (离线安装 Git) in the setup wizard (or, after installation, go to **WordGit → Settings → Updates & Diagnostics → Install / Repair Git** and choose the archive). You can also set the user environment variable `WORDGIT_GIT` to the absolute path of any `git.exe`.
 :::
 
 ### Option 1: The graphical installer `Setup.exe` (recommended)
@@ -113,8 +113,8 @@ WordGit follows a minimal-footprint principle: it writes nothing to system folde
 Make sure `git` and WPS Writer Personal Edition 12.1+ are installed, close WPS, and run the following in your download folder:
 
 ```sh
-tar -xzf WordGit-0.14.0-linux-x86_64.tar.gz
-cd WordGit-0.14.0-linux-x86_64
+tar -xzf WordGit-0.15.0-linux-x86_64.tar.gz
+cd WordGit-0.15.0-linux-x86_64
 ./install.sh
 ```
 

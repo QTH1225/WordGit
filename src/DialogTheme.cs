@@ -12,13 +12,20 @@ namespace WordGit
 {
     internal static class DialogTheme
     {
+        private const int DwmwaCloak = 13;
         private const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
         private const int DwmwaUseImmersiveDarkMode = 20;
+        private const uint RdwInvalidate = 0x0001;
+        private const uint RdwErase = 0x0004;
+        private const uint RdwAllChildren = 0x0080;
+        private const uint RdwUpdateNow = 0x0100;
+        private const uint RdwFrame = 0x0400;
 
         private sealed class FormState
         {
             internal PaneTheme Theme = PaneTheme.Light;
             internal bool Hooked;
+            internal bool Cloaked;
             internal readonly HashSet<Control> Configured = new HashSet<Control>();
             internal readonly Dictionary<Button, bool> ButtonRoles = new Dictionary<Button, bool>();
             internal readonly Dictionary<Control, ThemedBorderHook> Borders = new Dictionary<Control, ThemedBorderHook>();
@@ -83,11 +90,37 @@ namespace WordGit
             if (!state.Hooked)
             {
                 state.Hooked = true;
-                form.HandleCreated += (sender, args) => ApplyTitleBar(form, state.Theme.IsDark);
-                form.Shown += (sender, args) => ApplyTitleBar(form, state.Theme.IsDark);
+                form.HandleCreated += (sender, args) =>
+                {
+                    ApplyTitleBar(form, state.Theme.IsDark);
+                    if (state.Theme.IsDark && !form.Visible)
+                    {
+                        SetCloak(form, true);
+                        state.Cloaked = true;
+                    }
+                };
+                form.Shown += (sender, args) =>
+                {
+                    ApplyTitleBar(form, state.Theme.IsDark);
+                    if (!state.Cloaked) return;
+                    // Reveal only after all Shown handlers (DPI wrap, centering) and the full dark tree finish painting.
+                    try
+                    {
+                        form.BeginInvoke((MethodInvoker)(() => RevealCloakedForm(form, state)));
+                    }
+                    catch (Exception)
+                    {
+                        RevealCloakedForm(form, state);
+                    }
+                };
                 form.Activated += (sender, args) => Refresh(form);
                 form.Disposed += (sender, args) =>
                 {
+                    if (state.Cloaked)
+                    {
+                        state.Cloaked = false;
+                        SetCloak(form, false);
+                    }
                     foreach (var hook in state.Borders.Values) hook.Detach();
                     state.Borders.Clear();
                     foreach (var header in state.Headers.Values) header.Detach();
@@ -286,6 +319,7 @@ namespace WordGit
 
             if (control is TableLayoutPanel || control is FlowLayoutPanel)
             {
+                if (firstVisit) EnableDoubleBuffer(control);
                 control.BackColor = meta != null && meta.IsSidebarSurface ? theme.StripBg
                     : (meta != null && meta.IsCardSurface ? theme.CardBg : Color.Transparent);
                 control.ForeColor = theme.Ink;
@@ -295,6 +329,7 @@ namespace WordGit
             var panel = control as Panel;
             if (panel != null)
             {
+                if (firstVisit) EnableDoubleBuffer(panel);
                 panel.BackColor = meta != null && meta.IsSidebarSurface ? theme.StripBg
                     : (meta != null && meta.IsCardSurface ? theme.CardBg : theme.Canvas);
                 panel.ForeColor = theme.Ink;
@@ -453,6 +488,42 @@ namespace WordGit
             TextRenderer.DrawText(g, check.Text, check.Font, textRect, textColor, flags);
         }
 
+        private static void EnableDoubleBuffer(Control control)
+        {
+            if (control == null || DoubleBufferedProperty == null) return;
+            try { DoubleBufferedProperty.SetValue(control, true, null); }
+            catch { }
+        }
+
+        private static void RevealCloakedForm(Form form, FormState state)
+        {
+            if (state == null || !state.Cloaked) return;
+            try
+            {
+                if (form != null && !form.IsDisposed && form.IsHandleCreated)
+                {
+                    ApplyTitleBar(form, state.Theme.IsDark);
+                    form.PerformLayout();
+                    RedrawWindow(form.Handle, IntPtr.Zero, IntPtr.Zero,
+                        RdwInvalidate | RdwErase | RdwUpdateNow | RdwAllChildren | RdwFrame);
+                    try { DwmFlush(); } catch { }
+                }
+            }
+            finally
+            {
+                state.Cloaked = false;
+                SetCloak(form, false);
+            }
+        }
+
+        private static void SetCloak(Form form, bool cloaked)
+        {
+            if (form == null || form.IsDisposed || !form.IsHandleCreated) return;
+            var value = cloaked ? 1 : 0;
+            try { DwmSetWindowAttribute(form.Handle, DwmwaCloak, ref value, sizeof(int)); }
+            catch { }
+        }
+
         internal static void ApplyTitleBar(Form form, bool dark)
         {
             if (form == null || form.IsDisposed || !form.IsHandleCreated) return;
@@ -467,6 +538,12 @@ namespace WordGit
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmFlush();
+
+        [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
     }
 
     internal sealed class ListViewHeaderHook : NativeWindow

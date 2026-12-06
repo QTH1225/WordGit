@@ -20,8 +20,10 @@ $sources = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'src') -Filter '*.c
 $support = Join-Path $repoRoot 'tests\TestSupport.cs'
 $references = @('System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','Microsoft.CSharp.dll','System.Net.Http.dll','System.Web.Extensions.dll')
 $iconFile = Join-Path $repoRoot 'docs\assets\wordgit-logo.ico'
+$sponsorQrFile = Join-Path $repoRoot 'docs\assets\sponsor-qr.jpg'
 $options = @('/nologo','/codepage:65001','/langversion:5','/optimize+') + @($references | ForEach-Object { "/reference:$_" })
 if (Test-Path -LiteralPath $iconFile -PathType Leaf) { $options += "/resource:$iconFile,WordGit.AppIcon.ico" }
+if (Test-Path -LiteralPath $sponsorQrFile -PathType Leaf) { $options += "/resource:$sponsorQrFile,WordGit.SponsorQr.jpg" }
 & $compiler @options /target:library "/out:$bin\WordGit.dll" @sources
 if ($LASTEXITCODE -ne 0) { throw '插件构建失败。' }
 Write-Output "$bin\WordGit.dll"

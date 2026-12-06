@@ -376,6 +376,8 @@
   "settings.diagnosticsHeading": "Diagnostics & Logs",
   "settings.diagnosticsNote": "The diagnostics package contains versions, environment details and recent logs. User folders, tokens, API keys and credentials in remote URLs are removed, and no document content is included.",
   "settings.aboutDocs": "Online Documentation",
+  "settings.sponsorHeading": "Support WordGit",
+  "settings.sponsorNote": "WordGit is free and open-source. If it saves you time, you can scan the WeChat reward QR code to support the author!",
   "settings.resetHeading": "Reset preferences",
   "settings.resetButton": "Reset to Defaults",
   "settings.resetNote": "Resets language, theme, author, reminder, AI and update preferences to defaults. Documents and version history are never deleted.",

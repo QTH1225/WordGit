@@ -14,6 +14,11 @@
 </p>
 
 <p align="center">
+  <strong>简体中文</strong> ·
+  <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
   <a href="https://qth1225.github.io/WordGit/"><strong>官网与在线手册</strong></a> ·
   <a href="#界面展示">界面展示</a> ·
   <a href="#安装与环境要求">下载安装</a> ·
@@ -99,11 +104,11 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 
 从 [在线下载中心（支持切换版本直装）](https://qth1225.github.io/WordGit/guide/installation) 或 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 直接下载对应系统的安装包：
 
-| 平&#8288;台 | 直&#8288;连&#8288;下&#8288;载&#8288;安&#8288;装&#8288;包&#8288;（v0.14.0） | 安&#8288;装&#8288;入&#8288;口 |
+| 平&#8288;台 | 直&#8288;连&#8288;下&#8288;载&#8288;安&#8288;装&#8288;包&#8288;（v0.15.0） | 安&#8288;装&#8288;入&#8288;口 |
 | --- | --- | --- |
-| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.14.0-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-Setup.exe) 或 [`WordGit-0.14.0-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-windows.zip) | 双击图形安装程序，或查看 [WPS 独立安装](docs/WPS.md#安装windows) |
-| Linux&nbsp;x86_64 | [`WordGit-0.14.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-linux-x86_64.tar.gz) | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
-| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.14.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.14.0/WordGit-0.14.0-macos-universal.tar.gz) | 解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装](docs/MACOS.md) |
+| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.15.0-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-Setup.exe) 或 [`WordGit-0.15.0-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-windows.zip) | 双击图形安装程序，或查看 [WPS 独立安装](docs/WPS.md#安装windows) |
+| Linux&nbsp;x86_64 | [`WordGit-0.15.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-linux-x86_64.tar.gz) | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
+| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.15.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-macos-universal.tar.gz) | 解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装](docs/MACOS.md) |
 
 ### Windows 安装要求
 
@@ -122,7 +127,7 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 4. 阅读 [插件使用免责声明](docs/INSTALL-DISCLAIMER.md)。同意后勾选 **我同意**，点击 **继续安装**。
 5. 重新打开 Word，进入顶部 **WordGit** 选项卡。选项卡缺失时可按文档排查。 [加载项排查](#没有看到-wordgit-选项卡时)
 
-ZIP 包的用法相同。完整解压 `WordGit-0.14.0-windows.zip`，运行其中的 `WordGit.Setup.exe`。也可以双击 `Install.cmd` 安装或用 `Check.cmd` 检查环境。
+ZIP 包的用法相同。完整解压 `WordGit-0.15.0-windows.zip`，运行其中的 `WordGit.Setup.exe`。也可以双击 `Install.cmd` 安装或用 `Check.cmd` 检查环境。
 
 安装作用于当前 Windows 用户。升级时直接运行新版安装程序，已有提交、分支和审阅稿继续保留。卸载可从 Windows“已安装的应用”或安装程序进入，历史数据也会保留。
 
@@ -308,13 +313,21 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1 -T
 ## 贡献与反馈
 
 - **报告问题**时请附上 WordGit 版本、操作系统、Word 或 WPS 版本，以及复现步骤和报错。最方便的是在 **设置 → 更新与诊断** 中点击 **导出诊断包**，把生成的脱敏 `.zip` 一起附上（已去除用户目录、令牌、API Key 和远程地址中的登录信息，不含稿件内容）。与特定文档有关时，可附一份可共享的测试稿。 [提交 Issue](https://github.com/QTH1225/WordGit/issues/new/choose)
-- **提交改进**时可以补充功能、修复问题或改进文档。Pull Request 中请说明改动和验证方式。 [开发说明](docs/DEVELOPMENT.md)
+- **提交改进**时可以补充功能、修复问题或改进文档。Pull Request 流程与开发约定请见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [开发说明](docs/DEVELOPMENT.md)。
 
 ## 许可证
 
 Copyright (C) 2026 QTH1225。
 
 本项目采用 GNU General Public License v3.0（SPDX：`GPL-3.0-only`）。使用、修改和再分发遵循 [LICENSE](LICENSE)。分发安装包时，同时提供对应版本的完整源码和构建脚本。
+
+## 赞赏与支持
+
+WordGit 是完全免费且开源的项目。如果它帮你节省了改稿、回溯历史或合并返稿的时间，欢迎点一个 Star，或微信扫码请作者喝杯咖啡，感谢支持！
+
+<p align="center">
+  <img src="docs/assets/sponsor-qr.jpg" alt="微命书生的赞赏码" width="240">
+</p>
 
 ## Star History
 

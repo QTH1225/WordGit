@@ -55,15 +55,16 @@ const zhNav: DefaultTheme.NavItem[] = [
     ],
   },
   {
-    text: 'v0.14.0',
+    text: 'v0.15.0',
     items: [
       { text: '版本更新日志（Changelog）', link: '/reference/changelog' },
       { text: '下载历史与预发布包（Releases）', link: '/guide/installation' },
       { text: 'GitHub Releases 页面', link: `${GITHUB}/releases` },
-      { text: '参与贡献与开发文档', link: `${GITHUB}/blob/main/docs/DEVELOPMENT.md` },
+      { text: '参与贡献（CONTRIBUTING）', link: `${GITHUB}/blob/main/CONTRIBUTING.md` },
       { text: '反馈问题（Issues）', link: `${GITHUB}/issues` },
     ],
   },
+  { text: '关于作者', link: '/about', activeMatch: '^/about' },
 ]
 
 const zhSidebar: DefaultTheme.SidebarItem[] = [
@@ -113,6 +114,7 @@ const zhSidebar: DefaultTheme.SidebarItem[] = [
       { text: '版本更新日志', link: '/reference/changelog' },
       { text: '系统架构与安全机制', link: '/reference/architecture' },
       { text: '免责声明与开源许可', link: '/reference/disclaimer' },
+      { text: '关于作者与赞赏', link: '/about' },
     ],
   },
 ]
@@ -168,15 +170,16 @@ const enNav: DefaultTheme.NavItem[] = [
     ],
   },
   {
-    text: 'v0.14.0',
+    text: 'v0.15.0',
     items: [
       { text: 'Changelog', link: '/en/reference/changelog' },
       { text: 'Release History & Pre-releases', link: '/en/guide/installation' },
       { text: 'GitHub Releases', link: `${GITHUB}/releases` },
-      { text: 'Contributing & Development Docs', link: `${GITHUB}/blob/main/docs/DEVELOPMENT.md` },
+      { text: 'Contributing Guide', link: `${GITHUB}/blob/main/CONTRIBUTING.md` },
       { text: 'Report an Issue', link: `${GITHUB}/issues` },
     ],
   },
+  { text: 'About', link: '/en/about', activeMatch: '^/en/about' },
 ]
 
 const enSidebar: DefaultTheme.SidebarItem[] = [
@@ -226,6 +229,7 @@ const enSidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Changelog', link: '/en/reference/changelog' },
       { text: 'Architecture & Security', link: '/en/reference/architecture' },
       { text: 'Disclaimer & License', link: '/en/reference/disclaimer' },
+      { text: 'About the Author', link: '/en/about' },
     ],
   },
 ]
@@ -287,7 +291,7 @@ export default defineConfig({
 
         footer: {
           message:
-            `基于 GPL-3.0-only 开源许可发布 · WordGit 为本地文档提供 Git 版本管理 · <a href="${base}reference/disclaimer">免责声明</a>`,
+            `基于 GPL-3.0-only 开源许可发布 · WordGit 为本地文档提供 Git 版本管理 · <a href="${base}about">关于作者</a> · <a href="${base}reference/disclaimer">免责声明</a>`,
           copyright: 'Copyright © 2026 QTH1225',
         },
       },
@@ -340,7 +344,7 @@ export default defineConfig({
 
         footer: {
           message:
-            `Released under the GPL-3.0-only license · WordGit brings Git version control to local documents · <a href="${base}en/reference/disclaimer">Disclaimer</a>`,
+            `Released under the GPL-3.0-only license · WordGit brings Git version control to local documents · <a href="${base}en/about">About</a> · <a href="${base}en/reference/disclaimer">Disclaimer</a>`,
           copyright: 'Copyright © 2026 QTH1225',
         },
       },

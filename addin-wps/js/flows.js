@@ -797,6 +797,7 @@
             WG.applyTheme(settings.theme);
             var panes = settings.panes || {};
             try { if (panes.autoOpenWorkspace) WG.showWorkspacePane(); } catch (e) { /* host not ready */ }
+            if (panes.autoOpenWorkspace && panes.autoOpenHistory) await WG.settle(120);
             try { if (panes.autoOpenHistory) WG.showPane(); } catch (e) { /* host not ready */ }
         }
         await WG.settle(2500);

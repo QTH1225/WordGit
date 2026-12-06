@@ -21,9 +21,9 @@
 ::: tip 校验下载文件完整性（推荐）
 每次发布都会随附 `SHA256SUMS.txt`（Linux / macOS 另附独立 `.sha256` 文件），所有哈希均由发布流水线自动生成校验：
 
-- **Windows（PowerShell）**：`Get-FileHash .\WordGit-0.14.0-Setup.exe -Algorithm SHA256`
-- **Linux**：`sha256sum -c WordGit-0.14.0-linux-x86_64.tar.gz.sha256`
-- **macOS**：`shasum -a 256 -c WordGit-0.14.0-macos-universal.tar.gz.sha256`
+- **Windows（PowerShell）**：`Get-FileHash .\WordGit-0.15.0-Setup.exe -Algorithm SHA256`
+- **Linux**：`sha256sum -c WordGit-0.15.0-linux-x86_64.tar.gz.sha256`
+- **macOS**：`shasum -a 256 -c WordGit-0.15.0-macos-universal.tar.gz.sha256`
 :::
 
 ---
@@ -111,8 +111,8 @@ WordGit 坚持最小侵入原则，不写系统目录、不申请管理员提权
 确保系统已安装 `git` 与 WPS 文字个人版 12.1+，关闭 WPS 后在下载目录运行：
 
 ```sh
-tar -xzf WordGit-0.14.0-linux-x86_64.tar.gz
-cd WordGit-0.14.0-linux-x86_64
+tar -xzf WordGit-0.15.0-linux-x86_64.tar.gz
+cd WordGit-0.15.0-linux-x86_64
 ./install.sh
 ```
 

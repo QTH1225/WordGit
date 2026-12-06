@@ -367,8 +367,8 @@ namespace WordGit
                     dialog.ShowPage((int)page);
                     if (!dialog.Visible) dialog.Show();
                     Application.DoEvents();
-                    if (page == SettingsPage.About && !Named<Button>(dialog, "resetSettings").Visible)
-                        throw new InvalidOperationException("Reset to defaults button is missing on the About page");
+                    if (page == SettingsPage.About && (!Named<Button>(dialog, "resetSettings").Visible || !Named<PictureBox>(dialog, "settingsSponsorQr").Visible))
+                        throw new InvalidOperationException("Reset to defaults button or sponsor QR is missing on the About page");
                     Render(dialog, Path.Combine(output, "settings-" + page.ToString().ToLowerInvariant() + ".png"));
                     VerifyNoOverlap(dialog);
                 }

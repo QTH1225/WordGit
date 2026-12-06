@@ -11,12 +11,16 @@ if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$' -or $vers
 }
 # src/AddIn.cs is the single source of the version; published documents must agree with it.
 $readme = [IO.File]::ReadAllText((Join-Path $repoRoot 'README.md'))
+$readmeEn = [IO.File]::ReadAllText((Join-Path $repoRoot 'README.en.md'))
 $releasing = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\RELEASING.md'))
 $stale = @()
 if ($readme -notmatch [regex]::Escape('WordGit-' + $version + '-Setup.exe')) { $stale += 'README.md 安装包名' }
+if ($readmeEn -notmatch [regex]::Escape('WordGit-' + $version + '-Setup.exe')) { $stale += 'README.en.md 安装包名' }
 if ($releasing -notmatch [regex]::Escape('WordGit ' + $version)) { $stale += 'docs/RELEASING.md 当前版本' }
 $otherVersions = [regex]::Matches($readme, 'WordGit[ -](\d+\.\d+\.\d+(?:-beta\.\d+)?)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne $version } | Select-Object -Unique
 if ($otherVersions) { $stale += ('README.md 仍提到 ' + ($otherVersions -join '、')) }
+$otherVersionsEn = [regex]::Matches($readmeEn, 'WordGit[ -](\d+\.\d+\.\d+(?:-beta\.\d+)?)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne $version } | Select-Object -Unique
+if ($otherVersionsEn) { $stale += ('README.en.md 仍提到 ' + ($otherVersionsEn -join '、')) }
 if ($stale.Count -gt 0) { throw ('文档版本与插件版本 ' + $version + ' 不一致：' + ($stale -join '；')) }
 $bin = Join-Path $repoRoot 'bin'
 $work = Join-Path $bin ('package-' + [Guid]::NewGuid().ToString('N').Substring(0,12))
@@ -26,7 +30,7 @@ New-Item -ItemType Directory -Path $package,$dist -Force | Out-Null
 try {
     # Keep these entry points beside Setup.exe in the distributable ZIP.
     $bundleScripts = @('install.ps1','Install.cmd','Uninstall.cmd','Check.cmd')
-    $allowlist = $bundleScripts + @('bin/WordGit.dll','bin/wordgit.exe','bin/wordgit-launcher.exe','README.md',
+    $allowlist = $bundleScripts + @('bin/WordGit.dll','bin/wordgit.exe','bin/wordgit-launcher.exe','README.md','README.en.md',
         'docs/assets/','docs/USAGE.md','docs/DEVELOPMENT.md','docs/RELEASING.md','docs/WPS.md','docs/INSTALL-DISCLAIMER.md','docs/INSTALL-DISCLAIMER.en.md','LICENSE','addin-wps/')
     # 目录项（以 / 结尾）展开成逐个文件，安装包里才能带上 WPS 文字加载项。
     $entries = @()

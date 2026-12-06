@@ -33,6 +33,21 @@ namespace WordGit
             catch (Exception) { return null; }
         }
 
+        // Loads a standalone Bitmap copy of the embedded sponsor QR code so callers own and dispose it safely.
+        internal static Bitmap LoadSponsorQrBitmap()
+        {
+            try
+            {
+                using (var stream = typeof(DialogLayout).Assembly.GetManifestResourceStream("WordGit.SponsorQr.jpg"))
+                {
+                    if (stream == null) return null;
+                    using (var image = Image.FromStream(stream))
+                        return new Bitmap(image);
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
         private static Font CreateUiFont()
         {
             var fallback = SystemFonts.MessageBoxFont;

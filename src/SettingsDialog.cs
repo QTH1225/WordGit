@@ -74,6 +74,8 @@ namespace WordGit
         private Font aboutTitleFont;
         private Bitmap navIconBitmap;
         private Bitmap aboutIconBitmap;
+        private Bitmap sponsorQrBitmap;
+        private Label sponsorNoteLabel;
 
         private readonly Panel pageHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
         private readonly List<Panel> pages = new List<Panel>();
@@ -138,6 +140,18 @@ namespace WordGit
         internal Func<bool> ConfirmReset = null;
 
         internal AppSettings Saved { get; private set; }
+
+        // Composite all child controls off-screen together so opening the dialog or switching
+        // between pages never flashes white unpainted child rectangles in dark mode.
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
+                return cp;
+            }
+        }
 
         private sealed class Choice
         {
@@ -385,6 +399,11 @@ namespace WordGit
         {
             var limit = Math.Max(140, width - SystemInformation.VerticalScrollBarWidth - 12);
             foreach (var label in wrapped) label.MaximumSize = new Size(limit, 0);
+            if (sponsorNoteLabel != null)
+            {
+                var cardTextLimit = Math.Max(120, limit - 36);
+                sponsorNoteLabel.MaximumSize = new Size(cardTextLimit, 0);
+            }
         }
 
         // ---- Left navigation rail painting ----
@@ -1166,6 +1185,61 @@ namespace WordGit
             metaLinks.Controls.Add(Link("GPL-3.0-only", AppInfo.LicenseUrl));
             Add(layout, metaLinks);
 
+            sponsorQrBitmap = DialogLayout.LoadSponsorQrBitmap();
+            if (sponsorQrBitmap != null)
+            {
+                var qrSize = DialogLayout.ScaleWidth(240, Font);
+                var sponsorCard = new TableLayoutPanel
+                {
+                    Name = "settingsSponsorCard",
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    ColumnCount = 1,
+                    RowCount = 3,
+                    Padding = new Padding(16, 12, 16, 16),
+                    Margin = new Padding(0, 6, 0, 6)
+                };
+                sponsorCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                sponsorCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                sponsorCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                sponsorCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                DialogTheme.MarkCard(sponsorCard);
+                sponsorCard.Paint += (sender, args) =>
+                {
+                    var theme = PaneTheme.Current();
+                    using (var pen = new Pen(theme.Border))
+                        args.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, sponsorCard.Width - 1), Math.Max(0, sponsorCard.Height - 1));
+                };
+
+                var sponsorTitle = Heading(UiText.SettingsSponsorHeading, true);
+                sponsorTitle.Anchor = AnchorStyles.None;
+                sponsorTitle.TextAlign = ContentAlignment.MiddleCenter;
+                sponsorTitle.Margin = new Padding(0, 0, 0, 4);
+
+                sponsorNoteLabel = DialogLayout.Label(UiText.SettingsSponsorNote);
+                DialogTheme.MarkMuted(sponsorNoteLabel);
+                sponsorNoteLabel.Anchor = AnchorStyles.None;
+                sponsorNoteLabel.TextAlign = ContentAlignment.MiddleCenter;
+                sponsorNoteLabel.Margin = new Padding(0, 0, 0, 12);
+
+                var qrBox = new PictureBox
+                {
+                    Name = "settingsSponsorQr",
+                    Image = sponsorQrBitmap,
+                    Size = new Size(qrSize, qrSize),
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    Anchor = AnchorStyles.None,
+                    Margin = new Padding(0),
+                    BackColor = Color.White
+                };
+
+                sponsorCard.Controls.Add(sponsorTitle, 0, 0);
+                sponsorCard.Controls.Add(sponsorNoteLabel, 0, 1);
+                sponsorCard.Controls.Add(qrBox, 0, 2);
+                Add(layout, sponsorCard);
+            }
+
             Add(layout, Heading(UiText.SettingsResetHeading));
             Add(layout, Note(UiText.SettingsResetNote));
             var resetActions = DialogLayout.Buttons(false);
@@ -1418,6 +1492,7 @@ namespace WordGit
                 if (aboutTitleFont != null) { aboutTitleFont.Dispose(); aboutTitleFont = null; }
                 if (navIconBitmap != null) { navIconBitmap.Dispose(); navIconBitmap = null; }
                 if (aboutIconBitmap != null) { aboutIconBitmap.Dispose(); aboutIconBitmap = null; }
+                if (sponsorQrBitmap != null) { sponsorQrBitmap.Dispose(); sponsorQrBitmap = null; }
             }
             base.Dispose(disposing);
         }

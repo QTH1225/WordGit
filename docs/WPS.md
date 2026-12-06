@@ -8,7 +8,7 @@ WPS 文字通过 JS 加载项连接 WordGit 的 Rust 本地服务，支持提交
 | --- | --- | --- |
 | `wordgit` | `crates/wordgit` | 本地服务（只监听 127.0.0.1）、安装命令和命令行 |
 | `wordgit-core` | `crates/wordgit-core` | 版本历史内核：分块快照、分支、远程同步、恢复记录 |
-| WPS 加载项 | `addin-wps/` | 功能区、"批注、修订与提交"侧栏和对话框 |
+| WPS 加载项 | `addin-wps/` | 功能区、「提交图」与「项目管理」双侧栏和对话框 |
 
 加载项不能直接运行 Git，所有历史操作都交给本地服务；对比、修订、打开和关闭文档由加载项调用 WPS 自己完成。
 
@@ -71,13 +71,13 @@ cargo build --release -p wordgit
 | macOS | `~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit`（位于 WPS 沙盒内，WPS 才能打开预览和合并稿） |
 | Windows | `%LOCALAPPDATA%\WordGit`（与 Word 版共用） |
 
-通过 **WordGit → 设置 → 存储与迁移** 查看或迁移 `repositories` 历史仓库。Windows 安装时也可选择位置。Linux 首次安装可执行 `./install.sh --data-directory /完整/路径`。
+通过 **WordGit → 设置 → 存储与维护** 查看空间占用、清理临时缓存或迁移 `repositories` 历史仓库。Windows 安装时也可选择位置。Linux 首次安装可执行 `./install.sh --data-directory /完整/路径`。
 
 `sessions`（预览、对比和合并稿）、日志、`service.json` 以及共用设置 `settings.json` 仍由服务保存在上表的运行目录中，以便编辑器继续访问已打开的审阅稿。`WORDGIT_HOME` 可指定运行目录，`WORDGIT_GIT` 可指定 Git 路径。
 
 ## 设置
 
-WPS 的 **设置** 与 Word 版相同，分为常规与署名（界面语言、提交署名、防丢提醒）、AI 摘要、存储与迁移、更新与诊断（Beta 更新提醒、导出诊断包）。设置由内核保存，与同一台电脑上的 Word 共用；旧版加载项存储中的 AI 配置与 Beta 选项会自动迁入。AI 摘要的 API Key 由内核加密保存（Windows 用 DPAPI，Linux / macOS 保存在只有当前用户可读的设置文件中），加载项不再明文保存，只在发出 AI 请求前临时取用。
+WPS 的 **设置** 与 Word 版相同，分为常规与外观（界面语言、深浅色主题、启动默认侧栏、提交署名、防丢提醒）、AI 摘要、存储与维护、更新与诊断（自动更新、Beta 更新提醒、导出诊断包）与关于 WordGit 五个页面。设置由内核保存，与同一台电脑上的 Word 共用；旧版加载项存储中的 AI 配置与 Beta 选项会自动迁入。AI 摘要的 API Key 由内核加密保存（Windows 用 DPAPI，Linux / macOS 保存在只有当前用户可读的设置文件中），加载项不再明文保存，只在发出 AI 请求前临时取用。
 
 界面语言默认跟随系统。WPS 只在启动时读取功能区，切换语言后需重新启动 WPS 功能区才会改变，之后打开的对话框已经使用新语言。导出诊断包后，WPS 无法直接打开文件夹时会把路径复制到剪贴板。
 
