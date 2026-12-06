@@ -39,6 +39,7 @@ jobs:
           cache-dependency-path: website/package-lock.json
 
       - if: github.event_name != 'pull_request'
+        id: pages
         uses: actions/configure-pages@v6
 
       - name: Install website dependencies
@@ -47,6 +48,8 @@ jobs:
 
       - name: Build VitePress site
         working-directory: website
+        env:
+          WORDGIT_PAGES_URL: ${{ steps.pages.outputs.base_url }}
         run: npm run docs:build
 
       - if: github.event_name != 'pull_request'

@@ -1,6 +1,8 @@
 import { defineConfig, type DefaultTheme } from 'vitepress'
 
 const GITHUB = 'https://github.com/QTH1225/WordGit'
+const pagesUrl = process.env.WORDGIT_PAGES_URL
+const base = pagesUrl ? `${new URL(pagesUrl).pathname.replace(/\/+$/, '')}/` : '/WordGit/'
 
 // ---------------------------------------------------------------------------
 // 简体中文（根语言）
@@ -229,13 +231,13 @@ const enSidebar: DefaultTheme.SidebarItem[] = [
 ]
 
 export default defineConfig({
-  base: '/WordGit/',
+  base,
   appearance: 'dark',
   cleanUrls: true,
   lastUpdated: true,
 
   head: [
-    ['link', { rel: 'icon', href: '/WordGit/favicon.ico' }],
+    ['link', { rel: 'icon', href: `${base}favicon.ico` }],
     ['meta', { name: 'theme-color', content: '#09090b' }],
   ],
 
@@ -285,7 +287,7 @@ export default defineConfig({
 
         footer: {
           message:
-            '基于 GPL-3.0-only 开源许可发布 · WordGit 为本地文档提供 Git 版本管理 · <a href="/WordGit/reference/disclaimer">免责声明</a>',
+            `基于 GPL-3.0-only 开源许可发布 · WordGit 为本地文档提供 Git 版本管理 · <a href="${base}reference/disclaimer">免责声明</a>`,
           copyright: 'Copyright © 2026 QTH1225',
         },
       },
@@ -338,7 +340,7 @@ export default defineConfig({
 
         footer: {
           message:
-            'Released under the GPL-3.0-only license · WordGit brings Git version control to local documents · <a href="/WordGit/en/reference/disclaimer">Disclaimer</a>',
+            `Released under the GPL-3.0-only license · WordGit brings Git version control to local documents · <a href="${base}en/reference/disclaimer">Disclaimer</a>`,
           copyright: 'Copyright © 2026 QTH1225',
         },
       },
