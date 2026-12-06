@@ -612,7 +612,13 @@ window.onerror = function (message, source, line) {
     setInterval(function () {
         if (document.hidden || resolving) return;
         var changed = app.PluginStorage.getItem("wordgit.changed") || "";
-        if (changed !== lastChange) { lastChange = changed; load(); return; }
+        if (changed !== lastChange) {
+            lastChange = changed;
+            WG.applyTheme(WG.readStoredTheme(), false);
+            if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
+            load();
+            return;
+        }
         checkDocument();
         if (loading) return;
         // While the pane is visible, every REMINDER_INTERVAL (and when it becomes visible again).

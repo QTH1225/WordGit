@@ -166,6 +166,27 @@
         return settings;
     }
 
+    var THEME_KEY = "wordgit.theme";
+
+    WG.readStoredTheme = function () {
+        var store = pluginStorage();
+        try { return (store && store.getItem(THEME_KEY)) || "auto"; } catch (e) { return "auto"; }
+    };
+
+    WG.applyTheme = function (theme, persist) {
+        var value = theme === "light" || theme === "dark" ? theme : "auto";
+        if (global.document && global.document.documentElement) {
+            if (value === "auto") global.document.documentElement.removeAttribute("data-theme");
+            else global.document.documentElement.setAttribute("data-theme", value);
+        }
+        if (persist !== false) {
+            var store = pluginStorage();
+            try { if (store) store.setItem(THEME_KEY, value); } catch (e) { /* ignore */ }
+        }
+    };
+
+    WG.applyTheme(WG.readStoredTheme(), false);
+
     // The kernel's settings, after moving settings that older versions kept locally (the AI
     // configuration here, the Beta flag in updates.js). `migrated` is true when the AI
     // configuration moved during this call.
@@ -177,11 +198,22 @@
             settings = await WG.migrateUpdateBeta(settings);
             if (migrated) settings.migrated = true;
         }
+        WG.applyTheme(settings.theme);
         return settings;
     };
 
-    WG.saveSettings = function (patch) {
-        return WG.call("settings/set", patch || {});
+    WG.saveSettings = async function (patch) {
+        var saved = await WG.call("settings/set", patch || {});
+        if (saved && typeof saved.theme === "string") WG.applyTheme(saved.theme);
+        return saved;
+    };
+
+    WG.storageStats = function () {
+        return WG.call("storage/stats", {});
+    };
+
+    WG.cleanCache = function () {
+        return WG.call("storage/clean-cache", {});
     };
 
     // ---- AI commit message assistant ----------------------------------------------------------
@@ -203,13 +235,15 @@
         return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(String(url || "").trim());
     };
 
-    // { baseUrl, model, style, hasApiKey } from the kernel.
+    // { baseUrl, model, style, language, extraPrompt, hasApiKey } from the kernel.
     WG.aiSettings = async function () {
         var ai = (await WG.loadSettings()).ai || {};
         return {
             baseUrl: String(ai.baseUrl || ""),
             model: String(ai.model || ""),
             style: ai.style === "concise" ? "concise" : "detailed",
+            language: String(ai.language || "auto"),
+            extraPrompt: String(ai.extraPrompt || ""),
             hasApiKey: !!ai.hasApiKey
         };
     };
@@ -222,6 +256,8 @@
             model: String((cfg && cfg.model) || "").trim(),
             style: cfg && cfg.style === "concise" ? "concise" : "detailed"
         };
+        if (cfg && typeof cfg.language === "string") ai.language = cfg.language;
+        if (cfg && typeof cfg.extraPrompt === "string") ai.extraPrompt = cfg.extraPrompt.trim();
         var key = String((cfg && cfg.apiKey) || "").trim();
         if (key) ai.apiKey = key;
         return (await WG.saveSettings({ ai: ai })).ai;
@@ -323,6 +359,9 @@
         var endpoint = /\/chat\/completions$/i.test(base) ? base : base + "/chat/completions";
         var concise = !initialCommit && cfg.style === "concise";
         var systemPrompt = WG.T(initialCommit ? "ai.promptInitial" : (concise ? "ai.promptConcise" : "ai.promptDetailed"));
+        if (cfg.language === "zh-CN") systemPrompt += "\n" + WG.T("ai.promptLangZh");
+        else if (cfg.language === "en") systemPrompt += "\n" + WG.T("ai.promptLangEn");
+        if (cfg.extraPrompt && cfg.extraPrompt.trim()) systemPrompt += "\n" + cfg.extraPrompt.trim();
         var userPrompt = (documentName ? WG.T("ai.documentLine", documentName) + "\n" : "") + (diff.diffText || "");
         var headers = { "Content-Type": "application/json" };
         // The key is decrypted by the kernel only for this request and never stored here.

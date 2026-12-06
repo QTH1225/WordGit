@@ -736,24 +736,12 @@
     };
 
     WG.about = function () {
-        return WG.run(WG.T("action.about"), async function () {
-            var info = null, error = null, git = null, settings = null;
-            try { info = await WG.call("info", {}); } catch (e) { error = WG.errorText(e); }
-            if (info) try { git = await WG.call("git/status", {}); } catch (e) { git = null; }
-            try { settings = await WG.call("settings/get", {}); } catch (e) { settings = null; }
-            var report = WG.buildDiagnosticReport(info, error, settings);
-            var choice = await WG.dialog("about", "WordGit", 520, 430, {
-                info: info, error: error, diagnostics: report, gitDownloadable: !!(git && git.downloadable)
-            });
-            if (choice === "updates") return WG.showUpdates();
-            if (choice === "git") await WG.offerGit();
-            return null;
-        });
+        return WG.settings("about");
     };
 
-    // 「设置」: language, commit signature, reminder, AI summary, data directory, update channel and
-    // diagnostics package, all kept by the kernel (settings/get, settings/set) and shared with Word.
-    WG.settings = function () {
+    // 「设置」: language, theme, commit signature, reminder, AI summary, storage & cache cleanup,
+    // updates & diagnostics, and about/reset, all kept by the kernel and shared with Word.
+    WG.settings = function (tab) {
         return WG.run(WG.T("settings.label"), async function () {
             var settings;
             try {
@@ -762,13 +750,18 @@
                 failure.message = WG.T("settings.unavailable", WG.errorText(failure));
                 throw failure;
             }
-            var info = null, error = null;
+            var info = null, error = null, git = null;
             try { info = await WG.call("info", {}); } catch (e) { error = WG.errorText(e); }
-            var result = await WG.dialog("settings", WG.T("settings.title"), 620, 560, {
-                settings: settings, info: info, error: error, userName: WG.userName()
+            if (info) try { git = await WG.call("git/status", {}); } catch (e) { git = null; }
+            var result = await WG.dialog("settings", WG.T("settings.title"), 760, 540, {
+                settings: settings, info: info, error: error, git: git, userName: WG.userName(), tab: tab || "general"
             });
-            // Pages opened from now on use the new language; the ribbon follows after a restart.
+            // Pages opened from now on use the new language and theme; the ribbon follows after a restart.
             if (result && result.effectiveLanguage) WG.setLanguage(result.effectiveLanguage);
+            if (result && result.theme) WG.applyTheme(result.theme);
+            WG.touch();
+            if (result && result.action === "updates") return WG.showUpdates();
+            if (result && result.action === "git") await WG.offerGit();
             return null;
         });
     };
@@ -799,7 +792,10 @@
             if (attempt) await WG.settle(3000);
             try { settings = await WG.loadSettings(); } catch (e) { settings = null; }
         }
-        if (settings) WG.setLanguage(settings.effectiveLanguage || settings.language);
+        if (settings) {
+            WG.setLanguage(settings.effectiveLanguage || settings.language);
+            WG.applyTheme(settings.theme);
+        }
         await WG.settle(2500);
         await WG.showNotices();
         if (settings && settings.migrated) await WG.notify(WG.T("settings.migrated"), WG.T("settings.title"));

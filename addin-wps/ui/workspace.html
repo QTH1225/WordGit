@@ -70,25 +70,43 @@ header button { margin: 0; padding: 4px 7px; }
 .icon.image { background: #734ab0; }
 #status { font-size: 12px; margin: 0; overflow-wrap: anywhere; }
 @media (prefers-color-scheme: dark) {
-    body { color-scheme: dark; background: #262626; color: #ececec; }
-    section { background: #1e1e1e; border-color: #444444; }
-    header { border-bottom-color: #383838; }
-    header button, #path-bar button, #project-action { background: #363636; border-color: #525252; color: #ececec; }
-    header button:hover:not(:disabled), #path-bar button:hover:not(:disabled), #project-action:hover:not(:disabled) { background: #444444; border-color: #646464; color: #ececec; }
-    #path-bar .path-label, #project-status, .row.parent-row, .row.untracked .name, .git-badge, .git-badge.untracked, .tree-note, .tab.history-tab, .tab-divider, .tab-clear, .folder-caret, .folder-hint { color: #a4aab2; }
-    #root-path { background: #262626; border-color: #444444; color: #ececec; }
-    #project-bar { border-bottom-color: #343434; }
-    #project-status.linked { color: #64a2f8; }
-    #project-status.warn, .row.changed .name, .git-badge.changed { color: #f0b04c; }
-    .row:hover, .row:focus-visible, .folder-caret:hover, .folder-caret:focus-visible, .tab-clear:hover, .tab-close:hover { background: #2c415e; color: #ececec; }
-    .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
-    .tab-divider { border-top-color: #3a3a3a; }
-    .tab-close { color: #b8c0cc; }
-    .ctx-menu { background: #2d2d2d; border-color: #444444; box-shadow: 0 4px 16px rgba(0, 0, 0, .45); }
-    .ctx-menu button { color: #ececec; }
-    .ctx-menu button:hover { background: #2c415e; }
-    .ctx-sep { background: #404040; }
+    :root:not([data-theme="light"]) body { color-scheme: dark; background: #262626; color: #ececec; }
+    :root:not([data-theme="light"]) section { background: #1e1e1e; border-color: #444444; }
+    :root:not([data-theme="light"]) header { border-bottom-color: #383838; }
+    :root:not([data-theme="light"]) header button, :root:not([data-theme="light"]) #path-bar button, :root:not([data-theme="light"]) #project-action { background: #363636; border-color: #525252; color: #ececec; }
+    :root:not([data-theme="light"]) header button:hover:not(:disabled), :root:not([data-theme="light"]) #path-bar button:hover:not(:disabled), :root:not([data-theme="light"]) #project-action:hover:not(:disabled) { background: #444444; border-color: #646464; color: #ececec; }
+    :root:not([data-theme="light"]) #path-bar .path-label, :root:not([data-theme="light"]) #project-status, :root:not([data-theme="light"]) .row.parent-row, :root:not([data-theme="light"]) .row.untracked .name, :root:not([data-theme="light"]) .git-badge, :root:not([data-theme="light"]) .git-badge.untracked, :root:not([data-theme="light"]) .tree-note, :root:not([data-theme="light"]) .tab.history-tab, :root:not([data-theme="light"]) .tab-divider, :root:not([data-theme="light"]) .tab-clear, :root:not([data-theme="light"]) .folder-caret, :root:not([data-theme="light"]) .folder-hint { color: #a4aab2; }
+    :root:not([data-theme="light"]) #root-path { background: #262626; border-color: #444444; color: #ececec; }
+    :root:not([data-theme="light"]) #project-bar { border-bottom-color: #343434; }
+    :root:not([data-theme="light"]) #project-status.linked { color: #64a2f8; }
+    :root:not([data-theme="light"]) #project-status.warn, :root:not([data-theme="light"]) .row.changed .name, :root:not([data-theme="light"]) .git-badge.changed { color: #f0b04c; }
+    :root:not([data-theme="light"]) .row:hover, :root:not([data-theme="light"]) .row:focus-visible, :root:not([data-theme="light"]) .folder-caret:hover, :root:not([data-theme="light"]) .folder-caret:focus-visible, :root:not([data-theme="light"]) .tab-clear:hover, :root:not([data-theme="light"]) .tab-close:hover { background: #2c415e; color: #ececec; }
+    :root:not([data-theme="light"]) .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
+    :root:not([data-theme="light"]) .tab-divider { border-top-color: #3a3a3a; }
+    :root:not([data-theme="light"]) .tab-close { color: #b8c0cc; }
+    :root:not([data-theme="light"]) .ctx-menu { background: #2d2d2d; border-color: #444444; box-shadow: 0 4px 16px rgba(0, 0, 0, .45); }
+    :root:not([data-theme="light"]) .ctx-menu button { color: #ececec; }
+    :root:not([data-theme="light"]) .ctx-menu button:hover { background: #2c415e; }
+    :root:not([data-theme="light"]) .ctx-sep { background: #404040; }
 }
+:root[data-theme="dark"] body { color-scheme: dark; background: #262626; color: #ececec; }
+:root[data-theme="dark"] section { background: #1e1e1e; border-color: #444444; }
+:root[data-theme="dark"] header { border-bottom-color: #383838; }
+:root[data-theme="dark"] header button, :root[data-theme="dark"] #path-bar button, :root[data-theme="dark"] #project-action { background: #363636; border-color: #525252; color: #ececec; }
+:root[data-theme="dark"] header button:hover:not(:disabled), :root[data-theme="dark"] #path-bar button:hover:not(:disabled), :root[data-theme="dark"] #project-action:hover:not(:disabled) { background: #444444; border-color: #646464; color: #ececec; }
+:root[data-theme="dark"] #path-bar .path-label, :root[data-theme="dark"] #project-status, :root[data-theme="dark"] .row.parent-row, :root[data-theme="dark"] .row.untracked .name, :root[data-theme="dark"] .git-badge, :root[data-theme="dark"] .git-badge.untracked, :root[data-theme="dark"] .tree-note, :root[data-theme="dark"] .tab.history-tab, :root[data-theme="dark"] .tab-divider, :root[data-theme="dark"] .tab-clear, :root[data-theme="dark"] .folder-caret, :root[data-theme="dark"] .folder-hint { color: #a4aab2; }
+:root[data-theme="dark"] #root-path { background: #262626; border-color: #444444; color: #ececec; }
+:root[data-theme="dark"] #project-bar { border-bottom-color: #343434; }
+:root[data-theme="dark"] #project-status.linked { color: #64a2f8; }
+:root[data-theme="dark"] #project-status.warn, :root[data-theme="dark"] .row.changed .name, :root[data-theme="dark"] .git-badge.changed { color: #f0b04c; }
+:root[data-theme="dark"] .row:hover, :root[data-theme="dark"] .row:focus-visible, :root[data-theme="dark"] .folder-caret:hover, :root[data-theme="dark"] .folder-caret:focus-visible, :root[data-theme="dark"] .tab-clear:hover, :root[data-theme="dark"] .tab-close:hover { background: #2c415e; color: #ececec; }
+:root[data-theme="dark"] .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
+:root[data-theme="dark"] .tab-divider { border-top-color: #3a3a3a; }
+:root[data-theme="dark"] .tab-close { color: #b8c0cc; }
+:root[data-theme="dark"] .ctx-menu { background: #2d2d2d; border-color: #444444; box-shadow: 0 4px 16px rgba(0, 0, 0, .45); }
+:root[data-theme="dark"] .ctx-menu button { color: #ececec; }
+:root[data-theme="dark"] .ctx-menu button:hover { background: #2c415e; }
+:root[data-theme="dark"] .ctx-sep { background: #404040; }
 </style>
 <script src="../js/strings.js"></script>
 <script src="../js/core.js"></script>
@@ -643,6 +661,8 @@ header button { margin: 0; padding: 4px 7px; }
             var touch = app.PluginStorage.getItem("wordgit.changed") || "";
             if (touch && touch !== lastTouch) {
                 lastTouch = touch;
+                WG.applyTheme(WG.readStoredTheme(), false);
+                if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
                 if (root) setFolder(root);
             }
         } catch (e) { /* ignore */ }

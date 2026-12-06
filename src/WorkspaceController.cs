@@ -203,6 +203,21 @@ namespace WordGit
 
         internal string CurrentFolder { get { return workspaceFolder; } }
 
+        internal bool IsVisible
+        {
+            get
+            {
+                var panes = Panes;
+                return workspaceWindow != 0 && panes != null && WorkspaceWindows.IsAlive(workspaceWindow) && panes.WorkspaceVisible(workspaceWindow);
+            }
+        }
+
+        internal void ReloadAfterLanguageChange(string folder)
+        {
+            workspaceWindow = 0;
+            Show(folder ?? workspaceFolder ?? InitialWorkspace());
+        }
+
         internal void Attach()
         {
             if (word == null) return;

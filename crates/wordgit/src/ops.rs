@@ -596,6 +596,88 @@ impl Context {
         Ok(self.git_info())
     }
 
+    /// Disk space summary for repositories, preview/review session cache, and logs.
+    pub fn storage_stats(&self, _request: &EmptyRequest) -> Result<Value> {
+        Ok(self.compute_storage_stats())
+    }
+
+    /// Removes idle temporary session files (never touching pending merges that carry `*.wordgit`).
+    pub fn clean_cache(&self, _request: &EmptyRequest) -> Result<Value> {
+        let sessions = self.paths.sessions();
+        let mut removed_count: usize = 0;
+        let mut freed_bytes: u64 = 0;
+        if let Ok(entries) = std::fs::read_dir(&sessions) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if folder_has_extension(&path, "wordgit") {
+                        continue;
+                    }
+                    let size = directory_size(&path);
+                    if std::fs::remove_dir_all(&path).is_ok() {
+                        removed_count += 1;
+                        freed_bytes = freed_bytes.saturating_add(size);
+                    }
+                } else if path.is_file() {
+                    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wordgit")) {
+                        continue;
+                    }
+                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    if std::fs::remove_file(&path).is_ok() {
+                        removed_count += 1;
+                        freed_bytes = freed_bytes.saturating_add(size);
+                    }
+                }
+            }
+        }
+        let stats = self.compute_storage_stats();
+        let message = if removed_count == 0 {
+            t!("storage.nothingToClean")
+        } else {
+            t!("storage.cleaned", count = removed_count, size = format_bytes(freed_bytes))
+        };
+        Ok(json!({
+            "removedCount": removed_count,
+            "freedBytes": freed_bytes,
+            "message": message,
+            "stats": stats,
+        }))
+    }
+
+    fn compute_storage_stats(&self) -> Value {
+        let repos_dir = self.paths.repositories();
+        let sessions_dir = self.paths.sessions();
+        let logs_dir = self.paths.root.join("logs");
+
+        let repos_bytes = directory_size(&repos_dir);
+        let repos_count = count_direct_entries(&repos_dir, |path| {
+            path.is_dir() && path.file_name().and_then(|n| n.to_str()) != Some("retired")
+        });
+        let sessions_bytes = directory_size(&sessions_dir);
+        let sessions_count = count_direct_entries(&sessions_dir, |_| true);
+        let logs_bytes = directory_size(&logs_dir);
+        let logs_count = count_direct_entries(&logs_dir, |path| path.is_file());
+        let total_bytes = repos_bytes.saturating_add(sessions_bytes).saturating_add(logs_bytes);
+        let summary = t!(
+            "storage.summary",
+            repos = format_bytes(repos_bytes),
+            repoCount = repos_count,
+            sessions = format_bytes(sessions_bytes),
+            logs = format_bytes(logs_bytes)
+        );
+        json!({
+            "dataDirectory": self.paths.data_directory(),
+            "repositoriesBytes": repos_bytes,
+            "repositoriesCount": repos_count,
+            "sessionsBytes": sessions_bytes,
+            "sessionsCount": sessions_count,
+            "logsBytes": logs_bytes,
+            "logsCount": logs_count,
+            "totalBytes": total_bytes,
+            "summary": summary,
+        })
+    }
+
     /// Downloads (or imports) the pinned MinGit. Long-running; cancellable and observable via `operation`.
     pub fn git_install(&self, request: &GitInstallRequest) -> Result<Value> {
         if !cfg!(windows) {
@@ -1833,6 +1915,57 @@ fn open_with_os(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn directory_size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
+    if meta.file_type().is_symlink() {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    let Ok(entries) = std::fs::read_dir(path) else { return 0 };
+    let mut total: u64 = 0;
+    for entry in entries.flatten() {
+        total = total.saturating_add(directory_size(&entry.path()));
+    }
+    total
+}
+
+fn count_direct_entries<F: Fn(&Path) -> bool>(dir: &Path, predicate: F) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries.flatten().filter(|entry| predicate(&entry.path())).count()
+}
+
+fn folder_has_extension(dir: &Path, extension: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && folder_has_extension(&path, extension) {
+            return true;
+        }
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(extension)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let value = bytes as f64;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if value < MB {
+        format!("{:.1} KB", value / KB)
+    } else if value < GB {
+        format!("{:.1} MB", value / MB)
+    } else {
+        format!("{:.2} GB", value / GB)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1877,6 +2010,37 @@ mod tests {
         assert!(ctx.workspace_open(&WorkspaceOpenRequest { path: exe }).is_err());
         assert!(ctx.workspace_open(&WorkspaceOpenRequest { path: root.join("missing.pdf") }).is_err());
         assert!(ctx.workspace_open(&WorkspaceOpenRequest { path: PathBuf::from("relative.pdf") }).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn storage_stats_and_cache_cleanup_preserve_pending_merges() {
+        let (root, ctx) = test_context("storage");
+        let repo_a = ctx.paths.repositories().join("doc-a.git");
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::write(repo_a.join("pack"), vec![1u8; 2048]).unwrap();
+
+        let idle_session = ctx.paths.sessions().join("idle-preview");
+        std::fs::create_dir_all(&idle_session).unwrap();
+        std::fs::write(idle_session.join("preview.docx"), vec![2u8; 4096]).unwrap();
+
+        let merge_session = ctx.paths.sessions().join("active-merge");
+        std::fs::create_dir_all(&merge_session).unwrap();
+        std::fs::write(merge_session.join("draft.docx"), vec![3u8; 1024]).unwrap();
+        std::fs::write(merge_session.join("draft.docx.wordgit"), b"meta").unwrap();
+
+        let before = ctx.storage_stats(&EmptyRequest {}).unwrap();
+        assert_eq!(before["repositoriesCount"], 1);
+        assert_eq!(before["repositoriesBytes"], 2048);
+        assert_eq!(before["sessionsCount"], 2);
+        assert!(before["sessionsBytes"].as_u64().unwrap() >= 5120);
+
+        let cleaned = ctx.clean_cache(&EmptyRequest {}).unwrap();
+        assert_eq!(cleaned["removedCount"], 1);
+        assert_eq!(cleaned["freedBytes"], 4096);
+        assert!(!idle_session.exists());
+        assert!(merge_session.exists());
+        assert_eq!(cleaned["stats"]["sessionsCount"], 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 

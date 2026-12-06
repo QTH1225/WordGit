@@ -12,11 +12,13 @@ namespace WordGit
     {
         private readonly AddInContext context;
         private readonly MergeCoordinator merges;
+        private int lastAppliedLanguage = -1;
 
         internal VersionWorkflow(AddInContext context, MergeCoordinator merges)
         {
             this.context = context;
             this.merges = merges;
+            lastAppliedLanguage = UiLanguage.Index;
         }
 
         private static ServiceClient Kernel { get { return AddInContext.Kernel; } }
@@ -328,13 +330,58 @@ namespace WordGit
 
         internal void ShowSettings(SettingsPage page)
         {
+            if (lastAppliedLanguage < 0) lastAppliedLanguage = UiLanguage.Index;
             var settings = SharedSettings.Load();
             using (var dialog = new SettingsDialog(settings, page, this))
             {
-                if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner)) != DialogResult.OK) return;
+                var result = dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
+                if (result != DialogResult.OK && dialog.Saved == null) return;
             }
-            // The reminder interval or language may have changed: show the pane with them.
+            ((ISettingsHost)this).OnSettingsApplied();
+        }
+
+        void ISettingsHost.OnSettingsApplied()
+        {
+            // Refresh the Word Ribbon immediately (group/button labels, supertips, and theme icons).
+            context.InvalidateRibbon();
+            var languageChanged = lastAppliedLanguage >= 0 && lastAppliedLanguage != UiLanguage.Index;
+            lastAppliedLanguage = UiLanguage.Index;
+            if (languageChanged && context.Panes != null)
+            {
+                RecreatePanesForLanguageChange();
+                return;
+            }
+            if (context.Panes != null) context.Panes.RefreshThemes();
+            // The reminder interval or theme may have changed: refresh the pane with them.
             context.RefreshPane(context.VisiblePanePath());
+        }
+
+        private void RecreatePanesForLanguageChange()
+        {
+            object activeWindow = null;
+            int? historyWidth = null;
+            var workspaceVisible = context.Workspace != null && context.Workspace.IsVisible;
+            var workspaceFolder = workspaceVisible ? context.Workspace.CurrentFolder : null;
+            try
+            {
+                if (context.App != null && (int)context.App.Windows.Count > 0)
+                {
+                    activeWindow = (object)context.App.ActiveWindow;
+                    var handle = (int)((dynamic)activeWindow).Hwnd;
+                    historyWidth = context.Panes.VisibleHistoryWidth(handle);
+                }
+                context.Panes.ResetAll();
+                if (workspaceVisible) context.Workspace.ReloadAfterLanguageChange(workspaceFolder);
+                if (activeWindow != null && historyWidth.HasValue) context.ShowPane(activeWindow, historyWidth);
+            }
+            catch (Exception error)
+            {
+                AppPaths.LogError("recreate panes after language change: " + error);
+            }
+            finally
+            {
+                WordDocuments.Release(activeWindow);
+            }
         }
 
         string ISettingsHost.DataDirectory()
@@ -347,12 +394,65 @@ namespace WordGit
 
         void ISettingsHost.MoveDataDirectory(IWin32Window owner) { ShowDataDirectory(owner); }
 
-        string ISettingsHost.ExportDiagnostics()
+        void ISettingsHost.OpenDataDirectory(IWin32Window owner)
+        {
+            var folder = ((ISettingsHost)this).DataDirectory();
+            if (String.IsNullOrEmpty(folder)) return;
+            try
+            {
+                Directory.CreateDirectory(folder);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"" + folder + "\"") { UseShellExecute = true });
+            }
+            catch (Exception error)
+            {
+                ThemedMessageBox.Show(owner, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        StorageStats ISettingsHost.StorageStats() { return Kernel.StorageStats(); }
+
+        CacheCleanResult ISettingsHost.CleanCache() { return Kernel.CleanCache(); }
+
+        string ISettingsHost.EnvironmentSummary()
         {
             string serviceError;
             var info = ServiceClient.TryReadRunningInfo(out serviceError);
-            var report = Diagnostics.BuildReport(info, serviceError, "Microsoft Word / COM Add-in");
-            return Kernel.ExportDiagnostics(report, null, null);
+            if (info == null)
+                return UiText.Format(UiText.DiagnosticsReportKernelError, Diagnostics.ScrubSecrets(serviceError ?? UiText.ServiceNotStarted));
+            var kernelLine = UiText.Format(UiText.DiagnosticsReportKernel, info.Version, info.Os, info.Arch);
+            var gitLine = info.Git == null
+                ? UiText.DiagnosticsReportGitUnknown
+                : UiText.Format(UiText.DiagnosticsReportGit, info.Git.Describe);
+            return kernelLine + Environment.NewLine + gitLine;
+        }
+
+        string ISettingsHost.GitSummary()
+        {
+            string serviceError;
+            var info = ServiceClient.TryReadRunningInfo(out serviceError);
+            return info == null || info.Git == null ? null : info.Git.Summary;
+        }
+
+        void ISettingsHost.InstallGit(IWin32Window owner)
+        {
+            GitSetup.Offer(owner, ((ISettingsHost)this).GitSummary());
+        }
+
+        Task<UpdateResult> ISettingsHost.CheckUpdatesAsync(bool includeBeta, System.Threading.CancellationToken token)
+        {
+            return UpdateChecker.CheckAsync(AppInfo.DisplayVersion, includeBeta, token);
+        }
+
+        string ISettingsHost.BuildDiagnosticsReport()
+        {
+            string serviceError;
+            var info = ServiceClient.TryReadRunningInfo(out serviceError);
+            return Diagnostics.BuildReport(info, serviceError, "Microsoft Word / COM Add-in");
+        }
+
+        string ISettingsHost.ExportDiagnostics()
+        {
+            return Kernel.ExportDiagnostics(((ISettingsHost)this).BuildDiagnosticsReport(), null, null);
         }
 
         void ISettingsHost.OpenLogs(IWin32Window owner) { Diagnostics.OpenLogDirectory(owner); }

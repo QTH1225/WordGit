@@ -672,32 +672,34 @@ onUnmounted(() => {
       </div>
 
       <div class="wg-wf-controls">
+        <div class="wg-wf-ctrl-group">
+          <button
+            type="button"
+            class="wg-wf-ctrl-btn wg-wf-pause-btn"
+            :aria-label="paused ? t.playAria : t.pauseAria"
+            @click="togglePause"
+          >
+            <svg v-if="paused" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M4.5 3.2v9.6l8-4.8-8-4.8z" />
+            </svg>
+            <svg v-else viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <rect x="3.5" y="3" width="3.2" height="10" rx="0.8" />
+              <rect x="9.3" y="3" width="3.2" height="10" rx="0.8" />
+            </svg>
+            <span>{{ paused ? t.play : t.pause }}</span>
+          </button>
+          <button type="button" class="wg-wf-ctrl-btn" :aria-label="t.replayAria" @click="restartDemo">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 8a5 5 0 1 1 1.3 3.4" />
+              <path d="M3 4.5V8h3.5" />
+            </svg>
+            <span>{{ t.replay }}</span>
+          </button>
+        </div>
         <span class="wg-wf-live-pill" :class="{ ok: liveStatusOk }">
           <span class="wg-wf-dot" aria-hidden="true" />
-          {{ liveStatusText }}
+          <span class="wg-wf-live-text">{{ liveStatusText }}</span>
         </span>
-        <button
-          type="button"
-          class="wg-wf-ctrl-btn"
-          :aria-label="paused ? t.playAria : t.pauseAria"
-          @click="togglePause"
-        >
-          <svg v-if="paused" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-            <path d="M4.5 3.2v9.6l8-4.8-8-4.8z" />
-          </svg>
-          <svg v-else viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-            <rect x="3.5" y="3" width="3.2" height="10" rx="0.8" />
-            <rect x="9.3" y="3" width="3.2" height="10" rx="0.8" />
-          </svg>
-          <span>{{ paused ? t.play : t.pause }}</span>
-        </button>
-        <button type="button" class="wg-wf-ctrl-btn" :aria-label="t.replayAria" @click="restartDemo">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 8a5 5 0 1 1 1.3 3.4" />
-            <path d="M3 4.5V8h3.5" />
-          </svg>
-          <span>{{ t.replay }}</span>
-        </button>
       </div>
     </div>
 
@@ -1154,10 +1156,9 @@ onUnmounted(() => {
 
 .wg-wf-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   padding: 10px 14px;
   background: var(--wg-card-subtle);
   border-bottom: 1px solid var(--wg-border);
@@ -1194,7 +1195,6 @@ onUnmounted(() => {
   background: var(--vp-button-brand-bg);
   border-color: var(--vp-button-brand-bg);
   color: var(--vp-button-brand-text);
-  font-weight: 600;
 }
 
 .wg-wf-tab-idx {
@@ -1207,19 +1207,33 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 8px 10px;
+}
+
+.wg-wf-ctrl-group {
+  display: inline-flex;
+  align-items: center;
   gap: 7px;
+  flex-shrink: 0;
 }
 
 .wg-wf-live-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font-size: 12px;
   color: var(--wg-muted);
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--wg-border);
   background: var(--wg-card-bg);
+}
+
+.wg-wf-live-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wg-wf-live-pill.ok {
@@ -1232,6 +1246,7 @@ onUnmounted(() => {
   width: 6px;
   height: 6px;
   border-radius: 999px;
+  flex-shrink: 0;
   background: var(--wf-blue);
 }
 
@@ -1242,6 +1257,7 @@ onUnmounted(() => {
 .wg-wf-ctrl-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   padding: 4px 9px;
   border-radius: 6px;
@@ -1250,7 +1266,13 @@ onUnmounted(() => {
   color: var(--wg-text);
   font-size: 12px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: border-color 140ms ease;
+}
+
+.wg-wf-pause-btn {
+  min-width: 76px;
 }
 
 .wg-wf-ctrl-btn:hover {

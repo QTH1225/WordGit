@@ -260,10 +260,12 @@ namespace WordGit
             var aiHandler = new StubAiHandler();
             using (var http = new HttpClient(aiHandler))
             {
-                var remoteCfg = new AiCommitSettings { BaseUrl = "https://api.deepseek.com/v1", Model = "deepseek-chat", ApiKey = secret, Style = "detailed" };
+                var remoteCfg = new AiCommitSettings { BaseUrl = "https://api.deepseek.com/v1", Model = "deepseek-chat", ApiKey = secret, Style = "detailed", Language = "en", ExtraPrompt = "Mention table numbers." };
                 var aiResult = await CommitAssistant.GenerateAsync(diff, "论文.docx", remoteCfg, http, CancellationToken.None);
                 Require(aiResult.UsedAi && aiResult.Subject == "更新实验方法并补充配图" && aiResult.Body.Contains("- 完善实验步骤") &&
-                    aiHandler.SawBearer && aiHandler.LastEndpoint == "https://api.deepseek.com/v1/chat/completions",
+                    aiHandler.SawBearer && aiHandler.LastEndpoint == "https://api.deepseek.com/v1/chat/completions" &&
+                    aiHandler.LastRequestBody.Contains("Mention table numbers.") &&
+                    aiHandler.LastRequestBody.Contains(UiText.AiPromptLangEn),
                     "Remote OpenAI-compatible request/response failed");
 
                 var ollamaCfg = new AiCommitSettings { BaseUrl = "http://localhost:11434/v1", Model = "qwen2.5:7b", ApiKey = "", Style = "concise" };
@@ -363,29 +365,64 @@ namespace WordGit
                     "An unanswered ui/hint must leave the message alone");
             }
             finally { Diagnostics.HintSource = previousSource; }
+
+            // Settings model, theme preference, docs URL allowlist, and storage stats parsing.
+            var parsedSettings = AppSettings.From(Json.Parse(
+                "{\"language\":\"en\",\"theme\":\"dark\",\"effectiveLanguage\":\"en\",\"languages\":[\"zh-CN\",\"en\"]," +
+                "\"author\":{\"name\":\"Alice\",\"email\":\"a@b.com\"},\"reminder\":{\"enabled\":true,\"minutes\":45,\"minMinutes\":5,\"maxMinutes\":1440}," +
+                "\"updates\":{\"beta\":true,\"autoCheck\":false}," +
+                "\"ai\":{\"baseUrl\":\"https://api.deepseek.com/v1\",\"model\":\"deepseek-chat\",\"style\":\"concise\",\"language\":\"en\",\"extraPrompt\":\"Keep brief\",\"hasApiKey\":true}}"));
+            Require(parsedSettings.Theme == "dark" && !parsedSettings.AutoCheckUpdates && parsedSettings.BetaUpdates &&
+                parsedSettings.AiLanguage == "en" && parsedSettings.AiExtraPrompt == "Keep brief",
+                "AppSettings.From did not parse theme, autoCheck, or AI prompt fields");
+            var stats = StorageStats.From(Json.Parse("{\"dataDirectory\":\"C:\\\\wg\",\"repositoriesBytes\":2048,\"repositoriesCount\":2,\"sessionsBytes\":512,\"sessionsCount\":1,\"logsBytes\":128,\"logsCount\":1,\"totalBytes\":2688,\"summary\":\"历史仓库：2.0 KB\"}"));
+            Require(stats.RepositoriesCount == 2 && stats.TotalBytes == 2688 && stats.Summary.Contains("2.0 KB"),
+                "StorageStats.From failed to parse kernel response");
+            var cleaned = CacheCleanResult.From(Json.Parse("{\"removedCount\":3,\"message\":\"已清理 3 个临时缓存\",\"stats\":{\"totalBytes\":1024}}"));
+            Require(cleaned.RemovedCount == 3 && cleaned.Stats != null && cleaned.Stats.TotalBytes == 1024,
+                "CacheCleanResult.From failed to parse kernel response");
+            Require(AppInfo.IsAllowed(AppInfo.DocsUrlZh) && AppInfo.IsAllowed(AppInfo.DocsUrlEn),
+                "DocsUrl must be allowed by AppInfo.IsAllowed");
+            var savedOverride = PaneTheme.Override;
+            var savedPref = PaneTheme.Preference;
+            try
+            {
+                PaneTheme.Override = null;
+                PaneTheme.Preference = "dark";
+                Require(PaneTheme.Current().IsDark, "PaneTheme.Preference=dark did not select Dark theme");
+                PaneTheme.Preference = "light";
+                Require(!PaneTheme.Current().IsDark, "PaneTheme.Preference=light did not select Light theme");
+            }
+            finally
+            {
+                PaneTheme.Preference = savedPref;
+                PaneTheme.Override = savedOverride;
+            }
         }
 
         private sealed class StubAiHandler : HttpMessageHandler
         {
             internal bool SawBearer;
             internal string LastEndpoint;
+            internal string LastRequestBody = "";
             internal bool ReturnError;
             internal HttpStatusCode ErrorStatus = HttpStatusCode.Unauthorized;
 
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellation)
             {
                 cancellation.ThrowIfCancellationRequested();
                 LastEndpoint = request.RequestUri.AbsoluteUri;
                 SawBearer = request.Headers.Authorization != null && request.Headers.Authorization.Scheme == "Bearer";
+                LastRequestBody = request.Content == null ? "" : await request.Content.ReadAsStringAsync();
                 if (ReturnError)
                 {
-                    return Task.FromResult(new HttpResponseMessage(ErrorStatus)
+                    return new HttpResponseMessage(ErrorStatus)
                     {
                         Content = new StringContent("{\"error\":{\"message\":\"Invalid API key\"}}")
-                    });
+                    };
                 }
                 var payload = "{\"choices\":[{\"message\":{\"content\":\"更新实验方法并补充配图\\n\\n- 完善实验步骤\\n- 新增实验结果图\"}}]}";
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) });
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) };
             }
         }
 

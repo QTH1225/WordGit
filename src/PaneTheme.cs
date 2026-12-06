@@ -10,6 +10,8 @@ namespace WordGit
     {
         // Set only by UI tests to deterministically render both themes on any host machine.
         internal static PaneTheme Override { get; set; }
+        // User's configured theme preference from SharedSettings: "auto", "light", or "dark".
+        internal static string Preference = "auto";
 
         internal readonly bool IsDark;
         internal readonly Color Canvas;
@@ -222,6 +224,8 @@ namespace WordGit
         internal static PaneTheme Current()
         {
             if (Override != null) return Override;
+            if (String.Equals(Preference, "dark", StringComparison.OrdinalIgnoreCase)) return Dark;
+            if (String.Equals(Preference, "light", StringComparison.OrdinalIgnoreCase)) return Light;
             return IsOfficeDark() ? Dark : Light;
         }
 

@@ -38,6 +38,13 @@ namespace WordGit
         string GetCustomUI([MarshalAs(UnmanagedType.BStr)] string ribbonId);
     }
 
+    [ComImport, Guid("000C03A7-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    public interface IRibbonUI
+    {
+        [DispId(1)] void Invalidate();
+        [DispId(2)] void InvalidateControl([MarshalAs(UnmanagedType.BStr)] string controlId);
+    }
+
     // Ribbon callbacks (ui/ribbon.json names them). DispIds stay fixed and are never reused: 7
     // (OnMergeReview) and 14 (OnCheckUpdates) belonged to callbacks without a button and were removed;
     // 21 (OnDataDirectory) was replaced by the Settings button (26), which includes the data directory.
@@ -66,6 +73,9 @@ namespace WordGit
         [DispId(24)] bool OnWordGitTabShown([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(25)] [return: MarshalAs(UnmanagedType.IDispatch)] object GetImage([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(26)] void OnSettings([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(27)] void OnRibbonLoad([MarshalAs(UnmanagedType.IDispatch)] object ribbon);
+        [DispId(28)] [return: MarshalAs(UnmanagedType.BStr)] string GetLabel([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(29)] [return: MarshalAs(UnmanagedType.BStr)] string GetSupertip([MarshalAs(UnmanagedType.IDispatch)] object control);
     }
 
     // The COM entry point Word loads. It only wires Word's callbacks to the workflows; the state
@@ -89,6 +99,7 @@ namespace WordGit
         public Connect()
         {
             ribbon = new RibbonView(context);
+            context.UseRibbonInvalidator(ribbon.Invalidate);
             merges = new MergeCoordinator(context);
             versions = new VersionWorkflow(context, merges);
             SettingsDialog.Host = versions;
@@ -108,6 +119,7 @@ namespace WordGit
             context.App = app;
             context.Word = new WordDocuments(app);
             AppPaths.CleanSessions(1);
+            SharedSettings.LoadThemeFromDisk();
             context.StartKernel();
             context.Updates = new UpdateCoordinator(() => context.Word != null, () => context.Operations.Count != 0, () => context.Word.Owner);
             context.Workspace = new WorkspaceController(app, context.Word, () => context.Panes, context.Operations,
@@ -142,6 +154,9 @@ namespace WordGit
         }
 
         public string GetCustomUI(string ribbonId) { return ribbon.GetCustomUI(ribbonId); }
+        public void OnRibbonLoad(object ribbonObj) { ribbon.OnLoad(ribbonObj); }
+        public string GetLabel(object control) { return ribbon.GetLabel(control); }
+        public string GetSupertip(object control) { return ribbon.GetSupertip(control); }
         public bool OnWordGitTabShown(object control) { return ribbon.TabShown(); }
         public object GetImage(object control) { return ribbon.GetImage(control); }
 
@@ -161,7 +176,7 @@ namespace WordGit
         public void OnDeleteBranch(object control) { versions.OpenHistory(HistoryAction.DeleteBranch); }
         public void OnImportReview(object control) { versions.OpenHistory(HistoryAction.ImportReview); }
 
-        public void OnAbout(object control) { context.Guard(() => AboutDialog.ShowWindow(context.Word.Owner, false)); }
+        public void OnAbout(object control) { context.Guard(() => versions.ShowSettings(SettingsPage.About)); }
         public void OnSettings(object control) { context.Guard(() => versions.ShowSettings(SettingsPage.General)); }
 
         public void OnLinkRemote(object control) { context.Guard(remotes.LinkRemote); }

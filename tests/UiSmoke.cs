@@ -276,8 +276,9 @@ namespace WordGit
         {
             return new AppSettings
             {
-                Languages = new[] { "zh-CN", "en" }, AuthorName = "张三", AuthorEmail = "zhang@example.com",
-                AiBaseUrl = "https://api.deepseek.com/v1", AiModel = "deepseek-chat", HasApiKey = true, ReminderMinutes = 60
+                Languages = new[] { "zh-CN", "en" }, Theme = "auto", AuthorName = "张三", AuthorEmail = "zhang@example.com",
+                AiBaseUrl = "https://api.deepseek.com/v1", AiModel = "deepseek-chat", AiLanguage = "en", AiExtraPrompt = "提及章节编号",
+                HasApiKey = true, AutoCheckUpdates = true, ReminderMinutes = 60
             };
         }
 
@@ -310,12 +311,19 @@ namespace WordGit
                     throw new InvalidOperationException("A stored API key must not be shown, only noted as kept");
                 showCheck.Checked = true;
                 if (keyBox.UseSystemPasswordChar) throw new InvalidOperationException("Show key checkbox did not reveal the API Key");
+                if (Named<TextBox>(dialog, "aiExtraPrompt").Text != "提及章节编号")
+                    throw new InvalidOperationException("AI extra prompt did not load from settings");
 
                 // Saving without typing a key keeps the stored one (no apiKey in the patch).
                 Dictionary<string, object> sent = null;
                 dialog.SaveSettings = patch => { sent = patch; return DemoSettings(); };
-                if (!dialog.Accept() || sent == null || ((Dictionary<string, object>)sent["ai"]).ContainsKey("apiKey") ||
-                    (string)((Dictionary<string, object>)sent["author"])["email"] != "zhang@example.com" || (string)sent["language"] != "auto")
+                if (!dialog.Accept() || sent == null)
+                    throw new InvalidOperationException("Settings dialog did not accept valid input");
+                var sentAi = (Dictionary<string, object>)sent["ai"];
+                var sentUpdates = (Dictionary<string, object>)sent["updates"];
+                if (sentAi.ContainsKey("apiKey") || (string)sentAi["language"] != "en" || (string)sentAi["extraPrompt"] != "提及章节编号" ||
+                    (string)((Dictionary<string, object>)sent["author"])["email"] != "zhang@example.com" ||
+                    (string)sent["language"] != "auto" || (string)sent["theme"] != "auto" || !(bool)sentUpdates["autoCheck"])
                     throw new InvalidOperationException("Settings dialog did not build the expected patch");
             }
             using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
@@ -334,18 +342,30 @@ namespace WordGit
                 Application.DoEvents();
                 Render(dialog, Path.Combine(output, "settings-general.png"));
                 VerifyNoOverlap(dialog);
+                if (Named<ComboBox>(dialog, "settingsTheme").Items.Count != 3 ||
+                    !Named<Label>(dialog, "settingsNavVersion").Text.Contains(AppInfo.DisplayVersion))
+                    throw new InvalidOperationException("Theme selector or sidebar version footer is missing");
                 Named<TextBox>(dialog, "authorEmail").Text = "not an email";
                 string warned = null;
                 dialog.Warning = message => warned = message;
                 if (dialog.BuildPatch() != null || warned != UiText.SettingsAuthorEmailInvalid)
                     throw new InvalidOperationException("Invalid email was accepted");
-                foreach (var page in new[] { SettingsPage.Storage, SettingsPage.Updates })
+                foreach (var page in new[] { SettingsPage.Storage, SettingsPage.Updates, SettingsPage.About })
                 {
                     dialog.ShowPage((int)page);
+                    if (!dialog.Visible) dialog.Show();
                     Application.DoEvents();
+                    if (page == SettingsPage.About && !Named<Button>(dialog, "resetSettings").Visible)
+                        throw new InvalidOperationException("Reset to defaults button is missing on the About page");
                     Render(dialog, Path.Combine(output, "settings-" + page.ToString().ToLowerInvariant() + ".png"));
                     VerifyNoOverlap(dialog);
                 }
+                Dictionary<string, object> resetPatch = null;
+                dialog.ConfirmReset = () => true;
+                dialog.SaveSettings = patch => { resetPatch = patch; return new AppSettings { Languages = new[] { "zh-CN", "en" } }; };
+                if (!dialog.ResetToDefaults() || resetPatch == null || !(bool)resetPatch["reset"] ||
+                    Named<TextBox>(dialog, "authorEmail").Text.Length != 0)
+                    throw new InvalidOperationException("Reset to defaults did not send reset patch or clear form fields");
             }
             var summary = new DiffSummary
             {
@@ -1144,6 +1164,13 @@ namespace WordGit
             public string Tag { get { return null; } }
         }
 
+        private sealed class StubRibbonUI : IRibbonUI
+        {
+            internal int Invalidations;
+            public void Invalidate() { Invalidations++; }
+            public void InvalidateControl(string controlId) { }
+        }
+
         private static void VerifyRibbon(string repoRoot)
         {
             var binDir = Path.Combine(repoRoot, "bin");
@@ -1151,20 +1178,56 @@ namespace WordGit
             var connect = new Connect();
             if (connect.GetCustomUI("Microsoft.Word.Document") != RibbonView.Markup())
                 throw new InvalidOperationException("Ribbon without a host must return the Word markup");
+            var stubRibbon = new StubRibbonUI();
+            connect.OnRibbonLoad(stubRibbon);
+            connect.Context.InvalidateRibbon();
+            if (stubRibbon.Invalidations != 1)
+                throw new InvalidOperationException("Ribbon invalidation did not invoke IRibbonUI.Invalidate()");
             if (!connect.OnWordGitTabShown(null))
-                throw new InvalidOperationException("Ribbon tab callback must keep WordGitAbout enabled");
+                throw new InvalidOperationException("Ribbon tab callback must keep WordGitSettings enabled");
             if (typeof(IWordGitActions).GetMethod("OnMergeReview") != null || typeof(IWordGitActions).GetMethod("OnCheckUpdates") != null)
                 throw new InvalidOperationException("Ribbon callbacks without a button must stay removed");
-            if (typeof(IWordGitActions).GetMethod("GetImage") == null || connect.GetImage(null) == null)
-                throw new InvalidOperationException("Ribbon GetImage COM callback is missing or returned null");
-            // Both ribbons are generated from ui/ribbon.json: same tab, groups, sizes and buttons in the same order.
+            if (typeof(IWordGitActions).GetMethod("GetImage") == null || connect.GetImage(null) == null ||
+                typeof(IWordGitActions).GetMethod("OnRibbonLoad") == null ||
+                typeof(IWordGitActions).GetMethod("GetLabel") == null ||
+                typeof(IWordGitActions).GetMethod("GetSupertip") == null)
+                throw new InvalidOperationException("Ribbon dynamic COM callbacks are missing");
+            if (RibbonMarkup.ButtonIds.Contains("WordGitAbout") || !RibbonMarkup.ButtonIds.Contains("WordGitSettings"))
+                throw new InvalidOperationException("WordGitAbout should be merged into WordGitSettings in the Ribbon");
+
+            // Switching language in memory must update GetLabel / GetSupertip immediately for IRibbonUI.Invalidate().
+            var savedEnvLang = Environment.GetEnvironmentVariable("WORDGIT_LANGUAGE");
+            var savedCode = UiLanguage.Code;
+            try
+            {
+                Environment.SetEnvironmentVariable("WORDGIT_LANGUAGE", null);
+                UiLanguage.Apply("en");
+                if (connect.GetLabel(new RibbonTestControl { Id = "WordGitVersions" }) != "Commit & Review" ||
+                    connect.GetLabel(new RibbonTestControl { Id = "WordGitInformation" }) != "WordGit" ||
+                    connect.GetLabel(new RibbonTestControl { Id = "WordGitSettings" }) != "Settings" ||
+                    !connect.GetSupertip(new RibbonTestControl { Id = "WordGitSettings" }).Contains("settings"))
+                    throw new InvalidOperationException("Ribbon GetLabel/GetSupertip did not switch to English live");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("WORDGIT_LANGUAGE", null);
+                UiLanguage.Apply(savedCode);
+                Environment.SetEnvironmentVariable("WORDGIT_LANGUAGE", savedEnvLang);
+            }
+
+            // Both ribbons are generated from ui/ribbon.json: same tab, groups, sizes, tooltips and buttons in the same order.
             var word = new System.Xml.XmlDocument();
             word.LoadXml(RibbonView.Markup());
             var wps = new System.Xml.XmlDocument();
             wps.Load(Path.Combine(repoRoot, "addin-wps", "ribbon.xml"));
-            Func<System.Xml.XmlDocument, string[]> ids = document => document.SelectNodes("//*[@id]").Cast<System.Xml.XmlElement>()
-                .Select(node => node.LocalName + ":" + node.GetAttribute("id") + ":" + node.GetAttribute("size") + ":" + node.GetAttribute("supertip")).ToArray();
-            if (!ids(word).SequenceEqual(ids(wps)) || ids(word).Length != 27)
+            Func<System.Xml.XmlDocument, bool, string[]> ids = (document, dynamicText) => document.SelectNodes("//*[@id]").Cast<System.Xml.XmlElement>()
+                .Select(node =>
+                {
+                    var id = node.GetAttribute("id");
+                    var tip = dynamicText ? (node.LocalName == "button" ? connect.GetSupertip(new RibbonTestControl { Id = id }) : "") : node.GetAttribute("supertip");
+                    return node.LocalName + ":" + id + ":" + node.GetAttribute("size") + ":" + tip;
+                }).ToArray();
+            if (!ids(word, true).SequenceEqual(ids(wps, false)) || ids(word, true).Length != 26)
                 throw new InvalidOperationException("Word and WPS ribbons differ in ids, sizes, order or tooltips");
 
             // Every button must have a unique icon, return a valid IPictureDisp, and render with transparent corners in light & dark themes.
@@ -1224,7 +1287,7 @@ namespace WordGit
                         var icon = RibbonMarkup.IconOf(btn.GetAttribute("id"), out large);
                         if (large)
                         {
-                            var caption = btn.GetAttribute("label").Replace("\u2060", "");
+                            var caption = RibbonMarkup.LabelOf(btn.GetAttribute("id")).Replace("\u2060", "");
                             var textWidth = Math.Max(52, TextRenderer.MeasureText(caption, font).Width + 10);
                             using (var bmp = RibbonIcons.BitmapFor(icon, 36, true, dark))
                                 g.DrawImage(bmp, x + (textWidth - 36) / 2, 10, 36, 36);
@@ -1239,7 +1302,7 @@ namespace WordGit
                             var count = 0;
                             while (idx + count < buttons.Length && count < 3 && buttons[idx + count].GetAttribute("size") == "normal")
                             {
-                                var cap = buttons[idx + count].GetAttribute("label").Replace("\u2060", "");
+                                var cap = RibbonMarkup.LabelOf(buttons[idx + count].GetAttribute("id")).Replace("\u2060", "");
                                 colWidth = Math.Max(colWidth, 24 + TextRenderer.MeasureText(cap, font).Width + 10);
                                 count++;
                             }
@@ -1248,7 +1311,7 @@ namespace WordGit
                                 var sub = buttons[idx + row];
                                 bool subLarge;
                                 var subIcon = RibbonMarkup.IconOf(sub.GetAttribute("id"), out subLarge);
-                                var cap = sub.GetAttribute("label").Replace("\u2060", "");
+                                var cap = RibbonMarkup.LabelOf(sub.GetAttribute("id")).Replace("\u2060", "");
                                 var ry = 10 + row * 28;
                                 using (var bmp = RibbonIcons.BitmapFor(subIcon, 18, false, dark))
                                     g.DrawImage(bmp, x + 2, ry + 3, 18, 18);
@@ -1259,9 +1322,10 @@ namespace WordGit
                             idx += count;
                         }
                     }
-                    var groupWidth = Math.Max(x - groupStart, TextRenderer.MeasureText(grp.GetAttribute("label"), groupFont).Width + 12);
+                    var groupCaption = RibbonMarkup.LabelOf(grp.GetAttribute("id"));
+                    var groupWidth = Math.Max(x - groupStart, TextRenderer.MeasureText(groupCaption, groupFont).Width + 12);
                     x = groupStart + groupWidth;
-                    TextRenderer.DrawText(g, grp.GetAttribute("label"), groupFont, new Rectangle(groupStart, 98, groupWidth, 22), groupFg, bg,
+                    TextRenderer.DrawText(g, groupCaption, groupFont, new Rectangle(groupStart, 98, groupWidth, 22), groupFg, bg,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                     x += 8;
                     using (var pen = new Pen(sep, 1f))
@@ -1281,29 +1345,33 @@ namespace WordGit
         {
             var ribbon = new System.Xml.XmlDocument();
             ribbon.LoadXml(markup);
+            if (ribbon.DocumentElement == null || ribbon.DocumentElement.GetAttribute("onLoad") != "OnRibbonLoad")
+                throw new InvalidOperationException("Word ribbon XML must declare onLoad=\"OnRibbonLoad\" for live invalidation");
             var tab = ribbon.GetElementsByTagName("tab").Cast<System.Xml.XmlElement>().Single();
             if (tab.GetAttribute("label") != "WordGit")
                 throw new InvalidOperationException("Unexpected WordGit tab label");
             var groups = tab.ChildNodes.OfType<System.Xml.XmlElement>().Where(node => node.LocalName == "group").ToArray();
-            if (!groups.Select(group => group.GetAttribute("label")).SequenceEqual(new[] { "提交与审阅", "分支", "历史旧版", "项目管理", "远程协作", "设置与关于" }))
+            if (groups.Any(group => group.GetAttribute("getLabel") != "GetLabel" || !String.IsNullOrEmpty(group.GetAttribute("label"))))
+                throw new InvalidOperationException("Ribbon groups must use getLabel=\"GetLabel\" for live language switching");
+            if (!groups.Select(group => RibbonMarkup.LabelOf(group.GetAttribute("id"))).SequenceEqual(new[] { "提交与审阅", "分支", "历史旧版", "项目管理", "远程协作", "WordGit" }))
                 throw new InvalidOperationException("Unexpected Ribbon group order");
             if (groups.Any(group => group.ChildNodes.OfType<System.Xml.XmlElement>().Any(node => node.GetAttribute("onAction") == "OnCompressHistory")))
                 throw new InvalidOperationException("Storage optimization is exposed as a primary Ribbon button");
             var buttons = ribbon.GetElementsByTagName("button").Cast<System.Xml.XmlElement>().ToArray();
             var callbacks = buttons.Select(button => button.GetAttribute("onAction")).ToArray();
-            if (buttons.Length != 20 || callbacks.Distinct().Count() != 20 || !callbacks.Contains("OnDeleteBranch") ||
-                callbacks.Contains("OnMergeReview") || callbacks.Contains("OnCheckUpdates") ||
+            if (buttons.Length != 19 || callbacks.Distinct().Count() != 19 || !callbacks.Contains("OnDeleteBranch") ||
+                callbacks.Contains("OnMergeReview") || callbacks.Contains("OnCheckUpdates") || callbacks.Contains("OnAbout") ||
+                buttons.Any(button => button.GetAttribute("getLabel") != "GetLabel" || button.GetAttribute("getSupertip") != "GetSupertip") ||
                 !buttons.Any(button => button.GetAttribute("id") == "WordGitImportReview" &&
-                    button.GetAttribute("label") == "返稿\n合并" && button.GetAttribute("size") == "large") ||
+                    RibbonMarkup.LabelOf(button.GetAttribute("id")) == "返稿\n合并" && button.GetAttribute("size") == "large") ||
                 !buttons.Any(button => button.GetAttribute("id") == "WordGitWorkspace" &&
-                    button.GetAttribute("label") == "项目\n侧栏" && button.GetAttribute("size") == "large") ||
+                    RibbonMarkup.LabelOf(button.GetAttribute("id")) == "项目\n侧栏" && button.GetAttribute("size") == "large") ||
                 !buttons.Any(button => button.GetAttribute("id") == "WordGitProject" &&
-                    button.GetAttribute("label") == "项目\n概览" && button.GetAttribute("size") == "large") ||
-                !buttons.Any(button => button.GetAttribute("label").Replace('\u00A0', ' ') == "WordGit " + AppInfo.DisplayVersion &&
-                    button.GetAttribute("onAction") == "OnAbout" && button.GetAttribute("size") == "large") ||
+                    RibbonMarkup.LabelOf(button.GetAttribute("id")) == "项目\n概览" && button.GetAttribute("size") == "large") ||
                 !callbacks.Contains("OnImportReview") ||
                 !buttons.Any(button => button.GetAttribute("onAction") == "OnSettings" &&
-                    button.GetAttribute("label").Replace("⁠", "") == "设置" && button.GetAttribute("size") == "large") ||
+                    button.GetAttribute("getEnabled") == "OnWordGitTabShown" &&
+                    RibbonMarkup.LabelOf(button.GetAttribute("id")).Replace("\u2060", "") == "设置" && button.GetAttribute("size") == "large") ||
                 callbacks.Contains("OnDataDirectory") ||
                 new[] { "OnWorkspace", "OnProject", "OnLinkRemote", "OnCloneRemote", "OnFetchRemote", "OnPullRemote", "OnPushRemote" }.Any(action => !callbacks.Contains(action)) ||
                 callbacks.Contains("OnCompressHistory") || ribbon.GetElementsByTagName("menu").Cast<System.Xml.XmlElement>().Any(menu => menu.GetAttribute("id") == "WordGitMaintenance") ||
@@ -1313,7 +1381,7 @@ namespace WordGit
             // Large 4-CJK-character captions wrap cleanly after the 2nd character; normal buttons stay single-line.
             foreach (var button in buttons)
             {
-                var label = button.GetAttribute("label");
+                var label = RibbonMarkup.LabelOf(button.GetAttribute("id"));
                 var size = button.GetAttribute("size");
                 var plain = label.Replace("\u2060", "").Replace("\u200B", "").Replace("\n", "").Replace("\r", "");
                 if (size == "normal")
@@ -1995,11 +2063,21 @@ namespace WordGit
                     VerifyDarkSurface(dialog, "WorkspaceCloseDialog");
                 }
 
-                using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
+                using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.General))
                 {
+                    Render(dialog, Path.Combine(output, "settings-general-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "SettingsDialog.General");
+                    dialog.ShowPage((int)SettingsPage.Ai);
+                    Application.DoEvents();
                     Render(dialog, Path.Combine(output, "ai-settings-dark.png"));
                     VerifyNoOverlap(dialog);
-                    VerifyDarkSurface(dialog, "SettingsDialog");
+                    VerifyDarkSurface(dialog, "SettingsDialog.Ai");
+                    dialog.ShowPage((int)SettingsPage.About);
+                    Application.DoEvents();
+                    Render(dialog, Path.Combine(output, "settings-about-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "SettingsDialog.About");
                 }
 
                 using (var dialog = new HistoryDialog("毕业论文.docx", graph, true, items[0].Id, "main",

@@ -20,6 +20,8 @@ pub const MAX_REMINDER_MINUTES: u32 = 24 * 60;
 pub struct Settings {
     /// `"auto"` (follow the operating system) or a language code from [`i18n::LANGUAGES`].
     pub language: String,
+    /// `"auto"` (follow Office / OS), `"light"`, or `"dark"`.
+    pub theme: String,
     pub author: Author,
     pub ai: Ai,
     pub updates: Updates,
@@ -40,14 +42,30 @@ pub struct Ai {
     pub model: String,
     /// `"detailed"` or `"concise"`.
     pub style: String,
+    /// `"auto"` (follow UI language), `"zh-CN"`, or `"en"`.
+    pub language: String,
+    /// Optional extra user instruction appended to the system prompt.
+    pub extra_prompt: String,
     /// Protected form from [`secret::protect`], never the key itself.
     pub api_key: String,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Updates {
     pub beta: bool,
+    #[serde(default = "default_true")]
+    pub auto_check: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates { beta: false, auto_check: true }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -61,6 +79,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             language: "auto".into(),
+            theme: "auto".into(),
             author: Author::default(),
             ai: Ai::default(),
             updates: Updates::default(),
@@ -71,7 +90,14 @@ impl Default for Settings {
 
 impl Default for Ai {
     fn default() -> Self {
-        Ai { base_url: String::new(), model: String::new(), style: "detailed".into(), api_key: String::new() }
+        Ai {
+            base_url: String::new(),
+            model: String::new(),
+            style: "detailed".into(),
+            language: "auto".into(),
+            extra_prompt: String::new(),
+            api_key: String::new(),
+        }
     }
 }
 
@@ -86,7 +112,9 @@ impl Default for Reminder {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SettingsPatch {
+    pub reset: bool,
     pub language: Option<String>,
+    pub theme: Option<String>,
     pub author: Option<AuthorPatch>,
     pub ai: Option<AiPatch>,
     pub updates: Option<UpdatesPatch>,
@@ -106,6 +134,8 @@ pub struct AiPatch {
     pub base_url: Option<String>,
     pub model: Option<String>,
     pub style: Option<String>,
+    pub language: Option<String>,
+    pub extra_prompt: Option<String>,
     pub api_key: Option<String>,
     pub clear: bool,
 }
@@ -114,6 +144,7 @@ pub struct AiPatch {
 #[serde(rename_all = "camelCase", default)]
 pub struct UpdatesPatch {
     pub beta: Option<bool>,
+    pub auto_check: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -171,13 +202,20 @@ impl SettingsStore {
 
     pub fn update(&self, patch: &SettingsPatch) -> Result<Value> {
         let mut guard = self.current.lock().unwrap_or_else(|p| p.into_inner());
-        let mut next = guard.clone();
+        let mut next = if patch.reset { Settings::default() } else { guard.clone() };
         if let Some(language) = &patch.language {
             let language = language.trim();
             if !language.eq_ignore_ascii_case("auto") && !i18n::LANGUAGES.contains(&language) {
                 return Err(Error::invalid(t!("settings.badLanguage", language)));
             }
             next.language = if language.eq_ignore_ascii_case("auto") { "auto".into() } else { language.into() };
+        }
+        if let Some(theme) = &patch.theme {
+            let normalized = theme.trim().to_ascii_lowercase();
+            if normalized != "auto" && normalized != "light" && normalized != "dark" {
+                return Err(Error::invalid(t!("settings.badTheme", theme)));
+            }
+            next.theme = normalized;
         }
         if let Some(author) = &patch.author {
             if let Some(name) = &author.name {
@@ -211,6 +249,16 @@ impl SettingsStore {
                 }
                 next.ai.style = style.clone();
             }
+            if let Some(ai_lang) = &ai.language {
+                let ai_lang = ai_lang.trim();
+                if !ai_lang.eq_ignore_ascii_case("auto") && !i18n::LANGUAGES.contains(&ai_lang) {
+                    return Err(Error::invalid(t!("settings.badAiLanguage", language = ai_lang)));
+                }
+                next.ai.language = if ai_lang.eq_ignore_ascii_case("auto") { "auto".into() } else { ai_lang.into() };
+            }
+            if let Some(extra) = &ai.extra_prompt {
+                next.ai.extra_prompt = extra.trim().chars().take(500).collect();
+            }
             if let Some(key) = &ai.api_key {
                 next.ai.api_key = secret::protect(key.trim())?;
             }
@@ -218,6 +266,9 @@ impl SettingsStore {
         if let Some(updates) = &patch.updates {
             if let Some(beta) = updates.beta {
                 next.updates.beta = beta;
+            }
+            if let Some(auto_check) = updates.auto_check {
+                next.updates.auto_check = auto_check;
             }
         }
         if let Some(reminder) = &patch.reminder {
@@ -273,6 +324,7 @@ impl SettingsStore {
 fn view(settings: &Settings) -> Value {
     json!({
         "language": settings.language,
+        "theme": settings.theme,
         "effectiveLanguage": i18n::language(),
         "languages": i18n::LANGUAGES,
         "author": { "name": settings.author.name, "email": settings.author.email },
@@ -280,9 +332,14 @@ fn view(settings: &Settings) -> Value {
             "baseUrl": settings.ai.base_url,
             "model": settings.ai.model,
             "style": settings.ai.style,
+            "language": settings.ai.language,
+            "extraPrompt": settings.ai.extra_prompt,
             "hasApiKey": !settings.ai.api_key.is_empty(),
         },
-        "updates": { "beta": settings.updates.beta },
+        "updates": {
+            "beta": settings.updates.beta,
+            "autoCheck": settings.updates.auto_check,
+        },
         "reminder": {
             "enabled": settings.reminder.enabled,
             "minutes": settings.reminder.minutes,
@@ -364,10 +421,27 @@ mod tests {
         assert_eq!(other.view()["updates"]["beta"], true);
 
         // Partial updates keep the rest; an empty key removes it.
-        store.update(&patch(json!({ "ai": { "apiKey": "" }, "author": { "name": "" } }))).unwrap();
+        store.update(&patch(json!({
+            "theme": "dark",
+            "ai": { "apiKey": "", "language": "en", "extraPrompt": "Mention section numbers." },
+            "updates": { "autoCheck": false },
+            "author": { "name": "" }
+        }))).unwrap();
+        assert_eq!(store.view()["theme"], "dark");
         assert_eq!(store.view()["ai"]["hasApiKey"], false);
         assert_eq!(store.view()["ai"]["model"], "deepseek-chat");
+        assert_eq!(store.view()["ai"]["language"], "en");
+        assert_eq!(store.view()["ai"]["extraPrompt"], "Mention section numbers.");
+        assert_eq!(store.view()["updates"]["autoCheck"], false);
         assert_eq!(store.identity("Word User"), "Word User <zhang@example.com>");
+
+        // Reset restores defaults cleanly.
+        let reset = store.update(&patch(json!({ "reset": true }))).unwrap();
+        assert_eq!(reset["theme"], "auto");
+        assert_eq!(reset["updates"]["autoCheck"], true);
+        assert_eq!(reset["updates"]["beta"], false);
+        assert_eq!(reset["ai"]["language"], "auto");
+        assert_eq!(reset["ai"]["extraPrompt"], "");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -377,7 +451,9 @@ mod tests {
         assert!(store.update(&patch(json!({ "author": { "email": "not-an-email" } }))).is_err());
         assert!(store.update(&patch(json!({ "reminder": { "minutes": 1 } }))).is_err());
         assert!(store.update(&patch(json!({ "language": "xx" }))).is_err());
+        assert!(store.update(&patch(json!({ "theme": "neon" }))).is_err());
         assert!(store.update(&patch(json!({ "ai": { "baseUrl": "ftp://x" } }))).is_err());
+        assert!(store.update(&patch(json!({ "ai": { "language": "fr" } }))).is_err());
         let mut body = json!({ "document": "a.docx", "author": "Word User" });
         store.apply_identity(&mut body);
         assert_eq!(body["author"], "Word User");

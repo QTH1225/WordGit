@@ -7,7 +7,9 @@ param(
     [string]$SetupExecutable,
     [string]$DataDirectory,
     # A MinGit ZIP downloaded beforehand, for machines without internet access.
-    [string]$GitArchive
+    [string]$GitArchive,
+    # Initial interface language saved to settings.json: auto, zh-CN, or en. Empty keeps any existing choice.
+    [string]$Language
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -333,6 +335,27 @@ function Remove-WordGitFiles([string]$InstallDirectory) {
     }
 }
 
+function Set-WordGitLanguage([string]$InstallDirectory, [string]$Language) {
+    if (-not $Language) { return }
+    $normalized = $Language.Trim()
+    if ($normalized -notin @('auto', 'zh-CN', 'en')) { throw "不支持的界面语言：$Language" }
+    $root = Split-Path -Parent (Assert-WordGitAppDirectory $InstallDirectory)
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    $settingsPath = Join-Path $root 'settings.json'
+    $settings = [ordered]@{}
+    if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
+        try {
+            $parsed = Get-Content -LiteralPath $settingsPath -Encoding UTF8 -Raw | ConvertFrom-Json
+            if ($parsed -is [PSCustomObject]) {
+                foreach ($prop in $parsed.PSObject.Properties) { $settings[$prop.Name] = $prop.Value }
+            }
+        } catch { }
+    }
+    $settings['language'] = $normalized
+    $json = $settings | ConvertTo-Json -Depth 10
+    [IO.File]::WriteAllText($settingsPath, $json + "`n", [Text.UTF8Encoding]::new($false))
+}
+
 function Register-WordGitProgram($Base, [string]$InstallDirectory, [string]$Version) {
     $destination = Assert-WordGitAppDirectory $InstallDirectory
     $program = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\WordGit'
@@ -398,24 +421,44 @@ if ($Plan) {
         WordRunning = [bool](Get-Process -Name WINWORD -ErrorAction SilentlyContinue); Scope = 'CurrentUser' } | ConvertTo-Json
     return
 }
-Write-Output "Microsoft Word：$($environmentInfo.WordBits) 位"
-if ($environmentInfo.GitPath) { Write-Output "Git：$($environmentInfo.GitVersion)（系统已安装）" }
-elseif ($GitArchive) { Write-Output 'Git：将从所选压缩包安装 MinGit' }
-else { Write-Output 'Git：未找到 2.46 以上版本，安装时将自动下载 MinGit（约 50 MB）' }
-if ($GitArchive -and -not (Test-Path -LiteralPath $GitArchive -PathType Leaf)) { throw "找不到 Git 压缩包：$GitArchive" }
-Write-Output '.NET Framework：4.8 或更新版本'
-Write-Output "WordGit：$version"
-if ($CheckOnly) { Write-Output '环境和安装文件检查通过。'; return }
-if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) { throw '请先保存并关闭所有 Word 窗口，再安装或更新 WordGit。' }
-if (Get-Process -Name wps -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }) {
-    throw '请先保存并关闭所有 WPS 文字窗口，再安装或更新 WordGit。'
+$useEnglish = $false
+if ($Language -eq 'en') { $useEnglish = $true }
+elseif ($Language -eq 'zh-CN') { $useEnglish = $false }
+elseif ($Language -eq 'auto') { $useEnglish = -not [Globalization.CultureInfo]::CurrentUICulture.Name.StartsWith('zh', [StringComparison]::OrdinalIgnoreCase) }
+if ($useEnglish) {
+    Write-Output "Microsoft Word: $($environmentInfo.WordBits)-bit"
+    if ($environmentInfo.GitPath) { Write-Output "Git: $($environmentInfo.GitVersion) (system installed)" }
+    elseif ($GitArchive) { Write-Output 'Git: will install MinGit from the selected archive' }
+    else { Write-Output 'Git: no Git 2.46+ found; MinGit (~50 MB) will be downloaded during installation' }
+    if ($GitArchive -and -not (Test-Path -LiteralPath $GitArchive -PathType Leaf)) { throw "Git archive not found: $GitArchive" }
+    Write-Output '.NET Framework: 4.8 or later'
+    Write-Output "WordGit: $version"
+    if ($CheckOnly) { Write-Output 'Environment and package check passed.'; return }
+    if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) { throw 'Please save and close all Microsoft Word windows before installing or updating WordGit.' }
+    if (Get-Process -Name wps -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }) {
+        throw 'Please save and close all WPS Writer windows before installing or updating WordGit.'
+    }
+} else {
+    Write-Output "Microsoft Word：$($environmentInfo.WordBits) 位"
+    if ($environmentInfo.GitPath) { Write-Output "Git：$($environmentInfo.GitVersion)（系统已安装）" }
+    elseif ($GitArchive) { Write-Output 'Git：将从所选压缩包安装 MinGit' }
+    else { Write-Output 'Git：未找到 2.46 以上版本，安装时将自动下载 MinGit（约 50 MB）' }
+    if ($GitArchive -and -not (Test-Path -LiteralPath $GitArchive -PathType Leaf)) { throw "找不到 Git 压缩包：$GitArchive" }
+    Write-Output '.NET Framework：4.8 或更新版本'
+    Write-Output "WordGit：$version"
+    if ($CheckOnly) { Write-Output '环境和安装文件检查通过。'; return }
+    if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) { throw '请先保存并关闭所有 Word 窗口，再安装或更新 WordGit。' }
+    if (Get-Process -Name wps -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }) {
+        throw '请先保存并关闭所有 WPS 文字窗口，再安装或更新 WordGit。'
+    }
 }
 if (-not $SetupExecutable) { $SetupExecutable = Join-Path $sourceRoot 'WordGit.Setup.exe' }
 Stop-WordGitKernel $installDir
+if ($Language) { Set-WordGitLanguage $installDir $Language }
 if ($DataDirectory) {
     try {
         & (Join-Path $sourceRoot 'bin\wordgit.exe') data-directory $DataDirectory
-        if ($LASTEXITCODE -ne 0) { throw '数据目录迁移未完成。' }
+        if ($LASTEXITCODE -ne 0) { throw $(if ($useEnglish) { 'Data directory migration did not complete.' } else { '数据目录迁移未完成。' }) }
     } catch {
         Start-WordGitKernel (Join-Path $installDir 'wordgit.exe')
         throw
@@ -436,7 +479,12 @@ Get-ChildItem -LiteralPath $installDir -File | Where-Object {
     $_.Name -match '^WordGit\.\d+\.\d+\.\d+\.\d+\.[A-Fa-f0-9]{12}\.dll$' -and $_.FullName -ne $installed
 } | ForEach-Object {
     $obsolete = $_.Name
-    try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { Write-Output "保留仍在使用的旧组件：$obsolete" }
+    try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { Write-Output $(if ($useEnglish) { "Kept previous component still in use: $obsolete" } else { "保留仍在使用的旧组件：$obsolete" }) }
 }
-Write-Output '安装完成。重新打开 Word，即可在顶部看到 WordGit 选项卡。'
-Write-Output '升级保留原有版本历史。卸载入口位于 Windows 设置的应用列表中。'
+if ($useEnglish) {
+    Write-Output 'Installation complete. Reopen Word to see the WordGit tab at the top.'
+    Write-Output 'Existing version history is preserved on upgrade. You can uninstall from Windows Settings > Apps.'
+} else {
+    Write-Output '安装完成。重新打开 Word，即可在顶部看到 WordGit 选项卡。'
+    Write-Output '升级保留原有版本历史。卸载入口位于 Windows 设置的应用列表中。'
+}

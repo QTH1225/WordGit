@@ -24,6 +24,15 @@ namespace WordGit
             }
         }
 
+        internal static bool AutoCheck
+        {
+            get
+            {
+                var settings = SharedSettings.Current;
+                return settings == null || settings.AutoCheckUpdates;
+            }
+        }
+
         // The beta choice older versions kept in the registry (migrated by SharedSettings), or null.
         internal static bool? LegacyIncludeBeta()
         {

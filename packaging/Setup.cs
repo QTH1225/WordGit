@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -52,7 +53,7 @@ namespace WordGitSetup
             return fallback ?? Control.DefaultFont;
         }
 
-        internal static void Apply(Form form, Button primaryButton, Label mutedLabel = null)
+        internal static void Apply(Form form, Button primaryButton, params Label[] mutedLabels)
         {
             var dark = IsSystemDark();
             var canvas = dark ? Color.FromArgb(30, 30, 30) : Color.FromArgb(245, 247, 250);
@@ -72,10 +73,11 @@ namespace WordGitSetup
             form.Shown += (sender, args) => ApplyTitleBar(form, dark);
             if (form.IsHandleCreated) ApplyTitleBar(form, dark);
 
-            ApplyTree(form, primaryButton, mutedLabel, dark, canvas, surface, ink, muted, accent, primaryBg, primaryHover, btnBg, btnHover, btnBorder);
+            var mutedSet = new HashSet<Label>(mutedLabels == null ? new Label[0] : mutedLabels.Where(item => item != null));
+            ApplyTree(form, primaryButton, mutedSet, dark, canvas, surface, ink, muted, accent, primaryBg, primaryHover, btnBg, btnHover, btnBorder);
         }
 
-        private static void ApplyTree(Control parent, Button primaryButton, Label mutedLabel, bool dark,
+        private static void ApplyTree(Control parent, Button primaryButton, HashSet<Label> mutedLabels, bool dark,
             Color canvas, Color surface, Color ink, Color muted, Color accent,
             Color primaryBg, Color primaryHover, Color btnBg, Color btnHover, Color btnBorder)
         {
@@ -124,7 +126,7 @@ namespace WordGitSetup
                     var label = (Label)child;
                     label.UseCompatibleTextRendering = false;
                     label.BackColor = Color.Transparent;
-                    label.ForeColor = ReferenceEquals(label, mutedLabel) ? muted : ink;
+                    label.ForeColor = mutedLabels.Contains(label) ? muted : ink;
                 }
                 else if (child is CheckBox)
                 {
@@ -132,6 +134,16 @@ namespace WordGitSetup
                     check.UseCompatibleTextRendering = false;
                     check.BackColor = Color.Transparent;
                     check.ForeColor = ink;
+                }
+                else if (child is SetupComboBox)
+                {
+                    ((SetupComboBox)child).ApplyTheme(dark, surface, btnBg, btnBorder, ink);
+                }
+                else if (child is ComboBox)
+                {
+                    var combo = (ComboBox)child;
+                    combo.BackColor = surface;
+                    combo.ForeColor = ink;
                 }
                 else if (child is TextBoxBase)
                 {
@@ -148,7 +160,7 @@ namespace WordGitSetup
                 }
 
                 if (child.HasChildren)
-                    ApplyTree(child, primaryButton, mutedLabel, dark, canvas, surface, ink, muted, accent, primaryBg, primaryHover, btnBg, btnHover, btnBorder);
+                    ApplyTree(child, primaryButton, mutedLabels, dark, canvas, surface, ink, muted, accent, primaryBg, primaryHover, btnBg, btnHover, btnBorder);
             }
         }
 
@@ -181,6 +193,73 @@ namespace WordGitSetup
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
     }
+
+    internal sealed class SetupComboBox : ComboBox
+    {
+        private const int WM_PAINT = 0x000F;
+        private const int WM_PRINT = 0x0317;
+        private const int WM_PRINTCLIENT = 0x0318;
+        private bool dark;
+        private Color bg = Color.White, border = Color.Gray, fg = Color.Black;
+
+        internal void ApplyTheme(bool isDark, Color surface, Color buttonBg, Color buttonBorder, Color ink)
+        {
+            dark = isDark;
+            bg = isDark ? buttonBg : surface;
+            border = buttonBorder;
+            fg = ink;
+            BackColor = isDark ? surface : Color.White;
+            ForeColor = ink;
+            Invalidate();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (!dark) return;
+            if (m.Msg == WM_PAINT)
+            {
+                using (var graphics = Graphics.FromHwnd(Handle))
+                    PaintDarkSurface(graphics);
+            }
+            else if ((m.Msg == WM_PRINT || m.Msg == WM_PRINTCLIENT) && m.WParam != IntPtr.Zero)
+            {
+                try
+                {
+                    using (var graphics = Graphics.FromHdc(m.WParam))
+                        PaintDarkSurface(graphics);
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private void PaintDarkSurface(Graphics graphics)
+        {
+            var fillBg = Enabled ? bg : Color.FromArgb(44, 44, 44);
+            var frame = Enabled ? border : Color.FromArgb(66, 66, 66);
+            var textFg = Enabled ? fg : Color.FromArgb(128, 134, 142);
+            using (var fill = new SolidBrush(fillBg))
+                graphics.FillRectangle(fill, 0, 0, Width, Height);
+            using (var pen = new Pen(frame))
+                graphics.DrawRectangle(pen, 0, 0, Math.Max(0, Width - 1), Math.Max(0, Height - 1));
+            var arrowWidth = SystemInformation.VerticalScrollBarWidth;
+            var textRect = new Rectangle(6, 0, Math.Max(0, Width - arrowWidth - 8), Height);
+            var text = SelectedItem == null ? "" : GetItemText(SelectedItem);
+            TextRenderer.DrawText(graphics, text, Font, textRect, textFg,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            var cx = Width - arrowWidth / 2f - 1f;
+            var cy = Height / 2f;
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var arrowPen = new Pen(textFg, 1.4f))
+                graphics.DrawLines(arrowPen, new[]
+                {
+                    new PointF(cx - 3.5f, cy - 1.5f),
+                    new PointF(cx, cy + 2f),
+                    new PointF(cx + 3.5f, cy - 1.5f)
+                });
+        }
+    }
+
     internal sealed class PackageFile
     {
         public string Path { get; set; }
@@ -240,7 +319,8 @@ namespace WordGitSetup
                     }
                     if (!String.Equals(Hash(target), file.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("文件校验失败：" + file.Path);
                 }
-                if (!names.Contains(InstallDisclaimer.DocumentPath)) throw new InvalidDataException("安装免责声明缺失。");
+                if (!names.Contains(InstallDisclaimer.DocumentPath) || !names.Contains(InstallDisclaimer.EnglishDocumentPath))
+                    throw new InvalidDataException("安装免责声明缺失。");
                 File.WriteAllText(System.IO.Path.Combine(result.Root, "manifest.json"), json, new UTF8Encoding(true));
                 var identity = AssemblyName.GetAssemblyName(System.IO.Path.Combine(result.Root, "bin", "WordGit.dll"));
                 if (identity.Name != "WordGit" || identity.Version.ToString() != result.Manifest.Version) throw new InvalidDataException("安装包版本不一致。");
@@ -252,7 +332,7 @@ namespace WordGitSetup
             catch { result.Dispose(); throw; }
         }
 
-        public ScriptResult Run(string mode, string dataDirectory = null, string gitArchive = null, Action<string> onLine = null)
+        public ScriptResult Run(string mode, string dataDirectory = null, string gitArchive = null, Action<string> onLine = null, string language = null)
         {
             var executable = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
             var script = System.IO.Path.Combine(Root, "install.ps1");
@@ -260,6 +340,7 @@ namespace WordGitSetup
             if (!String.IsNullOrEmpty(mode)) arguments += " " + mode;
             if (!String.IsNullOrEmpty(dataDirectory)) arguments += " -DataDirectory " + Quote(dataDirectory);
             if (!String.IsNullOrEmpty(gitArchive)) arguments += " -GitArchive " + Quote(gitArchive);
+            if (!String.IsNullOrEmpty(language)) arguments += " -Language " + Quote(language);
             arguments += " -SetupExecutable " + Quote(Assembly.GetExecutingAssembly().Location);
             var start = new ProcessStartInfo(executable, arguments) {
                 UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
@@ -321,23 +402,46 @@ namespace WordGitSetup
 
     internal sealed class SetupForm : Form
     {
+        private sealed class LanguageChoice
+        {
+            internal readonly string Code;
+            internal readonly string Label;
+            internal LanguageChoice(string code, string label) { Code = code; Label = label; }
+            public override string ToString() { return Label; }
+        }
+
         private readonly Payload payload;
+        private readonly bool uninstallMode;
+        private readonly Label subtitle = new Label { AutoSize = true, Margin = new Padding(0, 10, 0, 10) };
+        private readonly Label languageLabel = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 4, 6, 0) };
+        private readonly ComboBox languagePicker = new SetupComboBox
+        {
+            Name = "setupLanguage",
+            AccessibleName = "界面语言",
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 148,
+            Margin = new Padding(0, 1, 0, 0)
+        };
+        private readonly LinkLabel offlineGit = new LinkLabel { AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
+        private readonly LinkLabel dotnetLink = new LinkLabel { AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
+        private readonly Label locationLabel = new Label { AutoSize = true };
+        private readonly Label locationHint = new Label { AutoSize = true };
         private readonly TextBox log = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
-        private readonly Button install = new Button { Text = "安装 / 更新", AutoSize = true };
-        private readonly Button uninstall = new Button { Text = "卸载", AutoSize = true };
-        private readonly Button check = new Button { Text = "检查环境", AutoSize = true };
-        private readonly Button close = new Button { Text = "关闭", AutoSize = true };
-        private readonly Button browse = new Button { Text = "浏览…", AutoSize = true };
-        private readonly TextBox dataDirectory = new TextBox { Dock = DockStyle.Fill, AccessibleName = "数据目录" };
+        private readonly Button install = new Button { Name = "installButton", AutoSize = true };
+        private readonly Button uninstall = new Button { Name = "uninstallButton", AutoSize = true };
+        private readonly Button check = new Button { Name = "checkButton", AutoSize = true };
+        private readonly Button close = new Button { Name = "closeButton", AutoSize = true };
+        private readonly Button browse = new Button { Name = "browseButton", AutoSize = true };
+        private readonly TextBox dataDirectory = new TextBox { Name = "dataDirectory", Dock = DockStyle.Fill, AccessibleName = "数据目录" };
         private readonly ProgressBar progress = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Style = ProgressBarStyle.Marquee };
-        private bool busy, waitingForEditors, removed;
+        private bool busy, waitingForEditors, removed, logIsInitialStatus;
         private CancellationTokenSource waitCancel;
         private string gitArchive;
 
-        public SetupForm(Payload payload, bool uninstallMode, bool checkEnvironment = true)
+        public SetupForm(Payload payload, bool uninstallMode, bool checkEnvironment = true, string initialLanguage = null)
         {
             this.payload = payload;
-            Text = "WordGit 安装与维护";
+            this.uninstallMode = uninstallMode;
             Font = SetupTheme.CreateUiFont();
             AutoScaleMode = AutoScaleMode.Font;
             try
@@ -359,41 +463,80 @@ namespace WordGitSetup
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(layout);
-            layout.Controls.Add(new Label { Text = "WordGit " + new Version(payload.Manifest.Version).ToString(3), Font = new Font(Font.FontFamily, 20, FontStyle.Bold), AutoSize = true }, 0, 0);
-            layout.Controls.Add(new Label { Text = "适用于 Microsoft Word 和 WPS 文字。\r\n安装、更新或卸载前，请保存并关闭编辑器。", AutoSize = true, Margin = new Padding(0, 10, 0, 10) }, 0, 1);
+
+            // Header row: WordGit version on the left, live language selector on the right.
+            var header = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            header.Controls.Add(new Label
+            {
+                Text = "WordGit " + new Version(payload.Manifest.Version).ToString(3),
+                Font = new Font(Font.FontFamily, 20, FontStyle.Bold),
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0)
+            }, 0, 0);
+
+            var langRow = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false,
+                Anchor = AnchorStyles.Right,
+                Margin = new Padding(8, 6, 0, 0)
+            };
+            languagePicker.Items.Add(new LanguageChoice("auto", "跟随系统 / Auto"));
+            languagePicker.Items.Add(new LanguageChoice("zh-CN", "简体中文"));
+            languagePicker.Items.Add(new LanguageChoice("en", "English"));
+            var initial = String.IsNullOrEmpty(initialLanguage) ? CurrentLanguageSetting() : initialLanguage;
+            languagePicker.SelectedIndex = IndexOfLanguage(initial);
+            languagePicker.SelectedIndexChanged += (sender, args) => ApplyLanguage();
+            langRow.Controls.Add(languageLabel);
+            langRow.Controls.Add(languagePicker);
+            header.Controls.Add(langRow, 1, 0);
+            layout.Controls.Add(header, 0, 0);
+
+            layout.Controls.Add(subtitle, 0, 1);
+
             var links = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10) };
             // Git is downloaded during installation when the computer has no Git 2.46+; offline
             // machines can point to a MinGit ZIP fetched elsewhere.
-            var offlineGit = new LinkLabel { Text = "离线安装 Git（选择 MinGit 压缩包）…", AutoSize = true, Margin = new Padding(0, 0, 16, 0), Visible = !uninstallMode };
-            offlineGit.LinkClicked += (sender, args) => ChooseGitArchive(offlineGit);
+            offlineGit.Visible = !uninstallMode;
+            offlineGit.LinkClicked += (sender, args) => ChooseGitArchive();
             links.Controls.Add(offlineGit);
-            AddLink(links, "下载 .NET Framework 4.8", "https://dotnet.microsoft.com/download/dotnet-framework/net48");
+            dotnetLink.LinkClicked += (sender, args) => Process.Start(new ProcessStartInfo("https://dotnet.microsoft.com/download/dotnet-framework/net48") { UseShellExecute = true });
+            links.Controls.Add(dotnetLink);
             layout.Controls.Add(links, 0, 2);
+
             var current = CurrentDataDirectory();
             dataDirectory.Text = current;
-            var location = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3,
-                Margin = new Padding(0, 0, 0, 10), Visible = !uninstallMode };
+            var location = new TableLayoutPanel
+            {
+                AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3,
+                Margin = new Padding(0, 0, 0, 10), Visible = !uninstallMode
+            };
             location.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var locationLabel = new Label { Text = "数据目录", AutoSize = true };
-            var locationHint = new Label { Text = "更改位置会迁移已有提交历史。", AutoSize = true };
             location.Controls.Add(locationLabel, 0, 0);
             location.Controls.Add(dataDirectory, 0, 1);
             location.Controls.Add(browse, 1, 1);
             location.Controls.Add(locationHint, 0, 2);
             location.SetColumnSpan(locationHint, 2);
             layout.Controls.Add(location, 0, 3);
-            log.Text = uninstallMode ? "点击“卸载”移除插件，版本历史和审阅稿会保留。" : "正在检查运行环境和安装文件……";
+
+            logIsInitialStatus = true;
             layout.Controls.Add(log, 0, 4);
             layout.Controls.Add(progress, 0, 5);
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0), WrapContents = true };
             foreach (var button in new[] { install, uninstall, check, close }) { button.Padding = new Padding(8, 3, 8, 3); buttons.Controls.Add(button); }
             layout.Controls.Add(buttons, 0, 6);
+
             install.Click += (sender, args) =>
             {
                 var selected = dataDirectory.Text.Trim();
                 if (!uninstallMode && selected.Length == 0) { dataDirectory.Focus(); return; }
-                using (var disclaimer = new InstallDisclaimer(payload.Root))
+                using (var disclaimer = new InstallDisclaimer(payload.Root, IsEnglish))
                 {
                     if (disclaimer.ShowDialog(this) != DialogResult.OK)
                     {
@@ -429,9 +572,68 @@ namespace WordGitSetup
                 if (waitCancel != null) { waitCancel.Cancel(); waitCancel.Dispose(); waitCancel = null; }
                 if (removed) Program.ScheduleCleanup();
             };
-            SetupTheme.Apply(this, uninstallMode ? uninstall : install, locationHint);
+
+            ApplyLanguage();
+            SetupTheme.Apply(this, uninstallMode ? uninstall : install, locationHint, languageLabel);
             Load += (sender, args) => FitToContent(layout);
             if (!uninstallMode && checkEnvironment) Shown += (sender, args) => Run("-CheckOnly");
+        }
+
+        internal string SelectedLanguageCode
+        {
+            get
+            {
+                var choice = languagePicker.SelectedItem as LanguageChoice;
+                return choice == null ? "auto" : choice.Code;
+            }
+        }
+
+        internal bool IsEnglish
+        {
+            get
+            {
+                var code = SelectedLanguageCode;
+                if (String.Equals(code, "en", StringComparison.OrdinalIgnoreCase)) return true;
+                if (String.Equals(code, "zh-CN", StringComparison.OrdinalIgnoreCase)) return false;
+                return !CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        private int IndexOfLanguage(string code)
+        {
+            for (var i = 0; i < languagePicker.Items.Count; i++)
+            {
+                var choice = languagePicker.Items[i] as LanguageChoice;
+                if (choice != null && String.Equals(choice.Code, code, StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            return 0;
+        }
+
+        private void ApplyLanguage()
+        {
+            var en = IsEnglish;
+            Text = en ? "WordGit Setup & Maintenance" : "WordGit 安装与维护";
+            languageLabel.Text = en ? "Language" : "语言";
+            subtitle.Text = en
+                ? "For Microsoft Word and WPS Writer.\r\nSave and close your editors before installing, updating, or uninstalling."
+                : "适用于 Microsoft Word 和 WPS 文字。\r\n安装、更新或卸载前，请保存并关闭编辑器。";
+            offlineGit.Text = String.IsNullOrEmpty(gitArchive)
+                ? (en ? "Install Git offline (choose MinGit archive)…" : "离线安装 Git（选择 MinGit 压缩包）…")
+                : (en ? "Offline Git: " + Path.GetFileName(gitArchive) + " (click to change)" : "离线 Git：" + Path.GetFileName(gitArchive) + "（点击更换）");
+            dotnetLink.Text = en ? "Download .NET Framework 4.8" : "下载 .NET Framework 4.8";
+            locationLabel.Text = en ? "Data directory" : "数据目录";
+            locationHint.Text = en ? "Changing this location migrates existing commit history." : "更改位置会迁移已有提交历史。";
+            browse.Text = en ? "Browse…" : "浏览…";
+            install.Text = en ? "Install / Update" : "安装 / 更新";
+            uninstall.Text = en ? "Uninstall" : "卸载";
+            check.Text = en ? "Check" : "检查环境";
+            close.Text = waitingForEditors ? (en ? "Cancel wait" : "取消等待") : (en ? "Close" : "关闭");
+            if (logIsInitialStatus && !busy)
+            {
+                log.Text = uninstallMode
+                    ? (en ? "Click \"Uninstall\" to remove the add-in. Your version history and review drafts are preserved." : "点击“卸载”移除插件，版本历史和审阅稿会保留。")
+                    : (en ? "Checking environment and installation package…" : "正在检查运行环境和安装文件……");
+            }
         }
 
         // The design size (610 x 420) is in pixels at 100 %; with larger text or display scaling the
@@ -461,11 +663,32 @@ namespace WordGitSetup
                 Location = new Point(screen.Left + Math.Max(0, (screen.Width - Width) / 2), screen.Top + Math.Max(0, (screen.Height - Height) / 2));
         }
 
-        private static string CurrentDataDirectory()
+        private static string WordGitHome()
         {
             var root = Environment.GetEnvironmentVariable("WORDGIT_HOME");
             if (String.IsNullOrEmpty(root))
                 root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WordGit");
+            return root;
+        }
+
+        private static string CurrentLanguageSetting()
+        {
+            try
+            {
+                var file = Path.Combine(WordGitHome(), "settings.json");
+                if (!File.Exists(file)) return "auto";
+                var values = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file)) as Dictionary<string, object>;
+                object lang;
+                if (values != null && values.TryGetValue("language", out lang) && lang is string && !String.IsNullOrWhiteSpace((string)lang))
+                    return ((string)lang).Trim();
+            }
+            catch (Exception) { }
+            return "auto";
+        }
+
+        private static string CurrentDataDirectory()
+        {
+            var root = WordGitHome();
             try
             {
                 var config = Path.Combine(root, "data-directory.json");
@@ -486,29 +709,35 @@ namespace WordGitSetup
 
         private void BrowseDataDirectory()
         {
-            using (var picker = new FolderBrowserDialog { Description = "选择 WordGit 数据目录", SelectedPath = dataDirectory.Text })
+            using (var picker = new FolderBrowserDialog
+            {
+                Description = IsEnglish ? "Select WordGit data directory" : "选择 WordGit 数据目录",
+                SelectedPath = dataDirectory.Text
+            })
                 if (picker.ShowDialog(this) == DialogResult.OK) dataDirectory.Text = picker.SelectedPath;
         }
 
-        private void ChooseGitArchive(LinkLabel link)
+        private void ChooseGitArchive()
         {
-            using (var picker = new OpenFileDialog { Title = "选择 MinGit 压缩包（MinGit-*-64-bit.zip）", Filter = "MinGit 压缩包 (MinGit-*.zip)|MinGit-*.zip|ZIP 文件 (*.zip)|*.zip", CheckFileExists = true })
+            var en = IsEnglish;
+            using (var picker = new OpenFileDialog
+            {
+                Title = en ? "Select MinGit archive (MinGit-*-64-bit.zip)" : "选择 MinGit 压缩包（MinGit-*-64-bit.zip）",
+                Filter = en ? "MinGit archive (MinGit-*.zip)|MinGit-*.zip|ZIP files (*.zip)|*.zip" : "MinGit 压缩包 (MinGit-*.zip)|MinGit-*.zip|ZIP 文件 (*.zip)|*.zip",
+                CheckFileExists = true
+            })
             {
                 if (picker.ShowDialog(this) != DialogResult.OK) return;
                 gitArchive = picker.FileName;
-                link.Text = "离线 Git：" + Path.GetFileName(gitArchive) + "（点击更换）";
-                log.Text = "安装时将从所选压缩包安装 Git，并校验 SHA-256；文件不对时会提示正确的下载地址。";
+                logIsInitialStatus = false;
+                ApplyLanguage();
+                log.Text = en
+                    ? "Git will be installed from the selected archive with SHA-256 verification."
+                    : "安装时将从所选压缩包安装 Git，并校验 SHA-256；文件不对时会提示正确的下载地址。";
             }
         }
 
-        private static void AddLink(FlowLayoutPanel parent, string title, string url)
-        {
-            var link = new LinkLabel { Text = title, AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
-            link.LinkClicked += (sender, args) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            parent.Controls.Add(link);
-        }
-
-        private static string[] RunningEditorNames()
+        private static string[] RunningEditorNames(bool english)
         {
             var running = new List<string>();
             try
@@ -520,7 +749,7 @@ namespace WordGitSetup
             try
             {
                 if (Process.GetProcessesByName("wps").Any(p => p.MainWindowHandle != IntPtr.Zero))
-                    running.Add("WPS 文字");
+                    running.Add(english ? "WPS Writer" : "WPS 文字");
             }
             catch (Exception) { }
             return running.ToArray();
@@ -530,52 +759,74 @@ namespace WordGitSetup
         {
             if (busy) return;
             busy = true;
+            logIsInitialStatus = false;
+            var en = IsEnglish;
+            var chosenLanguage = SelectedLanguageCode;
             foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = false;
-            browse.Enabled = dataDirectory.Enabled = false;
+            browse.Enabled = dataDirectory.Enabled = languagePicker.Enabled = false;
             progress.Visible = true;
             try
             {
                 if (mode == "" || mode == "-Uninstall")
                 {
-                    var editors = RunningEditorNames();
+                    var editors = RunningEditorNames(en);
                     if (editors.Length > 0)
                     {
                         waitingForEditors = true;
                         if (waitCancel != null) waitCancel.Dispose();
                         waitCancel = new CancellationTokenSource();
-                        close.Text = "取消等待";
+                        close.Text = en ? "Cancel wait" : "取消等待";
                         close.Enabled = true;
-                        var actionName = mode == "-Uninstall" ? "卸载" : "安装";
                         while (editors.Length > 0)
                         {
-                            log.Text = "检测到以下编辑器正在运行：" + String.Join("、", editors) +
-                                "。\r\n请先保存文档并关闭所有窗口，关闭后将自动继续" + actionName + "……";
+                            if (en)
+                            {
+                                var verb = mode == "-Uninstall" ? "uninstallation" : "installation";
+                                log.Text = "Running editor(s) detected: " + String.Join(", ", editors) +
+                                    ".\r\nSave your documents and close all windows; " + verb + " will continue automatically…";
+                            }
+                            else
+                            {
+                                var actionName = mode == "-Uninstall" ? "卸载" : "安装";
+                                log.Text = "检测到以下编辑器正在运行：" + String.Join("、", editors) +
+                                    "。\r\n请先保存文档并关闭所有窗口，关闭后将自动继续" + actionName + "……";
+                            }
                             await Task.Delay(750, waitCancel.Token);
-                            editors = RunningEditorNames();
+                            editors = RunningEditorNames(en);
                         }
                         waitingForEditors = false;
-                        close.Text = "关闭";
+                        close.Text = en ? "Close" : "关闭";
                         close.Enabled = false;
                     }
                 }
-                log.Text = mode == "-Uninstall" ? "正在卸载插件，保留版本历史……" : mode == "-CheckOnly" ? "正在检查运行环境……" : "正在安装 WordGit……";
+                log.Text = mode == "-Uninstall"
+                    ? (en ? "Uninstalling add-in while preserving version history…" : "正在卸载插件，保留版本历史……")
+                    : mode == "-CheckOnly"
+                        ? (en ? "Checking environment…" : "正在检查运行环境……")
+                        : (en ? "Installing WordGit…" : "正在安装 WordGit……");
                 var archive = mode == "" ? gitArchive : null;
+                var languageArg = mode == "-Uninstall" ? null : chosenLanguage;
                 Action<string> append = line =>
                 {
                     if (IsDisposed) return;
                     try { BeginInvoke(new Action(() => { if (!IsDisposed) log.AppendText("\r\n" + line); })); }
                     catch (InvalidOperationException) { }
                 };
-                var result = await Task.Run(() => payload.Run(mode, selectedDirectory, archive, append));
+                var result = await Task.Run(() => payload.Run(mode, selectedDirectory, archive, append, languageArg));
                 removed = result.Code == 0 && mode == "-Uninstall" || removed && mode == "-CheckOnly";
                 log.Text = result.Output.Trim();
-                if (result.Code != 0) log.AppendText("\r\n\r\n操作未完成。请根据上面的提示处理后重试。");
+                if (result.Code != 0)
+                    log.AppendText(en ? "\r\n\r\nOperation did not complete. Review the details above and try again." : "\r\n\r\n操作未完成。请根据上面的提示处理后重试。");
             }
             catch (OperationCanceledException)
             {
-                if (!IsDisposed) log.Text = "已取消等待。保存并关闭编辑器后可随时重试。";
+                if (!IsDisposed)
+                    log.Text = en ? "Waiting cancelled. Save and close your editors, then try again." : "已取消等待。保存并关闭编辑器后可随时重试。";
             }
-            catch (Exception error) { if (!IsDisposed) log.Text = "操作未完成：" + error.Message; }
+            catch (Exception error)
+            {
+                if (!IsDisposed) log.Text = (en ? "Operation failed: " : "操作未完成：") + error.Message;
+            }
             finally
             {
                 waitingForEditors = false;
@@ -583,9 +834,9 @@ namespace WordGitSetup
                 if (!IsDisposed)
                 {
                     progress.Visible = false;
-                    close.Text = "关闭";
+                    ApplyLanguage();
                     foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = true;
-                    browse.Enabled = dataDirectory.Enabled = true;
+                    browse.Enabled = dataDirectory.Enabled = languagePicker.Enabled = true;
                 }
             }
         }
@@ -617,7 +868,7 @@ namespace WordGitSetup
             catch (Exception error)
             {
                 if (args.Length > 0) Console.Error.WriteLine(error.Message);
-                else MessageBox.Show(error.Message, "WordGit 安装未完成", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else MessageBox.Show(error.Message, "WordGit Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }

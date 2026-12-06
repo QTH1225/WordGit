@@ -3,30 +3,42 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace WordGit
 {
-    internal enum SettingsPage { General, Ai, Storage, Updates }
+    internal enum SettingsPage { General, Ai, Storage, Updates, About }
 
     // What the settings dialog needs from the running add-in (VersionWorkflow provides it).
     internal interface ISettingsHost
     {
+        void OnSettingsApplied();
         string DataDirectory();
         bool CanMoveDataDirectory { get; }
         // Opens the data-directory dialog and starts the migration in the background.
         void MoveDataDirectory(IWin32Window owner);
+        void OpenDataDirectory(IWin32Window owner);
+        StorageStats StorageStats();
+        CacheCleanResult CleanCache();
+        string EnvironmentSummary();
+        string GitSummary();
+        void InstallGit(IWin32Window owner);
+        Task<UpdateResult> CheckUpdatesAsync(bool includeBeta, CancellationToken token);
+        string BuildDiagnosticsReport();
         // Writes the redacted diagnostics package and returns its path.
         string ExportDiagnostics();
         void OpenLogs(IWin32Window owner);
     }
 
     // One place for every WordGit option, shared with WPS through the kernel's settings
-    // (crates/wordgit/src/settings.rs): language and commit signature, AI summary, data
-    // directory, updates and diagnostics.
+    // (crates/wordgit/src/settings.rs): language, theme and commit signature, AI summary,
+    // storage and cache maintenance, updates and diagnostics, and about/reset.
     internal sealed class SettingsDialog : Form
     {
         private static readonly Regex EmailPattern = new Regex(@"^[^\s@<>""]+@[^\s@<>""]+\.[^\s@<>"".]+$", RegexOptions.Compiled);
@@ -35,40 +47,93 @@ namespace WordGit
         // Set by the add-in when it starts; dialogs opened before that have no storage actions.
         internal static ISettingsHost Host;
 
-        private readonly AppSettings current;
+        private AppSettings current;
         private readonly ISettingsHost host;
-        private readonly ListBox navigation = new ListBox { Name = "settingsNav", Dock = DockStyle.Fill, IntegralHeight = false, Margin = new Padding(0, 0, 12, 0) };
+        private string committedThemePreference;
+        private bool applyingThemeSelection;
+
+        private readonly TableLayoutPanel root;
+        private readonly TableLayoutPanel navSidebar;
+        private readonly Panel navBrandHost;
+        private readonly Label navBrandLabel;
+        private readonly PictureBox navBrandIcon;
+        private readonly ListBox navigation = new ListBox
+        {
+            Name = "settingsNav",
+            Dock = DockStyle.Fill,
+            BorderStyle = BorderStyle.None,
+            DrawMode = DrawMode.OwnerDrawFixed,
+            IntegralHeight = false,
+            Margin = new Padding(0)
+        };
+        private readonly Panel navFooter;
+        private readonly Label navVersion;
+        private int navHoverIndex = -1;
+        private Font navBoldFont;
+        private Font brandFont;
+        private Font aboutTitleFont;
+        private Bitmap navIconBitmap;
+        private Bitmap aboutIconBitmap;
+
+        private readonly Panel pageHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
         private readonly List<Panel> pages = new List<Panel>();
         private readonly List<Label> wrapped = new List<Label>();
+        private readonly List<Label> headings = new List<Label>();
 
+        // Page 0: General & Appearance
         private readonly ComboBox languagePicker = new ThemedComboBox { Name = "settingsLanguage", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly ComboBox themePicker = new ThemedComboBox { Name = "settingsTheme", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly TextBox authorName = new TextBox { Name = "authorName", Dock = DockStyle.Top, MaxLength = 120 };
         private readonly TextBox authorEmail = new TextBox { Name = "authorEmail", Dock = DockStyle.Top, MaxLength = 200 };
         private readonly CheckBox reminderEnabled = new CheckBox { Name = "reminderEnabled", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
         private readonly ComboBox reminderMinutes = new ThemedComboBox { Name = "reminderMinutes", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
 
+        // Page 1: AI Summary
         private readonly ComboBox presetPicker = new ThemedComboBox { Name = "aiPreset", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly TextBox baseUrlBox = new TextBox { Name = "aiBaseUrl", Dock = DockStyle.Top, MaxLength = 400 };
         private readonly TextBox modelBox = new TextBox { Name = "aiModel", Dock = DockStyle.Top, MaxLength = 150 };
         private readonly TextBox apiKeyBox = new TextBox { Name = "apiKey", Dock = DockStyle.Fill, MaxLength = 400, UseSystemPasswordChar = true, AccessibleName = "API Key" };
         private readonly CheckBox showKey = new CheckBox { Name = "showApiKey", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 3, 0, 0) };
         private readonly ComboBox stylePicker = new ThemedComboBox { Name = "aiStyle", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly ComboBox aiLanguagePicker = new ThemedComboBox { Name = "aiLanguage", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly TextBox aiExtraPromptBox = new TextBox { Name = "aiExtraPrompt", Dock = DockStyle.Top, Multiline = true, ScrollBars = ScrollBars.Vertical, MaxLength = 500 };
         private Label keyKept;
         private bool clearAi, applyingPreset;
         private readonly Label testStatus = new Label { Name = "aiTestStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
         private Button testButton;
-        private System.Threading.CancellationTokenSource testCancel;
+        private CancellationTokenSource testCancel;
 
+        // Page 2: Storage & Maintenance
         private readonly TextBox dataDirectory = new TextBox { Name = "settingsDataDirectory", ReadOnly = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0) };
-        private readonly CheckBox betaUpdates = new CheckBox { Name = "betaUpdates", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        private readonly Label storageUsage = new Label { Name = "storageUsage", AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(10, 8, 10, 8), Margin = new Padding(0, 4, 0, 4) };
+        private readonly Label cacheStatus = new Label { Name = "cacheStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
+        private Button cleanCacheButton;
+        private Button refreshStorageButton;
+        private bool storageLoaded;
+
+        // Page 3: Updates & Diagnostics
+        private readonly CheckBox autoCheckUpdates = new CheckBox { Name = "autoCheckUpdates", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        private readonly CheckBox betaUpdates = new CheckBox { Name = "betaUpdates", AutoSize = true, Margin = new Padding(0, 2, 0, 4) };
+        private Button checkUpdatesButton;
+        private readonly Label updateStatus = new Label { Name = "settingsUpdateStatus", AutoSize = true, Dock = DockStyle.Top, Visible = false, Padding = new Padding(10, 7, 10, 7), Margin = new Padding(0, 6, 0, 4) };
+        private readonly Label envSummary = new Label { Name = "settingsEnvSummary", AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(10, 8, 10, 8), Margin = new Padding(0, 4, 0, 6) };
         private readonly Label diagnosticsStatus = new Label { Name = "diagnosticsStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 8, 0, 0) };
         private readonly LinkLabel openExported = new LinkLabel { Name = "openDiagnosticsFolder", AutoSize = true, Visible = false, Margin = new Padding(0, 4, 0, 0) };
         private string exportedFile;
+        private bool envLoaded;
+        private bool checkingUpdates;
+        private CancellationTokenSource updateCancel;
+
+        // Page 4: About & Reset
+        private Label aboutTitleLabel;
+        private readonly Label resetStatus = new Label { Name = "resetStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
 
         // Replaceable by tests: sends the patch and returns the saved settings.
         internal Func<Dictionary<string, object>, AppSettings> SaveSettings = SharedSettings.Save;
         // Replaceable by tests: shows a validation message (a message box by default).
         internal Action<string> Warning = null;
+        // Replaceable by tests: confirms resetting preferences to defaults.
+        internal Func<bool> ConfirmReset = null;
 
         internal AppSettings Saved { get; private set; }
 
@@ -83,6 +148,8 @@ namespace WordGit
         {
             this.current = current ?? new AppSettings();
             this.host = host;
+            committedThemePreference = PaneTheme.Preference;
+
             Text = UiText.SettingsTitle;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
@@ -91,30 +158,145 @@ namespace WordGit
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimizeBox = MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(DialogLayout.ScaleWidth(720, Font), DialogLayout.ScaleWidth(480, Font));
-            MinimumSize = new Size(DialogLayout.ScaleWidth(560, Font), DialogLayout.ScaleWidth(380, Font));
+            ClientSize = new Size(DialogLayout.ScaleWidth(760, Font), DialogLayout.ScaleWidth(520, Font));
+            MinimumSize = new Size(DialogLayout.ScaleWidth(600, Font), DialogLayout.ScaleWidth(420, Font));
 
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Padding = new Padding(14, 14, 14, 10) };
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, DialogLayout.ScaleWidth(150, Font)));
+            RebuildDerivedFonts();
+
+            root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0), Margin = new Padding(0) };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, DialogLayout.ScaleWidth(182, Font)));
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(root);
 
-            navigation.Items.AddRange(new object[] { UiText.SettingsTabGeneral, UiText.SettingsTabAi, UiText.SettingsTabStorage, UiText.SettingsTabUpdates });
-            navigation.AccessibleName = UiText.SettingsTitle;
-            root.Controls.Add(navigation, 0, 0);
+            // ---- Beautified left navigation rail ----
+            navSidebar = new TableLayoutPanel
+            {
+                Name = "settingsSidebar",
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                Padding = new Padding(10, 14, 11, 10),
+                Margin = new Padding(0)
+            };
+            navSidebar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            navSidebar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            navSidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            navSidebar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            DialogTheme.MarkSidebar(navSidebar);
+            navSidebar.Paint += PaintSidebarDivider;
+            root.Controls.Add(navSidebar, 0, 0);
 
-            var pageHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-            root.Controls.Add(pageHost, 1, 0);
+            navBrandHost = new Panel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6, 0, 6, 12), Margin = new Padding(0) };
+            DialogTheme.MarkSidebar(navBrandHost);
+            var brandRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            brandRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            brandRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            brandRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            DialogTheme.MarkSidebar(brandRow);
+            if (DialogLayout.AppIcon != null)
+            {
+                navIconBitmap = DialogLayout.AppIcon.ToBitmap();
+                navBrandIcon = new PictureBox
+                {
+                    Image = navIconBitmap,
+                    Size = new Size(20, 20),
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    Anchor = AnchorStyles.Left,
+                    Margin = new Padding(0, 1, 8, 0),
+                    BackColor = Color.Transparent
+                };
+                brandRow.Controls.Add(navBrandIcon, 0, 0);
+            }
+            navBrandLabel = new Label
+            {
+                Name = "settingsBrandTitle",
+                Text = "WordGit",
+                Font = brandFont,
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0)
+            };
+            brandRow.Controls.Add(navBrandLabel, 1, 0);
+            navBrandHost.Controls.Add(brandRow);
+            navSidebar.Controls.Add(navBrandHost, 0, 0);
+
+            navigation.ItemHeight = Math.Max(36, Font.Height + 18);
+            navigation.Items.AddRange(new object[]
+            {
+                UiText.SettingsTabGeneral,
+                UiText.SettingsTabAi,
+                UiText.SettingsTabStorage,
+                UiText.SettingsTabUpdates,
+                UiText.SettingsTabAbout
+            });
+            navigation.AccessibleName = UiText.SettingsTitle;
+            DialogTheme.MarkSidebar(navigation);
+            navigation.DrawItem += DrawNavItem;
+            navigation.MouseMove += OnNavMouseMove;
+            navigation.MouseLeave += (sender, args) =>
+            {
+                if (navHoverIndex != -1)
+                {
+                    navHoverIndex = -1;
+                    navigation.Cursor = Cursors.Default;
+                    navigation.Invalidate();
+                }
+            };
+            navSidebar.Controls.Add(navigation, 0, 1);
+
+            navFooter = new Panel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6, 10, 4, 2), Margin = new Padding(0, 6, 0, 0) };
+            DialogTheme.MarkSidebar(navFooter);
+            navFooter.Paint += (sender, args) =>
+            {
+                var theme = PaneTheme.Current();
+                using (var pen = new Pen(theme.Border))
+                    args.Graphics.DrawLine(pen, 4, 0, Math.Max(4, navFooter.Width - 5), 0);
+            };
+            navVersion = new Label
+            {
+                Name = "settingsNavVersion",
+                Text = "WordGit v" + AppInfo.DisplayVersion,
+                AutoSize = true,
+                Cursor = Cursors.Hand,
+                Margin = new Padding(0)
+            };
+            DialogTheme.MarkMuted(navVersion);
+            navVersion.Click += (sender, args) => ShowPage((int)SettingsPage.About);
+            navFooter.Controls.Add(navVersion);
+            navSidebar.Controls.Add(navFooter, 0, 2);
+
+            // ---- Right content shell (pages + footer buttons) ----
+            var contentShell = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Padding = new Padding(18, 14, 16, 12),
+                Margin = new Padding(0)
+            };
+            contentShell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            contentShell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            contentShell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.Controls.Add(contentShell, 1, 0);
+
+            contentShell.Controls.Add(pageHost, 0, 0);
             pages.Add(BuildGeneral());
             pages.Add(BuildAi());
             pages.Add(BuildStorage());
             pages.Add(BuildUpdates());
+            pages.Add(BuildAbout());
             foreach (var panel in pages) pageHost.Controls.Add(panel);
 
+            var footerBar = new Panel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(0, 10, 0, 0), Margin = new Padding(0, 6, 0, 0) };
+            footerBar.Paint += (sender, args) =>
+            {
+                var theme = PaneTheme.Current();
+                using (var pen = new Pen(theme.Border))
+                    args.Graphics.DrawLine(pen, 0, 0, footerBar.Width, 0);
+            };
             var buttons = DialogLayout.Buttons(true);
-            buttons.Margin = new Padding(0, 10, 0, 0);
+            buttons.Margin = new Padding(0);
             var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
             var save = DialogLayout.Button(UiText.SettingsSave);
@@ -123,15 +305,54 @@ namespace WordGit
             save.Click += (sender, args) => Accept();
             buttons.Controls.Add(cancel);
             buttons.Controls.Add(save);
-            root.Controls.Add(buttons, 0, 1);
-            root.SetColumnSpan(buttons, 2);
+            footerBar.Controls.Add(buttons);
+            contentShell.Controls.Add(footerBar, 0, 1);
             CancelButton = cancel;
 
             navigation.SelectedIndexChanged += (sender, args) => ShowPage(navigation.SelectedIndex);
-            navigation.SelectedIndex = (int)page;
+            navigation.SelectedIndex = Math.Max(0, Math.Min(pages.Count - 1, (int)page));
             pageHost.SizeChanged += (sender, args) => Wrap(pageHost.ClientSize.Width);
-            Shown += (sender, args) => Wrap(pageHost.ClientSize.Width);
+            Shown += (sender, args) =>
+            {
+                Wrap(pageHost.ClientSize.Width);
+                OnPageActivated(navigation.SelectedIndex);
+            };
+            FontChanged += OnDialogFontChanged;
+            FormClosed += (sender, args) =>
+            {
+                // Revert any live theme preview when closed without saving or resetting.
+                if (DialogResult != DialogResult.OK && Saved == null)
+                    PaneTheme.Preference = committedThemePreference;
+                if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); testCancel = null; }
+                if (updateCancel != null) { updateCancel.Cancel(); updateCancel.Dispose(); updateCancel = null; }
+            };
             DialogLayout.UseCrispText(this);
+        }
+
+        private void RebuildDerivedFonts()
+        {
+            var oldNav = navBoldFont;
+            var oldBrand = brandFont;
+            var oldAbout = aboutTitleFont;
+            navBoldFont = new Font(Font, FontStyle.Bold);
+            brandFont = new Font(Font.FontFamily, Font.Size + 1.5f, FontStyle.Bold);
+            aboutTitleFont = new Font(Font.FontFamily, Font.Size + 7f, FontStyle.Bold);
+            if (oldNav != null) oldNav.Dispose();
+            if (oldBrand != null) oldBrand.Dispose();
+            if (oldAbout != null) oldAbout.Dispose();
+        }
+
+        private void OnDialogFontChanged(object sender, EventArgs args)
+        {
+            RebuildDerivedFonts();
+            if (navBrandLabel != null) navBrandLabel.Font = brandFont;
+            if (aboutTitleLabel != null) aboutTitleLabel.Font = aboutTitleFont;
+            foreach (var heading in headings) heading.Font = navBoldFont;
+            navigation.ItemHeight = Math.Max(36, Font.Height + 18);
+            aiExtraPromptBox.Height = Font.Height * 3 + 12;
+            root.ColumnStyles[0].Width = DialogLayout.ScaleWidth(182, Font);
+            Wrap(pageHost.ClientSize.Width);
+            navigation.Invalidate();
         }
 
         internal void ShowPage(int index)
@@ -139,12 +360,193 @@ namespace WordGit
             if (index < 0 || index >= pages.Count) return;
             if (navigation.SelectedIndex != index) navigation.SelectedIndex = index;
             for (var i = 0; i < pages.Count; i++) pages[i].Visible = i == index;
+            navigation.Invalidate();
+            Wrap(pageHost.ClientSize.Width);
+            if (Visible) OnPageActivated(index);
+        }
+
+        private void OnPageActivated(int index)
+        {
+            if (index == (int)SettingsPage.Storage && !storageLoaded && host != null)
+            {
+                storageLoaded = true;
+                var _ = RefreshStorageStatsAsync();
+            }
+            else if (index == (int)SettingsPage.Updates && !envLoaded && host != null)
+            {
+                envLoaded = true;
+                var _ = RefreshEnvironmentAsync();
+            }
         }
 
         private void Wrap(int width)
         {
-            var limit = Math.Max(120, width - SystemInformation.VerticalScrollBarWidth - 8);
+            var limit = Math.Max(140, width - SystemInformation.VerticalScrollBarWidth - 12);
             foreach (var label in wrapped) label.MaximumSize = new Size(limit, 0);
+        }
+
+        // ---- Left navigation rail painting ----
+
+        private void PaintSidebarDivider(object sender, PaintEventArgs args)
+        {
+            var theme = PaneTheme.Current();
+            using (var pen = new Pen(theme.Border))
+                args.Graphics.DrawLine(pen, navSidebar.Width - 1, 0, navSidebar.Width - 1, navSidebar.Height);
+        }
+
+        private void OnNavMouseMove(object sender, MouseEventArgs args)
+        {
+            var index = navigation.IndexFromPoint(args.Location);
+            if (index < 0 || index >= navigation.Items.Count) index = -1;
+            if (index != navHoverIndex)
+            {
+                navHoverIndex = index;
+                navigation.Cursor = index >= 0 ? Cursors.Hand : Cursors.Default;
+                navigation.Invalidate();
+            }
+        }
+
+        private void DrawNavItem(object sender, DrawItemEventArgs args)
+        {
+            if (args.Index < 0 || args.Index >= navigation.Items.Count) return;
+            var g = args.Graphics;
+            var theme = PaneTheme.Current();
+            var bounds = args.Bounds;
+            var selected = (args.State & DrawItemState.Selected) == DrawItemState.Selected;
+            var hovered = !selected && args.Index == navHoverIndex;
+
+            using (var bg = new SolidBrush(theme.StripBg))
+                g.FillRectangle(bg, bounds);
+
+            var pill = new Rectangle(bounds.X + 1, bounds.Y + 2, Math.Max(10, bounds.Width - 3), Math.Max(10, bounds.Height - 4));
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (selected)
+            {
+                var pillBg = theme.SelectionBg;
+                using (var path = RoundedRect(pill, 6))
+                using (var fill = new SolidBrush(pillBg))
+                    g.FillPath(fill, path);
+                // Crisp 3px Fluent left accent indicator pill.
+                var barHeight = Math.Max(14, pill.Height - 14);
+                var barRect = new Rectangle(pill.X + 4, pill.Y + (pill.Height - barHeight) / 2, 3, barHeight);
+                using (var barPath = RoundedRect(barRect, 2))
+                using (var barFill = new SolidBrush(theme.Accent))
+                    g.FillPath(barFill, barPath);
+            }
+            else if (hovered)
+            {
+                var hoverBg = theme.IsDark ? Color.FromArgb(60, 60, 60) : Color.FromArgb(222, 230, 241);
+                using (var path = RoundedRect(pill, 6))
+                using (var fill = new SolidBrush(hoverBg))
+                    g.FillPath(fill, path);
+            }
+
+            var iconSize = 15f;
+            var iconX = pill.X + 14f;
+            var iconY = pill.Y + (pill.Height - iconSize) / 2f;
+            var iconColor = selected ? theme.Accent : theme.MutedInk;
+            DrawNavIcon(g, args.Index, new RectangleF(iconX, iconY, iconSize, iconSize), iconColor);
+
+            var textX = (int)Math.Ceiling(iconX + iconSize + 9f);
+            var textRect = new Rectangle(textX, pill.Y, Math.Max(10, pill.Right - textX - 6), pill.Height);
+            var text = navigation.GetItemText(navigation.Items[args.Index]);
+            var textFont = selected ? navBoldFont : Font;
+            var textColor = selected ? (theme.IsDark ? theme.Ink : theme.Accent) : theme.Ink;
+            TextRenderer.DrawText(g, text, textFont, textRect, textColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        private static GraphicsPath RoundedRect(Rectangle rect, int radius)
+        {
+            var path = new GraphicsPath();
+            var d = Math.Max(2, Math.Min(radius * 2, Math.Min(rect.Width, rect.Height)));
+            path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+            path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        // Crisp 15x15 geometric vector icons for each navigation page.
+        private static void DrawNavIcon(Graphics g, int index, RectangleF box, Color color)
+        {
+            using (var pen = new Pen(color, 1.45f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var fill = new SolidBrush(color))
+            {
+                var l = box.Left;
+                var t = box.Top;
+                var w = box.Width;
+                var h = box.Height;
+                switch (index)
+                {
+                    case 0: // General & Appearance: horizontal sliders
+                    {
+                        var y1 = t + h * 0.30f;
+                        var y2 = t + h * 0.72f;
+                        g.DrawLine(pen, l + 1f, y1, l + w - 1f, y1);
+                        g.DrawLine(pen, l + 1f, y2, l + w - 1f, y2);
+                        g.FillEllipse(fill, l + w * 0.25f - 2.3f, y1 - 2.3f, 4.6f, 4.6f);
+                        g.FillEllipse(fill, l + w * 0.70f - 2.3f, y2 - 2.3f, 4.6f, 4.6f);
+                        break;
+                    }
+                    case 1: // AI Summary: four-point sparkle
+                    {
+                        var cx = l + w * 0.48f;
+                        var cy = t + h * 0.52f;
+                        var r = w * 0.40f;
+                        var m = w * 0.12f;
+                        var pts = new[]
+                        {
+                            new PointF(cx, cy - r),
+                            new PointF(cx + m, cy - m),
+                            new PointF(cx + r, cy),
+                            new PointF(cx + m, cy + m),
+                            new PointF(cx, cy + r),
+                            new PointF(cx - m, cy + m),
+                            new PointF(cx - r, cy),
+                            new PointF(cx - m, cy - m),
+                        };
+                        g.DrawPolygon(pen, pts);
+                        g.FillEllipse(fill, l + w * 0.79f - 1.2f, t + h * 0.18f - 1.2f, 2.4f, 2.4f);
+                        break;
+                    }
+                    case 2: // Storage & Maintenance: database cylinder
+                    {
+                        var rx = l + 1.8f;
+                        var rw = w - 3.6f;
+                        var eh = h * 0.26f;
+                        g.DrawEllipse(pen, rx, t + 1.2f, rw, eh);
+                        g.DrawLine(pen, rx, t + 1.2f + eh / 2f, rx, t + h - 1.5f - eh / 2f);
+                        g.DrawLine(pen, rx + rw, t + 1.2f + eh / 2f, rx + rw, t + h - 1.5f - eh / 2f);
+                        g.DrawArc(pen, rx, t + h * 0.40f, rw, eh, 0, 180);
+                        g.DrawArc(pen, rx, t + h - 1.5f - eh, rw, eh, 0, 180);
+                        break;
+                    }
+                    case 3: // Updates & Diagnostics: circular refresh arrow
+                    {
+                        var r = new RectangleF(l + 1.8f, t + 1.8f, w - 3.6f, h - 3.6f);
+                        g.DrawArc(pen, r, -40, 285);
+                        var ax = l + w * 0.78f;
+                        var ay = t + h * 0.27f;
+                        g.DrawLines(pen, new[]
+                        {
+                            new PointF(ax - 3.4f, ay + 0.2f),
+                            new PointF(ax + 0.4f, ay + 0.5f),
+                            new PointF(ax + 0.1f, ay - 3.2f)
+                        });
+                        break;
+                    }
+                    default: // About WordGit: info circle
+                    {
+                        g.DrawEllipse(pen, l + 1.5f, t + 1.5f, w - 3f, h - 3f);
+                        var cx = l + w * 0.50f;
+                        g.FillEllipse(fill, cx - 1.1f, t + h * 0.27f - 1.1f, 2.2f, 2.2f);
+                        g.DrawLine(pen, cx, t + h * 0.45f, cx, t + h * 0.74f);
+                        break;
+                    }
+                }
+            }
         }
 
         // ---- pages ----
@@ -152,11 +554,22 @@ namespace WordGit
         private TableLayoutPanel NewPage(string name)
         {
             var container = new Panel { Name = name, Dock = DockStyle.Fill, AutoScroll = true, Visible = false, Margin = new Padding(0) };
-            var layout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Padding = new Padding(0, 0, 10, 4), Margin = new Padding(0) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             container.Controls.Add(layout);
             layout.Tag = container;
             return layout;
+        }
+
+        private static void ApplyCardBorder(Label card)
+        {
+            DialogTheme.MarkCard(card);
+            card.Paint += (sender, args) =>
+            {
+                var theme = PaneTheme.Current();
+                using (var pen = new Pen(theme.Border))
+                    args.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, card.Width - 1), Math.Max(0, card.Height - 1));
+            };
         }
 
         private static Panel PageOf(TableLayoutPanel layout) { return (Panel)layout.Tag; }
@@ -168,11 +581,12 @@ namespace WordGit
             layout.Controls.Add(control, 0, layout.RowCount - 1);
         }
 
-        private Label Heading(string text)
+        private Label Heading(string text, bool first = false)
         {
             var label = DialogLayout.Label(text);
-            label.Font = new Font(Font, FontStyle.Bold);
-            label.Margin = new Padding(0, 10, 0, 4);
+            label.Font = navBoldFont;
+            label.Margin = new Padding(0, first ? 0 : 12, 0, 4);
+            headings.Add(label);
             return label;
         }
 
@@ -202,7 +616,24 @@ namespace WordGit
             foreach (var code in codes) languagePicker.Items.Add(new Choice(code, NativeName(code)));
             languagePicker.SelectedIndex = Math.Max(0, IndexOf(languagePicker, current.Language));
             Add(layout, languagePicker);
-            Add(layout, Note(UiText.SettingsLanguageRestart));
+            Add(layout, Note(UiText.SettingsLanguageImmediate));
+
+            Add(layout, Field(UiText.SettingsTheme));
+            themePicker.AccessibleName = UiText.SettingsTheme;
+            themePicker.Items.Add(new Choice("auto", UiText.SettingsThemeAuto));
+            themePicker.Items.Add(new Choice("light", UiText.SettingsThemeLight));
+            themePicker.Items.Add(new Choice("dark", UiText.SettingsThemeDark));
+            applyingThemeSelection = true;
+            try { themePicker.SelectedIndex = Math.Max(0, IndexOf(themePicker, current.Theme)); }
+            finally { applyingThemeSelection = false; }
+            themePicker.SelectedIndexChanged += (sender, args) =>
+            {
+                if (applyingThemeSelection) return;
+                var picked = themePicker.SelectedItem as Choice;
+                if (picked == null) return;
+                ApplyThemePreview(picked.Value);
+            };
+            Add(layout, themePicker);
 
             Add(layout, Heading(UiText.SettingsAuthorHeading));
             Add(layout, Field(UiText.SettingsAuthorName));
@@ -230,6 +661,14 @@ namespace WordGit
             reminderEnabled.CheckedChanged += (sender, args) => reminderMinutes.Enabled = reminderEnabled.Checked;
             Add(layout, reminderMinutes);
             return PageOf(layout);
+        }
+
+        private void ApplyThemePreview(string preference)
+        {
+            PaneTheme.Preference = String.IsNullOrEmpty(preference) ? "auto" : preference;
+            DialogTheme.Refresh(this);
+            navSidebar.Invalidate(true);
+            navigation.Invalidate();
         }
 
         private Panel BuildAi()
@@ -284,6 +723,21 @@ namespace WordGit
             stylePicker.SelectedIndex = current.AiStyle == "concise" ? 1 : 0;
             Add(layout, stylePicker);
 
+            Add(layout, Field(UiText.SettingsAiLanguage));
+            aiLanguagePicker.AccessibleName = UiText.SettingsAiLanguage;
+            aiLanguagePicker.Items.Add(new Choice("auto", UiText.SettingsAiLanguageAuto));
+            aiLanguagePicker.Items.Add(new Choice("zh-CN", NativeName("zh-CN")));
+            aiLanguagePicker.Items.Add(new Choice("en", NativeName("en")));
+            aiLanguagePicker.SelectedIndex = Math.Max(0, IndexOf(aiLanguagePicker, current.AiLanguage));
+            Add(layout, aiLanguagePicker);
+
+            Add(layout, Field(UiText.SettingsAiExtraPrompt));
+            aiExtraPromptBox.AccessibleName = UiText.SettingsAiExtraPrompt;
+            aiExtraPromptBox.Height = Font.Height * 3 + 12;
+            aiExtraPromptBox.Text = current.AiExtraPrompt ?? "";
+            Add(layout, aiExtraPromptBox);
+            Add(layout, Note(UiText.SettingsAiExtraPromptNote));
+
             var clear = DialogLayout.Button(UiText.AiClear);
             clear.Name = "clearAiSettings";
             clear.Margin = new Padding(0, 0, 6, 4);
@@ -292,8 +746,9 @@ namespace WordGit
                 clearAi = true;
                 applyingPreset = true;
                 try { presetPicker.SelectedIndex = 0; } finally { applyingPreset = false; }
-                baseUrlBox.Text = modelBox.Text = apiKeyBox.Text = "";
+                baseUrlBox.Text = modelBox.Text = apiKeyBox.Text = aiExtraPromptBox.Text = "";
                 stylePicker.SelectedIndex = 0;
+                aiLanguagePicker.SelectedIndex = 0;
                 keyKept.Visible = false;
                 testStatus.Visible = false;
             };
@@ -302,7 +757,7 @@ namespace WordGit
             testButton.Margin = new Padding(0, 0, 6, 4);
             testButton.Click += async (sender, args) => await TestConnectionAsync();
             var aiActions = DialogLayout.Buttons(false);
-            aiActions.Margin = new Padding(0, 10, 0, 0);
+            aiActions.Margin = new Padding(0, 8, 0, 0);
             aiActions.WrapContents = true;
             aiActions.Controls.Add(clear);
             aiActions.Controls.Add(testButton);
@@ -310,10 +765,6 @@ namespace WordGit
             wrapped.Add(testStatus);
             Add(layout, testStatus);
             Add(layout, Note(current.SecretProtection == "dpapi" ? UiText.SettingsAiPrivacy : UiText.SettingsAiPrivacyFile));
-            FormClosed += (sender, args) =>
-            {
-                if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); testCancel = null; }
-            };
             return PageOf(layout);
         }
 
@@ -321,7 +772,7 @@ namespace WordGit
         internal async Task TestConnectionAsync()
         {
             if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); }
-            testCancel = new System.Threading.CancellationTokenSource();
+            testCancel = new CancellationTokenSource();
             var token = testCancel.Token;
             var candidate = new AiCommitSettings
             {
@@ -365,14 +816,25 @@ namespace WordGit
         {
             var layout = NewPage("settingsStorage");
             Add(layout, Field(UiText.DataDirectoryLabel));
-            var row = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0) };
+            var row = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0) };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             dataDirectory.AccessibleName = UiText.DataDirectoryLabel;
             dataDirectory.Text = SafeDataDirectory();
+            var openDir = DialogLayout.Button(UiText.SettingsOpenDataDirectory);
+            openDir.Name = "openDataDirectory";
+            openDir.Margin = new Padding(6, 0, 0, 0);
+            openDir.Enabled = host != null;
+            openDir.Click += (sender, args) =>
+            {
+                if (host == null) return;
+                try { host.OpenDataDirectory(this); }
+                catch (Exception error) { ShowError(error); }
+            };
             var move = DialogLayout.Button(UiText.DataDirectoryMove);
             move.Name = "changeDataDirectory";
-            move.Margin = new Padding(8, 0, 0, 0);
+            move.Margin = new Padding(6, 0, 0, 0);
             move.Enabled = host != null && host.CanMoveDataDirectory;
             move.Click += (sender, args) =>
             {
@@ -380,21 +842,144 @@ namespace WordGit
                 try { host.MoveDataDirectory(this); }
                 catch (Exception error) { ShowError(error); }
                 dataDirectory.Text = SafeDataDirectory();
+                storageLoaded = false;
+                var _ = RefreshStorageStatsAsync();
             };
             row.Controls.Add(dataDirectory, 0, 0);
-            row.Controls.Add(move, 1, 0);
+            row.Controls.Add(openDir, 1, 0);
+            row.Controls.Add(move, 2, 0);
             Add(layout, row);
             Add(layout, Note(UiText.SettingsStorageNote));
+
+            Add(layout, Heading(UiText.SettingsStorageUsageHeading));
+            ApplyCardBorder(storageUsage);
+            storageUsage.Text = UiText.SettingsStorageLoading;
+            wrapped.Add(storageUsage);
+            Add(layout, storageUsage);
+
+            var cacheActions = DialogLayout.Buttons(false);
+            cacheActions.Margin = new Padding(0, 6, 0, 0);
+            cacheActions.WrapContents = true;
+            cleanCacheButton = DialogLayout.Button(UiText.SettingsCleanCache);
+            cleanCacheButton.Name = "cleanCache";
+            cleanCacheButton.Enabled = host != null;
+            cleanCacheButton.Click += async (sender, args) => await CleanCacheAsync();
+            refreshStorageButton = DialogLayout.Button(UiText.CommonRefresh);
+            refreshStorageButton.Name = "refreshStorage";
+            refreshStorageButton.Enabled = host != null;
+            refreshStorageButton.Click += async (sender, args) => await RefreshStorageStatsAsync();
+            cacheActions.Controls.Add(cleanCacheButton);
+            cacheActions.Controls.Add(refreshStorageButton);
+            Add(layout, cacheActions);
+            DialogTheme.MarkMuted(cacheStatus);
+            wrapped.Add(cacheStatus);
+            Add(layout, cacheStatus);
+            Add(layout, Note(UiText.SettingsStorageCleanNote));
             return PageOf(layout);
+        }
+
+        internal async Task RefreshStorageStatsAsync()
+        {
+            if (host == null) return;
+            storageUsage.Text = UiText.SettingsStorageLoading;
+            if (refreshStorageButton != null) refreshStorageButton.Enabled = false;
+            try
+            {
+                var stats = await Task.Run(() => host.StorageStats());
+                if (IsDisposed) return;
+                storageUsage.Text = String.IsNullOrEmpty(stats.Summary) ? UiText.SettingsStorageLoading : stats.Summary;
+                if (!String.IsNullOrEmpty(stats.DataDirectory)) dataDirectory.Text = stats.DataDirectory;
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed) storageUsage.Text = Diagnostics.FormatUserError(error);
+            }
+            finally
+            {
+                if (refreshStorageButton != null && !refreshStorageButton.IsDisposed) refreshStorageButton.Enabled = true;
+            }
+        }
+
+        internal async Task CleanCacheAsync()
+        {
+            if (host == null) return;
+            cleanCacheButton.Enabled = false;
+            cleanCacheButton.Text = UiText.SettingsCleaningCache;
+            cacheStatus.Visible = false;
+            try
+            {
+                var result = await Task.Run(() => host.CleanCache());
+                if (IsDisposed) return;
+                if (result.Stats != null && !String.IsNullOrEmpty(result.Stats.Summary))
+                    storageUsage.Text = result.Stats.Summary;
+                cacheStatus.Text = result.Message;
+                cacheStatus.Visible = !String.IsNullOrEmpty(result.Message);
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed)
+                {
+                    cacheStatus.Text = Diagnostics.FormatUserError(error);
+                    cacheStatus.Visible = true;
+                }
+            }
+            finally
+            {
+                if (!IsDisposed)
+                {
+                    cleanCacheButton.Enabled = true;
+                    cleanCacheButton.Text = UiText.SettingsCleanCache;
+                }
+            }
         }
 
         private Panel BuildUpdates()
         {
             var layout = NewPage("settingsUpdates");
-            Add(layout, Heading(UiText.SettingsUpdatesHeading));
+            Add(layout, Heading(UiText.SettingsUpdatesHeading, true));
+            autoCheckUpdates.Text = UiText.SettingsAutoCheckUpdates;
+            autoCheckUpdates.Checked = current.AutoCheckUpdates;
+            Add(layout, autoCheckUpdates);
             betaUpdates.Text = UiText.AboutBetaUpdates;
             betaUpdates.Checked = current.BetaUpdates;
             Add(layout, betaUpdates);
+
+            var updateActions = DialogLayout.Buttons(false);
+            updateActions.Margin = new Padding(0, 4, 0, 0);
+            updateActions.WrapContents = true;
+            checkUpdatesButton = DialogLayout.Button(UiText.AboutCheckUpdates);
+            checkUpdatesButton.Name = "settingsCheckUpdates";
+            checkUpdatesButton.Click += async (sender, args) => await CheckForUpdatesAsync();
+            updateActions.Controls.Add(checkUpdatesButton);
+            Add(layout, updateActions);
+            ApplyCardBorder(updateStatus);
+            wrapped.Add(updateStatus);
+            Add(layout, updateStatus);
+
+            Add(layout, Heading(UiText.SettingsEnvHeading));
+            ApplyCardBorder(envSummary);
+            envSummary.Text = UiText.SettingsEnvLoading;
+            wrapped.Add(envSummary);
+            Add(layout, envSummary);
+
+            var envActions = DialogLayout.Buttons(false);
+            envActions.Margin = new Padding(0, 2, 0, 0);
+            envActions.WrapContents = true;
+            var installGit = DialogLayout.Button(UiText.AboutInstallGit);
+            installGit.Name = "settingsInstallGit";
+            installGit.Click += (sender, args) =>
+            {
+                try
+                {
+                    if (host != null) host.InstallGit(this);
+                    else GitSetup.Offer(this, null);
+                    envLoaded = false;
+                    var _ = RefreshEnvironmentAsync();
+                }
+                catch (Exception error) { ShowError(error); }
+            };
+            envActions.Controls.Add(installGit);
+            Add(layout, envActions);
 
             Add(layout, Heading(UiText.SettingsDiagnosticsHeading));
             Add(layout, Note(UiText.SettingsDiagnosticsNote));
@@ -405,10 +990,14 @@ namespace WordGit
             export.Name = "exportDiagnostics";
             export.Enabled = host != null;
             export.Click += async (sender, args) => await ExportDiagnosticsAsync(export);
+            var copy = DialogLayout.Button(UiText.AboutCopyDiagnostics);
+            copy.Name = "copyDiagnostics";
+            copy.Click += (sender, args) => CopyDiagnostics();
             var logs = DialogLayout.Button(UiText.AboutOpenLogs);
             logs.Name = "openLogs";
             logs.Click += (sender, args) => { if (host != null) host.OpenLogs(this); else Diagnostics.OpenLogDirectory(this); };
             tools.Controls.Add(export);
+            tools.Controls.Add(copy);
             tools.Controls.Add(logs);
             Add(layout, tools);
             DialogTheme.MarkMuted(diagnosticsStatus);
@@ -418,6 +1007,239 @@ namespace WordGit
             openExported.LinkClicked += (sender, args) => RevealFile(exportedFile);
             Add(layout, openExported);
             return PageOf(layout);
+        }
+
+        internal async Task RefreshEnvironmentAsync()
+        {
+            if (host == null) return;
+            envSummary.Text = UiText.SettingsEnvLoading;
+            try
+            {
+                var summary = await Task.Run(() => host.EnvironmentSummary());
+                if (!IsDisposed) envSummary.Text = String.IsNullOrEmpty(summary) ? UiText.SettingsEnvLoading : summary;
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed) envSummary.Text = Diagnostics.FormatUserError(error);
+            }
+        }
+
+        internal async Task CheckForUpdatesAsync()
+        {
+            if (checkingUpdates || IsDisposed) return;
+            checkingUpdates = true;
+            checkUpdatesButton.Enabled = false;
+            updateStatus.Text = UiText.UpdateChecking;
+            updateStatus.Visible = true;
+            if (updateCancel != null) { updateCancel.Cancel(); updateCancel.Dispose(); }
+            updateCancel = new CancellationTokenSource();
+            try
+            {
+                var includeBeta = betaUpdates.Checked;
+                var result = host != null
+                    ? await host.CheckUpdatesAsync(includeBeta, updateCancel.Token)
+                    : await UpdateChecker.CheckAsync(AppInfo.DisplayVersion, includeBeta, updateCancel.Token);
+                if (!IsDisposed)
+                {
+                    updateStatus.Text = result.Message;
+                    UpdateDialog.ShowResult(this, result, true);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception)
+            {
+                if (!IsDisposed) updateStatus.Text = UiText.AboutUpdateFailed;
+            }
+            finally
+            {
+                checkingUpdates = false;
+                if (!IsDisposed) checkUpdatesButton.Enabled = true;
+            }
+        }
+
+        internal void CopyDiagnostics()
+        {
+            try
+            {
+                var report = host != null
+                    ? host.BuildDiagnosticsReport()
+                    : Diagnostics.BuildReport(null, null, "Microsoft Word / COM Add-in");
+                Clipboard.SetText(report);
+                diagnosticsStatus.Text = UiText.AboutDiagnosticsCopied;
+            }
+            catch (ExternalException)
+            {
+                diagnosticsStatus.Text = UiText.AboutClipboardFailed;
+            }
+            catch (Exception error)
+            {
+                diagnosticsStatus.Text = Diagnostics.FormatUserError(error);
+            }
+            openExported.Visible = false;
+            diagnosticsStatus.Visible = true;
+        }
+
+        private Panel BuildAbout()
+        {
+            var layout = NewPage("settingsAbout");
+            var header = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            if (DialogLayout.AppIcon != null)
+            {
+                aboutIconBitmap = DialogLayout.AppIcon.ToBitmap();
+                var iconBox = new PictureBox
+                {
+                    Image = aboutIconBitmap,
+                    Size = new Size(40, 40),
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    Anchor = AnchorStyles.Left | AnchorStyles.Top,
+                    Margin = new Padding(0, 2, 12, 0),
+                    BackColor = Color.Transparent
+                };
+                header.Controls.Add(iconBox, 0, 0);
+            }
+
+            var titleStack = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0)
+            };
+            titleStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            titleStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            titleStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            aboutTitleLabel = DialogLayout.Label("WordGit");
+            aboutTitleLabel.Font = aboutTitleFont;
+            aboutTitleLabel.Margin = new Padding(0);
+            var version = DialogLayout.Label(UiText.Format(UiText.AboutVersion, AppInfo.DisplayVersion));
+            version.Name = "settingsAboutVersion";
+            DialogTheme.MarkMuted(version);
+            version.Margin = new Padding(0, 2, 0, 0);
+            titleStack.Controls.Add(aboutTitleLabel, 0, 0);
+            titleStack.Controls.Add(version, 0, 1);
+            header.Controls.Add(titleStack, 1, 0);
+            Add(layout, header);
+
+            var desc = DialogLayout.Label(UiText.AboutDescription);
+            desc.Margin = new Padding(0, 0, 0, 8);
+            wrapped.Add(desc);
+            Add(layout, desc);
+
+            var primaryLinks = DialogLayout.Buttons(false);
+            primaryLinks.Margin = new Padding(0, 2, 0, 0);
+            primaryLinks.WrapContents = true;
+            primaryLinks.Controls.Add(Link(UiText.SettingsAboutDocs, AppInfo.DocsUrl));
+            primaryLinks.Controls.Add(Link(UiText.AboutRepository, AppInfo.ProjectUrl));
+            primaryLinks.Controls.Add(Link(UiText.AboutReleases, AppInfo.ReleasesUrl));
+            primaryLinks.Controls.Add(Link(UiText.AboutIssues, AppInfo.IssuesUrl));
+            Add(layout, primaryLinks);
+
+            var metaLinks = DialogLayout.Buttons(false);
+            metaLinks.Margin = new Padding(0, 2, 0, 6);
+            metaLinks.WrapContents = true;
+            metaLinks.Controls.Add(Link(UiText.Format(UiText.AboutAuthorLink, AppInfo.Author), AppInfo.AuthorUrl));
+            metaLinks.Controls.Add(Link("GPL-3.0-only", AppInfo.LicenseUrl));
+            Add(layout, metaLinks);
+
+            Add(layout, Heading(UiText.SettingsResetHeading));
+            Add(layout, Note(UiText.SettingsResetNote));
+            var resetActions = DialogLayout.Buttons(false);
+            resetActions.Margin = new Padding(0, 4, 0, 0);
+            resetActions.WrapContents = true;
+            var reset = DialogLayout.Button(UiText.SettingsResetButton);
+            reset.Name = "resetSettings";
+            reset.Click += (sender, args) => ResetToDefaults();
+            resetActions.Controls.Add(reset);
+            Add(layout, resetActions);
+            DialogTheme.MarkMuted(resetStatus);
+            wrapped.Add(resetStatus);
+            Add(layout, resetStatus);
+            return PageOf(layout);
+        }
+
+        private LinkLabel Link(string text, string url)
+        {
+            var link = new LinkLabel
+            {
+                Text = text,
+                AutoSize = true,
+                Margin = new Padding(0, 3, 16, 5),
+                AccessibleName = text,
+                LinkBehavior = LinkBehavior.HoverUnderline,
+                Tag = url
+            };
+            link.LinkClicked += (sender, args) => AppInfo.OpenLink(this, url);
+            return link;
+        }
+
+        internal bool ResetToDefaults()
+        {
+            var confirmed = ConfirmReset != null
+                ? ConfirmReset()
+                : ThemedMessageBox.Show(this, UiText.SettingsResetConfirm, UiText.SettingsTitle,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            if (!confirmed) return false;
+            try
+            {
+                var reset = SaveSettings(ServiceClient.Args("reset", true));
+                current = reset ?? new AppSettings();
+                Saved = current;
+                committedThemePreference = String.IsNullOrEmpty(current.Theme) ? "auto" : current.Theme;
+                PopulateFromCurrent();
+                ApplyThemePreview(committedThemePreference);
+                if (host != null) host.OnSettingsApplied();
+                resetStatus.Text = UiText.SettingsResetDone;
+                resetStatus.Visible = true;
+                return true;
+            }
+            catch (Exception error)
+            {
+                ShowError(error);
+                return false;
+            }
+        }
+
+        private void PopulateFromCurrent()
+        {
+            languagePicker.SelectedIndex = Math.Max(0, IndexOf(languagePicker, current.Language));
+            applyingThemeSelection = true;
+            try { themePicker.SelectedIndex = Math.Max(0, IndexOf(themePicker, current.Theme)); }
+            finally { applyingThemeSelection = false; }
+            authorName.Text = current.AuthorName ?? "";
+            authorEmail.Text = current.AuthorEmail ?? "";
+            reminderEnabled.Checked = current.ReminderEnabled;
+            reminderMinutes.SelectedIndex = Math.Max(0, IndexOf(reminderMinutes, current.ReminderMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            reminderMinutes.Enabled = reminderEnabled.Checked;
+
+            clearAi = false;
+            applyingPreset = true;
+            try { presetPicker.SelectedIndex = MatchPresetIndex(current.AiBaseUrl); }
+            finally { applyingPreset = false; }
+            baseUrlBox.Text = current.AiBaseUrl ?? "";
+            modelBox.Text = current.AiModel ?? "";
+            apiKeyBox.Text = "";
+            keyKept.Visible = current.HasApiKey;
+            stylePicker.SelectedIndex = current.AiStyle == "concise" ? 1 : 0;
+            aiLanguagePicker.SelectedIndex = Math.Max(0, IndexOf(aiLanguagePicker, current.AiLanguage));
+            aiExtraPromptBox.Text = current.AiExtraPrompt ?? "";
+            testStatus.Visible = false;
+
+            autoCheckUpdates.Checked = current.AutoCheckUpdates;
+            betaUpdates.Checked = current.BetaUpdates;
         }
 
         internal async Task ExportDiagnosticsAsync(Button button)
@@ -481,17 +1303,25 @@ namespace WordGit
                 }
             }
             var language = languagePicker.SelectedItem as Choice;
+            var themeChoice = themePicker.SelectedItem as Choice;
+            var aiLanguage = aiLanguagePicker.SelectedItem as Choice;
             var minutes = reminderMinutes.SelectedItem as Choice;
-            var ai = ServiceClient.Args("baseUrl", url, "model", model, "style", stylePicker.SelectedIndex == 1 ? "concise" : "detailed");
+            var ai = ServiceClient.Args(
+                "baseUrl", url,
+                "model", model,
+                "style", stylePicker.SelectedIndex == 1 ? "concise" : "detailed",
+                "language", aiLanguage == null ? "auto" : aiLanguage.Value,
+                "extraPrompt", aiExtraPromptBox.Text.Trim());
             if (clearAi) ai["clear"] = true;
             if (key.Length != 0) ai["apiKey"] = key;
             var reminder = ServiceClient.Args("enabled", reminderEnabled.Checked);
             if (minutes != null) reminder["minutes"] = Int32.Parse(minutes.Value, System.Globalization.CultureInfo.InvariantCulture);
             return ServiceClient.Args(
                 "language", language == null ? "auto" : language.Value,
+                "theme", themeChoice == null ? "auto" : themeChoice.Value,
                 "author", ServiceClient.Args("name", authorName.Text.Trim(), "email", email),
                 "reminder", reminder,
-                "updates", ServiceClient.Args("beta", betaUpdates.Checked),
+                "updates", ServiceClient.Args("beta", betaUpdates.Checked, "autoCheck", autoCheckUpdates.Checked),
                 "ai", ai);
         }
 
@@ -502,6 +1332,8 @@ namespace WordGit
             try
             {
                 Saved = SaveSettings(patch);
+                committedThemePreference = Saved != null && !String.IsNullOrEmpty(Saved.Theme) ? Saved.Theme : PaneTheme.Preference;
+                PaneTheme.Preference = committedThemePreference;
                 DialogResult = DialogResult.OK;
                 return true;
             }
@@ -561,12 +1393,34 @@ namespace WordGit
             return String.IsNullOrEmpty(trimmed) ? 0 : AiCommitSettings.Presets.Length - 1;
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); testCancel = null; }
+                if (updateCancel != null) { updateCancel.Cancel(); updateCancel.Dispose(); updateCancel = null; }
+                if (navBoldFont != null) { navBoldFont.Dispose(); navBoldFont = null; }
+                if (brandFont != null) { brandFont.Dispose(); brandFont = null; }
+                if (aboutTitleFont != null) { aboutTitleFont.Dispose(); aboutTitleFont = null; }
+                if (navIconBitmap != null) { navIconBitmap.Dispose(); navIconBitmap = null; }
+                if (aboutIconBitmap != null) { aboutIconBitmap.Dispose(); aboutIconBitmap = null; }
+            }
+            base.Dispose(disposing);
+        }
+
         // Reads the settings from the kernel and shows the dialog; true when the user saved.
         internal static bool ShowSettings(IWin32Window owner, SettingsPage page)
         {
             var settings = SharedSettings.Load();
             using (var dialog = new SettingsDialog(settings, page, Host))
-                return dialog.ShowDialog(owner) == DialogResult.OK;
+            {
+                var result = dialog.ShowDialog(owner);
+                if (result != DialogResult.OK && dialog.Saved == null) return false;
+                var ownerForm = owner as Form;
+                if (ownerForm != null) DialogTheme.Refresh(ownerForm);
+                if (Host != null) Host.OnSettingsApplied();
+                return true;
+            }
         }
     }
 }

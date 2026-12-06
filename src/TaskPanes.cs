@@ -210,6 +210,38 @@ namespace WordGit
                     Refresh(pane);
         }
 
+        internal void RefreshThemes()
+        {
+            Prune();
+            foreach (var pane in panes.Values)
+                if (!pane.Control.IsDisposed) pane.Control.RefreshTheme();
+            foreach (var workspace in workspaces.Values)
+            {
+                try { ((WorkspacePane)((dynamic)workspace).ContentControl).RefreshTheme(); }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+            }
+        }
+
+        // Tears down existing custom task panes so they can be recreated with fresh localized
+        // titles, buttons, tooltips, and menus after an in-session language change.
+        internal void ResetAll()
+        {
+            foreach (var pane in panes.Values)
+            {
+                if (!pane.Control.IsDisposed) pane.Control.Detach();
+                Delete((object)pane.Native);
+                WordDocuments.Release((object)pane.Native);
+            }
+            panes.Clear();
+            foreach (var workspace in workspaces.Values)
+            {
+                Delete(workspace);
+                WordDocuments.Release(workspace);
+            }
+            workspaces.Clear();
+        }
+
         private static bool Refresh(Pane pane)
         {
             if (!(bool)pane.Native.Visible)

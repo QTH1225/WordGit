@@ -31,8 +31,7 @@
         return "images/" + (button ? button.icon : "about") + ".svg";
     };
 
-    global.GetLabel = function (control) {
-        if (control.Id === "WordGitAbout") return "WordGit " + (global.WORDGIT_VERSION || "");
+    global.GetLabel = function () {
         return "";
     };
 })(window);

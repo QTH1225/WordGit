@@ -30,6 +30,7 @@ namespace WordGit
             internal bool? IsPrimaryButton;
             internal bool IsMutedLabel;
             internal bool IsCardSurface;
+            internal bool IsSidebarSurface;
         }
 
         private static readonly ConditionalWeakTable<Form, FormState> Forms = new ConditionalWeakTable<Form, FormState>();
@@ -61,6 +62,11 @@ namespace WordGit
         internal static void MarkCard(Control control)
         {
             if (control != null) MetaFor(control).IsCardSurface = true;
+        }
+
+        internal static void MarkSidebar(Control control)
+        {
+            if (control != null) MetaFor(control).IsSidebarSurface = true;
         }
 
         internal static void SetItemTone(ListViewItem item, string tone)
@@ -236,6 +242,15 @@ namespace WordGit
             var listBox = control as ListBox;
             if (listBox != null)
             {
+                if (meta != null && meta.IsSidebarSurface)
+                {
+                    listBox.BackColor = theme.StripBg;
+                    listBox.ForeColor = theme.Ink;
+                    listBox.BorderStyle = BorderStyle.None;
+                    EnsureScrollbarTheme(listBox, state, firstVisit);
+                    listBox.Invalidate();
+                    return;
+                }
                 listBox.BackColor = theme.Surface;
                 listBox.ForeColor = theme.Ink;
                 listBox.BorderStyle = BorderStyle.FixedSingle;
@@ -271,7 +286,8 @@ namespace WordGit
 
             if (control is TableLayoutPanel || control is FlowLayoutPanel)
             {
-                control.BackColor = meta != null && meta.IsCardSurface ? theme.CardBg : Color.Transparent;
+                control.BackColor = meta != null && meta.IsSidebarSurface ? theme.StripBg
+                    : (meta != null && meta.IsCardSurface ? theme.CardBg : Color.Transparent);
                 control.ForeColor = theme.Ink;
                 return;
             }
@@ -279,7 +295,8 @@ namespace WordGit
             var panel = control as Panel;
             if (panel != null)
             {
-                panel.BackColor = meta != null && meta.IsCardSurface ? theme.CardBg : theme.Canvas;
+                panel.BackColor = meta != null && meta.IsSidebarSurface ? theme.StripBg
+                    : (meta != null && meta.IsCardSurface ? theme.CardBg : theme.Canvas);
                 panel.ForeColor = theme.Ink;
                 if (panel.AutoScroll) EnsureScrollbarTheme(panel, state, firstVisit);
             }

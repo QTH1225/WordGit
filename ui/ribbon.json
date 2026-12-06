@@ -49,8 +49,7 @@
     {
       "id": "WordGitInformation",
       "buttons": [
-        { "id": "WordGitAbout", "icon": "about", "word": { "onAction": "OnAbout", "getEnabled": "OnWordGitTabShown" }, "wps": { "action": "about" } },
-        { "id": "WordGitSettings", "icon": "settings", "word": { "onAction": "OnSettings" }, "wps": { "action": "settings" } }
+        { "id": "WordGitSettings", "icon": "settings", "word": { "onAction": "OnSettings", "getEnabled": "OnWordGitTabShown" }, "wps": { "action": "settings" } }
       ]
     }
   ]

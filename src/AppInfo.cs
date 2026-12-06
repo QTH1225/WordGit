@@ -12,13 +12,17 @@ namespace WordGit
         internal const string ReleasesUrl = ProjectUrl + "/releases";
         internal const string IssuesUrl = ProjectUrl + "/issues";
         internal const string LicenseUrl = ProjectUrl + "/blob/main/LICENSE";
+        internal const string DocsUrlZh = "https://qth1225.github.io/WordGit/";
+        internal const string DocsUrlEn = "https://qth1225.github.io/WordGit/en/";
+        internal static string DocsUrl { get { return String.Equals(UiLanguage.Code, "en", StringComparison.OrdinalIgnoreCase) ? DocsUrlEn : DocsUrlZh; } }
         internal const string ReleasesApi = "https://api.github.com/repos/QTH1225/WordGit/releases?per_page=25";
         internal static Version Version { get { return typeof(AppInfo).Assembly.GetName().Version; } }
         internal static string DisplayVersion { get { return ((System.Reflection.AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(typeof(AppInfo).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute))).InformationalVersion; } }
 
         internal static bool IsAllowed(string url)
         {
-            return url == ProjectUrl || url == AuthorUrl || url == ReleasesUrl || url == IssuesUrl || url == LicenseUrl || IsReleaseDownload(url);
+            return url == ProjectUrl || url == AuthorUrl || url == ReleasesUrl || url == IssuesUrl || url == LicenseUrl ||
+                url == DocsUrlZh || url == DocsUrlEn || IsReleaseDownload(url);
         }
 
         private static bool IsReleaseDownload(string url)

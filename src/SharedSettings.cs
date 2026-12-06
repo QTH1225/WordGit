@@ -8,11 +8,11 @@ namespace WordGit
     // WPS. The API key itself is not part of it; HasApiKey tells whether one is stored.
     internal sealed class AppSettings
     {
-        internal string Language = "auto", EffectiveLanguage = "zh-CN";
+        internal string Language = "auto", EffectiveLanguage = "zh-CN", Theme = "auto";
         internal string[] Languages = new string[0];
         internal string AuthorName = "", AuthorEmail = "";
-        internal string AiBaseUrl = "", AiModel = "", AiStyle = "detailed";
-        internal bool HasApiKey, BetaUpdates, ReminderEnabled = true;
+        internal string AiBaseUrl = "", AiModel = "", AiStyle = "detailed", AiLanguage = "auto", AiExtraPrompt = "";
+        internal bool HasApiKey, BetaUpdates, AutoCheckUpdates = true, ReminderEnabled = true;
         internal int ReminderMinutes = 60, MinReminderMinutes = 5, MaxReminderMinutes = 1440;
         // "dpapi" on Windows: the kernel encrypts the key for the current Windows user.
         internal string SecretProtection = "dpapi";
@@ -24,9 +24,11 @@ namespace WordGit
             var ai = Json.Object(value, "ai");
             var updates = Json.Object(value, "updates");
             var reminder = Json.Object(value, "reminder");
+            var autoCheck = updates == null || !updates.ContainsKey("autoCheck") || Json.Bool(updates, "autoCheck");
             return new AppSettings
             {
                 Language = Json.String(value, "language") ?? "auto",
+                Theme = Json.String(value, "theme") ?? "auto",
                 EffectiveLanguage = Json.String(value, "effectiveLanguage") ?? UiLanguage.Code,
                 Languages = Json.Strings(value, "languages"),
                 AuthorName = Json.String(author, "name") ?? "",
@@ -34,13 +36,68 @@ namespace WordGit
                 AiBaseUrl = Json.String(ai, "baseUrl") ?? "",
                 AiModel = Json.String(ai, "model") ?? "",
                 AiStyle = Json.String(ai, "style") ?? "detailed",
+                AiLanguage = Json.String(ai, "language") ?? "auto",
+                AiExtraPrompt = Json.String(ai, "extraPrompt") ?? "",
                 HasApiKey = Json.Bool(ai, "hasApiKey"),
                 BetaUpdates = Json.Bool(updates, "beta"),
+                AutoCheckUpdates = autoCheck,
                 ReminderEnabled = Json.Bool(reminder, "enabled"),
                 ReminderMinutes = Json.Int(reminder, "minutes"),
                 MinReminderMinutes = Math.Max(1, Json.Int(reminder, "minMinutes")),
                 MaxReminderMinutes = Math.Max(1, Json.Int(reminder, "maxMinutes")),
                 SecretProtection = Json.String(value, "secretProtection") ?? "dpapi",
+            };
+        }
+    }
+
+    internal sealed class StorageStats
+    {
+        internal string DataDirectory = "", Summary = "";
+        internal long RepositoriesBytes, SessionsBytes, LogsBytes, TotalBytes;
+        internal int RepositoriesCount, SessionsCount, LogsCount;
+
+        internal static StorageStats From(Dictionary<string, object> value)
+        {
+            if (value == null) return new StorageStats();
+            return new StorageStats
+            {
+                DataDirectory = Json.String(value, "dataDirectory") ?? "",
+                Summary = Json.String(value, "summary") ?? "",
+                RepositoriesBytes = ReadLong(value, "repositoriesBytes"),
+                RepositoriesCount = Json.Int(value, "repositoriesCount"),
+                SessionsBytes = ReadLong(value, "sessionsBytes"),
+                SessionsCount = Json.Int(value, "sessionsCount"),
+                LogsBytes = ReadLong(value, "logsBytes"),
+                LogsCount = Json.Int(value, "logsCount"),
+                TotalBytes = ReadLong(value, "totalBytes"),
+            };
+        }
+
+        private static long ReadLong(Dictionary<string, object> value, string key)
+        {
+            object item;
+            if (value == null || !value.TryGetValue(key, out item) || item == null) return 0;
+            if (item is long) return (long)item;
+            if (item is int) return (int)item;
+            long parsed;
+            return Int64.TryParse(Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture), out parsed) ? parsed : 0;
+        }
+    }
+
+    internal sealed class CacheCleanResult
+    {
+        internal int RemovedCount;
+        internal string Message = "";
+        internal StorageStats Stats;
+
+        internal static CacheCleanResult From(Dictionary<string, object> value)
+        {
+            if (value == null) return new CacheCleanResult();
+            return new CacheCleanResult
+            {
+                RemovedCount = Json.Int(value, "removedCount"),
+                Message = Json.String(value, "message") ?? "",
+                Stats = StorageStats.From(Json.Object(value, "stats")),
             };
         }
     }
@@ -117,10 +174,28 @@ namespace WordGit
             return Remember(Client().SaveSettings(patch));
         }
 
+        // Reads the saved theme preference directly from settings.json on startup before the kernel connects.
+        internal static void LoadThemeFromDisk()
+        {
+            try
+            {
+                var file = System.IO.Path.Combine(ServiceClient.Root, "settings.json");
+                if (!System.IO.File.Exists(file)) return;
+                var value = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(System.IO.File.ReadAllText(file)) as Dictionary<string, object>;
+                var theme = Json.String(value, "theme");
+                if (!String.IsNullOrEmpty(theme)) PaneTheme.Preference = theme;
+            }
+            catch (Exception) { }
+        }
+
         private static AppSettings Remember(AppSettings settings)
         {
             lock (Gate) cached = settings;
-            if (settings != null) UiLanguage.Apply(settings.EffectiveLanguage);
+            if (settings != null)
+            {
+                UiLanguage.Apply(settings.EffectiveLanguage);
+                PaneTheme.Preference = String.IsNullOrEmpty(settings.Theme) ? "auto" : settings.Theme;
+            }
             return settings;
         }
 

@@ -7,141 +7,396 @@
     <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <style>
-        body.dialog { padding-top: 12px; }
-        .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 12px; flex-shrink: 0; }
-        .tabs button { border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0; background: transparent;
-            color: var(--muted); padding: 6px 14px; margin-bottom: -1px; }
-        .tabs button:hover:not(:disabled) { border-color: transparent; color: var(--accent); }
-        .tabs button[aria-selected=true] { border-color: var(--line); background: var(--bg); color: var(--fg); font-weight: 600; }
+        body.dialog { padding: 0; overflow: hidden; background: var(--canvas); }
+        .settings-shell { display: grid; grid-template-columns: 186px minmax(0, 1fr); height: 100vh; min-height: 0; }
+
+        /* Modern left navigation rail matching Word SettingsDialog */
+        .nav-rail {
+            display: flex;
+            flex-direction: column;
+            background: var(--sidebar-bg);
+            border-right: 1px solid var(--line);
+            padding: 14px 10px 10px;
+            min-height: 0;
+            user-select: none;
+        }
+        .nav-brand {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 0 8px 14px;
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--fg);
+        }
+        .nav-brand img { width: 20px; height: 20px; display: block; }
+        .nav-list {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            flex: 1;
+            min-height: 0;
+            overflow: auto;
+        }
+        .nav-list button {
+            position: relative;
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            width: 100%;
+            text-align: left;
+            border: none;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--fg);
+            padding: 8px 10px 8px 14px;
+            font-size: 13px;
+            transition: background-color 0.12s ease;
+        }
+        .nav-list button svg {
+            width: 15px;
+            height: 15px;
+            flex-shrink: 0;
+            color: var(--muted);
+        }
+        .nav-list button:hover:not(:disabled) {
+            background: var(--sidebar-hover);
+            color: var(--fg);
+        }
+        .nav-list button[aria-selected=true] {
+            background: var(--accent-soft);
+            color: var(--accent);
+            font-weight: 600;
+        }
+        :root[data-theme="dark"] .nav-list button[aria-selected=true] { color: var(--fg); }
+        @media (prefers-color-scheme: dark) {
+            :root:not([data-theme="light"]) .nav-list button[aria-selected=true] { color: var(--fg); }
+        }
+        .nav-list button[aria-selected=true] svg { color: var(--accent); }
+        .nav-list button[aria-selected=true]::before {
+            content: "";
+            position: absolute;
+            left: 4px;
+            top: 8px;
+            bottom: 8px;
+            width: 3px;
+            border-radius: 2px;
+            background: var(--accent);
+        }
+        .nav-footer {
+            margin-top: 8px;
+            padding: 10px 8px 2px;
+            border-top: 1px solid var(--line);
+            font-size: 12px;
+            color: var(--muted);
+            cursor: pointer;
+        }
+        .nav-footer:hover { color: var(--accent); }
+
+        /* Right content shell */
+        .content-shell {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            min-height: 0;
+            background: var(--canvas);
+            padding: 16px 18px 12px;
+        }
+        .content-shell .grow { padding-right: 4px; }
         .tab-panel[hidden] { display: none; }
-        .tab-panel h4 { margin: 14px 0 4px; font-size: 13px; }
+        .tab-panel h4 { margin: 14px 0 6px; font-size: 13px; }
         .tab-panel h4:first-child { margin-top: 0; }
-        .tab-panel .field { grid-template-columns: 150px minmax(0, 1fr); }
-        .tab-panel .hint { margin: 2px 0 6px; font-size: 12px; }
-        .check { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+        .tab-panel .field { grid-template-columns: 146px minmax(0, 1fr); }
+        .tab-panel .hint { margin: 2px 0 8px; font-size: 12px; }
+        .check { display: flex; align-items: center; gap: 6px; margin: 6px 0; cursor: pointer; }
         .key-row, .folder-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
         .key-row input, .folder-row input { flex: 1; min-width: 0; }
-        input[type=number] { width: 90px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+        input[type=number] { width: 96px; }
+        textarea#aiExtraPrompt { min-height: 64px; }
         .tab-panel .row { margin: 8px 0; flex-wrap: wrap; }
-        #storageStatus, #diagStatus { overflow-wrap: anywhere; }
-        .footer { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-shrink: 0; }
+        .info-card {
+            padding: 9px 12px;
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            background: var(--soft);
+            margin: 6px 0 8px;
+            font-size: 12.5px;
+            line-height: 1.55;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .about-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+        .about-head img { width: 40px; height: 40px; display: block; }
+        .about-head .about-name { font-size: 18px; font-weight: 700; line-height: 1.25; }
+        .about-head .about-ver { font-size: 12.5px; color: var(--muted); }
+        .about-links { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 6px 0 10px; }
+        .about-links a { font-size: 13px; }
+        .about-links a:hover { text-decoration: underline; }
+        #storageStatus, #cacheStatus, #diagStatus, #aiTestStatus, #resetStatus { overflow-wrap: anywhere; font-size: 12px; margin: 4px 0; }
+        .ok { color: var(--ok); }
+        .footer {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid var(--line);
+            flex-shrink: 0;
+        }
         .footer #status { flex: 1; min-width: 0; font-size: 12px; }
         .footer .buttons { margin-top: 0; flex-wrap: nowrap; }
     </style>
 </head>
 <body class="dialog">
-    <div class="tabs" role="tablist">
-        <button type="button" role="tab" data-tab="general" data-text="settings.tabGeneral"></button>
-        <button type="button" role="tab" data-tab="ai" data-text="settings.tabAi"></button>
-        <button type="button" role="tab" data-tab="storage" data-text="settings.tabStorage"></button>
-        <button type="button" role="tab" data-tab="updates" data-text="settings.tabUpdates"></button>
-    </div>
-    <div class="grow">
-        <section id="tab-general" class="tab-panel" role="tabpanel">
-            <div class="field">
-                <label for="language" data-text="settings.language"></label>
-                <select id="language"></select>
+    <div class="settings-shell">
+        <aside class="nav-rail">
+            <div class="nav-brand">
+                <img src="../images/about.svg" alt="">
+                <span>WordGit</span>
             </div>
-            <p class="hint" data-text="settings.languageRestart"></p>
-            <h4 data-text="settings.authorHeading"></h4>
-            <div class="field">
-                <label for="authorName" data-text="settings.authorName"></label>
-                <input type="text" id="authorName" autocomplete="off">
+            <div class="nav-list" role="tablist" aria-orientation="vertical">
+                <button type="button" role="tab" data-tab="general">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                        <line x1="2" y1="5" x2="14" y2="5"></line>
+                        <circle cx="5.5" cy="5" r="1.8" fill="currentColor" stroke="none"></circle>
+                        <line x1="2" y1="11" x2="14" y2="11"></line>
+                        <circle cx="10.5" cy="11" r="1.8" fill="currentColor" stroke="none"></circle>
+                    </svg>
+                    <span data-text="settings.tabGeneral"></span>
+                </button>
+                <button type="button" role="tab" data-tab="ai">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+                        <path d="M7.5 2 L8.8 6.2 L13 7.5 L8.8 8.8 L7.5 13 L6.2 8.8 L2 7.5 L6.2 6.2 Z"></path>
+                        <circle cx="12.5" cy="3.2" r="1.1" fill="currentColor" stroke="none"></circle>
+                    </svg>
+                    <span data-text="settings.tabAi"></span>
+                </button>
+                <button type="button" role="tab" data-tab="storage">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+                        <ellipse cx="8" cy="4" rx="5.5" ry="2"></ellipse>
+                        <path d="M2.5 4 v8 c0 1.1 2.46 2 5.5 2 s5.5 -0.9 5.5 -2 V4"></path>
+                        <path d="M2.5 8 c0 1.1 2.46 2 5.5 2 s5.5 -0.9 5.5 -2"></path>
+                    </svg>
+                    <span data-text="settings.tabStorage"></span>
+                </button>
+                <button type="button" role="tab" data-tab="updates">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M13 7.5 A5.2 5.2 0 1 1 11.4 4.1"></path>
+                        <polyline points="8.8 4.2 11.8 4.4 11.6 1.5"></polyline>
+                    </svg>
+                    <span data-text="settings.tabUpdates"></span>
+                </button>
+                <button type="button" role="tab" data-tab="about">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                        <circle cx="8" cy="8" r="6"></circle>
+                        <circle cx="8" cy="5.2" r="0.9" fill="currentColor" stroke="none"></circle>
+                        <line x1="8" y1="7.5" x2="8" y2="11.4"></line>
+                    </svg>
+                    <span data-text="settings.tabAbout"></span>
+                </button>
             </div>
-            <div class="field">
-                <label for="authorEmail" data-text="settings.authorEmail"></label>
-                <input type="text" id="authorEmail" autocomplete="off">
-            </div>
-            <p class="hint" data-text="settings.authorNote"></p>
-            <h4 data-text="settings.reminderHeading"></h4>
-            <label class="check"><input type="checkbox" id="reminderEnabled"> <span data-text="settings.reminderEnabled"></span></label>
-            <div class="field">
-                <label for="reminderMinutes" data-text="settings.reminderMinutes"></label>
-                <div><input type="number" id="reminderMinutes" step="1"></div>
-            </div>
-        </section>
+            <div class="nav-footer" id="navVersion" role="button" tabindex="0"></div>
+        </aside>
 
-        <section id="tab-ai" class="tab-panel" role="tabpanel" hidden>
-            <p class="hint" data-text="settings.aiIntro"></p>
-            <div class="field">
-                <label for="aiPreset" data-text="ai.preset"></label>
-                <select id="aiPreset"></select>
+        <main class="content-shell">
+            <div class="grow">
+                <section id="tab-general" class="tab-panel" role="tabpanel">
+                    <div class="field">
+                        <label for="language" data-text="settings.language"></label>
+                        <select id="language"></select>
+                    </div>
+                    <p class="hint" data-text="settings.languageRestart"></p>
+
+                    <div class="field">
+                        <label for="theme" data-text="settings.theme"></label>
+                        <select id="theme">
+                            <option value="auto" data-text="settings.themeAuto"></option>
+                            <option value="light" data-text="settings.themeLight"></option>
+                            <option value="dark" data-text="settings.themeDark"></option>
+                        </select>
+                    </div>
+
+                    <h4 data-text="settings.authorHeading"></h4>
+                    <div class="field">
+                        <label for="authorName" data-text="settings.authorName"></label>
+                        <input type="text" id="authorName" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="authorEmail" data-text="settings.authorEmail"></label>
+                        <input type="text" id="authorEmail" autocomplete="off">
+                    </div>
+                    <p class="hint" data-text="settings.authorNote"></p>
+
+                    <h4 data-text="settings.reminderHeading"></h4>
+                    <label class="check"><input type="checkbox" id="reminderEnabled"> <span data-text="settings.reminderEnabled"></span></label>
+                    <div class="field">
+                        <label for="reminderMinutes" data-text="settings.reminderMinutes"></label>
+                        <div><input type="number" id="reminderMinutes" step="1"></div>
+                    </div>
+                </section>
+
+                <section id="tab-ai" class="tab-panel" role="tabpanel" hidden>
+                    <p class="hint" data-text="settings.aiIntro"></p>
+                    <div class="field">
+                        <label for="aiPreset" data-text="ai.preset"></label>
+                        <select id="aiPreset"></select>
+                    </div>
+                    <div class="field">
+                        <label for="aiBaseUrl" data-text="ai.baseUrl"></label>
+                        <input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="aiModel" data-text="ai.model"></label>
+                        <input type="text" id="aiModel" placeholder="deepseek-chat" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="aiKey" data-text="settings.apiKey"></label>
+                        <div class="key-row">
+                            <input type="password" id="aiKey" autocomplete="off">
+                            <button type="button" id="showKey" class="small" aria-pressed="false" data-text="settings.showKey"></button>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="aiStyle" data-text="ai.style"></label>
+                        <select id="aiStyle">
+                            <option value="detailed" data-text="ai.styleDetailed"></option>
+                            <option value="concise" data-text="ai.styleConcise"></option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="aiLanguage" data-text="settings.aiLanguage"></label>
+                        <select id="aiLanguage">
+                            <option value="auto" data-text="settings.aiLanguageAuto"></option>
+                            <option value="zh-CN">简体中文</option>
+                            <option value="en">English</option>
+                        </select>
+                    </div>
+                    <div class="field" style="align-items:start">
+                        <label for="aiExtraPrompt" style="padding-top:6px" data-text="settings.aiExtraPrompt"></label>
+                        <div>
+                            <textarea id="aiExtraPrompt" maxlength="500"></textarea>
+                            <p class="hint" data-text="settings.aiExtraPromptNote"></p>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <button type="button" id="aiClear" class="small" data-text="ai.clear"></button>
+                        <button type="button" id="aiTest" class="small" data-text="ai.testButton"></button>
+                    </div>
+                    <p id="aiTestStatus" class="message" role="status" aria-live="polite"></p>
+                    <p id="aiPrivacy" class="ai-note"></p>
+                </section>
+
+                <section id="tab-storage" class="tab-panel" role="tabpanel" hidden>
+                    <label class="hint" for="directory" data-text="dataDirectory.label"></label>
+                    <div class="folder-row">
+                        <input type="text" id="directory" autocomplete="off">
+                        <button type="button" id="openDir" data-text="settings.openDataDirectory"></button>
+                        <button type="button" id="browse" data-text="common.choose"></button>
+                        <button type="button" id="move" data-text="dataDirectory.move"></button>
+                    </div>
+                    <p class="hint" style="margin-top:6px" data-text="settings.storageNote"></p>
+                    <p id="storageStatus" class="message" role="status" aria-live="polite"></p>
+
+                    <h4 data-text="settings.storageUsageHeading"></h4>
+                    <div id="storageUsage" class="info-card" data-text="settings.storageLoading"></div>
+                    <div class="row">
+                        <button type="button" id="cleanCache" data-text="settings.cleanCache"></button>
+                        <button type="button" id="refreshStorage" data-text="common.refresh"></button>
+                    </div>
+                    <p id="cacheStatus" class="message muted" role="status" aria-live="polite"></p>
+                    <p class="hint" data-text="settings.storageCleanNote"></p>
+                </section>
+
+                <section id="tab-updates" class="tab-panel" role="tabpanel" hidden>
+                    <h4 data-text="settings.updatesHeading"></h4>
+                    <label class="check"><input type="checkbox" id="autoCheckUpdates"> <span data-text="settings.autoCheckUpdates"></span></label>
+                    <label class="check"><input type="checkbox" id="beta"> <span data-text="about.betaUpdates"></span></label>
+                    <div class="row">
+                        <button type="button" id="checkUpdates" data-text="about.checkUpdates"></button>
+                    </div>
+
+                    <h4 data-text="settings.envHeading"></h4>
+                    <div id="envSummary" class="info-card" data-text="settings.envLoading"></div>
+                    <div class="row" id="gitRow" hidden>
+                        <button type="button" id="installGit" data-text="about.installGit"></button>
+                    </div>
+
+                    <h4 data-text="settings.diagnosticsHeading"></h4>
+                    <p class="hint" data-text="settings.diagnosticsNote"></p>
+                    <div class="row">
+                        <button type="button" id="exportDiag" data-text="diagnostics.export"></button>
+                        <button type="button" id="copyDiag" data-text="about.copyDiagnostics"></button>
+                        <button type="button" id="openLogs" data-text="about.openLogs"></button>
+                        <button type="button" id="openExport" data-text="diagnostics.openFolder" hidden></button>
+                    </div>
+                    <p id="diagStatus" class="message" role="status" aria-live="polite"></p>
+                </section>
+
+                <section id="tab-about" class="tab-panel" role="tabpanel" hidden>
+                    <div class="about-head">
+                        <img src="../images/about.svg" alt="">
+                        <div>
+                            <div class="about-name">WordGit</div>
+                            <div class="about-ver" id="aboutVersion"></div>
+                        </div>
+                    </div>
+                    <p class="hint" data-text="about.description"></p>
+                    <div class="about-links">
+                        <a id="linkDocs" href="#" data-text="settings.aboutDocs"></a>
+                        <a id="linkRepo" href="#" data-text="about.repository"></a>
+                        <a id="linkReleases" href="#" data-text="about.releases"></a>
+                        <a id="linkIssues" href="#" data-text="about.issues"></a>
+                    </div>
+                    <p class="hint" data-text="about.author"></p>
+
+                    <h4 data-text="settings.resetHeading"></h4>
+                    <p class="hint" data-text="settings.resetNote"></p>
+                    <div class="row">
+                        <button type="button" id="resetSettings" data-text="settings.resetButton"></button>
+                    </div>
+                    <p id="resetStatus" class="message muted" role="status" aria-live="polite"></p>
+                </section>
             </div>
-            <div class="field">
-                <label for="aiBaseUrl" data-text="ai.baseUrl"></label>
-                <input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" autocomplete="off">
-            </div>
-            <div class="field">
-                <label for="aiModel" data-text="ai.model"></label>
-                <input type="text" id="aiModel" placeholder="deepseek-chat" autocomplete="off">
-            </div>
-            <div class="field">
-                <label for="aiKey" data-text="settings.apiKey"></label>
-                <div class="key-row">
-                    <input type="password" id="aiKey" autocomplete="off">
-                    <button type="button" id="showKey" class="small" aria-pressed="false" data-text="settings.showKey"></button>
+
+            <div class="footer">
+                <span id="status" class="message" role="status" aria-live="polite"></span>
+                <div class="buttons">
+                    <button type="button" id="close" data-text="common.close"></button>
+                    <button type="button" id="save" class="primary" data-text="settings.save"></button>
                 </div>
             </div>
-            <div class="field">
-                <label for="aiStyle" data-text="ai.style"></label>
-                <select id="aiStyle">
-                    <option value="detailed" data-text="ai.styleDetailed"></option>
-                    <option value="concise" data-text="ai.styleConcise"></option>
-                </select>
-            </div>
-            <div class="row end"><button type="button" id="aiClear" class="small" data-text="ai.clear"></button></div>
-            <p id="aiPrivacy" class="ai-note"></p>
-        </section>
-
-        <section id="tab-storage" class="tab-panel" role="tabpanel" hidden>
-            <label class="hint" for="directory" data-text="dataDirectory.label"></label>
-            <div class="folder-row">
-                <input type="text" id="directory" autocomplete="off">
-                <button type="button" id="browse" data-text="common.choose"></button>
-                <button type="button" id="move" data-text="dataDirectory.move"></button>
-            </div>
-            <p class="hint" style="margin-top:8px" data-text="settings.storageNote"></p>
-            <p id="storageStatus" class="message" role="status" aria-live="polite"></p>
-        </section>
-
-        <section id="tab-updates" class="tab-panel" role="tabpanel" hidden>
-            <h4 data-text="settings.updatesHeading"></h4>
-            <label class="check"><input type="checkbox" id="beta"> <span data-text="about.betaUpdates"></span></label>
-            <h4 data-text="settings.diagnosticsHeading"></h4>
-            <p class="hint" data-text="settings.diagnosticsNote"></p>
-            <div class="row">
-                <button type="button" id="exportDiag" data-text="diagnostics.export"></button>
-                <button type="button" id="openExport" data-text="diagnostics.openFolder" hidden></button>
-            </div>
-            <p id="diagStatus" class="message" role="status" aria-live="polite"></p>
-        </section>
+        </main>
     </div>
-    <div class="footer">
-        <span id="status" class="message" role="status" aria-live="polite"></span>
-        <div class="buttons">
-            <button type="button" id="close" data-text="common.close"></button>
-            <button type="button" id="save" class="primary" data-text="settings.save"></button>
-        </div>
-    </div>
+
     <script>
         WordGit.applyText();
-        // data: { settings (settings/get), info (info or null), error, userName } from flows.js
-        // (WG.settings). Saving sends one settings/set; moving the data directory and exporting
-        // diagnostics run at once, like their own dialogs did.
+        // data: { settings (settings/get), info, error, git, userName, tab } from flows.js (WG.settings).
         var data = WordGit.dialogData();
         var $ = function (id) { return document.getElementById(id); };
         var current = data.settings || {};
         var info = data.info || null;
+        var git = data.git || null;
+        var committedTheme = current.theme || WordGit.readStoredTheme();
         var finished = false;
         var statusEl = $("status");
 
-        function finish() {
+        WordGit.applyTheme(committedTheme, false);
+        $("navVersion").textContent = "WordGit v" + (window.WORDGIT_VERSION || "");
+        $("aboutVersion").textContent = WordGit.T("about.version", window.WORDGIT_VERSION || "");
+
+        function finish(action) {
             finished = true;
-            WordGit.finishDialog({ effectiveLanguage: current.effectiveLanguage || null });
+            // Revert live theme preview if the user closed without saving.
+            WordGit.applyTheme(committedTheme, true);
+            WordGit.finishDialog({
+                effectiveLanguage: current.effectiveLanguage || null,
+                theme: committedTheme,
+                action: action || null
+            });
         }
-        $("close").onclick = finish;
-        window.addEventListener("pagehide", function () { if (!finished) finish(); });
-        document.addEventListener("keydown", function (e) { if (e.key === "Escape") finish(); });
+        $("close").onclick = function () { finish(null); };
+        window.addEventListener("pagehide", function () { if (!finished) finish(null); });
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape") finish(null); });
 
         function setStatus(text, error) {
             statusEl.textContent = text || "";
@@ -150,29 +405,39 @@
 
         // ---- tabs ----
         var tabs = Array.prototype.slice.call(document.querySelectorAll("[role=tab]"));
+        var storageLoaded = false;
         function showTab(name) {
+            var matched = tabs.some(function (t) { return t.getAttribute("data-tab") === name; });
+            if (!matched) name = "general";
             tabs.forEach(function (tab) {
                 var selected = tab.getAttribute("data-tab") === name;
                 tab.setAttribute("aria-selected", String(selected));
                 tab.tabIndex = selected ? 0 : -1;
                 $("tab-" + tab.getAttribute("data-tab")).hidden = !selected;
             });
+            if (name === "storage" && !storageLoaded) {
+                storageLoaded = true;
+                loadStorageStats();
+            }
         }
         tabs.forEach(function (tab, index) {
             tab.onclick = function () { showTab(tab.getAttribute("data-tab")); };
             tab.onkeydown = function (e) {
-                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-                var next = tabs[(index + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+                if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                e.preventDefault();
+                var next = tabs[(index + (e.key === "ArrowDown" ? 1 : tabs.length - 1)) % tabs.length];
                 showTab(next.getAttribute("data-tab"));
                 next.focus();
             };
         });
-        showTab("general");
+        $("navVersion").onclick = function () { showTab("about"); };
+        $("navVersion").onkeydown = function (e) {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showTab("about"); }
+        };
 
-        // ---- general & author ----
-        // Language names are shown in their own language.
+        // ---- general & appearance ----
         var AUTONYMS = { "zh-CN": "简体中文", "en": "English" };
-        var language = $("language");
+        var language = $("language"), themeSelect = $("theme");
         function fillLanguages() {
             var codes = ["auto"].concat(current.languages || WordGit.languages || []);
             language.innerHTML = "";
@@ -183,10 +448,15 @@
                 language.appendChild(option);
             });
         }
+        themeSelect.onchange = function () {
+            WordGit.applyTheme(themeSelect.value, false);
+        };
         $("authorName").placeholder = data.userName || "";
 
         // ---- AI summary ----
-        var aiPreset = $("aiPreset"), aiBaseUrl = $("aiBaseUrl"), aiModel = $("aiModel"), aiKey = $("aiKey"), aiStyle = $("aiStyle");
+        var aiPreset = $("aiPreset"), aiBaseUrl = $("aiBaseUrl"), aiModel = $("aiModel");
+        var aiKey = $("aiKey"), aiStyle = $("aiStyle"), aiLanguage = $("aiLanguage"), aiExtraPrompt = $("aiExtraPrompt");
+        var aiTestStatus = $("aiTestStatus");
         var presets = WordGit.aiPresets();
         presets.forEach(function (preset, index) {
             var option = document.createElement("option");
@@ -212,7 +482,9 @@
             aiBaseUrl.value = ai.baseUrl || "";
             aiModel.value = ai.model || "";
             aiStyle.value = ai.style === "concise" ? "concise" : "detailed";
-            // The stored key never comes back; an empty field keeps it.
+            aiLanguage.value = ai.language || "auto";
+            if (aiLanguage.selectedIndex < 0) aiLanguage.value = "auto";
+            aiExtraPrompt.value = ai.extraPrompt || "";
             aiKey.value = "";
             aiKey.placeholder = ai.hasApiKey ? WordGit.T("settings.apiKeyKept") : "";
             var base = String(ai.baseUrl || "").replace(/\/+$/, "").toLowerCase();
@@ -226,6 +498,7 @@
             try {
                 current = await WordGit.saveSettings({ ai: { clear: true } });
                 renderAi();
+                aiTestStatus.textContent = "";
                 setStatus(WordGit.T("commit.aiCleared"));
             } catch (error) {
                 setStatus(await WordGit.formatError(error), true);
@@ -233,11 +506,36 @@
                 button.disabled = false;
             }
         };
+        $("aiTest").onclick = async function () {
+            var button = this;
+            button.disabled = true;
+            button.textContent = WordGit.T("ai.testing");
+            aiTestStatus.className = "message muted";
+            aiTestStatus.textContent = WordGit.T("ai.testSending");
+            try {
+                var ok = await WordGit.testAiConnection({
+                    baseUrl: aiBaseUrl.value.trim(),
+                    model: aiModel.value.trim(),
+                    apiKey: aiKey.value.trim(),
+                    useStoredKey: !!(current.ai && current.ai.hasApiKey)
+                });
+                aiTestStatus.className = "message ok";
+                aiTestStatus.textContent = "✓ " + ok;
+            } catch (error) {
+                aiTestStatus.className = "message error";
+                aiTestStatus.textContent = "✕ " + WordGit.errorText(error);
+            } finally {
+                button.disabled = false;
+                button.textContent = WordGit.T("ai.testButton");
+            }
+        };
 
         function render() {
             fillLanguages();
             language.value = current.language || "auto";
             if (language.selectedIndex < 0) language.value = "auto";
+            themeSelect.value = current.theme || "auto";
+            if (themeSelect.selectedIndex < 0) themeSelect.value = "auto";
             var author = current.author || {};
             $("authorName").value = author.name || "";
             $("authorEmail").value = author.email || "";
@@ -247,11 +545,13 @@
             if (reminder.minMinutes) $("reminderMinutes").min = reminder.minMinutes;
             if (reminder.maxMinutes) $("reminderMinutes").max = reminder.maxMinutes;
             $("reminderMinutes").disabled = !$("reminderEnabled").checked;
-            $("beta").checked = !!(current.updates && current.updates.beta);
+            var updates = current.updates || {};
+            $("autoCheckUpdates").checked = updates.autoCheck !== false;
+            $("beta").checked = !!updates.beta;
             renderAi();
+            renderEnvironment();
         }
         $("reminderEnabled").onchange = function () { $("reminderMinutes").disabled = !this.checked; };
-        render();
 
         // ---- save ----
         $("save").onclick = async function () {
@@ -263,25 +563,39 @@
                 return;
             }
             var minutes = Math.round(Number($("reminderMinutes").value));
-            var ai = { baseUrl: aiBaseUrl.value.trim(), model: aiModel.value.trim(), style: aiStyle.value };
+            var ai = {
+                baseUrl: aiBaseUrl.value.trim(),
+                model: aiModel.value.trim(),
+                style: aiStyle.value,
+                language: aiLanguage.value,
+                extraPrompt: aiExtraPrompt.value.trim()
+            };
             var key = aiKey.value.trim();
             if (key) ai.apiKey = key;
             var patch = {
                 language: language.value,
+                theme: themeSelect.value,
                 author: { name: $("authorName").value.trim(), email: email },
                 reminder: { enabled: $("reminderEnabled").checked, minutes: isFinite(minutes) ? minutes : 0 },
                 ai: ai,
-                updates: { beta: $("beta").checked }
+                updates: { beta: $("beta").checked, autoCheck: $("autoCheckUpdates").checked }
             };
             var before = current.effectiveLanguage;
             var button = this;
             button.disabled = true;
             try {
                 current = await WordGit.saveSettings(patch);
-                render();
-                var text = WordGit.T("settings.saved");
+                committedTheme = current.theme || "auto";
+                WordGit.applyTheme(committedTheme, true);
                 if (current.effectiveLanguage && current.effectiveLanguage !== before) {
                     WordGit.setLanguage(current.effectiveLanguage);
+                    WordGit.applyText();
+                    $("aboutVersion").textContent = WordGit.T("about.version", window.WORDGIT_VERSION || "");
+                }
+                render();
+                WordGit.touch();
+                var text = WordGit.T("settings.saved");
+                if (current.effectiveLanguage && current.effectiveLanguage !== before) {
                     text += " " + WordGit.T("settings.languageRestart");
                 }
                 setStatus(text);
@@ -292,20 +606,29 @@
             }
         };
 
-        // ---- storage (the logic of ui/data-directory.html) ----
-        var directory = $("directory"), browse = $("browse"), move = $("move"), storageStatus = $("storageStatus");
+        // ---- storage & cache ----
+        var directory = $("directory"), openDir = $("openDir"), browse = $("browse"), move = $("move");
+        var storageStatus = $("storageStatus"), storageUsage = $("storageUsage"), cacheStatus = $("cacheStatus");
         var currentDirectory = info && info.dataDirectory || "";
         directory.value = currentDirectory;
         function updateMove() {
             move.disabled = !currentDirectory || !directory.value.trim() || directory.value.trim() === currentDirectory;
+            openDir.disabled = !currentDirectory;
         }
         if (!currentDirectory) {
-            directory.disabled = browse.disabled = true;
+            directory.disabled = browse.disabled = openDir.disabled = true;
             if (data.error) { storageStatus.className = "message error"; storageStatus.textContent = data.error; }
         }
         updateMove();
         directory.oninput = updateMove;
         if (typeof WordGit.app().FileDialog !== "function") browse.hidden = true;
+        openDir.onclick = async function () {
+            if (!currentDirectory) return;
+            if (WordGit.openFolder(currentDirectory)) return;
+            try { await WordGit.copyText(currentDirectory); } catch (e) { /* fallback shown */ }
+            storageStatus.className = "message muted";
+            storageStatus.textContent = WordGit.T("diagnostics.openFailed", currentDirectory);
+        };
         browse.onclick = function () {
             var picked = WordGit.pickFolder(WordGit.T("dataDirectory.pick"), directory.value.trim());
             if (picked) {
@@ -314,7 +637,7 @@
             }
         };
         move.onclick = async function () {
-            directory.disabled = browse.disabled = move.disabled = $("close").disabled = true;
+            directory.disabled = browse.disabled = openDir.disabled = move.disabled = $("close").disabled = true;
             storageStatus.className = "message muted";
             storageStatus.textContent = WordGit.T("dataDirectory.moving");
             try {
@@ -324,6 +647,7 @@
                 storageStatus.textContent = result.message;
                 if (info) info.dataDirectory = currentDirectory;
                 WordGit.touch();
+                loadStorageStats();
             } catch (error) {
                 storageStatus.className = "message error";
                 storageStatus.textContent = await WordGit.formatError(error);
@@ -333,8 +657,68 @@
             }
         };
 
-        // ---- updates & diagnostics ----
+        async function loadStorageStats() {
+            storageUsage.textContent = WordGit.T("settings.storageLoading");
+            $("refreshStorage").disabled = true;
+            try {
+                var stats = await WordGit.storageStats();
+                storageUsage.textContent = stats.summary || "";
+                if (stats.dataDirectory) {
+                    currentDirectory = stats.dataDirectory;
+                    directory.value = currentDirectory;
+                    updateMove();
+                }
+            } catch (error) {
+                storageUsage.textContent = await WordGit.formatError(error);
+            } finally {
+                $("refreshStorage").disabled = false;
+            }
+        }
+        $("refreshStorage").onclick = loadStorageStats;
+        $("cleanCache").onclick = async function () {
+            var button = this;
+            button.disabled = true;
+            button.textContent = WordGit.T("settings.cleaningCache");
+            cacheStatus.textContent = "";
+            try {
+                var result = await WordGit.cleanCache();
+                if (result.stats && result.stats.summary) storageUsage.textContent = result.stats.summary;
+                cacheStatus.className = "message muted";
+                cacheStatus.textContent = result.message || "";
+            } catch (error) {
+                cacheStatus.className = "message error";
+                cacheStatus.textContent = await WordGit.formatError(error);
+            } finally {
+                button.disabled = false;
+                button.textContent = WordGit.T("settings.cleanCache");
+            }
+        };
+
+        // ---- updates, environment & diagnostics ----
+        function renderEnvironment() {
+            var el = $("envSummary");
+            if (info) {
+                var lines = [
+                    WordGit.T("about.serviceConnected", info.version, info.os, info.dataDirectory || info.home || ""),
+                    WordGit.T("report.git", (git && git.describe) || (info.git && info.git.describe) || WordGit.T("common.unknown"))
+                ];
+                el.className = "info-card";
+                el.textContent = lines.join("\n");
+            } else {
+                el.className = "info-card error";
+                el.textContent = WordGit.T("about.serviceMissing", data.error || "");
+            }
+            $("gitRow").hidden = !(git && git.downloadable);
+            $("openLogs").disabled = !(info && info.logDirectory);
+        }
+        $("checkUpdates").onclick = function () { finish("updates"); };
+        $("installGit").onclick = function () { finish("git"); };
+
         var diagStatus = $("diagStatus"), exported = null;
+        function buildReport() {
+            return WordGit.buildDiagnosticReport(info, data.error, current);
+        }
+        $("exportDiag").disabled = !info;
         $("exportDiag").onclick = async function () {
             var button = this;
             button.disabled = true;
@@ -342,7 +726,7 @@
             diagStatus.className = "message muted";
             diagStatus.textContent = WordGit.T("diagnostics.exporting");
             try {
-                exported = await WordGit.exportDiagnostics(WordGit.buildDiagnosticReport(info, data.error, current));
+                exported = await WordGit.exportDiagnostics(buildReport());
                 diagStatus.textContent = WordGit.T("diagnostics.exported", exported.file);
                 $("openExport").hidden = !exported.folder;
             } catch (error) {
@@ -352,12 +736,91 @@
                 button.disabled = false;
             }
         };
+        $("copyDiag").onclick = async function () {
+            $("openExport").hidden = true;
+            try {
+                await WordGit.copyText(buildReport());
+                diagStatus.className = "message muted";
+                diagStatus.textContent = WordGit.T("about.diagnosticsCopied");
+            } catch (e) {
+                diagStatus.className = "message error";
+                diagStatus.textContent = WordGit.T("about.clipboardFailed");
+            }
+        };
+        $("openLogs").onclick = async function () {
+            var folder = String(info && info.logDirectory || "");
+            if (!folder) return;
+            var files = window.wps && window.wps.FileSystem;
+            try {
+                if (files && !files.Exists(folder)) {
+                    diagStatus.className = "message muted";
+                    diagStatus.textContent = WordGit.T("about.noLogs", folder);
+                    return;
+                }
+            } catch (e) { /* try opening anyway */ }
+            var opened = WordGit.openFolder(folder);
+            var copied = false;
+            try { await WordGit.copyText(folder); copied = true; } catch (e) { copied = false; }
+            diagStatus.className = "message muted";
+            diagStatus.textContent = WordGit.T(opened ? (copied ? "about.logsOpenedCopied" : "about.logsOpened") :
+                (copied ? "diagnostics.openFailed" : "about.logsManual"), folder);
+        };
         $("openExport").onclick = async function () {
             if (!exported || !exported.folder) return;
             if (WordGit.openFolder(exported.folder)) return;
-            try { await WordGit.copyText(exported.folder); } catch (e) { /* the path is shown below */ }
+            try { await WordGit.copyText(exported.folder); } catch (e) { /* path shown below */ }
+            diagStatus.className = "message muted";
             diagStatus.textContent = WordGit.T("diagnostics.openFailed", exported.folder);
         };
+
+        // ---- about & reset ----
+        var docsUrl = (current.effectiveLanguage === "en")
+            ? "https://qth1225.github.io/WordGit/en/"
+            : "https://qth1225.github.io/WordGit/";
+        function bindLink(id, url) {
+            var el = $(id);
+            el.title = url;
+            el.onclick = async function (e) {
+                e.preventDefault();
+                if (WordGit.openFolder(url)) return;
+                try { window.open(url, "_blank"); } catch (err) {
+                    try { await WordGit.copyText(url); } catch (c) { /* ignore */ }
+                    setStatus(WordGit.T("update.openInBrowser", url));
+                }
+            };
+        }
+        bindLink("linkDocs", docsUrl);
+        bindLink("linkRepo", "https://github.com/QTH1225/WordGit");
+        bindLink("linkReleases", "https://github.com/QTH1225/WordGit/releases");
+        bindLink("linkIssues", "https://github.com/QTH1225/WordGit/issues");
+
+        $("resetSettings").onclick = async function () {
+            if (!window.confirm(WordGit.T("settings.resetConfirm"))) return;
+            var button = this;
+            button.disabled = true;
+            try {
+                var beforeResetLang = current.effectiveLanguage;
+                current = await WordGit.saveSettings({ reset: true });
+                committedTheme = current.theme || "auto";
+                WordGit.applyTheme(committedTheme, true);
+                if (current.effectiveLanguage && current.effectiveLanguage !== beforeResetLang) {
+                    WordGit.setLanguage(current.effectiveLanguage);
+                    WordGit.applyText();
+                    $("aboutVersion").textContent = WordGit.T("about.version", window.WORDGIT_VERSION || "");
+                }
+                render();
+                WordGit.touch();
+                $("resetStatus").textContent = WordGit.T("settings.resetDone");
+                setStatus(WordGit.T("settings.resetDone"));
+            } catch (error) {
+                setStatus(await WordGit.formatError(error), true);
+            } finally {
+                button.disabled = false;
+            }
+        };
+
+        render();
+        showTab(data.tab || "general");
     </script>
 </body>
 </html>

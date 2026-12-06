@@ -22,7 +22,6 @@
         WordGitFetchRemote: { action: "fetchRemote", icon: "fetch" },
         WordGitLinkRemote: { action: "linkRemote", icon: "link" },
         WordGitCloneRemote: { action: "cloneRemote", icon: "clone" },
-        WordGitAbout: { action: "about", icon: "about" },
         WordGitSettings: { action: "settings", icon: "settings" }
     };
 })(window);

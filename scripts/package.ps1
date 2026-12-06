@@ -27,7 +27,7 @@ try {
     # Keep these entry points beside Setup.exe in the distributable ZIP.
     $bundleScripts = @('install.ps1','Install.cmd','Uninstall.cmd','Check.cmd')
     $allowlist = $bundleScripts + @('bin/WordGit.dll','bin/wordgit.exe','bin/wordgit-launcher.exe','README.md',
-        'docs/assets/','docs/USAGE.md','docs/DEVELOPMENT.md','docs/RELEASING.md','docs/WPS.md','docs/INSTALL-DISCLAIMER.md','LICENSE','addin-wps/')
+        'docs/assets/','docs/USAGE.md','docs/DEVELOPMENT.md','docs/RELEASING.md','docs/WPS.md','docs/INSTALL-DISCLAIMER.md','docs/INSTALL-DISCLAIMER.en.md','LICENSE','addin-wps/')
     # 目录项（以 / 结尾）展开成逐个文件，安装包里才能带上 WPS 文字加载项。
     $entries = @()
     foreach ($name in $allowlist) {

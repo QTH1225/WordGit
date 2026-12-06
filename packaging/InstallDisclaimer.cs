@@ -9,12 +9,16 @@ namespace WordGitSetup
     internal sealed class InstallDisclaimer : Form
     {
         internal const string DocumentPath = "docs/INSTALL-DISCLAIMER.md";
+        internal const string EnglishDocumentPath = "docs/INSTALL-DISCLAIMER.en.md";
 
-        internal InstallDisclaimer(string payloadRoot)
+        internal InstallDisclaimer(string payloadRoot, bool english = false)
         {
-            var lines = File.ReadAllLines(Path.Combine(payloadRoot, DocumentPath));
-            var title = lines[0].Substring("### ".Length);
-            Text = "WordGit 安装";
+            var document = english ? EnglishDocumentPath : DocumentPath;
+            var fullPath = Path.Combine(payloadRoot, document);
+            if (!File.Exists(fullPath)) fullPath = Path.Combine(payloadRoot, DocumentPath);
+            var lines = File.ReadAllLines(fullPath);
+            var title = lines[0].StartsWith("### ", StringComparison.Ordinal) ? lines[0].Substring("### ".Length) : lines[0];
+            Text = english ? "WordGit Setup" : "WordGit 安装";
             Font = SetupTheme.CreateUiFont();
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterParent;
@@ -39,7 +43,7 @@ namespace WordGitSetup
 
             var body = new RichTextBox
             {
-                AccessibleName = "免责声明正文", Dock = DockStyle.Fill, Margin = Padding.Empty,
+                AccessibleName = english ? "Disclaimer text" : "免责声明正文", Dock = DockStyle.Fill, Margin = Padding.Empty,
                 Font = this.Font, ReadOnly = true, BackColor = SystemColors.Window, DetectUrls = false,
                 ScrollBars = RichTextBoxScrollBars.Vertical
             };
@@ -57,15 +61,15 @@ namespace WordGitSetup
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var consent = new CheckBox
             {
-                Text = "我同意", AutoSize = true, Anchor = AnchorStyles.Left, Margin = Padding.Empty
+                Text = english ? "I agree" : "我同意", AutoSize = true, Anchor = AnchorStyles.Left, Margin = Padding.Empty
             };
             var proceed = new Button
             {
-                Text = "继续安装", AutoSize = true, Enabled = false, Padding = new Padding(8, 3, 8, 3)
+                Text = english ? "Continue" : "继续安装", AutoSize = true, Enabled = false, Padding = new Padding(8, 3, 8, 3)
             };
             var cancel = new Button
             {
-                Text = "取消安装", AutoSize = true, DialogResult = DialogResult.Cancel, Padding = new Padding(8, 3, 8, 3)
+                Text = english ? "Cancel" : "取消安装", AutoSize = true, DialogResult = DialogResult.Cancel, Padding = new Padding(8, 3, 8, 3)
             };
             consent.CheckedChanged += (sender, args) => proceed.Enabled = consent.Checked;
             proceed.Click += (sender, args) => { if (consent.Checked) DialogResult = DialogResult.OK; };

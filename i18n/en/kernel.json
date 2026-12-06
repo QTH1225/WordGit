@@ -545,5 +545,10 @@
   "cli.messageRequired": "Give a commit message with -m.",
 
   "diagnostics.readme": "WordGit redacted diagnostics package\n\nCreated: {time}\nWordGit version: {version}\n\nContents:\n- report.txt      add-in diagnostics\n- kernel.json     kernel version, system, Git and a settings summary (no secrets)\n- logs/           recent kernel and add-in error logs\n\nRemoved: user folders (replaced by ~), the service token, API keys, bearer tokens, and user names and passwords in remote URLs.\nNo document content or version history is included.\n",
-  "diagnostics.missingLog": "(no log)"
+  "diagnostics.missingLog": "(no log)",
+  "settings.badTheme": "Unsupported appearance theme: {theme}",
+  "settings.badAiLanguage": "Unsupported AI summary language: {language}",
+  "storage.summary": "History {repos} ({repoCount}) · Cache {sessions} · Logs {logs}",
+  "storage.cleaned": "Cleared {count} temporary cache items, freeing {size}.",
+  "storage.nothingToClean": "No temporary cache to clear (active merge drafts are preserved)."
 }

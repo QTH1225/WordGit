@@ -30,9 +30,8 @@
                     <button id="WordGitLinkRemote" label="关联仓库" size="normal" getImage="GetImage" onAction="OnAction" supertip="为当前稿件（在项目中时为整个项目）关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。"/>
                     <button id="WordGitCloneRemote" label="克隆仓库" size="normal" getImage="GetImage" onAction="OnAction" supertip="把远程 WordGit 仓库克隆到所选文件夹：项目还原全部稿件和目录结构，单份稿件还原为一个 DOCX。"/>
                 </group>
-                <group id="WordGitInformation" label="设置与关于">
-                    <button id="WordGitAbout" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="查看版本、检查更新、诊断信息、作者和项目链接。"/>
-                    <button id="WordGitSettings" label="设置" size="large" getImage="GetImage" onAction="OnAction" supertip="界面语言、提交署名、AI 摘要、数据目录、更新渠道与诊断包。"/>
+                <group id="WordGitInformation" label="WordGit">
+                    <button id="WordGitSettings" label="设置" size="large" getImage="GetImage" onAction="OnAction" supertip="WordGit 设置、语言与主题、提交署名、AI 摘要、存储清理、检查更新、诊断包与关于信息。"/>
                 </group>
             </tab>
         </tabs>

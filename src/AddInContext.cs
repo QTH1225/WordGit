@@ -15,6 +15,7 @@ namespace WordGit
     {
         private readonly List<string> startupNotices = new List<string>();
         private Action<object, int?> paneShower;
+        private Action ribbonInvalidator;
 
         internal readonly OperationTracker Operations = new OperationTracker();
         internal dynamic App;
@@ -34,6 +35,10 @@ namespace WordGit
         // The history pane is shown by HistoryPaneHost; workflows reach it through the context.
         internal void UsePaneShower(Action<object, int?> shower) { paneShower = shower; }
 
+        internal void UseRibbonInvalidator(Action invalidator) { ribbonInvalidator = invalidator; }
+
+        internal void InvalidateRibbon() { if (ribbonInvalidator != null) ribbonInvalidator(); }
+
         internal void ShowPane(object window, int? width = null) { paneShower(window, width); }
 
         // Started in the background so Word's start-up is not delayed. The kernel finishes any
@@ -45,6 +50,7 @@ namespace WordGit
                 try
                 {
                     var notices = Kernel.TakeNotices();
+                    SharedSettings.Reload();
                     if (notices.Length == 0) return;
                     lock (startupNotices) startupNotices.AddRange(notices);
                 }

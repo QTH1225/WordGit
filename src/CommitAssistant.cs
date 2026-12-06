@@ -55,6 +55,8 @@ namespace WordGit
         internal string ApiKey { get; set; }
         internal bool HasStoredKey { get; set; }
         internal string Style { get; set; } // "detailed" or "concise"
+        internal string Language { get; set; } // "auto", "zh-CN", or "en"
+        internal string ExtraPrompt { get; set; }
 
         internal bool IsLocalEndpoint
         {
@@ -96,6 +98,8 @@ namespace WordGit
                 ApiKey = "",
                 HasStoredKey = settings.HasApiKey,
                 Style = settings.AiStyle == "concise" ? "concise" : "detailed",
+                Language = String.IsNullOrEmpty(settings.AiLanguage) ? "auto" : settings.AiLanguage,
+                ExtraPrompt = settings.AiExtraPrompt ?? "",
             };
         }
 
@@ -356,6 +360,12 @@ namespace WordGit
             var initialCommit = !diff.HasHead;
             var concise = !initialCommit && settings.Style == "concise";
             var systemPrompt = initialCommit ? UiText.AiPromptInitial : (concise ? UiText.AiPromptConcise : UiText.AiPromptDetailed);
+            if (String.Equals(settings.Language, "zh-CN", StringComparison.OrdinalIgnoreCase))
+                systemPrompt = systemPrompt + "\n" + UiText.AiPromptLangZh;
+            else if (String.Equals(settings.Language, "en", StringComparison.OrdinalIgnoreCase))
+                systemPrompt = systemPrompt + "\n" + UiText.AiPromptLangEn;
+            if (!String.IsNullOrWhiteSpace(settings.ExtraPrompt))
+                systemPrompt = systemPrompt + "\n" + settings.ExtraPrompt.Trim();
 
             var userPrompt = new StringBuilder();
             if (!String.IsNullOrWhiteSpace(documentName))

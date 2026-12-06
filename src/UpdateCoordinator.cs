@@ -66,6 +66,7 @@ namespace WordGit
             request = source;
             try
             {
+                if (!UpdatePreferences.AutoCheck) { Stop(); return; }
                 var result = await UpdateChecker.CheckAsync(AppInfo.DisplayVersion, UpdatePreferences.IncludeBeta, source.Token);
                 if (!source.IsCancellationRequested && timer != null && result.State == UpdateState.Available)
                 {

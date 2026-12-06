@@ -30,9 +30,8 @@
                     <button id="WordGitLinkRemote" label="Link Repository" size="normal" getImage="GetImage" onAction="OnAction" supertip="Link the current document (or the whole project) to a repository on GitHub, Gitee or your own Git server and fetch its history."/>
                     <button id="WordGitCloneRemote" label="Clone Repository" size="normal" getImage="GetImage" onAction="OnAction" supertip="Clone a remote WordGit repository into a folder: a project restores all documents and folders, a single document restores one DOCX."/>
                 </group>
-                <group id="WordGitInformation" label="Settings &amp; About">
-                    <button id="WordGitAbout" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Version, update check, diagnostics, author and project links."/>
-                    <button id="WordGitSettings" label="Settings" size="large" getImage="GetImage" onAction="OnAction" supertip="Interface language, commit author, AI summary, data folder, update channel and diagnostics."/>
+                <group id="WordGitInformation" label="WordGit">
+                    <button id="WordGitSettings" label="Settings" size="large" getImage="GetImage" onAction="OnAction" supertip="WordGit settings, language &amp; theme, commit author, AI summary, storage cleanup, updates, diagnostics and about."/>
                 </group>
             </tab>
         </tabs>

@@ -170,102 +170,121 @@ const workspaceFiles = computed(() => t.value.workspaceFiles)
       </div>
     </div>
 
-    <div v-if="activeTab === 'graph'" class="wg-hero-body">
-      <div class="wg-hero-subbar">
-        <span>{{ t.graphHint }}</span>
-        <span class="wg-hero-sync">{{ t.synced }}</span>
-      </div>
-      <div class="wg-commit-list">
-        <button
-          v-for="item in commits"
-          :key="item.hash"
-          type="button"
-          class="wg-commit-row"
-          :class="{ selected: item.hash === selectedHash }"
-          @click="selectedHash = item.hash"
-        >
-          <div class="wg-commit-left">
-            <span class="wg-node" :class="item.kind" />
-            <div class="wg-commit-text">
-              <div class="wg-commit-title">
-                <span>{{ item.title }}</span>
-                <span v-if="item.branch" class="wg-ref-tag">{{ item.branch }}</span>
+    <div class="wg-hero-stage">
+      <div
+        class="wg-hero-body"
+        :class="{ active: activeTab === 'graph' }"
+        :aria-hidden="activeTab !== 'graph'"
+      >
+        <div class="wg-hero-subbar">
+          <span>{{ t.graphHint }}</span>
+          <span class="wg-hero-sync">{{ t.synced }}</span>
+        </div>
+        <div class="wg-commit-list">
+          <button
+            v-for="item in commits"
+            :key="item.hash"
+            type="button"
+            :tabindex="activeTab === 'graph' ? 0 : -1"
+            class="wg-commit-row"
+            :class="{ selected: item.hash === selectedHash }"
+            @click="selectedHash = item.hash"
+          >
+            <div class="wg-commit-left">
+              <span class="wg-node" :class="item.kind" />
+              <div class="wg-commit-text">
+                <div class="wg-commit-title">
+                  <span>{{ item.title }}</span>
+                  <span v-if="item.branch" class="wg-ref-tag">{{ item.branch }}</span>
+                </div>
+                <div class="wg-commit-meta">{{ item.meta }}</div>
               </div>
-              <div class="wg-commit-meta">{{ item.meta }}</div>
             </div>
-          </div>
-          <code class="wg-hash">{{ item.hash }}</code>
-        </button>
-      </div>
-      <div class="wg-hero-detail">
-        <span class="wg-detail-label">{{ t.summaryLabel }}</span>
-        <span>{{ selectedCommit.detail }}</span>
-      </div>
-    </div>
-
-    <div v-else-if="activeTab === 'ai'" class="wg-hero-body">
-      <div class="wg-hero-subbar">
-        <span>{{ t.aiHead }}</span>
-        <span class="wg-hero-sync">{{ t.aiBadge }}</span>
-      </div>
-      <div class="wg-ai-box">
-        <div class="wg-ai-label">{{ t.aiTitleLabel }}</div>
-        <div class="wg-ai-input">{{ t.aiTitle }}</div>
-        <div class="wg-ai-label">{{ t.aiBodyLabel }}</div>
-        <ul class="wg-ai-bullets">
-          <li v-for="line in t.aiBullets" :key="line">{{ line }}</li>
-        </ul>
-      </div>
-      <div class="wg-hero-detail">
-        <span>{{ t.aiProviders }}</span>
-      </div>
-    </div>
-
-    <div v-else-if="activeTab === 'merge'" class="wg-hero-body">
-      <div class="wg-hero-subbar">
-        <span>{{ t.mergeHead }}</span>
-        <span class="wg-hero-sync">{{ t.mergeBadge }}</span>
-      </div>
-      <div class="wg-merge-list">
-        <div v-for="entry in mergeItems" :key="entry.page + entry.type" class="wg-merge-row">
-          <div class="wg-merge-head">
-            <span class="wg-ref-tag">{{ entry.type }}</span>
-            <span class="wg-merge-who">{{ entry.author }} · {{ entry.page }}</span>
-          </div>
-          <div class="wg-merge-desc">{{ entry.text }}</div>
+            <code class="wg-hash">{{ item.hash }}</code>
+          </button>
+        </div>
+        <div class="wg-hero-detail wg-hero-detail-fixed">
+          <span class="wg-detail-label">{{ t.summaryLabel }}</span>
+          <span>{{ selectedCommit.detail }}</span>
         </div>
       </div>
-      <div class="wg-hero-detail">
-        <span>{{ t.mergeFoot }}</span>
-      </div>
-    </div>
 
-    <div v-else class="wg-hero-body">
-      <div class="wg-hero-subbar">
-        <span>{{ t.wsHead }}</span>
-        <span class="wg-hero-sync">{{ t.wsBadge }}</span>
-      </div>
-      <div class="wg-merge-list">
-        <div
-          v-for="file in workspaceFiles"
-          :key="file.name"
-          class="wg-commit-row"
-          :class="{ selected: file.active }"
-        >
-          <div class="wg-commit-left">
-            <span class="wg-node" :class="file.active ? 'merge' : 'normal'" />
-            <div class="wg-commit-text">
-              <div class="wg-commit-title">
-                <span>{{ file.name }}</span>
-              </div>
-              <div class="wg-commit-meta">{{ file.state }}</div>
-            </div>
-          </div>
-          <span class="wg-ref-tag">{{ file.badge }}</span>
+      <div
+        class="wg-hero-body"
+        :class="{ active: activeTab === 'ai' }"
+        :aria-hidden="activeTab !== 'ai'"
+      >
+        <div class="wg-hero-subbar">
+          <span>{{ t.aiHead }}</span>
+          <span class="wg-hero-sync">{{ t.aiBadge }}</span>
+        </div>
+        <div class="wg-ai-box">
+          <div class="wg-ai-label">{{ t.aiTitleLabel }}</div>
+          <div class="wg-ai-input">{{ t.aiTitle }}</div>
+          <div class="wg-ai-label">{{ t.aiBodyLabel }}</div>
+          <ul class="wg-ai-bullets">
+            <li v-for="line in t.aiBullets" :key="line">{{ line }}</li>
+          </ul>
+        </div>
+        <div class="wg-hero-detail">
+          <span>{{ t.aiProviders }}</span>
         </div>
       </div>
-      <div class="wg-hero-detail">
-        <span>{{ t.wsFoot }}</span>
+
+      <div
+        class="wg-hero-body"
+        :class="{ active: activeTab === 'merge' }"
+        :aria-hidden="activeTab !== 'merge'"
+      >
+        <div class="wg-hero-subbar">
+          <span>{{ t.mergeHead }}</span>
+          <span class="wg-hero-sync">{{ t.mergeBadge }}</span>
+        </div>
+        <div class="wg-merge-list">
+          <div v-for="entry in mergeItems" :key="entry.page + entry.type" class="wg-merge-row">
+            <div class="wg-merge-head">
+              <span class="wg-ref-tag">{{ entry.type }}</span>
+              <span class="wg-merge-who">{{ entry.author }} · {{ entry.page }}</span>
+            </div>
+            <div class="wg-merge-desc">{{ entry.text }}</div>
+          </div>
+        </div>
+        <div class="wg-hero-detail">
+          <span>{{ t.mergeFoot }}</span>
+        </div>
+      </div>
+
+      <div
+        class="wg-hero-body"
+        :class="{ active: activeTab === 'workspace' }"
+        :aria-hidden="activeTab !== 'workspace'"
+      >
+        <div class="wg-hero-subbar">
+          <span>{{ t.wsHead }}</span>
+          <span class="wg-hero-sync">{{ t.wsBadge }}</span>
+        </div>
+        <div class="wg-merge-list">
+          <div
+            v-for="file in workspaceFiles"
+            :key="file.name"
+            class="wg-commit-row"
+            :class="{ selected: file.active }"
+          >
+            <div class="wg-commit-left">
+              <span class="wg-node" :class="file.active ? 'merge' : 'normal'" />
+              <div class="wg-commit-text">
+                <div class="wg-commit-title">
+                  <span>{{ file.name }}</span>
+                </div>
+                <div class="wg-commit-meta">{{ file.state }}</div>
+              </div>
+            </div>
+            <span class="wg-ref-tag">{{ file.badge }}</span>
+          </div>
+        </div>
+        <div class="wg-hero-detail">
+          <span>{{ t.wsFoot }}</span>
+        </div>
       </div>
     </div>
   </div>
@@ -338,6 +357,7 @@ const workspaceFiles = computed(() => t.value.workspaceFiles)
 
 .wg-hero-tab {
   font-size: 12px;
+  font-weight: 500;
   padding: 3px 8px;
   border-radius: 4px;
   color: var(--wg-muted);
@@ -352,14 +372,30 @@ const workspaceFiles = computed(() => t.value.workspaceFiles)
 .wg-hero-tab.active {
   background: var(--vp-button-brand-bg);
   color: var(--vp-button-brand-text);
-  font-weight: 500;
+}
+
+/* Stack all four tab panels in the same grid cell so the card locks to the tallest tab
+   and never jumps vertically or horizontally when switching tabs. */
+.wg-hero-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .wg-hero-body {
+  grid-area: 1 / 1;
   padding: 12px 14px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.wg-hero-body.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .wg-hero-subbar {
@@ -534,6 +570,7 @@ const workspaceFiles = computed(() => t.value.workspaceFiles)
 }
 
 .wg-hero-detail {
+  margin-top: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -543,6 +580,11 @@ const workspaceFiles = computed(() => t.value.workspaceFiles)
   font-size: 12px;
   line-height: 1.55;
   color: var(--wg-muted);
+}
+
+.wg-hero-detail-fixed {
+  min-height: 48px;
+  align-content: flex-start;
 }
 
 @media (max-width: 480px) {

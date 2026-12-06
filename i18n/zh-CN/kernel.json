@@ -546,5 +546,10 @@
   "cli.messageRequired": "请用 -m 填写提交说明。",
 
   "diagnostics.readme": "WordGit 脱敏诊断包\n\n生成时间：{time}\nWordGit 版本：{version}\n\n包含：\n- report.txt      加载项诊断信息\n- kernel.json     内核版本、系统、Git 与设置摘要（不含密钥）\n- logs/           内核与加载项的近期错误日志\n\n已移除：用户目录（替换为 ~）、服务口令、API Key、Bearer 令牌与远程地址中的用户名和密码。\n不包含任何稿件内容或版本历史。\n",
-  "diagnostics.missingLog": "（没有日志）"
+  "diagnostics.missingLog": "（没有日志）",
+  "settings.badTheme": "不支持的外观主题：{theme}",
+  "settings.badAiLanguage": "不支持的 AI 摘要语言：{language}",
+  "storage.summary": "历史仓库 {repos}（{repoCount} 项） · 临时缓存 {sessions} · 日志 {logs}",
+  "storage.cleaned": "已清理 {count} 项临时缓存，释放 {size}。",
+  "storage.nothingToClean": "当前没有可清理的临时缓存（进行中的合并稿会自动保留）。"
 }

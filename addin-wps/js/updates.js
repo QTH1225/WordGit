@@ -95,14 +95,20 @@
 
     WG.updatePreferences = preferences;
 
-    // Whether Beta releases are offered (false when the kernel cannot be asked).
-    WG.updateBeta = async function () {
+    // Reads update preferences (beta channel + automatic startup check) from the kernel.
+    WG.updateSettings = async function () {
         try {
             var settings = await WG.call("settings/get", {});
-            return !!(settings && settings.updates && settings.updates.beta);
+            var u = settings && settings.updates || {};
+            return { beta: !!u.beta, autoCheck: u.autoCheck !== false };
         } catch (error) {
-            return false;
+            return { beta: false, autoCheck: true };
         }
+    };
+
+    // Whether Beta releases are offered (false when the kernel cannot be asked).
+    WG.updateBeta = async function () {
+        return (await WG.updateSettings()).beta;
     };
 
     WG.setUpdateBeta = async function (enabled) {
@@ -168,7 +174,9 @@
         started = true;
         setTimeout(async function () {
             if (checkedManually) return;
-            var beta = await WG.updateBeta();
+            var u = await WG.updateSettings();
+            if (!u.autoCheck) return;
+            var beta = u.beta;
             var result = await WG.checkUpdates(beta);
             var current = preferences();
             var candidate = version(result.version), ignored = version(current.ignoredVersion);

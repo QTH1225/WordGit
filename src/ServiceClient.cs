@@ -179,6 +179,16 @@ namespace WordGit
             return GitInfo.From(Call("git/status", Args()));
         }
 
+        internal StorageStats StorageStats()
+        {
+            return WordGit.StorageStats.From(Call("storage/stats", Args()));
+        }
+
+        internal CacheCleanResult CleanCache()
+        {
+            return WordGit.CacheCleanResult.From(Call("storage/clean-cache", Args()));
+        }
+
         // Downloads the pinned MinGit (archive == null) or installs it from a local ZIP.
         internal string InstallGit(string archive, string operation)
         {

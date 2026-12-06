@@ -19,13 +19,14 @@ namespace WordGitSetup
             }
         }
 
-        private static void VerifyDisclaimer(Payload payload, string output)
+        private static void VerifyDisclaimer(Payload payload, string output, bool english)
         {
-            var markdown = File.ReadAllLines(Path.Combine(payload.Root, InstallDisclaimer.DocumentPath));
+            var docPath = english ? InstallDisclaimer.EnglishDocumentPath : InstallDisclaimer.DocumentPath;
+            var markdown = File.ReadAllLines(Path.Combine(payload.Root, docPath));
             var expected = Regex.Replace(String.Join("\n", markdown.Skip(1)), @"(?m)^#### ", "");
             expected = Regex.Replace(expected, @"(?m)^- ", "• ").Replace("**", "").Replace("`", "").Replace("\\\n", "\n").Trim();
             foreach (var approve in new[] { false, true })
-            using (var dialog = new InstallDisclaimer(payload.Root))
+            using (var dialog = new InstallDisclaimer(payload.Root, english))
             {
                 dialog.ShowInTaskbar = false;
                 dialog.Opacity = 0;
@@ -58,7 +59,7 @@ namespace WordGitSetup
                             using (var bitmap = new Bitmap(dialog.Width, dialog.Height))
                             {
                                 dialog.DrawToBitmap(bitmap, new Rectangle(Point.Empty, dialog.Size));
-                                bitmap.Save(Path.Combine(output, "setup-disclaimer.png"));
+                                bitmap.Save(Path.Combine(output, english ? "setup-disclaimer-en.png" : "setup-disclaimer.png"));
                             }
                         }
 
@@ -84,8 +85,8 @@ namespace WordGitSetup
             var invoked = Path.Combine(payload.Root, "installer-invoked");
             File.WriteAllText(Path.Combine(payload.Root, "install.ps1"),
                 "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'installer-invoked'), 'test')");
-            var install = All(form).OfType<Button>().Single(button => button.Text == "安装 / 更新");
-            All(form).Single(control => control.AccessibleName == "数据目录").Text =
+            var install = All(form).OfType<Button>().Single(button => button.Name == "installButton");
+            All(form).Single(control => control.Name == "dataDirectory").Text =
                 Path.Combine(payload.Root, "cancelled-data");
             var cancelled = false;
             form.Show();
@@ -113,37 +114,54 @@ namespace WordGitSetup
             {
                 Application.EnableVisualStyles();
                 using (var payload = Payload.Extract())
-                using (var form = new SetupForm(payload, false, false))
+                using (var form = new SetupForm(payload, false, false, "zh-CN"))
                 {
-                    VerifyDisclaimer(payload, args[0]);
+                    VerifyDisclaimer(payload, args[0], false);
+                    VerifyDisclaimer(payload, args[0], true);
                     form.ShowInTaskbar = false;
                     form.Opacity = 0;
-                    foreach (var size in new[] { new Size(626, 459), new Size(560, 400) })
+
+                    var langPicker = All(form).OfType<ComboBox>().Single(box => box.Name == "setupLanguage");
+                    var installBtn = All(form).OfType<Button>().Single(btn => btn.Name == "installButton");
+                    if (langPicker.Items.Count != 3 || installBtn.Text != "安装 / 更新")
+                        throw new Exception("Setup language picker did not initialize to Chinese.");
+
+                    // Verify live switching to English and back without clipping.
+                    foreach (var langIndex in new[] { 1, 2 })
                     {
-                        form.Size = size;
-                        form.Show();
-                        Application.DoEvents();
-                        form.PerformLayout();
-                        var directory = All(form).Single(control => control.AccessibleName == "数据目录");
-                        if (!directory.Visible || directory.Text.Length == 0 || !directory.Parent.ClientRectangle.Contains(directory.Bounds))
-                            throw new Exception("Missing or clipped data directory field.");
-                        foreach (var control in All(form).Where(control => control is Button || control is Label))
-                            if (control.Visible && !control.Parent.ClientRectangle.Contains(control.Bounds))
-                                throw new Exception("Clipped setup control: " + control.Text);
-                        // The log must stay readable at any text size (at least four lines).
-                        var log = All(form).OfType<TextBox>().Single(box => box.Multiline);
-                        if (log.ClientSize.Height < log.Font.Height * 4)
-                            throw new Exception("Setup log is squeezed to " + log.ClientSize.Height + " px.");
-                        using (var bitmap = new Bitmap(form.Width, form.Height))
+                        langPicker.SelectedIndex = langIndex;
+                        var expectedInstall = langIndex == 2 ? "Install / Update" : "安装 / 更新";
+                        if (installBtn.Text != expectedInstall)
+                            throw new Exception("Setup language switch did not update button captions.");
+                        foreach (var size in new[] { new Size(626, 459), new Size(560, 400) })
                         {
-                            form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
-                            bitmap.Save(Path.Combine(args[0], "setup-" + size.Width + ".png"));
+                            form.Size = size;
+                            form.Show();
+                            Application.DoEvents();
+                            form.PerformLayout();
+                            var directory = All(form).Single(control => control.Name == "dataDirectory");
+                            if (!directory.Visible || directory.Text.Length == 0 || !directory.Parent.ClientRectangle.Contains(directory.Bounds))
+                                throw new Exception("Missing or clipped data directory field.");
+                            foreach (var control in All(form).Where(control => control is Button || control is Label))
+                                if (control.Visible && !control.Parent.ClientRectangle.Contains(control.Bounds))
+                                    throw new Exception("Clipped setup control: " + control.Text);
+                            // The log must stay readable at any text size (at least four lines).
+                            var log = All(form).OfType<TextBox>().Single(box => box.Multiline);
+                            if (log.ClientSize.Height < log.Font.Height * 4)
+                                throw new Exception("Setup log is squeezed to " + log.ClientSize.Height + " px.");
+                            using (var bitmap = new Bitmap(form.Width, form.Height))
+                            {
+                                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+                                var suffix = langIndex == 2 ? "-en" : "";
+                                bitmap.Save(Path.Combine(args[0], "setup-" + size.Width + suffix + ".png"));
+                            }
+                            form.Hide();
                         }
-                        form.Hide();
                     }
+                    langPicker.SelectedIndex = 1;
                     VerifySetupCancellation(payload, form);
                 }
-                Console.WriteLine("PASS: setup embedded payload, disclaimer consent, cancellation before installation, default/minimum layouts.");
+                Console.WriteLine("PASS: setup embedded payload, bilingual UI & disclaimer consent, cancellation before installation, default/minimum layouts.");
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }

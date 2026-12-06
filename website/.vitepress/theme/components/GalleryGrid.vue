@@ -336,8 +336,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   background: var(--wg-card-bg);
   overflow: hidden;
   min-width: 0;
-  height: 100%;
-  min-height: 468px;
+  height: 536px;
 }
 
 .wg-stage-bar {
@@ -345,7 +344,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+  height: 46px;
+  flex-shrink: 0;
+  padding: 0 14px;
   border-bottom: 1px solid var(--wg-border);
   background: var(--wg-card-subtle);
 }
@@ -354,6 +355,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   font-size: 13px;
   font-weight: 600;
   color: var(--wg-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wg-stage-zoom {
@@ -373,19 +377,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .wg-stage-canvas {
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
   background: var(--wg-card-subtle);
   cursor: zoom-in;
-  min-height: 380px;
+  overflow: hidden;
 }
 
 .wg-stage-canvas img {
   max-width: 100%;
-  max-height: 430px;
+  max-height: 100%;
   width: auto;
   height: auto;
   object-fit: contain;
@@ -395,12 +400,17 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .wg-stage-foot {
-  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 66px;
+  padding: 8px 16px;
   border-top: 1px solid var(--wg-border);
   background: var(--wg-card-bg);
   font-size: 12.5px;
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--wg-muted);
+  overflow: hidden;
 }
 
 /* Below 900px: horizontal scrollable pill tabs + immediate large canvas */
@@ -450,16 +460,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   }
 
   .wg-showcase-stage {
-    min-height: 320px;
+    height: 400px;
   }
 
   .wg-stage-canvas {
     padding: 14px;
-    min-height: 260px;
   }
 
-  .wg-stage-canvas img {
-    max-height: 340px;
+  .wg-stage-foot {
+    height: 78px;
   }
 }
 

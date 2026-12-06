@@ -144,6 +144,13 @@ async function run() {
     await wg.showUpdates();
     await scheduled.shift()();
     assert.equal(calls.length, 5, "A manual check must not be followed by a duplicate automatic popup");
+    // Turning off automatic startup checks suppresses background prompts without blocking manual checks.
+    kernel.updates.autoCheck = false;
+    inject();
+    wg.scheduleUpdateCheck();
+    await scheduled.shift()();
+    assert.equal(calls.length, 5, "Disabled autoCheck must suppress scheduled update popups");
+    kernel.updates.autoCheck = true;
     let requested = 0, started = 0;
     const ribbon = { WordGit: {
         app: () => ({}), startup: () => { started++; }, showPane: () => {}, showUpdates: () => {},
