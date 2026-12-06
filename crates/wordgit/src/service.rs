@@ -210,6 +210,8 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/branch/deletable", Context::deletable_branches);
     route!(api, "/api/v1/branch/delete", Context::delete_branch);
     route!(api, "/api/v1/branch/switch", Context::switch_prepare);
+    route!(api, "/api/v1/tag/create", Context::create_tag);
+    route!(api, "/api/v1/tag/delete", Context::delete_tag);
     route!(api, "/api/v1/version/preview", Context::preview);
     route!(api, "/api/v1/version/export", Context::export);
     route!(api, "/api/v1/version/compare", Context::compare_files);

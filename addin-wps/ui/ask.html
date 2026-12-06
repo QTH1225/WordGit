@@ -42,8 +42,10 @@
             </div>
             <div class="row end" style="margin-top:8px">
                 <button id="aiClear" type="button" class="small" data-text="ai.clear"></button>
+                <button id="aiTest" type="button" class="small">测试连接</button>
                 <button id="aiSave" type="button" class="small primary">保存设置</button>
             </div>
+            <div id="aiTestStatus" class="ai-note"></div>
             <div class="ai-note">仅在点击生成时发送精简变动文本；使用本地 Ollama 可完全离线。</div>
         </div>
         <div id="detailBox" style="display:none; margin-top:10px">
@@ -113,6 +115,28 @@
             };
             aiToggle.onclick = function () {
                 aiPanel.style.display = aiPanel.style.display === "none" ? "block" : "none";
+            };
+            document.getElementById("aiTest").onclick = async function () {
+                var btn = document.getElementById("aiTest");
+                var out = document.getElementById("aiTestStatus");
+                errorBox.textContent = "";
+                btn.disabled = true;
+                btn.textContent = "测试中…";
+                out.textContent = "正在测试连通性…";
+                try {
+                    var ok = await WordGit.testAiConnection({
+                        baseUrl: aiBaseUrl.value.trim(),
+                        model: aiModel.value.trim(),
+                        apiKey: aiKey.value.trim()
+                    });
+                    out.textContent = "✓ " + ok;
+                } catch (err) {
+                    out.textContent = "";
+                    errorBox.textContent = WordGit.errorText(err);
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = "测试连接";
+                }
             };
             document.getElementById("aiSave").onclick = function () {
                 var url = aiBaseUrl.value.trim(), model = aiModel.value.trim(), key = aiKey.value.trim();

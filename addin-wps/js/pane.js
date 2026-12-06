@@ -8,6 +8,7 @@ window.onerror = function (message, source, line) {
     var WG = window.WordGit, app = WG.app();
     var $ = function (id) { return document.getElementById(id); };
     var currentKey = null, status = null, items = [], selectedItem = null, graphView = null, visibleHistory = [];
+    var allHistory = [], allGraph = [], graphEmptyFallback = "";
     var documentViews = new Map();
     var loading = false, reloadQueued = false, graphGeneration = 0, graphLoading = false;
     var resolving = false, reviewReady = false, remaining = 0, reviewSignature = "", reviewTicks = 0;
@@ -31,6 +32,38 @@ window.onerror = function (message, source, line) {
     var STATE_CLASSES = { clean: "state-clean", dirty: "state-dirty", error: "state-error" };
 
     function display() { return status && status.view || null; }
+
+    function isInOneDrive(path) {
+        if (!path) return false;
+        return /(?:^|[\\/])onedrive(?:\s*-\s*[^\\/]+)?(?:[\\/]|$)/i.test(String(path));
+    }
+
+    function milestoneTags(revision) {
+        if (!revision || !Array.isArray(revision.references)) return [];
+        return revision.references.filter(function (r) { return String(r).indexOf("tag: ") === 0; })
+            .map(function (r) { return String(r).slice(5); });
+    }
+
+    function isCommitFiltered() {
+        var search = $("commitSearch"), kind = $("commitKindFilter");
+        return !!(search && search.value.trim()) || !!(kind && kind.value && kind.value !== "all");
+    }
+
+    function matchesCommitFilter(revision, query, kind) {
+        if (kind === "milestone" && !milestoneTags(revision).length) return false;
+        if (kind === "merge" && (!Array.isArray(revision.parents) || revision.parents.length < 2)) return false;
+        if (!query) return true;
+        var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+        var haystack = [
+            revision.subject || "",
+            revision.message || "",
+            revision.author || "",
+            revision.shortId || "",
+            revision.id || "",
+            (revision.references || []).join(" ")
+        ].join("\n").toLowerCase();
+        return terms.every(function (term) { return haystack.indexOf(term) >= 0; });
+    }
 
     function pendingMerge() {
         return !!(display() && display().pendingMerge);
@@ -93,11 +126,14 @@ window.onerror = function (message, source, line) {
         $("fetch").disabled = !original || !linked;
         $("pull").disabled = $("push").disabled = $("fetch").disabled || !status.head;
         $("branchFilter").disabled = !ready || !status.branches.length;
+        $("commitSearch").disabled = !ready || graphLoading;
+        $("commitKindFilter").disabled = !ready || graphLoading;
         $("preview").disabled = !ready || graphLoading || ids.length !== 1;
         $("compare").disabled = !ready || graphLoading || !ids.length;
         $("compare").textContent = WG.T(ids.length === 2 ? "pane.compareSelected" : "pane.compareCurrent");
         var hint = $("historyStatus");
         var hintText = graphError || (loading || graphLoading ? WG.T("pane.loadingCommits") :
+            isCommitFiltered() ? WG.T("pane.filteredCount", visibleHistory.length, allHistory.length) :
             visibleHistory.length === 0 ? "" :
             ids.length === 2 ? "已选中两版，可以对比。" :
             WG.T("pane.count", visibleHistory.length));
@@ -208,17 +244,60 @@ window.onerror = function (message, source, line) {
     $("accept").onclick = function () { resolve(true); };
     $("reject").onclick = function () { resolve(false); };
 
-    function renderGraph(history, graph, keep, empty) {
+    function emptyOnboardingHtml(view) {
+        if (!status || status.session || pendingMerge() || graphLoading || graphError || view.readOnly) return "";
+        return '<div class="pane-empty-card">' +
+            '<div class="empty-title">' + WG.escape(WG.T("pane.emptyTitle")) + "</div>" +
+            '<div class="empty-step">' + WG.escape(WG.T("pane.emptyStep1")) + "</div>" +
+            '<div class="empty-step">' + WG.escape(WG.T("pane.emptyStep2")) + "</div>" +
+            '<button id="emptyFirstCommit" type="button" class="pane-primary">' + WG.escape(WG.T("pane.emptyAction")) + "</button>" +
+            "</div>";
+    }
+
+    function applyCommitFilter(keep) {
+        var view = currentDocument();
+        keep = keep || (graphView ? graphView.selected() : []);
+        var query = ($("commitSearch").value || "").trim();
+        var kind = $("commitKindFilter").value || "all";
+        var filtered = isCommitFiltered();
+        $("commitSearchBar").hidden = allHistory.length === 0 && !filtered;
+        $("clearCommitSearch").hidden = !$("commitSearch").value;
+
+        var history = [], rows = [];
+        for (var i = 0; i < allHistory.length; i++) {
+            var rev = allHistory[i];
+            if (!filtered || matchesCommitFilter(rev, query, kind)) {
+                history.push(rev);
+                if (filtered) {
+                    var src = allGraph[i] || { node_color: 0, is_head: rev.id === (status && status.head) };
+                    rows.push({ columns: 1, node: 0, node_color: src.node_color || 0, is_head: !!src.is_head, edges: [] });
+                } else {
+                    rows.push(allGraph[i]);
+                }
+            }
+        }
         visibleHistory = history;
         var scroll = keep.length ? $("graph").scrollTop : 0;
-        graphView = WG.renderGraph($("graph"), history, graph, status && status.head, {
-            pane: true, multi: true, selection: keep, selectFirst: true, empty: empty,
+        var emptyText = filtered ? WG.T("pane.noMatches") : graphEmptyFallback;
+        var emptyHtml = !filtered && !graphEmptyFallback ? emptyOnboardingHtml(view) : "";
+        graphView = WG.renderGraph($("graph"), history, rows, status && status.head, {
+            pane: true, multi: true, selection: keep, selectFirst: true, empty: emptyText, emptyHtml: emptyHtml,
             onSelect: function (ids) { updateButtons(currentDocument(), ids); },
             onOpen: function (id) {
                 if (!$("preview").disabled && graphView.selected()[0] === id) run(function () { return WG.preview(id); });
             }
         });
+        var cta = $("emptyFirstCommit");
+        if (cta) cta.onclick = function () { run(WG.commit, true); };
         $("graph").scrollTop = scroll;
+        updateButtons(view);
+    }
+
+    function renderGraph(history, graph, keep, empty) {
+        allHistory = history || [];
+        allGraph = graph || [];
+        graphEmptyFallback = empty || "";
+        applyCommitFilter(keep || []);
     }
 
     function showStatus(view) {
@@ -246,6 +325,7 @@ window.onerror = function (message, source, line) {
         $("remoteCaption").textContent = remote ? remote.label : "尚未关联远程仓库";
         $("remoteCaption").classList.toggle("linked", !!remote && remote.tone !== "muted");
         $("remoteCaption").title = remote ? remote.tooltip : "尚未关联远程仓库";
+        $("oneDriveNotice").hidden = !isInOneDrive(view.path);
     }
 
     function showBranches(rememberedBranch) {
@@ -296,6 +376,9 @@ window.onerror = function (message, source, line) {
         reviewTicks = 0;
         reviewUserExpanded = null;
         $("reviewStatus").textContent = "";
+        $("commitSearch").value = "";
+        $("clearCommitSearch").hidden = true;
+        $("commitKindFilter").value = "all";
         setReviewExpanded(false);
         showBranches();
         renderGraph([], [], [], view.path ? WG.T("pane.loadingCommits") : "保存文档后即可提交版本。");
@@ -391,6 +474,12 @@ window.onerror = function (message, source, line) {
         menu.querySelector('[data-action="export"]').disabled = !single;
         menu.querySelector('[data-action="restore"]').disabled = !single || !original;
         menu.querySelector('[data-action="createBranch"]').disabled = !single || !!status.review;
+        menu.querySelector('[data-action="createTag"]').disabled = !single || !!status.review;
+        var tags = single ? milestoneTags(revision) : [];
+        var delBtn = $("menuDeleteTag");
+        delBtn.disabled = !single || !!status.review || !tags.length;
+        delBtn.textContent = tags.length === 1 ? WG.T("pane.menuDeleteTag") + "「" + tags[0] + "」" : WG.T("pane.menuDeleteTag");
+        delBtn.dataset.tags = JSON.stringify(tags);
         menu.hidden = false;
         var x = Math.min(event.clientX, Math.max(4, window.innerWidth - menu.offsetWidth - 6));
         var y = Math.min(event.clientY, Math.max(4, window.innerHeight - menu.offsetHeight - 6));
@@ -410,7 +499,28 @@ window.onerror = function (message, source, line) {
         else if (action === "export" && ids.length === 1) run(function () { return WG.exportVersion(ids[0]); });
         else if (action === "restore" && ids.length === 1) run(function () { return WG.restoreVersion(ids[0]); }, true);
         else if (action === "createBranch" && ids.length === 1) run(function () { return WG.createBranch(ids[0]); }, true);
+        else if (action === "createTag" && ids.length === 1) run(function () { return WG.createTag(ids[0]); }, true);
+        else if (action === "deleteTag" && ids.length === 1) {
+            var tags = [];
+            try { tags = JSON.parse(button.dataset.tags || "[]"); } catch (e) { tags = []; }
+            if (tags.length) run(function () { return WG.deleteTag(tags); }, true);
+        }
     });
+
+    $("commitSearch").oninput = function () { applyCommitFilter(); };
+    $("commitSearch").onkeydown = function (event) {
+        if (event.key === "Escape" && $("commitSearch").value) {
+            event.preventDefault();
+            $("commitSearch").value = "";
+            applyCommitFilter();
+        }
+    };
+    $("clearCommitSearch").onclick = function () {
+        $("commitSearch").value = "";
+        $("commitSearch").focus();
+        applyCommitFilter();
+    };
+    $("commitKindFilter").onchange = function () { applyCommitFilter(); };
 
     $("branchFilter").onchange = function () {
         var view = currentDocument();

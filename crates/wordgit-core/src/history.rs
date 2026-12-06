@@ -32,6 +32,7 @@ use std::time::{Duration, SystemTime};
 
 const FILE_NAME: &str = "document.docx";
 pub const HEADS: &str = "refs/heads/";
+pub const TAGS: &str = "refs/tags/";
 pub const REVIEW_ARCHIVE_PREFIX: &str = "refs/wordgit/reviews/";
 /// Per-file refs of project documents (current branch, archived returns).
 pub const FILES_PREFIX: &str = "refs/wordgit/files/";
@@ -261,10 +262,23 @@ impl Repo {
         }
     }
 
+    fn tags_prefix(&self) -> String {
+        match &self.file {
+            None => TAGS.into(),
+            Some(file) => format!("{FILES_PREFIX}{}/tags/", file.id),
+        }
+    }
+
     /// Validates a local branch name and returns this document's stored ref for it.
     pub fn local_ref(&self, branch: &str) -> Result<String> {
         let full = branch_ref(branch)?;
         Ok(format!("{}{}", self.heads(), &full[HEADS.len()..]))
+    }
+
+    /// Validates a milestone tag name and returns this document's stored ref for it.
+    pub fn tag_ref(&self, name: &str) -> Result<String> {
+        let full = branch_ref(name)?;
+        Ok(format!("{}{}", self.tags_prefix(), &full[HEADS.len()..]))
     }
 
     /// Maps a name as callers see it (local branch, `refs/remotes/origin/<branch>` or
@@ -284,19 +298,29 @@ impl Repo {
         if let Some(name) = stored.strip_prefix(&self.heads()) {
             return Some(name.to_string());
         }
+        if let Some(name) = stored.strip_prefix(&self.tags_prefix()) {
+            return Some(format!("{TAGS}{name}"));
+        }
         if let Some(name) = stored.strip_prefix(&self.tracking_prefix()) {
             return Some(format!("{REMOTE_PREFIX}{name}"));
         }
         stored.strip_prefix(&self.review_prefix()).map(|commit| format!("{REVIEW_ARCHIVE_PREFIX}{commit}"))
     }
 
-    /// Every stored ref of this document with its commit: branches, remote-tracking branches,
-    /// archived returns and remote backups. A standalone repository holds only its own refs.
+    /// Every stored ref of this document with its commit: branches, milestone tags, remote-tracking
+    /// branches, archived returns and remote backups. A standalone repository holds only its own refs.
     pub(crate) fn scoped_refs(&self) -> Result<Vec<(String, String)>> {
         if !self.exists() {
             return Ok(Vec::new());
         }
-        let text = self.text(&["for-each-ref", "--format=%(objectname) %(refname)", HEADS, REMOTE_PREFIX, "refs/wordgit/"])?;
+        let text = self.text(&[
+            "for-each-ref",
+            "--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)",
+            HEADS,
+            TAGS,
+            REMOTE_PREFIX,
+            "refs/wordgit/",
+        ])?;
         let backup = crate::remote::BACKUP_ROOT;
         let mut result = Vec::new();
         for line in lines(&text) {
@@ -305,6 +329,7 @@ impl Repo {
                 None => true,
                 Some(file) => {
                     name.starts_with(&self.heads())
+                        || name.starts_with(&self.tags_prefix())
                         || name.starts_with(&self.tracking_prefix())
                         || name.starts_with(&self.review_prefix())
                         // `<backup root><stamp>/<id>/<branch>`
@@ -424,7 +449,7 @@ impl Repo {
         let head = if head.code == 1 && self.file.is_some() { String::new() } else { head.text()? };
         Ok(format!(
             "{head}\n{}",
-            self.text(&["for-each-ref", "--format=%(objectname) %(refname)", &self.heads(), &self.review_prefix()])?
+            self.text(&["for-each-ref", "--format=%(objectname) %(refname)", &self.heads(), &self.tags_prefix(), &self.review_prefix()])?
         ))
     }
 
@@ -457,6 +482,41 @@ impl Repo {
         self.extract_to(&revision, &mut std::io::sink())?;
         let zeros = "0".repeat(revision.len());
         self.run(None, None, &["update-ref", &reference, &revision, &zeros])?;
+        Ok(())
+    }
+
+    pub fn tags(&self) -> Result<Vec<String>> {
+        if !self.exists() {
+            return Ok(Vec::new());
+        }
+        let prefix = self.tags_prefix();
+        let text = self.text(&["for-each-ref", "--sort=refname", "--format=%(refname)", &prefix])?;
+        Ok(lines(&text).iter().filter_map(|r| r.strip_prefix(&prefix)).map(str::to_string).collect())
+    }
+
+    pub fn create_tag(&self, name: &str, revision: &str) -> Result<()> {
+        let trimmed = name.trim();
+        let reference = self.tag_ref(trimmed)?;
+        self.run(None, None, &["check-ref-format", &reference])?;
+        if self.tags()?.iter().any(|t| t.eq_ignore_ascii_case(trimmed) || t.to_lowercase() == trimmed.to_lowercase()) {
+            return Err(Error::invalid("同名里程碑标签已存在。"));
+        }
+        let revision = object_id(revision)?;
+        self.extract_to(&revision, &mut std::io::sink())?;
+        let zeros = "0".repeat(revision.len());
+        self.run(None, None, &["update-ref", &reference, &revision, &zeros])?;
+        Ok(())
+    }
+
+    pub fn delete_tag(&self, name: &str) -> Result<()> {
+        let trimmed = name.trim();
+        let reference = self.tag_ref(trimmed)?;
+        let existing = self.invoke(None, None, &["rev-parse", "--verify", "-q", &reference])?;
+        if existing.code != 0 {
+            return Err(Error::invalid("找不到要移除的里程碑标签。"));
+        }
+        let oid = object_id(&existing.text()?)?;
+        self.run(None, None, &["update-ref", "-d", &reference, &oid])?;
         Ok(())
     }
 
@@ -865,8 +925,8 @@ impl Repo {
         Ok(revisions)
     }
 
-    /// Branch labels per commit as Git would decorate them: `HEAD -> <current>` first, then the
-    /// other local branches, then `origin/<branch>`.
+    /// Branch and tag labels per commit as Git would decorate them: `HEAD -> <current>` first,
+    /// then the other local branches, then `origin/<branch>`, then `tag: <milestone>`.
     fn labels(&self, refs: &[(String, String)]) -> Result<BTreeMap<String, Vec<String>>> {
         let active = self.active_branch()?;
         let mut labels: BTreeMap<String, Vec<(u8, String)>> = BTreeMap::new();
@@ -874,6 +934,8 @@ impl Repo {
             let Some(name) = self.display_ref(stored) else { continue };
             let label = if name.starts_with(REVIEW_ARCHIVE_PREFIX) {
                 continue;
+            } else if let Some(tag) = name.strip_prefix(TAGS) {
+                (3, format!("tag: {tag}"))
             } else if let Some(remote) = name.strip_prefix("refs/remotes/") {
                 (2, remote.to_string())
             } else if name == active {
@@ -1556,6 +1618,10 @@ mod tests {
         assert_eq!(file.head_ref(), "refs/wordgit/files/方案书-3fa2/HEAD");
         assert_eq!(file.display_ref("refs/remotes/origin/方案书-3fa2/dev").as_deref(), Some("refs/remotes/origin/dev"));
         assert_eq!(file.display_ref("refs/heads/其他-0000/main"), None);
+        assert_eq!(root.tag_ref("一审送审").unwrap(), "refs/tags/一审送审");
+        assert_eq!(file.tag_ref("一审送审").unwrap(), "refs/wordgit/files/方案书-3fa2/tags/一审送审");
+        assert_eq!(file.display_ref("refs/wordgit/files/方案书-3fa2/tags/一审送审").as_deref(), Some("refs/tags/一审送审"));
+        assert_eq!(file.display_ref("refs/wordgit/files/其他-0000/tags/一审送审"), None);
         assert!(file.storage_ref("a b").is_err());
     }
 

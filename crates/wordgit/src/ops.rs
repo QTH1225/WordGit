@@ -240,6 +240,15 @@ pub struct BranchRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TagRequest {
+    pub document: String,
+    pub name: String,
+    #[serde(default)]
+    pub revision: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportRequest {
     pub document: String,
     pub file: String,
@@ -735,6 +744,26 @@ impl Context {
         let _lock = repo.lock()?;
         repo.delete_merged_branch(&current, &head, &request.name, &tip)?;
         Ok(json!({ "message": format!("已删除分支「{}」。", request.name) }))
+    }
+
+    pub fn create_tag(&self, request: &TagRequest) -> Result<Value> {
+        let opened = self.open_original(&request.document, "添加里程碑标签")?;
+        let revision = match &request.revision {
+            Some(revision) => revision.clone(),
+            None => opened.repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?,
+        };
+        let name = request.name.trim();
+        let _lock = opened.repo.lock()?;
+        opened.repo.create_tag(name, &revision)?;
+        Ok(json!({ "message": format!("已添加里程碑标签「{name}」。") }))
+    }
+
+    pub fn delete_tag(&self, request: &TagRequest) -> Result<Value> {
+        let opened = self.open_original(&request.document, "移除里程碑标签")?;
+        let name = request.name.trim();
+        let _lock = opened.repo.lock()?;
+        opened.repo.delete_tag(name)?;
+        Ok(json!({ "message": format!("已移除里程碑标签「{name}」。") }))
     }
 
     /// Restores a revision to a fresh session file for read-only preview.

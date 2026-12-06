@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace WordGit
 {
-    internal enum HistoryAction { Compare, Export, Restore, Merge, Preview, DiffSummary, CreateBranch, SwitchBranch, MergeBranch, DeleteBranch, CompareLatest, Commit, ImportReview, LinkRemote, FetchRemote, PullRemote, PushRemote }
+    internal enum HistoryAction { Compare, Export, Restore, Merge, Preview, DiffSummary, CreateBranch, SwitchBranch, MergeBranch, DeleteBranch, CompareLatest, Commit, ImportReview, LinkRemote, FetchRemote, PullRemote, PushRemote, CreateTag, DeleteTag }
 
     internal static class DialogLayout
     {
@@ -456,9 +456,9 @@ namespace WordGit
 
         internal static Form CommitForm(string title, string initial, out TextBox subject, out TextBox details,
             bool branchName = false, Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null,
-            string accept = null)
+            string accept = null, string captionOverride = null, string tipOverride = null, string windowTitle = null)
         {
-            var dialog = new Form { Text = "WordGit · " + (branchName ? UiText.ActionCreateBranch : UiText.PaneCommit),
+            var dialog = new Form { Text = windowTitle ?? ("WordGit · " + (branchName ? UiText.ActionCreateBranch : UiText.PaneCommit)),
                 StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.Sizable,
                 MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, KeyPreview = true,
                 Font = DialogLayout.UiFont, AutoScaleMode = AutoScaleMode.Font };
@@ -489,7 +489,7 @@ namespace WordGit
             heading.Dock = DockStyle.Fill;
             heading.Height = dialog.Font.Height + 8;
             layout.Controls.Add(heading, 0, 0);
-            var caption = branchName ? UiText.BranchNameLabel : UiText.CommitSubjectLabel;
+            var caption = captionOverride ?? (branchName ? UiText.BranchNameLabel : UiText.CommitSubjectLabel);
             Button generateButton = null;
             Button aiSettingsButton = null;
             if (!branchName && generate != null)
@@ -551,8 +551,8 @@ namespace WordGit
                     if (args.KeyCode == Keys.Enter && !args.Control) { args.SuppressKeyPress = true; body.Focus(); }
                 };
             }
-            var defaultTip = branchName ? "例如 review/导师意见。新建后可用「切换分支」打开。"
-                : "标题必填，详细内容可选。Ctrl + Enter 提交，Esc 取消。";
+            var defaultTip = tipOverride ?? (branchName ? "例如 review/导师意见。新建后可用「切换分支」打开。"
+                : "标题必填，详细内容可选。Ctrl + Enter 提交，Esc 取消。");
             var tip = DialogLayout.Label(defaultTip);
             tip.Name = "commitTip";
             DialogTheme.MarkMuted(tip);
@@ -661,10 +661,11 @@ namespace WordGit
         }
 
         public static string Ask(IWin32Window owner, string title, string initial, bool branchName = false,
-            Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null, string accept = null)
+            Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null, string accept = null,
+            string captionOverride = null, string tipOverride = null, string windowTitle = null)
         {
             TextBox subject, details;
-            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate, accept))
+            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate, accept, captionOverride, tipOverride, windowTitle))
             {
                 owner = DialogPlacement.Prepare(dialog, owner);
                 if (dialog.ShowDialog(owner) != DialogResult.OK) return null;

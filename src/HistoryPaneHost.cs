@@ -120,6 +120,14 @@ namespace WordGit
                     EnsureOriginal(document, path);
                     if (versions.CreateBranch(path, revision)) context.RefreshPane(path);
                     return;
+                case HistoryAction.CreateTag:
+                    EnsureOriginal(document, path);
+                    if (versions.CreateTag(path, revision)) context.RefreshPane(path);
+                    return;
+                case HistoryAction.DeleteTag:
+                    EnsureOriginal(document, path);
+                    if (versions.DeleteTag(path, other)) context.RefreshPane(path);
+                    return;
                 default:
                     using (AddInContext.Busy()) versions.PreviewVersion(path, revision);
                     return;

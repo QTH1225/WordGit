@@ -273,6 +273,16 @@ namespace WordGit
             return Json.String(Call("branch/delete", Args("document", document, "name", name, "author", author)), "message");
         }
 
+        internal string CreateTag(string document, string name, string revision)
+        {
+            return Json.String(Call("tag/create", Args("document", document, "name", name, "revision", revision)), "message");
+        }
+
+        internal string DeleteTag(string document, string name)
+        {
+            return Json.String(Call("tag/delete", Args("document", document, "name", name)), "message");
+        }
+
         internal ReplacementPlan SwitchBranch(string document, string name, string message, string author)
         {
             var body = message == null

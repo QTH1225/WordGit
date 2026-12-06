@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Net;
 using System.Net.Http;
@@ -230,6 +231,83 @@ namespace WordGit
             catch (NotSupportedException) { }
         }
 
+        internal static Task<string> TestConnectionAsync(AiCommitSettings settings, CancellationToken cancellation)
+        {
+            return TestConnectionAsync(settings, SharedHttp, cancellation);
+        }
+
+        internal static async Task<string> TestConnectionAsync(AiCommitSettings settings, HttpClient client, CancellationToken cancellation)
+        {
+            if (settings == null || String.IsNullOrWhiteSpace(settings.BaseUrl))
+                throw new InvalidOperationException("请先填写接口地址（Base URL）。");
+            var endpoint = ResolveChatEndpoint(settings.BaseUrl);
+            var model = (settings.Model ?? "").Trim();
+            if (String.IsNullOrEmpty(model))
+                throw new InvalidOperationException("请先填写模型名称。");
+            var isLocal = AiCommitSettings.CheckLocalEndpoint(settings.BaseUrl);
+            if (!isLocal && String.IsNullOrWhiteSpace(settings.ApiKey))
+                throw new InvalidOperationException("远程接口需要填写 API Key；本机 Ollama 可留空。");
+
+            var payload = new Dictionary<string, object>
+            {
+                { "model", model },
+                { "temperature", 0.0 },
+                { "max_tokens", 8 },
+                {
+                    "messages", new object[]
+                    {
+                        new Dictionary<string, object> { { "role", "user" }, { "content", "Reply OK" } }
+                    }
+                }
+            };
+
+            EnsureTls12();
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                using (var request = new HttpRequestMessage(HttpMethod.Post, endpoint))
+                {
+                    request.Content = new StringContent(Json.Send(payload), Encoding.UTF8, "application/json");
+                    if (!String.IsNullOrWhiteSpace(settings.ApiKey))
+                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey.Trim());
+                    using (var response = await client.SendAsync(request, cancellation))
+                    {
+                        watch.Stop();
+                        var raw = await response.Content.ReadAsStringAsync();
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            var code = (int)response.StatusCode;
+                            if (code == 401 || code == 403)
+                                throw new InvalidOperationException("API Key 无效或无权访问该模型（HTTP " + code + "），请检查密钥与余额。");
+                            if (code == 404)
+                                throw new InvalidOperationException("接口地址或模型名称不存在（HTTP 404），请核对 Base URL 与模型名。");
+                            if (code == 429)
+                                throw new InvalidOperationException("接口限流或额度不足（HTTP 429），请稍后重试。");
+                            Dictionary<string, object> parsed = null;
+                            try { parsed = Json.Parse(raw); }
+                            catch (InvalidOperationException) { parsed = null; }
+                            var apiError = ExtractApiError(parsed);
+                            throw new InvalidOperationException(String.IsNullOrEmpty(apiError)
+                                ? "AI 接口返回错误（HTTP " + code + "）。请检查接口地址、模型名称与 API Key。"
+                                : UiText.Format(UiText.AiApiError, apiError));
+                        }
+                        return String.Format("连接成功（{0} ms · 模型 {1} 可用）", watch.ElapsedMilliseconds, model);
+                    }
+                }
+            }
+            catch (HttpRequestException)
+            {
+                throw new InvalidOperationException(isLocal
+                    ? "无法连接本机模型服务，请确认 Ollama / LM Studio 已启动并监听对应端口。"
+                    : "无法连接该接口地址，请检查网络、代理设置或 Base URL 是否正确。");
+            }
+            catch (TaskCanceledException)
+            {
+                if (cancellation.IsCancellationRequested) throw;
+                throw new InvalidOperationException("连接超时，请检查网络或代理设置后重试。");
+            }
+        }
+
         internal static Task<CommitSuggestion> GenerateAsync(DiffSummary diff, string documentName, CancellationToken cancellation)
         {
             return GenerateAsync(diff, documentName, AiCommitSettings.Load(), SharedHttp, cancellation);
@@ -406,6 +484,12 @@ namespace WordGit
         private readonly TextBox apiKeyBox = new TextBox { Name = "apiKey", Dock = DockStyle.Fill, MaxLength = 400, UseSystemPasswordChar = true, AccessibleName = "API Key" };
         private readonly CheckBox showKey = new CheckBox { Name = "showApiKey", Text = "显示", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 3, 0, 0) };
         private readonly ComboBox stylePicker = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiStyle };
+        private readonly Label testStatus = new Label
+        {
+            Name = "aiTestStatus", AutoSize = true, Margin = new Padding(0, 6, 0, 0), Visible = false
+        };
+        private Button testButton;
+        private CancellationTokenSource testCancel;
         private bool applyingPreset;
 
         internal AiCommitSettings Settings { get; private set; }
@@ -467,30 +551,41 @@ namespace WordGit
             layout.Controls.Add(stylePicker, 0, 10);
 
             var bottom = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 6, 0, 0) };
+                ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 6, 0, 0) };
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var privacy = DialogLayout.Label("隐私说明：仅在点击「AI 生成」时发送本次变更的精简文字片段；API Key 仅以 Windows 本机加密保存在当前用户下，不会写入文档仓库。");
             DialogTheme.MarkMuted(privacy);
             bottom.Controls.Add(privacy, 0, 0);
+            DialogTheme.MarkMuted(testStatus);
+            bottom.Controls.Add(testStatus, 0, 1);
 
             var actionRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 10, 0, 0) };
             actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
+            var leftButtons = DialogLayout.Buttons(false);
+            leftButtons.Margin = new Padding(0);
             var clearButton = DialogLayout.Button(UiText.AiClear);
             clearButton.Name = "clearAiSettings";
-            clearButton.Margin = new Padding(0, 0, 8, 4);
+            clearButton.Margin = new Padding(0, 0, 6, 4);
             clearButton.Click += (sender, args) =>
             {
                 Cleared = true;
                 Settings = new AiCommitSettings { BaseUrl = "", Model = "", ApiKey = "", Style = "detailed" };
                 DialogResult = DialogResult.OK;
             };
-            actionRow.Controls.Add(clearButton, 0, 0);
+            testButton = DialogLayout.Button("测试连接");
+            testButton.Name = "testAiConnection";
+            testButton.Margin = new Padding(0, 0, 6, 4);
+            testButton.Click += (sender, args) => RunConnectionTestAsync();
+            leftButtons.Controls.Add(clearButton);
+            leftButtons.Controls.Add(testButton);
+            actionRow.Controls.Add(leftButtons, 0, 0);
 
             var rightButtons = DialogLayout.Buttons(true);
             rightButtons.Margin = new Padding(0);
@@ -501,11 +596,15 @@ namespace WordGit
             rightButtons.Controls.Add(cancel);
             rightButtons.Controls.Add(save);
             actionRow.Controls.Add(rightButtons, 1, 0);
-            bottom.Controls.Add(actionRow, 0, 1);
+            bottom.Controls.Add(actionRow, 0, 2);
             layout.Controls.Add(bottom, 0, 11);
 
             CancelButton = cancel;
             AcceptButton = save;
+            FormClosed += (sender, args) =>
+            {
+                if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); testCancel = null; }
+            };
 
             presetPicker.SelectedIndex = MatchPresetIndex(current.BaseUrl);
             presetPicker.SelectedIndexChanged += (sender, args) =>
@@ -527,7 +626,50 @@ namespace WordGit
             {
                 intro.MaximumSize = new Size(wrapWidth, 0);
                 privacy.MaximumSize = new Size(wrapWidth, 0);
+                testStatus.MaximumSize = new Size(wrapWidth, 0);
             });
+        }
+
+        private async void RunConnectionTestAsync()
+        {
+            if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); }
+            testCancel = new CancellationTokenSource();
+            var token = testCancel.Token;
+            var candidate = new AiCommitSettings
+            {
+                BaseUrl = baseUrlBox.Text.Trim(),
+                Model = modelBox.Text.Trim(),
+                ApiKey = apiKeyBox.Text.Trim(),
+                Style = stylePicker.SelectedIndex == 1 ? "concise" : "detailed"
+            };
+            testButton.Enabled = false;
+            testButton.Text = "测试中…";
+            var theme = PaneTheme.Current();
+            testStatus.ForeColor = theme.MutedInk;
+            testStatus.Text = "正在向接口发送轻量连通性测试…";
+            testStatus.Visible = true;
+            try
+            {
+                var ok = await CommitAssistant.TestConnectionAsync(candidate, token);
+                if (IsDisposed) return;
+                testStatus.ForeColor = PaneTheme.Current().CleanInk;
+                testStatus.Text = "✓ " + ok;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error)
+            {
+                if (IsDisposed) return;
+                testStatus.ForeColor = PaneTheme.Current().ErrorInk;
+                testStatus.Text = "✕ " + error.Message;
+            }
+            finally
+            {
+                if (!IsDisposed)
+                {
+                    testButton.Enabled = true;
+                    testButton.Text = "测试连接";
+                }
+            }
         }
 
         private static int MatchPresetIndex(string baseUrl)

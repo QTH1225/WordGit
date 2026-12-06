@@ -752,14 +752,22 @@ namespace WordGit
         }
 
 
+        public static bool IsInOneDrive(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return false;
+            foreach (var folder in new[] { Environment.GetEnvironmentVariable("OneDrive"),
+                Environment.GetEnvironmentVariable("OneDriveCommercial"), Environment.GetEnvironmentVariable("OneDriveConsumer") })
+                if (!String.IsNullOrEmpty(folder) && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
+
         public static void EnsureReplaceable(string path)
         {
             if (path.StartsWith(@"\\", StringComparison.Ordinal))
                 throw new InvalidOperationException("请在本地文件副本上切换、恢复或合并分支。");
-            foreach (var folder in new[] { Environment.GetEnvironmentVariable("OneDrive"),
-                Environment.GetEnvironmentVariable("OneDriveCommercial"), Environment.GetEnvironmentVariable("OneDriveConsumer") })
-                if (!String.IsNullOrEmpty(folder) && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("为避免覆盖共编修改，请在 OneDrive 同步目录之外的本地副本上切换、恢复或合并分支。");
+            if (IsInOneDrive(path))
+                throw new InvalidOperationException("为避免覆盖共编修改，请在 OneDrive 同步目录之外的本地副本上切换、恢复或合并分支。");
         }
 
         // Closes the working copy, lets the kernel swap in the file it prepared and publish the

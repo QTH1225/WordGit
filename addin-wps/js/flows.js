@@ -343,6 +343,39 @@
         });
     };
 
+    WG.createTag = function (revision) {
+        return WG.run(WG.T("tag.nameLabel"), async function () {
+            var ctx = await currentStatus(false);
+            requireOriginal(ctx.status, WG.T("tag.nameLabel"));
+            requireHead(ctx.status);
+            revision = revision || ctx.status.head;
+            var answer = await WG.ask(WG.T("tag.createPrompt", shortIdOf(ctx.status, revision)), {
+                label: WG.T("tag.nameLabel"), value: "", ok: WG.T("tag.createAccept")
+            });
+            if (!answer) return null;
+            var result = await WG.call("tag/create", { document: ctx.path, name: answer.value, revision: revision });
+            return result.message;
+        });
+    };
+
+    WG.deleteTag = function (names) {
+        return WG.run(WG.T("pane.menuDeleteTag"), async function () {
+            var ctx = await currentStatus(false);
+            requireOriginal(ctx.status, WG.T("pane.menuDeleteTag"));
+            var list = Array.isArray(names) ? names.filter(Boolean) : (names ? [names] : []);
+            if (!list.length) return null;
+            var target = list[0];
+            if (list.length > 1) {
+                target = await WG.dialog("branch", WG.T("tag.deleteTitle"), 420, 320, {
+                    hint: "选择要移除的里程碑标签：", branches: list, action: "移除"
+                });
+                if (!target) return null;
+            }
+            if (!await WG.confirm(WG.T("tag.deleteConfirm", target), WG.T("tag.deleteTitle"), "移除")) return null;
+            return (await WG.call("tag/delete", { document: ctx.path, name: target })).message;
+        });
+    };
+
     // Builds a merge draft in WPS from the files the service prepared, saves it in the session
     // folder, registers it and opens it for review.
     async function buildMergeDraft(plan, targetLabel) {
