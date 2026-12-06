@@ -77,7 +77,7 @@ namespace WordGit
 
         public static Button Button(string label)
         {
-            return new Button { Text = label, AutoSize = true, UseCompatibleTextRendering = false, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(0, 0, 8, 4) };
+            return new Button { Text = label, AutoSize = true, UseCompatibleTextRendering = false, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 8, 4) };
         }
 
         public static FlowLayoutPanel Buttons(bool rightAligned)
@@ -112,16 +112,17 @@ namespace WordGit
                     var contentHeight = Math.Max(layout.Height, preferred);
                     var chromeHeight = Math.Max(0, dialog.Height - dialog.ClientSize.Height);
                     var workHeight = Screen.FromControl(dialog).WorkingArea.Height;
-                    var maxClientHeight = Math.Max(200, workHeight * 4 / 5 - chromeHeight);
+                    var maxFormHeight = Math.Max(240, workHeight - 24);
+                    var maxClientHeight = Math.Max(200, maxFormHeight - chromeHeight);
                     var targetClientHeight = Math.Min(maxClientHeight, contentHeight);
-                    if (targetClientHeight > 0 && dialog.ClientSize.Height != targetClientHeight)
-                        dialog.ClientSize = new Size(dialog.ClientSize.Width, targetClientHeight);
                     if (updateMinimum)
                     {
-                        var minHeight = Math.Min(workHeight * 4 / 5, targetClientHeight + chromeHeight);
+                        var minHeight = Math.Min(maxFormHeight, targetClientHeight + chromeHeight);
                         if (dialog.MinimumSize.Height != minHeight)
                             dialog.MinimumSize = new Size(dialog.MinimumSize.Width, minHeight);
                     }
+                    if (targetClientHeight > 0 && dialog.ClientSize.Height != targetClientHeight)
+                        dialog.ClientSize = new Size(dialog.ClientSize.Width, targetClientHeight);
                 }
                 finally { syncing = false; }
             };

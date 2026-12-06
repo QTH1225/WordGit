@@ -159,11 +159,12 @@ namespace WordGit
                     var desiredClientHeight = outer.Padding.Vertical + formHeight + extraHeight + 10;
                     var chromeHeight = Math.Max(0, Height - ClientSize.Height);
                     var workHeight = Screen.FromControl(this).WorkingArea.Height;
-                    var maxClientHeight = Math.Max(300, workHeight * 4 / 5 - chromeHeight);
+                    var maxFormHeight = Math.Max(340, workHeight - 24);
+                    var maxClientHeight = Math.Max(300, maxFormHeight - chromeHeight);
                     var targetClientHeight = Math.Min(maxClientHeight, desiredClientHeight);
                     if (ClientSize.Height < targetClientHeight)
                         ClientSize = new Size(ClientSize.Width, targetClientHeight);
-                    var minOuter = Math.Min(workHeight * 4 / 5, targetClientHeight + chromeHeight);
+                    var minOuter = Math.Min(maxFormHeight, targetClientHeight + chromeHeight);
                     if (MinimumSize.Height < minOuter)
                         MinimumSize = new Size(MinimumSize.Width, minOuter);
                 }
