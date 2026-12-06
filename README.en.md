@@ -33,10 +33,9 @@ WordGit brings native Git version control to `.docx` documents in Microsoft Word
 - **Version History**: Browse branches and past commits in the **Commit Graph** side pane, then preview, compare, export, or restore any version.
 - **Reviewer Feedback Merge**: Generate a native tracked-changes merged draft against the version you originally sent for review, and step through comments and revisions right in the side pane. Both the returned draft and the merge commit remain traceable in the commit graph.
 - **Remote Collaboration**: Link a document (or an entire project) to a remote Git repository. When both sides diverge, review changes visually in a merged draft before committing.
-- **Multi-Document Projects**: Turn a folder into a WordGit project so multiple `.docx` files across subfolders share one deduplicated local repository and one remote repository while keeping independent branches — with batch commit, fetch, and push.
-- **Unified Settings Center & Bilingual UI**: Both the add-in UI and the Windows installer support Simplified Chinese and English (following the system language by default, with live language switching in Word). The unified 5-page Settings Center manages language, light/dark theme, independent startup side panes, commit author, uncommitted-work reminders, AI commit summaries, storage cleanup, updates, and redacted diagnostics across Word and WPS.
+- **Multi-Document Project Management**: Turn a folder into a WordGit project so multiple `.docx` files across subfolders share one deduplicated local repository and one remote repository while keeping independent branches — with batch commit, fetch, and push.
 
-> [!WARNING]
+> [!CAUTION]
 > You are the **sole owner** of your documents and projects.<br>Always **back up** important revisions and milestones in advance to avoid loss caused by software issues.<br>The developer is not liable for document corruption, data loss, or history damage caused by software bugs, unexpected crashes, system environment issues, or user error.
 
 ## Interface Overview
@@ -95,10 +94,6 @@ WordGit brings native Git version control to `.docx` documents in Microsoft Word
     </td>
   </tr>
 </table>
-
-<p align="center">
-  <a href="docs/assets/settings-dialog.png"><img src="docs/assets/settings-dialog.png" alt="WordGit Unified 5-page Settings Center (General &amp; Appearance, AI Summary, Storage &amp; Maintenance, Updates &amp; Diagnostics, About WordGit)" width="760"></a>
-</p>
 
 ## Download & Requirements
 
@@ -218,8 +213,9 @@ Licensed under the GNU General Public License v3.0 (SPDX: `GPL-3.0-only`). See [
 WordGit is free and open-source. If it saves you time while writing, tracing history, or merging feedback, feel free to leave a Star or scan the WeChat reward QR code below to support the author!
 
 <p align="center">
-  <img src="docs/assets/sponsor-qr.jpg" alt="WeChat reward QR code" width="240">
+  <img src="docs/assets/sponsor-qr.jpg" alt="WeChat reward QR code" width="360">
 </p>
+
 
 ## Star History
 
