@@ -37,10 +37,10 @@ namespace WordGit
 
         private static void Build(string executable, Action<WordDocuments> build)
         {
-            if (!File.Exists(executable)) throw new InvalidOperationException("找不到用于生成修订稿的 Microsoft Word。");
+            if (!File.Exists(executable)) throw new InvalidOperationException(UiText.QuietWordMissing);
             var name = "WordGit-" + Guid.NewGuid().ToString("N");
             var desktop = CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, DesktopAccess, IntPtr.Zero);
-            if (desktop == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建 Word 修订窗口的独立桌面。");
+            if (desktop == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), UiText.QuietWordDesktopFailed);
             var process = new ProcessInformation();
             dynamic application = null;
             try
@@ -51,7 +51,7 @@ namespace WordGit
                 var command = new StringBuilder("\"" + executable + "\" /w /q /a /m");
                 if (!CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero,
                     Path.GetDirectoryName(executable), ref startup, out process))
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "无法启动用于生成修订稿的 Word 进程。");
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), UiText.QuietWordStartFailed);
                 application = WaitForWord(desktop, process);
                 application.DisplayAlerts = 0;
                 build(new WordDocuments((object)application));
@@ -89,7 +89,7 @@ namespace WordGit
                     finally { WordDocuments.Release(model); }
                 }
             } while (timer.Elapsed < TimeSpan.FromSeconds(25) && WaitForSingleObject(process.Process, 125) == StillRunning);
-            throw new InvalidOperationException("后台 Word 未能打开独立修订会话。请确认 Word 可以正常打开文档后重试。");
+            throw new InvalidOperationException(UiText.QuietWordSessionFailed);
         }
 
         private static List<IntPtr> DocumentWindows(IntPtr desktop, uint process)

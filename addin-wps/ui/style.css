@@ -96,6 +96,9 @@ body.pane {
 .pane-state.state-clean { color: #227d48; }
 .pane-state.state-dirty { color: #b06a0e; }
 .pane-state.state-error { color: #b9322d; }
+/* The kernel's "commit soon" reminder (status.reminder, tone warning) under the working state. */
+.pane-reminder { font-size: 12px; margin-top: -3px; }
+.pane-reminder[hidden] { display: none; }
 .pane-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane button:not(.pane-link), .pane select {
     height: 28px;

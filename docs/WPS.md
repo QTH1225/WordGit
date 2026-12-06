@@ -71,9 +71,15 @@ cargo build --release -p wordgit
 | macOS | `~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit`（位于 WPS 沙盒内，WPS 才能打开预览和合并稿） |
 | Windows | `%LOCALAPPDATA%\WordGit`（与 Word 版共用） |
 
-通过 **WordGit → 数据目录** 查看或迁移 `repositories` 历史仓库。Windows 安装时也可选择位置。Linux 首次安装可执行 `./install.sh --data-directory /完整/路径`。
+通过 **WordGit → 设置 → 存储与迁移** 查看或迁移 `repositories` 历史仓库。Windows 安装时也可选择位置。Linux 首次安装可执行 `./install.sh --data-directory /完整/路径`。
 
-`sessions`（预览、对比和合并稿）、日志以及 `service.json` 仍由服务保存在上表的运行目录中，以便编辑器继续访问已打开的审阅稿。`WORDGIT_HOME` 可指定运行目录，`WORDGIT_GIT` 可指定 Git 路径。
+`sessions`（预览、对比和合并稿）、日志、`service.json` 以及共用设置 `settings.json` 仍由服务保存在上表的运行目录中，以便编辑器继续访问已打开的审阅稿。`WORDGIT_HOME` 可指定运行目录，`WORDGIT_GIT` 可指定 Git 路径。
+
+## 设置
+
+WPS 的 **设置** 与 Word 版相同，分为常规与署名（界面语言、提交署名、防丢提醒）、AI 摘要、存储与迁移、更新与诊断（Beta 更新提醒、导出诊断包）。设置由内核保存，与同一台电脑上的 Word 共用；旧版加载项存储中的 AI 配置与 Beta 选项会自动迁入。AI 摘要的 API Key 由内核加密保存（Windows 用 DPAPI，Linux / macOS 保存在只有当前用户可读的设置文件中），加载项不再明文保存，只在发出 AI 请求前临时取用。
+
+界面语言默认跟随系统。WPS 只在启动时读取功能区，切换语言后需重新启动 WPS 功能区才会改变，之后打开的对话框已经使用新语言。导出诊断包后，WPS 无法直接打开文件夹时会把路径复制到剪贴板。
 
 ## 命令行
 
@@ -91,6 +97,7 @@ wordgit call branch/create '{"document":"/path/论文.docx","name":"review"}'
 - **合并稿**：WPS 使用自身的对比功能生成修订。返稿合并以选定的送审版本为基准。远程分歧会提示选择保留本地或远端的冲突内容。部分本地分支合并会另外打开「当前分支的修改」对照稿，供审阅时参考。
 - **切换分支、恢复、拉取、完成合并**：加载项先关闭当前稿，由服务替换文件并更新分支，再重新打开。替换前会写入恢复记录，中途崩溃后服务下次启动时自动还原或完成。
 - **克隆仓库**：Windows 上会给克隆的稿件加"来自互联网"标记；Linux 和 macOS 没有这个机制。
+- **防丢提醒**：Word 显示在侧栏文档名下方，WPS 显示在工作状态行下方，内容相同。
 
 ## 开发与测试
 

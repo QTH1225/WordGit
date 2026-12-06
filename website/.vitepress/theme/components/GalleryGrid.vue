@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { withBase } from 'vitepress'
+import { useLocale } from '../i18n'
 
 interface Shot {
   id: string
@@ -10,7 +11,7 @@ interface Shot {
   file: string
 }
 
-const shots: Shot[] = [
+const shotsZh: Shot[] = [
   {
     id: 'word-overview',
     title: '完整 Word 编辑器全景',
@@ -69,8 +70,72 @@ const shots: Shot[] = [
   },
 ]
 
-const selectedId = ref(shots[0].id)
-const activeShot = computed(() => shots.find((s) => s.id === selectedId.value) ?? shots[0])
+const shotsEn: Record<string, Pick<Shot, 'title' | 'tag' | 'caption'>> = {
+  'word-overview': {
+    title: 'The full Word editor',
+    tag: 'Ribbon · two side panes · document',
+    caption:
+      'The 20-button WordGit ribbon, the project folder tree on the left, a thesis with comments and tracked changes in the middle and the commit graph on the right, all in one window.',
+  },
+  'commit-graph': {
+    title: 'Commit graph & remote sync',
+    tag: 'Branch history · push / pull status',
+    caption:
+      'See how branches evolve, every commit and whether you are ahead of or behind the remote; preview a version or compare it with the current draft in one click.',
+  },
+  'review-pane': {
+    title: 'Comments & revisions pane',
+    tag: 'Page navigation · item-by-item review',
+    caption:
+      'All comments and tracked changes listed in document order and filterable by type; click to jump to the paragraph and accept or reject each one.',
+  },
+  'workspace-pane': {
+    title: 'Project sidebar & multi-document repository',
+    tag: 'Folder tree · status badges',
+    caption:
+      'A whole thesis or proposal folder shares one history and one remote; the tree and tab bar show change and sync badges at a glance.',
+  },
+  'commit-dialog': {
+    title: 'Commit',
+    tag: 'Offline / AI summaries',
+    caption:
+      'Enter a title and details, or generate a change summary offline or with AI in one click; press Ctrl + Enter to commit.',
+  },
+  'review-merge': {
+    title: 'Merge Returned Draft',
+    tag: 'Three-way base · keep the returned file',
+    caption:
+      'Pick the returned file and the version you originally sent for review to build a native tracked-changes merge, optionally keeping the returned file as its own branch.',
+  },
+  'create-branch': {
+    title: 'New Branch',
+    tag: 'Branch from any commit',
+    caption:
+      'Start a new branch from any commit in the graph to keep different writing or submission routes apart.',
+  },
+  'link-remote': {
+    title: 'Link Repository',
+    tag: 'GitHub / Gitee / self-hosted',
+    caption:
+      'Enter a repository URL and branch to connect to GitHub, Gitee or a self-hosted Gitea / GitLab for collaboration.',
+  },
+}
+
+const { isEn, pick } = useLocale()
+
+const shots = computed<Shot[]>(() =>
+  isEn.value ? shotsZh.map((s) => ({ ...s, ...(shotsEn[s.id] ?? {}) })) : shotsZh
+)
+
+const ui = computed(() =>
+  pick({
+    zh: { navAria: '界面功能列表', zoom: '全屏放大', zoomAria: '点击全屏放大当前截图', closeAria: '关闭大图', close: 'Esc 关闭' },
+    en: { navAria: 'Interface screenshots', zoom: 'Full screen', zoomAria: 'Open the current screenshot full screen', closeAria: 'Close image', close: 'Esc to close' },
+  })
+)
+
+const selectedId = ref(shotsZh[0].id)
+const activeShot = computed(() => shots.value.find((s) => s.id === selectedId.value) ?? shots.value[0])
 const lightboxOpen = ref(false)
 
 function closeModal() {
@@ -89,7 +154,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 <template>
   <div class="wg-showcase">
-    <div class="wg-showcase-nav" role="tablist" aria-label="界面功能列表">
+    <div class="wg-showcase-nav" role="tablist" :aria-label="ui.navAria">
       <button
         v-for="(shot, idx) in shots"
         :key="shot.id"
@@ -112,13 +177,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       <div class="wg-stage-bar">
         <span class="wg-stage-label">{{ activeShot.title }}</span>
         <button type="button" class="wg-stage-zoom" @click="lightboxOpen = true">
-          全屏放大
+          {{ ui.zoom }}
         </button>
       </div>
       <button
         type="button"
         class="wg-stage-canvas"
-        aria-label="点击全屏放大当前截图"
+        :aria-label="ui.zoomAria"
         @click="lightboxOpen = true"
       >
         <img
@@ -146,8 +211,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             <div class="wg-lightbox-title">{{ activeShot.title }}</div>
             <div class="wg-lightbox-caption">{{ activeShot.caption }}</div>
           </div>
-          <button type="button" class="wg-lightbox-close" aria-label="关闭大图" @click="closeModal">
-            Esc 关闭
+          <button type="button" class="wg-lightbox-close" :aria-label="ui.closeAria" @click="closeModal">
+            {{ ui.close }}
           </button>
         </div>
         <div class="wg-lightbox-body">

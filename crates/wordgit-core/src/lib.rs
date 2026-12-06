@@ -10,6 +10,9 @@
 //! either implementation are readable by the other, and committing the same file produces the
 //! same snapshot tree.
 
+// First, so `t!` is in scope in every module below.
+#[macro_use]
+pub mod i18n;
 pub mod diff;
 pub mod docx;
 pub mod fsutil;
@@ -23,13 +26,15 @@ pub mod paths;
 pub mod project;
 pub mod remote;
 pub mod review;
+pub mod secret;
 pub mod snapshot;
 pub mod view;
 mod zipread;
 
 pub use history::{PreparedSnapshot, Repo, Revision};
 
-/// Errors carry user-facing Chinese messages, matching the original add-in's wording.
+/// Errors carry user-facing messages in the current language (see [`i18n`]); the Chinese text
+/// matches the original add-in's wording.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The request cannot be carried out in the current state (stale tips, bad input, ...).
@@ -40,7 +45,7 @@ pub enum Error {
     Data(String),
     #[error("{0}")]
     Timeout(String),
-    #[error("操作已取消。")]
+    #[error("{}", crate::t!("error.cancelled"))]
     Cancelled,
     #[error("{0}")]
     Io(#[from] std::io::Error),
@@ -91,7 +96,7 @@ pub fn object_id(candidate: &str) -> Result<String> {
     if is_object_id(candidate) {
         Ok(candidate.to_string())
     } else {
-        Err(Error::invalid("无效的 Git 版本标识。"))
+        Err(Error::invalid(t!("error.badObjectId")))
     }
 }
 

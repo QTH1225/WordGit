@@ -15,11 +15,12 @@ namespace WordGit
         private readonly Func<string> buildDiagnostics;
         private readonly Button checkButton = DialogLayout.Button(UiText.AboutCheckUpdates);
         private readonly Button copyDiagnosticsButton = DialogLayout.Button(UiText.AboutCopyDiagnostics);
+        private readonly Button exportDiagnosticsButton = DialogLayout.Button(UiText.DiagnosticsExport);
         private readonly Button openLogsButton = DialogLayout.Button(UiText.AboutOpenLogs);
         private readonly Button gitButton = DialogLayout.Button(UiText.AboutInstallGit);
         private readonly Label updateStatus = new Label
         {
-            Name = "updateStatus", AccessibleName = "更新状态", AutoSize = true, Dock = DockStyle.Fill,
+            Name = "updateStatus", AccessibleName = UiText.AboutUpdateStatus, AutoSize = true, Dock = DockStyle.Fill,
             BackColor = SystemColors.Window, ForeColor = SystemColors.WindowText, Visible = false,
             Padding = new Padding(10, 7, 10, 7), Margin = new Padding(0, 8, 0, 0)
         };
@@ -34,7 +35,7 @@ namespace WordGit
                 var info = ServiceClient.TryReadRunningInfo(out serviceError);
                 return Diagnostics.BuildReport(info, serviceError, "Microsoft Word / COM Add-in");
             });
-            Text = "关于 WordGit";
+            Text = UiText.AboutTitle;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterParent;
@@ -43,13 +44,13 @@ namespace WordGit
             ShowInTaskbar = false;
             MinimizeBox = MaximizeBox = false;
 
-            var layout = DialogLayout.Stack(7);
+            var layout = DialogLayout.Stack(6);
             layout.Dock = DockStyle.Top;
             layout.AutoSize = true;
             layout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             layout.Padding = new Padding(18, 14, 18, 12);
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (var row = 0; row < 7; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (var row = 0; row < 6; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var header = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 8) };
@@ -58,7 +59,7 @@ namespace WordGit
             var title = DialogLayout.Label("WordGit");
             title.Font = new Font(Font.FontFamily, 19, FontStyle.Bold);
             title.Margin = new Padding(0, 0, 14, 0);
-            var version = DialogLayout.Label("版本 " + AppInfo.DisplayVersion);
+            var version = DialogLayout.Label(UiText.Format(UiText.AboutVersion, AppInfo.DisplayVersion));
             version.Name = "aboutVersion";
             version.Anchor = AnchorStyles.Left;
             DialogTheme.MarkMuted(version);
@@ -70,22 +71,17 @@ namespace WordGit
             var metadata = DialogLayout.Buttons(false);
             metadata.Margin = new Padding(0);
             metadata.WrapContents = true;
-            metadata.Controls.Add(Link("作者 " + AppInfo.Author, AppInfo.AuthorUrl));
+            metadata.Controls.Add(Link(UiText.Format(UiText.AboutAuthorLink, AppInfo.Author), AppInfo.AuthorUrl));
             metadata.Controls.Add(Link("GPL-3.0-only", AppInfo.LicenseUrl));
             layout.Controls.Add(metadata, 0, 1);
 
             var links = DialogLayout.Buttons(false);
             links.Margin = new Padding(0, 2, 0, 0);
             links.WrapContents = true;
-            links.Controls.Add(Link("GitHub 仓库", AppInfo.ProjectUrl));
-            links.Controls.Add(Link("发布页", AppInfo.ReleasesUrl));
-            links.Controls.Add(Link("反馈问题", AppInfo.IssuesUrl));
+            links.Controls.Add(Link(UiText.AboutRepository, AppInfo.ProjectUrl));
+            links.Controls.Add(Link(UiText.AboutReleases, AppInfo.ReleasesUrl));
+            links.Controls.Add(Link(UiText.AboutIssues, AppInfo.IssuesUrl));
             layout.Controls.Add(links, 0, 2);
-
-            var beta = new CheckBox { Text = UiText.AboutBetaUpdates, AutoSize = true,
-                Checked = UpdatePreferences.IncludeBeta, Margin = new Padding(0, 6, 0, 2) };
-            beta.CheckedChanged += (sender, args) => UpdatePreferences.IncludeBeta = beta.Checked;
-            layout.Controls.Add(beta, 0, 3);
 
             var supportTools = DialogLayout.Buttons(false);
             supportTools.Margin = new Padding(0, 6, 0, 0);
@@ -93,17 +89,20 @@ namespace WordGit
             copyDiagnosticsButton.Name = "copyDiagnostics";
             checkButton.Name = "checkUpdates";
             copyDiagnosticsButton.Click += (sender, args) => CopyDiagnostics();
+            exportDiagnosticsButton.Name = "exportDiagnostics";
+            exportDiagnosticsButton.Click += async (sender, args) => await ExportDiagnosticsAsync();
             openLogsButton.Name = "openLogs";
             openLogsButton.Click += (sender, args) => Diagnostics.OpenLogDirectory(this);
             gitButton.Name = "installGit";
             gitButton.Click += (sender, args) => GitSetup.Offer(this, GitSummary());
+            supportTools.Controls.Add(exportDiagnosticsButton);
             supportTools.Controls.Add(copyDiagnosticsButton);
             supportTools.Controls.Add(openLogsButton);
             supportTools.Controls.Add(gitButton);
-            layout.Controls.Add(supportTools, 0, 4);
+            layout.Controls.Add(supportTools, 0, 3);
 
             DialogTheme.MarkCard(updateStatus);
-            layout.Controls.Add(updateStatus, 0, 5);
+            layout.Controls.Add(updateStatus, 0, 4);
 
             var actions = DialogLayout.Buttons(true);
             actions.WrapContents = true;
@@ -114,7 +113,7 @@ namespace WordGit
             checkButton.Click += async (sender, args) => await CheckForUpdatesAsync();
             actions.Controls.Add(close);
             actions.Controls.Add(checkButton);
-            layout.Controls.Add(actions, 0, 6);
+            layout.Controls.Add(actions, 0, 5);
 
             // Keep the window width stable (growing if large fonts require it) and let height follow visible rows.
             Action wrap = () =>
@@ -160,6 +159,31 @@ namespace WordGit
             return report;
         }
 
+        // Writes the redacted diagnostics package through the kernel and shows it in Explorer.
+        internal async Task ExportDiagnosticsAsync()
+        {
+            exportDiagnosticsButton.Enabled = false;
+            updateStatus.Text = UiText.DiagnosticsExporting;
+            updateStatus.Visible = true;
+            try
+            {
+                var report = buildDiagnostics();
+                var file = await Task.Run(() => ServiceClient.Connect().ExportDiagnostics(report, null, null));
+                if (IsDisposed || Disposing) return;
+                updateStatus.Text = UiText.Format(UiText.DiagnosticsExported, file);
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = true }); }
+                catch (Exception error) { AppPaths.LogError("reveal diagnostics: " + error.Message); }
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed && !Disposing) updateStatus.Text = Diagnostics.FormatUserError(error);
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing) exportDiagnosticsButton.Enabled = true;
+            }
+        }
+
         private LinkLabel Link(string text, string url)
         {
             var link = new LinkLabel { Text = text, AutoSize = true, Margin = new Padding(0, 3, 16, 5),
@@ -185,7 +209,7 @@ namespace WordGit
                 }
             }
             catch (OperationCanceledException) { }
-            catch (Exception) { if (!IsDisposed && !Disposing) updateStatus.Text = "检查更新失败，请稍后重试，或打开发布页。"; }
+            catch (Exception) { if (!IsDisposed && !Disposing) updateStatus.Text = UiText.AboutUpdateFailed; }
             finally
             {
                 checking = false;

@@ -209,9 +209,13 @@ namespace WordGit
                 Require(hintText.EndsWith("排查建议：内核给出的占用建议。") && asked.Count == 1 &&
                     asked[0].StartsWith("System.IO.IOException: 文件正由另一进程使用"), "Client error was not classified by ui/hint: " + hintText);
 
-                var unreachable = Diagnostics.FormatUserError(new ServiceException("无法连接 WordGit 内核，请重新打开编辑器后再试。", "io"));
+                var unreachable = Diagnostics.FormatUserError(Diagnostics.MarkKernelUnreachable(
+                    new ServiceException("无法连接 WordGit 内核，请重新打开编辑器后再试。", "io")));
                 Require(unreachable.EndsWith("排查建议：" + Diagnostics.KernelUnreachableHint) && asked.Count == 1,
                     "Kernel-unreachable hint must stay local");
+                Require(Diagnostics.FormatUserError(new InvalidOperationException("外层",
+                    Diagnostics.MarkKernelUnreachable(new InvalidOperationException("内核没有运行。")))).EndsWith(Diagnostics.KernelUnreachableHint) &&
+                    asked.Count == 1, "A wrapped kernel-unreachable error must keep the local hint");
 
                 Diagnostics.HintSource = message => null;
                 Require(Diagnostics.FormatUserError(new InvalidOperationException("没有内核应答。")) == "没有内核应答。",

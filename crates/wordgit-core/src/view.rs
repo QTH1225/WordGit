@@ -34,7 +34,7 @@ impl Repo {
         for line in references.split(['\r', '\n']).filter(|l| !l.is_empty()) {
             let fields: Vec<&str> = line.split('\0').collect();
             if fields.len() != 2 {
-                return Err(Error::data("无法读取仓库分支。"));
+                return Err(Error::data(t!("history.badBranches")));
             }
             tips.insert(fields[0].to_string(), object_id(fields[1])?);
         }

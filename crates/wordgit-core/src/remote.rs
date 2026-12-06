@@ -40,13 +40,13 @@ impl RemoteState {
     pub fn finish(mut self) -> Self {
         self.linked = self.url.as_deref().is_some_and(|u| !u.is_empty());
         self.caption = if !self.linked {
-            "尚未关联远程仓库".into()
+            t!("remote.notLinked")
         } else if self.remote_tip.is_none() {
-            format!("origin/{} · 尚未获取到该分支", self.remote_branch)
+            t!("remote.notFetched", branch = self.remote_branch)
         } else if self.unrelated {
-            format!("origin/{} · 没有共同历史", self.remote_branch)
+            t!("remote.unrelated", branch = self.remote_branch)
         } else {
-            format!("origin/{} · 领先 {} / 落后 {}", self.remote_branch, self.ahead, self.behind)
+            t!("remote.aheadBehind", branch = self.remote_branch, ahead = self.ahead, behind = self.behind)
         };
         self
     }
@@ -55,7 +55,7 @@ impl RemoteState {
 /// `refs/remotes/origin/x` → `origin/x`.
 pub fn reference_label(reference: &str) -> String {
     if reference.starts_with(crate::history::REVIEW_ARCHIVE_PREFIX) {
-        return "返稿".into();
+        return t!("remote.reviewLabel");
     }
     match reference.strip_prefix(REMOTE_PREFIX) {
         Some(rest) => format!("origin/{rest}"),
@@ -76,9 +76,7 @@ pub fn normalize_remote_url(url: &str, allow_local: bool) -> Result<String> {
             return Ok(fsutil::full_path(path).to_string_lossy().into_owned());
         }
     }
-    parse_remote(url).ok_or_else(|| {
-        Error::invalid("请输入仓库的 HTTPS、HTTP 或 SSH 地址（如 https://主机/用户/仓库.git 或 git@主机:用户/仓库.git），不包含账号口令、查询参数或其他命令。")
-    })
+    parse_remote(url).ok_or_else(|| Error::invalid(t!("remote.badUrl")))
 }
 
 fn parse_remote(url: &str) -> Option<String> {
@@ -263,7 +261,7 @@ impl Repo {
         }
         let head = format!("{REMOTE_PREFIX}HEAD");
         for line in lines(&self.text(&["for-each-ref", "--format=%(objectname) %(refname)", REMOTE_PREFIX])?) {
-            let (tip, reference) = line.split_once(' ').ok_or_else(|| Error::data("无法读取远程跟踪分支。"))?;
+            let (tip, reference) = line.split_once(' ').ok_or_else(|| Error::data(t!("remote.badTrackingBranches")))?;
             if reference != head {
                 tips.insert(reference.to_string(), object_id(tip)?);
             }
@@ -387,7 +385,7 @@ impl Repo {
 
     /// Fetches every branch of the remote: for a project, all documents in one transfer.
     pub fn fetch_remote(&self, allow_local: bool, cancel: &AtomicBool) -> Result<RemoteState> {
-        let url = self.remote_url()?.ok_or_else(|| Error::invalid("请先关联远程仓库。"))?;
+        let url = self.remote_url()?.ok_or_else(|| Error::invalid(t!("remote.linkFirst")))?;
         normalize_remote_url(&url, allow_local)?;
         let before = self.tracking_tips()?;
         self.network_run(
@@ -419,7 +417,7 @@ impl Repo {
     pub fn push_remote(&self, allow_local: bool, cancel: &AtomicBool) -> Result<RemoteState> {
         let state = self.sync_state()?;
         if !state.linked || state.local_tip.is_none() {
-            return Err(Error::invalid("请先关联仓库并提交当前稿。"));
+            return Err(Error::invalid(t!("remote.linkAndCommitFirst")));
         }
         normalize_remote_url(state.url.as_deref().unwrap_or(""), allow_local)?;
         // A normal push: the server refuses non-fast-forward updates.
@@ -446,11 +444,11 @@ impl Repo {
             || self.branch_tip(branch)?.as_deref() != Some(old_tip)
             || self.branch_tip(reference)?.as_deref() != Some(remote_tip)
         {
-            return Err(Error::invalid("本地或远程跟踪分支已变化，请重新拉取。"));
+            return Err(Error::invalid(t!("remote.tipsChanged")));
         }
         let ancestor = self.invoke(None, None, &["merge-base", "--is-ancestor", &object_id(old_tip)?, &object_id(remote_tip)?])?;
         if ancestor.code != 0 {
-            return Err(Error::invalid("双方已有不同修改，需要通过修订合并。"));
+            return Err(Error::invalid(t!("remote.diverged")));
         }
         self.ref_transaction(
             None,
@@ -587,11 +585,11 @@ pub fn clone_remote(
 pub(crate) fn check_clone_target(document: &Path, storage: &Path, executable: Option<&Path>) -> Result<Repo> {
     let is_docx = document.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"));
     if !is_docx || document.exists() {
-        return Err(Error::invalid("请选择一个尚不存在的本地 .docx 文件名。"));
+        return Err(Error::invalid(t!("remote.pickNewDocx")));
     }
     let destination = Repo::for_document(document, storage, executable, None)?;
     if destination.path().exists() {
-        return Err(Error::invalid("该路径已有历史仓库，请选择新的文件名；原历史不会被替换。"));
+        return Err(Error::invalid(t!("remote.historyExists")));
     }
     Ok(destination)
 }
@@ -599,11 +597,11 @@ pub(crate) fn check_clone_target(document: &Path, storage: &Path, executable: Op
 /// Turns a download into a standalone document's history plus its restored document.
 pub(crate) fn finish_document_clone(download: &Download, remote_branch: &str, document: &Path, destination: &Repo) -> Result<()> {
     let repo = &download.repo;
-    let folder = document.parent().map(Path::to_path_buf).ok_or_else(|| Error::invalid("无效的文档路径。"))?;
+    let folder = document.parent().map(Path::to_path_buf).ok_or_else(|| Error::invalid(t!("error.badDocumentPath")))?;
     let tip = repo
         .sync_state()?
         .remote_tip
-        .ok_or_else(|| Error::invalid("远程没有所选分支，请确认分支名或先由另一位作者推送版本。"))?;
+        .ok_or_else(|| Error::invalid(t!("remote.branchMissing")))?;
     let staged = stage_document(repo, &tip, &folder)?;
     let result = (|| -> Result<()> {
         repo.ref_transaction(None, &[format!("create {} {tip}", branch_ref(remote_branch)?)])?;
@@ -612,7 +610,7 @@ pub(crate) fn finish_document_clone(download: &Download, remote_branch: &str, do
         }
         std::fs::rename(download.path(), destination.path())?;
         if document.exists() {
-            return Err(Error::invalid("请选择一个尚不存在的本地 .docx 文件名。"));
+            return Err(Error::invalid(t!("remote.pickNewDocx")));
         }
         std::fs::rename(&staged, document)?;
         fsutil::sync_parent(document);

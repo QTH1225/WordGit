@@ -22,8 +22,8 @@ namespace WordGit
             BackColor = theme.Canvas;
             ForeColor = theme.Ink;
             TabStop = false;
-            AccessibleName = "WordGit 正在加载";
-            AccessibleDescription = "正在读取批注、修订和提交记录。";
+            AccessibleName = UiText.PaneLoadingName;
+            AccessibleDescription = UiText.PaneLoadingDescription;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
         }
@@ -106,7 +106,7 @@ namespace WordGit
                 var history = new Rectangle(padding, y, width, historyHeight);
                 graphics.FillRectangle(surface, history);
                 graphics.DrawRectangle(border, history);
-                DrawMessage(graphics, history, "正在加载分支和提交记录…");
+                DrawMessage(graphics, history, UiText.PaneLoadingHistory);
 
                 var actionTop = history.Bottom + 8;
                 if (actionTop + 26 <= ClientSize.Height - footer)

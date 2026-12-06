@@ -920,11 +920,11 @@ namespace WordGit
         {
             if (buttons == MessageBoxButtons.YesNo)
             {
-                var no = DialogLayout.Button("否");
+                var no = DialogLayout.Button(UiText.DialogNo);
                 no.Name = "messageNo";
                 no.DialogResult = DialogResult.No;
                 no.MinimumSize = new Size(76, 0);
-                var yes = DialogLayout.Button("是");
+                var yes = DialogLayout.Button(UiText.DialogYes);
                 yes.Name = "messageYes";
                 yes.DialogResult = DialogResult.Yes;
                 yes.MinimumSize = new Size(76, 0);
@@ -955,7 +955,7 @@ namespace WordGit
                 cancel.Name = "messageCancel";
                 cancel.DialogResult = DialogResult.Cancel;
                 cancel.MinimumSize = new Size(76, 0);
-                var ok = DialogLayout.Button("确定");
+                var ok = DialogLayout.Button(UiText.CommonOk);
                 ok.Name = "messageOk";
                 ok.DialogResult = DialogResult.OK;
                 ok.MinimumSize = new Size(76, 0);
@@ -979,7 +979,7 @@ namespace WordGit
                 return;
             }
 
-            var singleOk = DialogLayout.Button("确定");
+            var singleOk = DialogLayout.Button(UiText.CommonOk);
             singleOk.Name = "messageOk";
             singleOk.DialogResult = DialogResult.OK;
             singleOk.MinimumSize = new Size(76, 0);

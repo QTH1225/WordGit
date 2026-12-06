@@ -7,8 +7,10 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use wordgit_core::git::{LOGIN_TIMEOUT_MESSAGE, REMOTE_FAILED_PREFIX};
-use wordgit_core::Error;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use wordgit_core::git::{is_login_timeout, remote_failure_detail};
+use wordgit_core::{i18n, Error};
 
 /// A classified error: `code` is stable across releases; `hint` is shown under the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,34 +29,31 @@ impl Classified {
     }
 }
 
-const FILE_LOCKED: &str = "请确认没有其他窗口、预览窗格或同步软件（如 OneDrive）正占用此文档，稍等 2 秒后重试。";
-const CLOUD_DOCUMENT: &str = "请将云端文档「另存为」到本地文件夹，或在 OneDrive 中右键该文件选择「始终保留在此设备上」。";
-const GIT_MISSING_WINDOWS: &str =
-    "重新执行这项操作，并在提示中选择「自动下载」安装 MinGit（约 50 MB）；离线时可选择已下载的 MinGit 压缩包。";
-const GIT_MISSING_OTHER: &str = "请先用系统包管理器安装 Git，再重新执行这项操作；Git 不在默认位置时，可用 WORDGIT_GIT 指定其路径。";
-const LOGIN_TIMEOUT: &str = "重新执行这项操作，并在弹出的 Git 登录窗口或浏览器中完成登录；登录窗口可能在其他窗口后面。";
-const AUTH_FAILED: &str = "请在弹出的 Git 登录窗口或浏览器中完成登录，或检查访问令牌、SSH 密钥是否有效、是否有这个仓库的权限。";
-const PUSH_REJECTED: &str = "远程已有其他人推送的新版本：请先「获取」并「拉取」，合并后再推送。";
-const TIMEOUT: &str = "本次操作耗时较长，请稍后重试；若是远程仓库同步，请检查网络与代理设置。";
-const NETWORK: &str = "请检查网络连接、系统代理或 VPN 设置，并确认远程地址与访问凭据有效。";
-
-/// The hint for a code; `None` when the message already says what to do.
+/// The hint for a code in the current language (`hint.*` keys); `None` when the message already
+/// says what to do.
 pub fn hint(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "file_locked" => FILE_LOCKED,
-        "cloud_document" => CLOUD_DOCUMENT,
-        "git_missing" if cfg!(windows) => GIT_MISSING_WINDOWS,
-        "git_missing" => GIT_MISSING_OTHER,
-        "login_timeout" => LOGIN_TIMEOUT,
-        "auth_failed" => AUTH_FAILED,
-        "push_rejected" => PUSH_REJECTED,
-        "timeout" => TIMEOUT,
-        "network" => NETWORK,
+    let key = match code {
+        "file_locked" => "hint.fileLocked",
+        "cloud_document" => "hint.cloudDocument",
+        "git_missing" if cfg!(windows) => "hint.gitMissingWindows",
+        "git_missing" => "hint.gitMissingOther",
+        "login_timeout" => "hint.loginTimeout",
+        "auth_failed" => "hint.authFailed",
+        "push_rejected" => "hint.pushRejected",
+        "timeout" => "hint.timeout",
+        "network" => "hint.network",
         _ => return None,
-    })
+    };
+    Some(i18n::text(key))
 }
 
 /// Text rules in priority order; needles match case-insensitively anywhere in the message.
+///
+/// ASCII needles are Git's own output and English operating-system or library errors. Chinese
+/// needles are Chinese operating-system errors and WordGit's own text: wherever a Chinese needle
+/// occurs in a text of the base language (kernel or add-in), that text in every other language
+/// is a needle of the rule too (see [`rules`]), so WordGit's messages are recognised whatever the
+/// interface language.
 const RULES: &[(&str, &[&str])] = &[
     (
         "file_locked",
@@ -86,20 +85,114 @@ const RULES: &[(&str, &[&str])] = &[
     ("stale", &["请刷新", "已变化", "历史已更新", "分支已更新", "操作已过期", "请重新拉取"]),
 ];
 
-/// The first text rule matching `message`, among `codes` when given. ASCII-only case folding:
-/// the Chinese needles have no case.
+/// Kernel and add-in text of every language, in the order of [`i18n::LANGUAGES`].
+const CATALOGUES: &[[&str; 2]] = &[
+    [include_str!("../../../i18n/zh-CN/kernel.json"), include_str!("../../../i18n/zh-CN/ui.json")],
+    [include_str!("../../../i18n/en/kernel.json"), include_str!("../../../i18n/en/ui.json")],
+];
+
+/// Shorter translated parts are too generic to identify a message.
+const MIN_TRANSLATED_NEEDLE: usize = 8;
+
+/// `tables[language][file]`: key → text.
+fn tables() -> Vec<Vec<HashMap<String, String>>> {
+    CATALOGUES
+        .iter()
+        .map(|files| {
+            files
+                .iter()
+                .map(|source| {
+                    let value: Value = serde_json::from_str(source).unwrap_or(Value::Null);
+                    value
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .filter(|(key, _)| !key.starts_with('$'))
+                        .filter_map(|(key, text)| text.as_str().map(|text| (key.clone(), text.to_string())))
+                        .collect()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The longest run of `text` outside `{placeholder}`s, trimmed: the part every message built
+/// from the text contains verbatim.
+fn literal_part(text: &str) -> &str {
+    let mut best = "";
+    let mut rest = text;
+    loop {
+        let (before, after) = match rest.find('{') {
+            Some(start) => (&rest[..start], rest[start..].find('}').map(|end| &rest[start + end + 1..])),
+            None => (rest, None),
+        };
+        let before = before.trim();
+        if before.chars().count() > best.chars().count() {
+            best = before;
+        }
+        match after {
+            Some(next) => rest = next,
+            None => return best,
+        }
+    }
+}
+
+/// [`RULES`] with every needle lower-cased (ASCII only: the Chinese needles have no case) and
+/// the translated texts that contain a Chinese needle added.
+fn rules() -> &'static [(&'static str, Vec<String>)] {
+    static RULES_ALL: OnceLock<Vec<(&'static str, Vec<String>)>> = OnceLock::new();
+    RULES_ALL.get_or_init(|| {
+        let tables = tables();
+        RULES
+            .iter()
+            .map(|(code, needles)| {
+                let mut all: Vec<String> = needles.iter().map(|needle| needle.to_ascii_lowercase()).collect();
+                let chinese: Vec<String> = needles.iter().filter(|needle| !needle.is_ascii()).map(|needle| needle.to_ascii_lowercase()).collect();
+                for (file, base) in tables.first().into_iter().flatten().enumerate() {
+                    for (key, text) in base {
+                        let text = text.to_ascii_lowercase();
+                        if !chinese.iter().any(|needle| text.contains(needle.as_str())) {
+                            continue;
+                        }
+                        for language in tables.iter().skip(1) {
+                            let Some(translated) = language.get(file).and_then(|table| table.get(key)) else { continue };
+                            let part = literal_part(translated);
+                            if part.chars().count() >= MIN_TRANSLATED_NEEDLE {
+                                all.push(part.to_ascii_lowercase());
+                            }
+                        }
+                    }
+                }
+                all.sort();
+                all.dedup();
+                (*code, all)
+            })
+            .collect()
+    })
+}
+
+/// The first text rule matching `message`, among `codes` when given.
 fn match_rules(message: &str, codes: Option<&[&str]>) -> Option<&'static str> {
     let text = message.to_ascii_lowercase();
-    RULES
+    rules()
         .iter()
         .filter(|(code, _)| codes.is_none_or(|codes| codes.contains(code)))
-        .find(|(_, needles)| needles.iter().any(|needle| text.contains(&needle.to_ascii_lowercase())))
+        .find(|(_, needles)| needles.iter().any(|needle| text.contains(needle.as_str())))
         .map(|(code, _)| *code)
+}
+
+/// Classifies text: a failed remote operation by Git's own explanation after its first line (the
+/// first line mentions every case), anything else by the text rules.
+fn classify_text(message: &str) -> Option<&'static str> {
+    match remote_failure_detail(message) {
+        Some(detail) => Some(match_rules(detail, Some(&["auth_failed", "push_rejected", "timeout", "network"])).unwrap_or("remote_failed")),
+        None => match_rules(message, None),
+    }
 }
 
 /// Classifies a message raised outside the kernel (or any text); `unknown` when nothing matches.
 pub fn classify_message(message: &str) -> Classified {
-    Classified::of(match_rules(message, None).unwrap_or("unknown"))
+    Classified::of(classify_text(message).unwrap_or("unknown"))
 }
 
 /// Classifies a kernel error: by variant and source first, then by the text rules, and finally
@@ -107,7 +200,7 @@ pub fn classify_message(message: &str) -> Classified {
 pub fn classify(error: &Error) -> Classified {
     match error {
         Error::Cancelled => return Classified::of("cancelled"),
-        Error::Timeout(text) if text == LOGIN_TIMEOUT_MESSAGE => return Classified::of("login_timeout"),
+        Error::Timeout(text) if is_login_timeout(text) => return Classified::of("login_timeout"),
         Error::Timeout(_) => return Classified::of("timeout"),
         Error::Io(source) => {
             // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: another program has the file open.
@@ -120,15 +213,9 @@ pub fn classify(error: &Error) -> Classified {
                 _ => {}
             }
         }
-        Error::Invalid(text) if text.starts_with(REMOTE_FAILED_PREFIX) => {
-            // Only Git's own explanation after the first line decides; the prefix mentions every case.
-            let detail = &text[REMOTE_FAILED_PREFIX.len()..];
-            let code = match_rules(detail, Some(&["auth_failed", "push_rejected", "timeout", "network"]));
-            return Classified::of(code.unwrap_or("remote_failed"));
-        }
         Error::Invalid(_) | Error::Data(_) => {}
     }
-    Classified::of(match_rules(&error.to_string(), None).unwrap_or(error.kind()))
+    Classified::of(classify_text(&error.to_string()).unwrap_or(error.kind()))
 }
 
 #[derive(Deserialize, Default)]
@@ -145,9 +232,14 @@ pub fn ui_hint(request: &HintRequest) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wordgit_core::git::login_timeout_message;
 
     fn code(message: &str) -> &'static str {
         classify_message(message).code
+    }
+
+    fn english(key: &str) -> &'static str {
+        i18n::text_in("en", key).unwrap_or_else(|| panic!("en lacks {key}"))
     }
 
     #[test]
@@ -166,21 +258,25 @@ mod tests {
 
     #[test]
     fn hints_follow_codes() {
-        assert_eq!(classify_message("被占用").hint, Some(FILE_LOCKED));
-        assert_eq!(classify_message("SharePoint").hint, Some(CLOUD_DOCUMENT));
+        assert_eq!(classify_message("被占用").hint, Some(i18n::text("hint.fileLocked")));
+        assert_eq!(classify_message("SharePoint").hint, Some(i18n::text("hint.cloudDocument")));
         let git = classify_message("找不到 git。请先安装 Xcode 命令行工具");
         assert_eq!(git.code, "git_missing");
-        assert_eq!(git.hint, Some(if cfg!(windows) { GIT_MISSING_WINDOWS } else { GIT_MISSING_OTHER }));
+        assert_eq!(git.hint, Some(i18n::text(if cfg!(windows) { "hint.gitMissingWindows" } else { "hint.gitMissingOther" })));
         assert_eq!(hint("busy"), None);
         assert_eq!(hint("stale"), None);
         assert_eq!(hint("cancelled"), None);
-        assert_eq!(classify_message("SSL certificate problem").to_json(), json!({ "code": "network", "hint": NETWORK }));
+        assert_eq!(classify_message("SSL certificate problem").to_json(), json!({ "code": "network", "hint": i18n::text("hint.network") }));
     }
 
     #[test]
     fn kernel_errors_by_variant() {
         assert_eq!(classify(&Error::Cancelled).code, "cancelled");
-        assert_eq!(classify(&Error::Timeout(LOGIN_TIMEOUT_MESSAGE.into())), Classified { code: "login_timeout", hint: Some(LOGIN_TIMEOUT) });
+        assert_eq!(
+            classify(&Error::Timeout(login_timeout_message())),
+            Classified { code: "login_timeout", hint: Some(i18n::text("hint.loginTimeout")) }
+        );
+        assert_eq!(classify(&Error::Timeout(english("git.loginTimeout").into())).code, "login_timeout");
         assert_eq!(classify(&Error::Timeout("Git 操作超时。".into())).code, "timeout");
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         assert_eq!(classify(&Error::Io(denied)).code, "file_locked");
@@ -197,8 +293,62 @@ mod tests {
     }
 
     #[test]
+    fn kernel_messages_in_other_languages() {
+        let expected: &[(&str, &[&str])] = &[
+            ("git_missing", &["git.missingWindows", "git.missingMac", "git.missingLinux", "git.cannotStart"]),
+            ("timeout", &["git.timeout", "mingit.netTimeout"]),
+            ("network", &["mingit.netResolve", "mingit.netCertificate", "mingit.netProxyScript"]),
+            ("busy", &["history.busy", "service.migrating", "service.busyBeforeMigrate"]),
+            (
+                "stale",
+                &[
+                    "history.stale", "history.importStale", "history.currentBranchChanged", "history.targetBranchChanged",
+                    "history.branchesChangedRetry", "review.currentChanged", "remote.tipsChanged", "ops.branchChanged",
+                    "ops.historyChanged", "ops.originalUpdatedDuringReview", "ops.sourceBranchUpdated", "ops.planExpired",
+                    "ops.branchChangedDuringFetch",
+                ],
+            ),
+            ("cloud_document", &["review.oneDrive", "ops.cloudDocument"]),
+        ];
+        for (code, keys) in expected {
+            for key in *keys {
+                assert_eq!(classify(&Error::invalid(english(key))).code, *code, "{key}");
+            }
+        }
+        // Placeholders: the longest literal part identifies the message.
+        let filled = i18n::fill(english("dataDirectory.unavailable"), &[("path", &"D:\\WordGit")]);
+        assert_eq!(classify(&Error::invalid(filled)).code, "invalid");
+        assert_eq!(literal_part("Branch {name} has changed since {time}; refresh."), "has changed since");
+        assert_eq!(literal_part("{a}"), "");
+    }
+
+    /// A kernel message gets the same code in every language, so clients can rely on the code.
+    #[test]
+    fn every_language_classifies_kernel_text_alike() {
+        let tables = tables();
+        for (key, base) in &tables[0][0] {
+            let expected = classify_text(base);
+            for (index, language) in tables.iter().enumerate().skip(1) {
+                if let Some(text) = language[0].get(key) {
+                    assert_eq!(classify_text(text), expected, "{key} in {}: {text}", i18n::LANGUAGES[index]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn catalogues_follow_the_languages() {
+        assert_eq!(CATALOGUES.len(), i18n::LANGUAGES.len());
+        for (index, files) in CATALOGUES.iter().enumerate() {
+            for source in files {
+                assert!(serde_json::from_str::<Value>(source).is_ok_and(|value| value.is_object()), "{}", i18n::LANGUAGES[index]);
+            }
+        }
+    }
+
+    #[test]
     fn remote_failures_read_only_git_output() {
-        let remote = |detail: &str| classify(&Error::invalid(format!("{REMOTE_FAILED_PREFIX}\n{detail}"))).code;
+        let remote = |detail: &str| classify(&Error::invalid(format!("{}\n{detail}", i18n::text("git.remoteFailed")))).code;
         assert_eq!(remote("fatal: Authentication failed for 'https://example.com/a.git/'"), "auth_failed");
         assert_eq!(remote("fatal: unable to access 'https://example.com/a.git/': The requested URL returned error: 403"), "auth_failed");
         assert_eq!(remote("! [rejected]        main -> main (fetch first)"), "push_rejected");
@@ -207,5 +357,8 @@ mod tests {
         assert_eq!(remote("fatal: repository not found"), "remote_failed");
         // The URL in Git's output is not mistaken for a cloud document.
         assert_eq!(remote("fatal: 'https://example.com/x.git' does not appear to be a git repository"), "remote_failed");
+        // The first line in another language.
+        let english_remote = classify(&Error::invalid(format!("{}\nfatal: repository not found", english("git.remoteFailed"))));
+        assert_eq!(english_remote.code, "remote_failed");
     }
 }

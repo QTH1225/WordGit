@@ -18,7 +18,7 @@ namespace WordGit
         internal readonly TextBox FilePath = new TextBox { Dock = DockStyle.Fill, AccessibleName = UiText.ImportFile };
         internal readonly ComboBox BasisPicker = new ThemedComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList,
             AccessibleName = UiText.ImportBasis };
-        internal readonly TextBox BranchName = new TextBox { Dock = DockStyle.Fill, AccessibleName = "返稿分支名" };
+        internal readonly TextBox BranchName = new TextBox { Dock = DockStyle.Fill, AccessibleName = UiText.ImportBranchName };
         internal readonly TextBox Reviewer = new TextBox { Dock = DockStyle.Fill, Text = UiText.ImportReviewer, AccessibleName = UiText.ImportReviewerLabel };
         internal readonly CheckBox SaveOriginal = new CheckBox { AutoSize = true, Checked = true,
             Text = UiText.ImportKeep, Margin = new Padding(0, 10, 0, 8) };
@@ -64,7 +64,7 @@ namespace WordGit
             var browse = DialogLayout.Button(UiText.ImportBrowse);
             browse.Margin = new Padding(8, 0, 0, 0);
             browse.Click += (sender, args) => {
-                using (var picker = new OpenFileDialog { Filter = "Word 审阅稿 (*.docx)|*.docx", Title = "选择收到的 Word 返稿" })
+                using (var picker = new OpenFileDialog { Filter = UiText.ImportFileFilter, Title = UiText.ImportPickTitle })
                     if (picker.ShowDialog(this) == DialogResult.OK) FilePath.Text = picker.FileName;
             };
             fileRow.Controls.Add(browse, 2, 0);

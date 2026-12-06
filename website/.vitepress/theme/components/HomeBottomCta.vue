@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { withBase } from 'vitepress'
+import { useLocale } from '../i18n'
 import {
   type DetectedOs,
   type ReleaseEntry,
@@ -12,6 +12,30 @@ import {
   osDisplayLabel,
   resolveAsset,
 } from '../releases'
+
+const { link, pick } = useLocale()
+
+const T = {
+  zh: {
+    title: '让下一份重要文档，从告别副本文件名开始',
+    sub: '免费开源 · 免管理员权限 · 支持 Microsoft Word 与 WPS（Windows / Linux / macOS）',
+    downloadVersion: (version: string, os: string) => `下载 WordGit ${version}（${os}）`,
+    download: '下载与安装 WordGit',
+    guide: '使用指南 →',
+    otherSystems: '其他系统与历史版本',
+    bestPractices: '实战场景最佳实践',
+  },
+  en: {
+    title: 'Make your next important document the last one named "final_v3"',
+    sub: 'Free & open source · No admin rights needed · Microsoft Word and WPS (Windows / Linux / macOS)',
+    downloadVersion: (version: string, os: string) => `Download WordGit ${version} (${os})`,
+    download: 'Download & Install WordGit',
+    guide: 'Read the guide →',
+    otherSystems: 'Other systems & older releases',
+    bestPractices: 'Real-world best practices',
+  },
+}
+const t = computed(() => pick(T))
 
 const os = ref<DetectedOs>('windows')
 const releases = ref<ReleaseEntry[]>([fallbackRelease()])
@@ -29,13 +53,13 @@ const targetPackage = computed(() => {
 })
 
 const primaryHref = computed(() =>
-  targetPackage.value.available ? targetPackage.value.url : withBase('/guide/installation')
+  targetPackage.value.available ? targetPackage.value.url : link('/guide/installation')
 )
 
 const buttonText = computed(() =>
   targetPackage.value.available
-    ? `下载 WordGit ${targetPackage.value.release.version}（${osDisplayLabel(os.value)}）`
-    : '下载与安装 WordGit'
+    ? t.value.downloadVersion(targetPackage.value.release.version, osDisplayLabel(os.value))
+    : t.value.download
 )
 
 onMounted(async () => {
@@ -49,9 +73,9 @@ onMounted(async () => {
   <section class="wg-cta-section">
     <div class="wg-cta-card">
       <div class="wg-cta-copy">
-        <h2>让下一份重要文档，从告别副本文件名开始</h2>
+        <h2>{{ t.title }}</h2>
         <p class="wg-cta-sub">
-          免费开源 · 免管理员权限 · 支持 Microsoft Word 与 WPS（Windows / Linux / macOS）
+          {{ t.sub }}
         </p>
       </div>
       <div class="wg-cta-right">
@@ -64,14 +88,14 @@ onMounted(async () => {
           >
             {{ buttonText }}
           </a>
-          <a class="VPButton medium alt wg-cta-btn-alt" :href="withBase('/guide/quick-start')">
-            使用指南 →
+          <a class="VPButton medium alt wg-cta-btn-alt" :href="link('/guide/quick-start')">
+            {{ t.guide }}
           </a>
         </div>
         <div class="wg-cta-links">
-          <a :href="withBase('/guide/installation')">其他系统与历史版本</a>
+          <a :href="link('/guide/installation')">{{ t.otherSystems }}</a>
           <span>·</span>
-          <a :href="withBase('/guide/best-practices')">实战场景最佳实践</a>
+          <a :href="link('/guide/best-practices')">{{ t.bestPractices }}</a>
         </div>
       </div>
     </div>

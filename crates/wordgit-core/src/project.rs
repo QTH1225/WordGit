@@ -127,7 +127,7 @@ fn read_marker(path: &Path) -> Result<String> {
         [format, id, ..] if *format == MARKER_FORMAT && id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
             Ok(id.to_ascii_lowercase())
         }
-        _ => Err(Error::data(format!("项目标记文件已损坏：{}", path.display()))),
+        _ => Err(Error::data(t!("project.badMarker", path = path.display()))),
     }
 }
 
@@ -188,13 +188,13 @@ impl Project {
     pub fn create(folder: &Path, storage: &Path, executable: Option<&Path>, hook: Option<CommitHook>) -> Result<Project> {
         let folder = fsutil::full_path(folder);
         if !folder.is_dir() {
-            return Err(Error::invalid("请选择一个已经存在的文件夹。"));
+            return Err(Error::invalid(t!("project.folderMissing")));
         }
         if folder.parent().is_none() || fsutil::same_path(&folder, &crate::paths::home_dir()) {
-            return Err(Error::invalid("请选择存放稿件的具体文件夹，不能把整个磁盘或用户主目录设为项目。"));
+            return Err(Error::invalid(t!("project.folderTooBroad")));
         }
         if let Some(existing) = Project::find(&folder.join("新文档.docx"), storage, executable, None)? {
-            return Err(Error::invalid(format!("该文件夹已属于项目「{}」。", existing.root.display())));
+            return Err(Error::invalid(t!("project.alreadyProject", root = existing.root.display())));
         }
         let project = Project {
             root: folder.clone(),
@@ -240,7 +240,7 @@ impl Project {
         match std::fs::read(self.state_path()) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
-                .map_err(|_| Error::data(format!("项目记录已损坏：{}", self.state_path().display()))),
+                .map_err(|_| Error::data(t!("project.badState", path = self.state_path().display()))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error.into()),
         }
@@ -281,10 +281,11 @@ impl Project {
     fn reject_copy(&self, recorded_root: &Path) -> Result<()> {
         let original = recorded_root.join(MARKER);
         if original.is_file() && read_marker(&original).ok().as_deref() == Some(self.id.as_str()) {
-            return Err(Error::invalid(format!(
-                "「{}」是项目文件夹「{}」的副本，两者不能共用同一份历史。若要把副本作为新项目，请删除其中的 {MARKER} 文件后重新设为项目。",
-                self.root.display(),
-                recorded_root.display()
+            return Err(Error::invalid(t!(
+                "project.copiedFolder",
+                folder = self.root.display(),
+                original = recorded_root.display(),
+                marker = MARKER
             )));
         }
         Ok(())
@@ -293,12 +294,10 @@ impl Project {
     /// `document`'s path inside the project, `/`-separated.
     pub fn relative_path(&self, document: &Path) -> Result<String> {
         let document = fsutil::full_path(document);
-        let rest = document.strip_prefix(&self.root).map_err(|_| Error::invalid("文档不在项目文件夹内。"))?;
+        let rest = document.strip_prefix(&self.root).map_err(|_| Error::invalid(t!("project.outside")))?;
         let path: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
         let path = path.join("/");
-        history::validate_project_path(&path).map_err(|_| {
-            Error::invalid(format!("项目中的文档路径「{path}」不能用于版本历史。请改用不含特殊字符、不以空格或句点结尾的文件夹和文件名。"))
-        })?;
+        history::validate_project_path(&path).map_err(|_| Error::invalid(t!("project.badPath", path)))?;
         Ok(path)
     }
 
@@ -358,7 +357,7 @@ impl Project {
                 return Ok(id);
             }
         }
-        Err(Error::invalid("无法为新文档分配标识，请重试。"))
+        Err(Error::invalid(t!("project.noFreeId")))
     }
 
     fn adopt_moved(&self, state: &mut State, path: &str, document: &Path) -> Result<Option<(FileScope, String)>> {
@@ -373,7 +372,7 @@ impl Project {
             if repo.snapshot_checksum(&head)? == checksum {
                 let old = std::mem::replace(&mut state.files[index].path, path.to_string());
                 self.write_state(state)?;
-                let notice = format!("「{path}」与项目中已不存在的「{old}」内容相同，已识别为移动后的同一份稿件并沿用其版本历史。");
+                let notice = t!("project.movedAdopted", path, old);
                 return Ok(Some((state.files[index].clone(), notice)));
             }
         }
@@ -388,7 +387,7 @@ impl Project {
             return Ok(None);
         }
         if crate::journal::path_for(&legacy).exists() {
-            return Err(Error::invalid("这份文档上次的切换或恢复尚未完成恢复。请重启 WordGit 服务（或重新打开编辑器）后再试。"));
+            return Err(Error::invalid(t!("project.recoveryPending")));
         }
         let project_repo = self.repo()?;
         project_repo.ensure_repository()?;
@@ -411,7 +410,7 @@ impl Project {
             project_repo.run(None, None, &args)?;
             for branch in legacy.branches(None)? {
                 if legacy.branch_tip(&branch)? != scoped.branch_tip(&branch)? {
-                    return Err(Error::data("导入原有历史时分支校验失败，原历史保持不变。"));
+                    return Err(Error::data(t!("project.importBranchMismatch")));
                 }
             }
             scoped.ensure_file_head(&legacy.active_branch()?)?;
@@ -422,9 +421,10 @@ impl Project {
         let name = legacy.path().file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let target = retired.join(format!("{name}-{}.git", crate::paths::compact_utc(crate::paths::now_seconds())));
         let _ = std::fs::create_dir_all(&retired).and_then(|_| std::fs::rename(legacy.path(), &target));
-        let mut notice = format!("已将「{path}」原有的版本历史并入项目，提交和分支保持不变。");
+        let mut notice = t!("project.imported", path);
         if let Some(url) = legacy_url {
-            notice.push_str(&format!("\n它原来关联的远程仓库（{url}）未带入项目；如需协作，请为项目关联仓库。"));
+            notice.push('\n');
+            notice.push_str(&t!("project.importedRemoteDropped", url));
         }
         Ok(Some((file, notice)))
     }
@@ -442,7 +442,7 @@ impl Project {
             match self.import_standalone(&mut state, &path, &document, lock) {
                 Ok(Some((_, notice))) => notices.push(notice),
                 Ok(None) => {}
-                Err(error) => notices.push(format!("「{path}」的原有历史未能导入：{error}")),
+                Err(error) => notices.push(t!("project.importFailed", path, error)),
             }
         }
         Ok(notices)
@@ -547,7 +547,7 @@ impl Project {
                 continue;
             }
             if incoming.blocked {
-                notices.push(format!("「{}」已存在同名文件，未覆盖。请移走该文件后再获取这份稿件。", incoming.path));
+                notices.push(t!("project.incomingBlocked", path = incoming.path));
                 continue;
             }
             let file = FileScope { id: incoming.id.clone(), path: incoming.path.clone() };
@@ -562,7 +562,7 @@ impl Project {
 
     /// Creates the document's local branch at the remote tip, then writes the document.
     fn restore(&self, repo: &Repo, file: &FileScope, branch: &str, tip: &str, document: &Path, _lock: &FileLock) -> Result<()> {
-        let folder = document.parent().ok_or_else(|| Error::invalid("无效的文档路径。"))?;
+        let folder = document.parent().ok_or_else(|| Error::invalid(t!("error.badDocumentPath")))?;
         std::fs::create_dir_all(folder)?;
         let staged = remote::stage_document(repo, tip, folder)?;
         let result = (|| -> Result<()> {
@@ -573,7 +573,7 @@ impl Project {
             }
             scoped.ensure_file_head(branch)?;
             if document.exists() {
-                return Err(Error::invalid(format!("「{}」已存在，未覆盖。", document.display())));
+                return Err(Error::invalid(t!("project.exists", path = document.display())));
             }
             std::fs::rename(&staged, document)?;
             fsutil::sync_parent(document);
@@ -589,7 +589,7 @@ impl Project {
     pub fn push_all(&self, allow_local: bool, cancel: &AtomicBool) -> Result<(Vec<String>, Vec<String>)> {
         let repo = self.repo()?;
         if repo.remote_url()?.is_none() {
-            return Err(Error::invalid("请先为项目关联远程仓库。"));
+            return Err(Error::invalid(t!("project.linkFirst")));
         }
         let mut refspecs = Vec::new();
         let mut pushed = Vec::new();
@@ -661,11 +661,11 @@ impl Project {
     pub fn relink(&self, id: &str, target: &Path, _lock: &FileLock) -> Result<(FileScope, String)> {
         let target = fsutil::full_path(target);
         if !target.is_file() {
-            return Err(Error::invalid("找不到要关联的新稿件文件。"));
+            return Err(Error::invalid(t!("project.relinkTargetMissing")));
         }
         let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if !is_document_name(&name) {
-            return Err(Error::invalid("只能将历史记录关联到项目内的 .docx 稿件。"));
+            return Err(Error::invalid(t!("project.relinkNotDocx")));
         }
         let new_path = self.relative_path(&target)?;
         let mut ancestor = target.parent();
@@ -674,34 +674,27 @@ impl Project {
                 break;
             }
             if current.join(MARKER).is_file() {
-                return Err(Error::invalid("所选稿件位于子项目中，不能关联到当前项目的历史。"));
+                return Err(Error::invalid(t!("project.relinkSubproject")));
             }
             ancestor = current.parent();
         }
         let mut state = self.state()?;
         let Some(index) = state.files.iter().position(|file| file.id == id) else {
-            return Err(Error::invalid("找不到要接续历史的旧稿件记录。"));
+            return Err(Error::invalid(t!("project.relinkRecordMissing")));
         };
         if self.absolute(&state.files[index].path).exists() {
-            return Err(Error::invalid(format!(
-                "原稿件「{}」仍在原位置，无需重新关联。",
-                state.files[index].path
-            )));
+            return Err(Error::invalid(t!("project.relinkStillThere", path = state.files[index].path)));
         }
         if find_path(&state.files, &new_path).is_some() {
-            return Err(Error::invalid(format!("「{new_path}」已有自己的版本历史，不能直接覆盖关联。")));
+            return Err(Error::invalid(t!("project.relinkHasHistory", path = new_path)));
         }
         let legacy = Repo::for_document(&target, &self.storage, self.executable.as_deref(), None)?;
         if legacy.exists() && !legacy.branches(None)?.is_empty() {
-            return Err(Error::invalid(format!(
-                "「{new_path}」已有独立的单稿件版本历史，无法直接覆盖。请先确认是否需要保留其原历史。"
-            )));
+            return Err(Error::invalid(t!("project.relinkHasStandalone", path = new_path)));
         }
         let old_path = std::mem::replace(&mut state.files[index].path, new_path.clone());
         self.write_state(&state)?;
-        let notice = format!(
-            "已将「{new_path}」关联到原稿件「{old_path}」的版本历史。打开该稿件即可查看原有提交，并可继续提交本次修改。"
-        );
+        let notice = t!("project.relinked", newPath = new_path, oldPath = old_path);
         Ok((state.files[index].clone(), notice))
     }
 }
@@ -754,10 +747,10 @@ pub fn clone_into_folder(
     remote::normalize_remote_url(url, allow_local)?;
     let folder = fsutil::full_path(folder);
     if folder.exists() && !folder.is_dir() {
-        return Err(Error::invalid("请选择一个文件夹作为克隆位置。"));
+        return Err(Error::invalid(t!("project.cloneNeedsFolder")));
     }
     if let Some(existing) = Project::find(&folder.join("新文档.docx"), storage, executable, None)? {
-        return Err(Error::invalid(format!("目标文件夹已属于项目「{}」，请选择项目之外的文件夹。", existing.root.display())));
+        return Err(Error::invalid(t!("project.cloneInsideProject", root = existing.root.display())));
     }
     let created = !folder.exists();
     std::fs::create_dir_all(&folder)?;
@@ -811,14 +804,14 @@ fn clone_project(
             }
             let document = project.absolute(&path);
             if document.exists() {
-                notices.push(format!("「{path}」已存在，未覆盖，这份稿件可稍后在项目中获取。"));
+                notices.push(t!("project.cloneSkipped", path));
                 continue;
             }
             let file = FileScope { id: id.clone(), path };
             let scoped = repo.clone().with_file(file.clone())?;
             scoped.ref_transaction(None, &[format!("create {} {tip}", scoped.local_ref(&name)?)])?;
             scoped.ensure_file_head(&name)?;
-            let parent = document.parent().ok_or_else(|| Error::invalid("无效的文档路径。"))?;
+            let parent = document.parent().ok_or_else(|| Error::invalid(t!("error.badDocumentPath")))?;
             let mut missing: Vec<PathBuf> = parent.ancestors().take_while(|a| !a.exists()).map(Path::to_path_buf).collect();
             std::fs::create_dir_all(parent)?;
             missing.reverse();
@@ -832,7 +825,7 @@ fn clone_project(
         write_marker(folder, &project.id)?;
         for (staged_file, document) in &staged {
             if document.exists() {
-                return Err(Error::invalid(format!("「{}」已存在，未覆盖。", document.display())));
+                return Err(Error::invalid(t!("project.exists", path = document.display())));
             }
             std::fs::rename(staged_file, document)?;
             fsutil::sync_parent(document);
@@ -861,7 +854,7 @@ fn repository_name(url: &str) -> String {
     let name: String = last.chars().filter(|c| !c.is_control() && !"\\/:*?\"<>|".contains(*c)).collect();
     let name = name.trim().trim_end_matches('.');
     if name.is_empty() {
-        "协作稿件".into()
+        t!("project.defaultCloneName")
     } else {
         name.to_string()
     }

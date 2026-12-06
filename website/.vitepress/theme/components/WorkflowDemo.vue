@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { withBase } from 'vitepress'
+import { useLocale } from '../i18n'
 
 type DemoId = 'ai-summary' | 'mentor-merge' | 'project-workspace' | 'team-collab'
 
@@ -14,70 +14,422 @@ interface DemoMeta {
   docLabel: string
 }
 
-const demos: DemoMeta[] = [
-  {
-    id: 'ai-summary',
-    index: '01',
-    title: 'AI 提交摘要',
-    durationMs: 7800,
-    footerText: '点击「自动摘要」自动分析正文与表格改动，离线可用，也可接入 OpenAI 兼容模型。',
-    docLink: '/guide/ai-commit-assistant',
-    docLabel: '了解 AI 提交摘要',
+type DemoText = Pick<DemoMeta, 'title' | 'footerText' | 'docLabel'>
+
+const { link, pick } = useLocale()
+
+const T = {
+  zh: {
+    tabsAria: '核心工作流动画演示',
+    play: '播放',
+    pause: '暂停',
+    playAria: '播放动画',
+    pauseAria: '暂停动画',
+    replay: '重播',
+    replayAria: '重新播放',
+    demos: {
+      'ai-summary': {
+        title: 'AI 提交摘要',
+        footerText: '点击「自动摘要」自动分析正文与表格改动，离线可用，也可接入 OpenAI 兼容模型。',
+        docLabel: '了解 AI 提交摘要',
+      },
+      'mentor-merge': {
+        title: '导师返稿合并',
+        footerText: '以送审版本为共同祖先做三方对比，把导师改动生成 Word 原生修订，并归档原始返稿。',
+        docLabel: '了解返稿合并流程',
+      },
+      'project-workspace': {
+        title: '多文档项目管理',
+        footerText: '整套论文、标书或合同文件夹共用一个 Git 仓库，侧栏树形查看改动徽标并统一提交。',
+        docLabel: '了解多文档项目',
+      },
+      'team-collab': {
+        title: 'GitHub 多人协作',
+        footerText: '直连 GitHub、Gitee 或自建 Gitea / GitLab，拉取同伴修改时转为原生修订，不覆盖本地稿。',
+        docLabel: '了解远程协作指南',
+      },
+    } as Record<DemoId, DemoText>,
+    status: {
+      ai: {
+        'aim-ai': '准备生成提交摘要',
+        scanning: '正在提取正文与表格改动…',
+        streaming: '正在流式填写提交说明…',
+        'aim-submit': '确认提交本次快照',
+        committed: '已保存快照 08d0383 · main',
+      } as Record<string, string>,
+      merge: {
+        diverge: '识别送审基准与双线演进',
+        compare: '三方对比生成原生修订合稿',
+        'accept-1': '确认第 1 条导师新增修订',
+        'accept-2': '确认第 2 条导师删改修订',
+        merged: '合并完成 · 双父提交 08d0383',
+      } as Record<string, string>,
+      proj: {
+        inspect: '扫描多文档项目改动状态',
+        'select-ch3': '侧栏切换章节并汇总变更',
+        'stage-all': '3 个文档准备统一提交',
+        committing: '正在写入多文档原子快照…',
+        synced: '项目快照 9c4e12a 已保存',
+      } as Record<string, string>,
+      collab: {
+        fetch: '正在获取 GitHub 远程动态…',
+        'pull-merge': '拉取同伴改动并转为 Word 修订',
+        push: '正在推送合并结果至 origin/main…',
+        synced: '已与 GitHub origin/main 同步',
+      } as Record<string, string>,
+    },
+    ai: {
+      titleFull: '完善第 3 章实验条件与图 3.2 误差棒',
+      bullets: [
+        '- 涉及章节：3.2 低温退火实验、3.3 结果对比分析',
+        '- 补充对照组试样编号与热处理温度曲线参数',
+        '- 更新表 3.1 样本均值与标准差，修正公式 (3-4) 符号',
+      ],
+      diffs: [
+        { badge: '+', kind: 'add', section: '3.2 节', text: '补充 300 K–500 K 退火温度与对照组试样编号' },
+        { badge: '~', kind: 'mod', section: '表 3.1', text: '更新三组平行样本均值与标准差实测值' },
+        { badge: '~', kind: 'mod', section: '公式 (3-4)', text: '修正扩散系数符号与图 3.2 误差棒说明' },
+      ],
+      recentChanges: '正文近期改动',
+      doc: '毕业论文.docx',
+      scanningHint: '正在比对正文段落与表格 XML 结构…',
+      detectedHint: '检测到 3 处正文与表格变更',
+      extractedHint: '已提取 3 处结构化改动要点',
+      dlgTitle: 'WordGit · 提交版本',
+      titleLabel: '提交标题',
+      analyzing: '分析差异…',
+      generating: '生成中…',
+      autoSummary: '自动摘要',
+      aiSettings: 'AI 设置…',
+      titlePlaceholder: '输入简洁标题，或点击右上角「自动摘要」',
+      bodyLabel: '详细内容（可选）',
+      bodyPlaceholder: '自动归纳涉及章节、图表与关键参数变更…',
+      shortcut: 'Ctrl + Enter 快速提交',
+      committed: '已提交 ✓',
+      commit: '提交',
+      cancel: '取消',
+      toastA: '已保存快照',
+      toastB: '历史仅存本机 Git 仓库',
+    },
+    merge: {
+      graphTitle: '三方合并提交图',
+      keepBranch: '自动保留原稿分支',
+      svgAria: '三方修订合并分支演进图',
+      baseTitle: 'a9d4e21 · 送审基准（一审初稿）',
+      baseSub: '共同祖先 · 用于隔离双方改动',
+      mentorTitle: 'f4e8102 · 导师返稿',
+      mentorSub: '独立保留于 review/mentor',
+      mergedTitle: '08d0383 · 已合并导师返稿（双父提交）',
+      draftTitle: '修订合并草稿 · 等待逐条确认',
+      mergedSub: '分支 main 已更新，本地改动与导师意见完整融合',
+      draftSub: '不覆盖本地新写段落，仅以修订标记标出差异',
+      paneTitle: 'Word 原生修订逐条确认',
+      allConfirmed: '已全部确认 ✓',
+      pending: (n: number) => `待确认 ${n} 条`,
+      accepted: '已接受 ✓',
+      accept: '接受修订',
+      rev1Tag: '新增 · 张教授 · 第 3 页',
+      rev1Text: '建议在此处增加与基准模型在 300 K 与 500 K 下的定量对比说明。',
+      rev2Tag: '删除 · 张教授 · 第 4 页',
+      rev2Text: '删去本段与第 1.2 节重复的文献背景综述，使实验讨论更紧凑。',
+      toastA: '完成双父合并提交',
+      toastB: '原始返稿已归档于',
+    },
+    proj: {
+      sidebarTitle: 'WordGit · 项目侧栏',
+      projectName: '毕业论文2026',
+      treeMeta: '● WordGit 项目 · 共用单一 Git 仓库',
+      files: {
+        ch1: '第1章_绪论.docx',
+        ch2: '第2章_研究方法.docx',
+        ch3: '第3章_实验分析.docx',
+        thesis: '毕业论文.docx',
+        slides: '答辩PPT提纲.docx',
+      },
+      folder: '各章正文',
+      badges: {
+        synced: '已同步',
+        syncedOk: '已同步 ✓',
+        modified: '● 已修改',
+        included: '已纳入 ✓',
+        staged: '+ 待提交',
+        untracked: '未跟踪',
+      },
+      changes: ['同步第 3 章汇总表编号与目录页码', '补充 300 K–500 K 退火数据与误差棒', '新增中期答辩结构大纲并纳入仓库'],
+      dlgTitle: '项目概览与跨文档统一快照',
+      allSynced: '全项目已同步 ✓',
+      pendingDocs: (n: number) => `${n} 个文档待提交`,
+      tracked: '跟踪文档',
+      sharedBranch: '共享分支',
+      uncommitted: '未提交改动',
+      changeCount: (n: number) => `${n} 处`,
+      footHint: '跨章节统一打快照，随时按项目回溯',
+      savedBtn: '已保存项目快照 ✓',
+      commitAll: '一键提交整个项目',
+      toastA: '项目快照',
+      toastB: '已写入 · 5 个文档共享同一分支与远程地址',
+    },
+    collab: {
+      topoTitle: '团队远程同步拓扑',
+      svgAria: 'GitHub 多人协作同步流程图',
+      mate: '同伴 · 李同学',
+      mateMerged: '已合入 b7f20a4',
+      matePushed: '推送了第 4 章修改',
+      local: '本机 WordGit',
+      localSynced: '与远程完全同步 ✓',
+      localReady: '准备推送 d2e91c0',
+      localAhead: '本地有 ↑1 新提交',
+      steps: {
+        fetch: '1. 获取远程元数据（不改本地文件）',
+        'pull-merge': '2. 拉取并生成 Word 修订，保留双方改动',
+        push: '3. 推送合并版本 d2e91c0 至远程仓库',
+        synced: '4. 团队成员随时一键拉取最新正稿',
+      } as Record<string, string>,
+      dlgTitle: '远程协作 · 零命令行推拉',
+      pillSynced: 'origin/main 已同步 ✓',
+      pillToPush: '↑1 待推送',
+      fetched: '✓ 获取',
+      fetching: '获取中…',
+      pulled: '✓ 拉取合并',
+      pull: '拉取',
+      pushed: '✓ 已推送',
+      push: '推送',
+      remoteTag: '远程提交 · 李同学 · b7f20a4',
+      remoteMerged: '修订已合入 ✓',
+      remotePending: '待拉取 ↓1',
+      remoteText: '补充第 4 章数值仿真算例、结果对比图与参考文献 [18–24]。',
+      localTag: '本地提交 · 张同学 · 08d0383',
+      pushedOk: '已推送 ✓',
+      localPending: '待推送 ↑1',
+      localText: '完善第 3 章实验条件与图 3.2 误差棒，与远程修订无损合并。',
+      toastA: '已推送合并版本',
+      toastB: '至',
+      toastC: '团队进度完全一致',
+    },
   },
-  {
-    id: 'mentor-merge',
-    index: '02',
-    title: '导师返稿合并',
-    durationMs: 8200,
-    footerText: '以送审版本为共同祖先做三方对比，把导师改动生成 Word 原生修订，并归档原始返稿。',
-    docLink: '/guide/return-merge',
-    docLabel: '了解返稿合并流程',
+  en: {
+    tabsAria: 'Animated core workflow demos',
+    play: 'Play',
+    pause: 'Pause',
+    playAria: 'Play animation',
+    pauseAria: 'Pause animation',
+    replay: 'Replay',
+    replayAria: 'Replay animation',
+    demos: {
+      'ai-summary': {
+        title: 'AI commit summary',
+        footerText:
+          'Click Auto Summary to analyze text and table changes. Works offline, or connect any OpenAI-compatible model.',
+        docLabel: 'About AI commit summaries',
+      },
+      'mentor-merge': {
+        title: 'Advisor feedback merge',
+        footerText:
+          'A three-way comparison against the version you sent turns your advisor’s edits into native Word tracked changes and archives the returned file.',
+        docLabel: 'How feedback merging works',
+      },
+      'project-workspace': {
+        title: 'Multi-document projects',
+        footerText:
+          'A whole thesis, proposal or contract folder shares one Git repository; the sidebar tree shows change badges and commits everything together.',
+        docLabel: 'About multi-document projects',
+      },
+      'team-collab': {
+        title: 'Team work on GitHub',
+        footerText:
+          'Connect to GitHub, Gitee or a self-hosted Gitea / GitLab. Teammates’ edits arrive as native tracked changes and never overwrite your draft.',
+        docLabel: 'Remote collaboration guide',
+      },
+    } as Record<DemoId, DemoText>,
+    status: {
+      ai: {
+        'aim-ai': 'Ready to summarize this commit',
+        scanning: 'Extracting text and table changes…',
+        streaming: 'Writing the commit message…',
+        'aim-submit': 'Confirm this snapshot',
+        committed: 'Snapshot 08d0383 saved · main',
+      } as Record<string, string>,
+      merge: {
+        diverge: 'Finding the review base and both lines of work',
+        compare: 'Three-way compare → tracked-changes draft',
+        'accept-1': 'Confirming the advisor’s 1st insertion',
+        'accept-2': 'Confirming the advisor’s 2nd deletion',
+        merged: 'Merged · two-parent commit 08d0383',
+      } as Record<string, string>,
+      proj: {
+        inspect: 'Scanning project documents for changes',
+        'select-ch3': 'Switching chapters from the sidebar',
+        'stage-all': '3 documents ready to commit together',
+        committing: 'Writing an atomic multi-document snapshot…',
+        synced: 'Project snapshot 9c4e12a saved',
+      } as Record<string, string>,
+      collab: {
+        fetch: 'Fetching updates from GitHub…',
+        'pull-merge': 'Pulling teammate edits as Word revisions',
+        push: 'Pushing the merge to origin/main…',
+        synced: 'In sync with GitHub origin/main',
+      } as Record<string, string>,
+    },
+    ai: {
+      titleFull: 'Refine Ch. 3 test conditions and Fig. 3.2 error bars',
+      bullets: [
+        '- Sections: 3.2 low-temperature annealing, 3.3 comparison of results',
+        '- Added control-sample IDs and heat-treatment temperature profile',
+        '- Updated Table 3.1 means and standard deviations; fixed notation in Eq. (3-4)',
+      ],
+      diffs: [
+        { badge: '+', kind: 'add', section: 'Section 3.2', text: 'Added 300 K–500 K annealing temperatures and control-sample IDs' },
+        { badge: '~', kind: 'mod', section: 'Table 3.1', text: 'Updated measured means and standard deviations for three parallel samples' },
+        { badge: '~', kind: 'mod', section: 'Eq. (3-4)', text: 'Fixed the diffusion-coefficient symbol and the Fig. 3.2 error-bar note' },
+      ],
+      recentChanges: 'Recent changes',
+      doc: 'thesis.docx',
+      scanningHint: 'Comparing paragraphs and table XML…',
+      detectedHint: '3 text and table changes detected',
+      extractedHint: '3 structured change points extracted',
+      dlgTitle: 'WordGit · Commit',
+      titleLabel: 'Commit title',
+      analyzing: 'Analyzing…',
+      generating: 'Generating…',
+      autoSummary: 'Auto Summary',
+      aiSettings: 'AI Settings…',
+      titlePlaceholder: 'Enter a short title, or click Auto Summary above',
+      bodyLabel: 'Details (optional)',
+      bodyPlaceholder: 'Summarizes affected sections, figures and key parameters…',
+      shortcut: 'Ctrl + Enter to commit',
+      committed: 'Committed ✓',
+      commit: 'Commit',
+      cancel: 'Cancel',
+      toastA: 'Snapshot saved',
+      toastB: 'history stays in your local Git repository',
+    },
+    merge: {
+      graphTitle: 'Three-way merge graph',
+      keepBranch: 'Returned draft kept as a branch',
+      svgAria: 'Branch diagram of a three-way tracked-changes merge',
+      baseTitle: 'a9d4e21 · Sent for review (1st draft)',
+      baseSub: 'Common ancestor · separates both sides’ edits',
+      mentorTitle: 'f4e8102 · Returned draft',
+      mentorSub: 'Kept on review/mentor',
+      mergedTitle: '08d0383 · Feedback merged (2 parents)',
+      draftTitle: 'Merged draft · review each change',
+      mergedSub: 'main now holds your edits plus the feedback',
+      draftSub: 'Keeps new local text; marks diffs as revisions',
+      paneTitle: 'Review native Word revisions',
+      allConfirmed: 'All confirmed ✓',
+      pending: (n: number) => `${n} to review`,
+      accepted: 'Accepted ✓',
+      accept: 'Accept',
+      rev1Tag: 'Insertion · Prof. Zhang · page 3',
+      rev1Text: 'Add a quantitative comparison with the baseline model at 300 K and 500 K here.',
+      rev2Tag: 'Deletion · Prof. Zhang · page 4',
+      rev2Text: 'Remove the literature background that repeats Section 1.2 to tighten the discussion.',
+      toastA: 'Two-parent merge commit',
+      toastB: 'created · returned draft archived on',
+    },
+    proj: {
+      sidebarTitle: 'WordGit · Project Panel',
+      projectName: 'Thesis 2026',
+      treeMeta: '● WordGit project · one shared Git repository',
+      files: {
+        ch1: 'Ch1_Introduction.docx',
+        ch2: 'Ch2_Methods.docx',
+        ch3: 'Ch3_Experiments.docx',
+        thesis: 'Thesis.docx',
+        slides: 'Defense_Outline.docx',
+      },
+      folder: 'Chapters',
+      badges: {
+        synced: 'Synced',
+        syncedOk: 'Synced ✓',
+        modified: '● Modified',
+        included: 'Added ✓',
+        staged: '+ To commit',
+        untracked: 'Untracked',
+      },
+      changes: [
+        'Synced Chapter 3 table numbers and TOC page numbers',
+        'Added 300 K–500 K annealing data and error bars',
+        'Added a mid-term defense outline to the repository',
+      ],
+      dlgTitle: 'Project overview & cross-document snapshot',
+      allSynced: 'Whole project synced ✓',
+      pendingDocs: (n: number) => `${n} documents to commit`,
+      tracked: 'Tracked',
+      sharedBranch: 'Shared branch',
+      uncommitted: 'Uncommitted',
+      changeCount: (n: number) => `${n}`,
+      footHint: 'One snapshot across chapters; roll back by project anytime',
+      savedBtn: 'Project snapshot saved ✓',
+      commitAll: 'Commit the whole project',
+      toastA: 'Project snapshot',
+      toastB: 'written · 5 documents share one branch and remote',
+    },
+    collab: {
+      topoTitle: 'Team sync topology',
+      svgAria: 'GitHub team collaboration sync diagram',
+      mate: 'Teammate · Li',
+      mateMerged: 'Merged b7f20a4',
+      matePushed: 'Pushed Ch.4 edits',
+      local: 'Local WordGit',
+      localSynced: 'Fully synced ✓',
+      localReady: 'To push: d2e91c0',
+      localAhead: '↑1 local commit',
+      steps: {
+        fetch: '1. Fetch metadata only',
+        'pull-merge': '2. Pull as revisions, keep both',
+        push: '3. Push merged d2e91c0',
+        synced: '4. Team pulls latest anytime',
+      } as Record<string, string>,
+      dlgTitle: 'Remote · push & pull without a terminal',
+      pillSynced: 'origin/main synced ✓',
+      pillToPush: '↑1 to push',
+      fetched: '✓ Fetch',
+      fetching: 'Fetching…',
+      pulled: '✓ Pulled & merged',
+      pull: 'Pull',
+      pushed: '✓ Pushed',
+      push: 'Push',
+      remoteTag: 'Remote commit · Li · b7f20a4',
+      remoteMerged: 'Revisions merged ✓',
+      remotePending: 'To pull ↓1',
+      remoteText: 'Added Chapter 4 simulation cases, comparison figures and references [18–24].',
+      localTag: 'Local commit · Zhang · 08d0383',
+      pushedOk: 'Pushed ✓',
+      localPending: 'To push ↑1',
+      localText: 'Refined Chapter 3 test conditions and Fig. 3.2 error bars, merged cleanly with the remote revisions.',
+      toastA: 'Merged version',
+      toastB: 'pushed to',
+      toastC: 'the whole team is up to date',
+    },
   },
-  {
-    id: 'project-workspace',
-    index: '03',
-    title: '多文档项目管理',
-    durationMs: 8000,
-    footerText: '整套论文、标书或合同文件夹共用一个 Git 仓库，侧栏树形查看改动徽标并统一提交。',
-    docLink: '/guide/workspace-and-projects',
-    docLabel: '了解多文档项目',
-  },
-  {
-    id: 'team-collab',
-    index: '04',
-    title: 'GitHub 多人协作',
-    durationMs: 8400,
-    footerText: '直连 GitHub、Gitee 或自建 Gitea / GitLab，拉取同伴修改时转为原生修订，不覆盖本地稿。',
-    docLink: '/guide/collaboration',
-    docLabel: '了解远程协作指南',
-  },
+}
+const t = computed(() => pick(T))
+
+const demoBase: Omit<DemoMeta, keyof DemoText>[] = [
+  { id: 'ai-summary', index: '01', durationMs: 7800, docLink: '/guide/ai-commit-assistant' },
+  { id: 'mentor-merge', index: '02', durationMs: 8200, docLink: '/guide/return-merge' },
+  { id: 'project-workspace', index: '03', durationMs: 8000, docLink: '/guide/workspace-and-projects' },
+  { id: 'team-collab', index: '04', durationMs: 8400, docLink: '/guide/collaboration' },
 ]
+
+const demos = computed<DemoMeta[]>(() => demoBase.map((d) => ({ ...d, ...t.value.demos[d.id] })))
 
 const activeId = ref<DemoId>('ai-summary')
 const paused = ref(false)
 const reducedMotion = ref(false)
 const elapsedMs = ref(0)
 
-const activeMeta = computed(() => demos.find((d) => d.id === activeId.value) ?? demos[0])
+const activeMeta = computed(() => demos.value.find((d) => d.id === activeId.value) ?? demos.value[0])
 const progressPct = computed(() => {
   const dur = activeMeta.value.durationMs
   return Math.min(100, Math.max(0, (elapsedMs.value / dur) * 100))
 })
 
 /* ---------------- Demo 1: AI Commit Summary (0 -> 7800ms) ---------------- */
-const aiTitleFull = '完善第 3 章实验条件与图 3.2 误差棒'
-const aiBulletsFull = [
-  '- 涉及章节：3.2 低温退火实验、3.3 结果对比分析',
-  '- 补充对照组试样编号与热处理温度曲线参数',
-  '- 更新表 3.1 样本均值与标准差，修正公式 (3-4) 符号',
-]
-const aiBodyFull = aiBulletsFull.join('\n')
-
-const aiDiffItems = [
-  { badge: '+', kind: 'add', section: '3.2 节', text: '补充 300 K–500 K 退火温度与对照组试样编号' },
-  { badge: '~', kind: 'mod', section: '表 3.1', text: '更新三组平行样本均值与标准差实测值' },
-  { badge: '~', kind: 'mod', section: '公式 (3-4)', text: '修正扩散系数符号与图 3.2 误差棒说明' },
-]
+const aiTitleFull = computed(() => t.value.ai.titleFull)
+const aiBodyFull = computed(() => t.value.ai.bullets.join('\n'))
+const aiDiffItems = computed(() => t.value.ai.diffs)
 
 const aiPhase = computed(() => {
   const t = elapsedMs.value
@@ -101,14 +453,14 @@ const aiTypedTitle = computed(() => {
   const t = elapsedMs.value
   if (t < 2600) return ''
   const ratio = Math.min(1, (t - 2600) / 1150)
-  return aiTitleFull.slice(0, Math.round(aiTitleFull.length * ratio))
+  return aiTitleFull.value.slice(0, Math.round(aiTitleFull.value.length * ratio))
 })
 
 const aiTypedBody = computed(() => {
   const t = elapsedMs.value
   if (t < 3850) return ''
   const ratio = Math.min(1, (t - 3850) / 1650)
-  return aiBodyFull.slice(0, Math.round(aiBodyFull.length * ratio))
+  return aiBodyFull.value.slice(0, Math.round(aiBodyFull.value.length * ratio))
 })
 
 const aiClickPulseAuto = computed(() => elapsedMs.value >= 860 && elapsedMs.value <= 1320)
@@ -158,7 +510,8 @@ const projPhase = computed(() => {
   return 'synced'
 })
 
-const projActiveFile = computed(() => (elapsedMs.value >= 1700 ? '第3章_实验分析.docx' : '毕业论文.docx'))
+const projFiles = computed(() => t.value.proj.files)
+const projActiveFile = computed(() => (elapsedMs.value >= 1700 ? projFiles.value.ch3 : projFiles.value.thesis))
 const projStagedCount = computed(() => {
   const t = elapsedMs.value
   if (t < 1700) return 1
@@ -168,34 +521,43 @@ const projStagedCount = computed(() => {
 const projClickCommit = computed(() => elapsedMs.value >= 5450 && elapsedMs.value <= 6100)
 const projCommitted = computed(() => elapsedMs.value >= 6050)
 
-const projectFiles = computed(() => [
-  { name: '第1章_绪论.docx', folder: '各章正文', state: 'clean', badge: '已同步' },
-  { name: '第2章_研究方法.docx', folder: '各章正文', state: 'clean', badge: '已同步' },
-  {
-    name: '第3章_实验分析.docx',
-    folder: '各章正文',
-    state: projCommitted.value ? 'clean' : 'dirty',
-    badge: projCommitted.value ? '已同步 ✓' : '● 已修改',
-  },
-  {
-    name: '毕业论文.docx',
-    folder: '',
-    state: projCommitted.value ? 'clean' : 'dirty',
-    badge: projCommitted.value ? '已同步 ✓' : '● ↑2',
-  },
-  {
-    name: '答辩PPT提纲.docx',
-    folder: '',
-    state: projCommitted.value ? 'clean' : elapsedMs.value >= 3500 ? 'staged' : 'untracked',
-    badge: projCommitted.value ? '已纳入 ✓' : elapsedMs.value >= 3500 ? '+ 待提交' : '未跟踪',
-  },
-])
+const projectFiles = computed(() => {
+  const f = projFiles.value
+  const b = t.value.proj.badges
+  const folder = t.value.proj.folder
+  return [
+    { name: f.ch1, folder, state: 'clean', badge: b.synced },
+    { name: f.ch2, folder, state: 'clean', badge: b.synced },
+    {
+      name: f.ch3,
+      folder,
+      state: projCommitted.value ? 'clean' : 'dirty',
+      badge: projCommitted.value ? b.syncedOk : b.modified,
+    },
+    {
+      name: f.thesis,
+      folder: '',
+      state: projCommitted.value ? 'clean' : 'dirty',
+      badge: projCommitted.value ? b.syncedOk : '● ↑2',
+    },
+    {
+      name: f.slides,
+      folder: '',
+      state: projCommitted.value ? 'clean' : elapsedMs.value >= 3500 ? 'staged' : 'untracked',
+      badge: projCommitted.value ? b.included : elapsedMs.value >= 3500 ? b.staged : b.untracked,
+    },
+  ]
+})
 
-const projectChanges = [
-  { code: 'M', kind: 'mod', file: '毕业论文.docx', desc: '同步第 3 章汇总表编号与目录页码' },
-  { code: 'M', kind: 'mod', file: '第3章_实验分析.docx', desc: '补充 300 K–500 K 退火数据与误差棒' },
-  { code: 'A', kind: 'add', file: '答辩PPT提纲.docx', desc: '新增中期答辩结构大纲并纳入仓库' },
-]
+const projectChanges = computed(() => {
+  const f = projFiles.value
+  const c = t.value.proj.changes
+  return [
+    { code: 'M', kind: 'mod', file: f.thesis, desc: c[0] },
+    { code: 'M', kind: 'mod', file: f.ch3, desc: c[1] },
+    { code: 'A', kind: 'add', file: f.slides, desc: c[2] },
+  ]
+})
 
 /* ---------------- Demo 4: GitHub / Gitee Team Collaboration (0 -> 8400ms) ---------------- */
 const collabPhase = computed(() => {
@@ -213,58 +575,11 @@ const collabSynced = computed(() => elapsedMs.value >= 6300)
 
 /* ---------------- Unified Live Status Pill ---------------- */
 const liveStatusText = computed(() => {
-  if (activeId.value === 'ai-summary') {
-    switch (aiPhase.value) {
-      case 'aim-ai':
-        return '准备生成提交摘要'
-      case 'scanning':
-        return '正在提取正文与表格改动…'
-      case 'streaming':
-        return '正在流式填写提交说明…'
-      case 'aim-submit':
-        return '确认提交本次快照'
-      default:
-        return '已保存快照 08d0383 · main'
-    }
-  }
-  if (activeId.value === 'mentor-merge') {
-    switch (mergePhase.value) {
-      case 'diverge':
-        return '识别送审基准与双线演进'
-      case 'compare':
-        return '三方对比生成原生修订合稿'
-      case 'accept-1':
-        return '确认第 1 条导师新增修订'
-      case 'accept-2':
-        return '确认第 2 条导师删改修订'
-      default:
-        return '合并完成 · 双父提交 08d0383'
-    }
-  }
-  if (activeId.value === 'project-workspace') {
-    switch (projPhase.value) {
-      case 'inspect':
-        return '扫描多文档项目改动状态'
-      case 'select-ch3':
-        return '侧栏切换章节并汇总变更'
-      case 'stage-all':
-        return '3 个文档准备统一提交'
-      case 'committing':
-        return '正在写入多文档原子快照…'
-      default:
-        return '项目快照 9c4e12a 已保存'
-    }
-  }
-  switch (collabPhase.value) {
-    case 'fetch':
-      return '正在获取 GitHub 远程动态…'
-    case 'pull-merge':
-      return '拉取同伴改动并转为 Word 修订'
-    case 'push':
-      return '正在推送合并结果至 origin/main…'
-    default:
-      return '已与 GitHub origin/main 同步'
-  }
+  const s = t.value.status
+  if (activeId.value === 'ai-summary') return s.ai[aiPhase.value]
+  if (activeId.value === 'mentor-merge') return s.merge[mergePhase.value]
+  if (activeId.value === 'project-workspace') return s.proj[projPhase.value]
+  return s.collab[collabPhase.value]
 })
 
 const liveStatusOk = computed(() => {
@@ -293,7 +608,7 @@ function selectTab(id: DemoId) {
   activeId.value = id
   lastTs = 0
   if (reducedMotion.value) {
-    elapsedMs.value = demos.find((d) => d.id === id)!.durationMs - 100
+    elapsedMs.value = demoBase.find((d) => d.id === id)!.durationMs - 100
   } else {
     elapsedMs.value = 0
   }
@@ -340,7 +655,7 @@ onUnmounted(() => {
 <template>
   <div class="wg-wf-card">
     <div class="wg-wf-bar">
-      <div class="wg-wf-tabs" role="tablist" aria-label="核心工作流动画演示">
+      <div class="wg-wf-tabs" role="tablist" :aria-label="t.tabsAria">
         <button
           v-for="item in demos"
           :key="item.id"
@@ -364,7 +679,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="wg-wf-ctrl-btn"
-          :aria-label="paused ? '播放动画' : '暂停动画'"
+          :aria-label="paused ? t.playAria : t.pauseAria"
           @click="togglePause"
         >
           <svg v-if="paused" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -374,14 +689,14 @@ onUnmounted(() => {
             <rect x="3.5" y="3" width="3.2" height="10" rx="0.8" />
             <rect x="9.3" y="3" width="3.2" height="10" rx="0.8" />
           </svg>
-          <span>{{ paused ? '播放' : '暂停' }}</span>
+          <span>{{ paused ? t.play : t.pause }}</span>
         </button>
-        <button type="button" class="wg-wf-ctrl-btn" aria-label="重新播放" @click="restartDemo">
+        <button type="button" class="wg-wf-ctrl-btn" :aria-label="t.replayAria" @click="restartDemo">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 8a5 5 0 1 1 1.3 3.4" />
             <path d="M3 4.5V8h3.5" />
           </svg>
-          <span>重播</span>
+          <span>{{ t.replay }}</span>
         </button>
       </div>
     </div>
@@ -394,8 +709,8 @@ onUnmounted(() => {
     <div v-if="activeId === 'ai-summary'" class="wg-wf-stage wg-wf-ai-grid">
       <div class="wg-wf-subpane">
         <div class="wg-wf-subhead">
-          <span class="wg-wf-subhead-title">正文近期改动</span>
-          <span class="wg-wf-chip">毕业论文.docx</span>
+          <span class="wg-wf-subhead-title">{{ t.ai.recentChanges }}</span>
+          <span class="wg-wf-chip">{{ t.ai.doc }}</span>
         </div>
         <div class="wg-wf-diff-list">
           <div
@@ -415,9 +730,9 @@ onUnmounted(() => {
           </div>
         </div>
         <div class="wg-wf-subfoot">
-          <span v-if="aiPhase === 'scanning'">正在比对正文段落与表格 XML 结构…</span>
-          <span v-else-if="aiPhase === 'aim-ai'">检测到 3 处正文与表格变更</span>
-          <span v-else>已提取 3 处结构化改动要点</span>
+          <span v-if="aiPhase === 'scanning'">{{ t.ai.scanningHint }}</span>
+          <span v-else-if="aiPhase === 'aim-ai'">{{ t.ai.detectedHint }}</span>
+          <span v-else>{{ t.ai.extractedHint }}</span>
         </div>
       </div>
 
@@ -425,14 +740,14 @@ onUnmounted(() => {
         <div class="wg-wf-dlg-titlebar">
           <span class="wg-wf-dlg-brand">
             <span class="wg-wf-w-icon">W</span>
-            WordGit · 提交版本
+            {{ t.ai.dlgTitle }}
           </span>
           <span class="wg-wf-branch-pill">main</span>
         </div>
 
         <div class="wg-wf-dlg-body">
           <div class="wg-wf-field-head">
-            <span class="wg-wf-label">提交标题</span>
+            <span class="wg-wf-label">{{ t.ai.titleLabel }}</span>
             <div class="wg-wf-inline-btns">
               <span
                 class="wg-wf-mini-btn"
@@ -444,20 +759,20 @@ onUnmounted(() => {
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M8 2.2l1.2 3.1 3.1 1.2-3.1 1.2L8 10.8 6.8 7.7 3.7 6.5l3.1-1.2L8 2.2z" />
                 </svg>
-                {{ aiPhase === 'scanning' ? '分析差异…' : aiPhase === 'streaming' ? '生成中…' : '自动摘要' }}
+                {{ aiPhase === 'scanning' ? t.ai.analyzing : aiPhase === 'streaming' ? t.ai.generating : t.ai.autoSummary }}
               </span>
-              <span class="wg-wf-mini-btn muted">AI 设置…</span>
+              <span class="wg-wf-mini-btn muted">{{ t.ai.aiSettings }}</span>
             </div>
           </div>
 
           <div class="wg-wf-input" :class="{ focused: aiPhase === 'streaming' && aiTypedBody.length === 0 }">
             <span v-if="aiTypedTitle">{{ aiTypedTitle }}</span>
-            <span v-else class="wg-wf-placeholder">输入简洁标题，或点击右上角「自动摘要」</span>
+            <span v-else class="wg-wf-placeholder">{{ t.ai.titlePlaceholder }}</span>
             <span v-if="aiPhase === 'streaming' && aiTypedBody.length === 0" class="wg-wf-caret" />
           </div>
 
           <div class="wg-wf-field-head" style="margin-top: 10px">
-            <span class="wg-wf-label">详细内容（可选）</span>
+            <span class="wg-wf-label">{{ t.ai.bodyLabel }}</span>
           </div>
 
           <div class="wg-wf-textarea" :class="{ focused: aiPhase === 'streaming' && aiTypedBody.length > 0 }">
@@ -465,11 +780,11 @@ onUnmounted(() => {
               <span>{{ aiTypedBody }}</span>
               <span v-if="aiPhase === 'streaming' && aiTypedBody.length < aiBodyFull.length" class="wg-wf-caret" />
             </template>
-            <span v-else class="wg-wf-placeholder">自动归纳涉及章节、图表与关键参数变更…</span>
+            <span v-else class="wg-wf-placeholder">{{ t.ai.bodyPlaceholder }}</span>
           </div>
 
           <div class="wg-wf-dlg-foot">
-            <span class="wg-wf-shortcut">Ctrl + Enter 快速提交</span>
+            <span class="wg-wf-shortcut">{{ t.ai.shortcut }}</span>
             <div class="wg-wf-dlg-actions">
               <span
                 class="wg-wf-submit-btn"
@@ -479,9 +794,9 @@ onUnmounted(() => {
                   done: aiCommitted,
                 }"
               >
-                {{ aiCommitted ? '已提交 ✓' : '提交' }}
+                {{ aiCommitted ? t.ai.committed : t.ai.commit }}
               </span>
-              <span class="wg-wf-cancel-btn">取消</span>
+              <span class="wg-wf-cancel-btn">{{ t.ai.cancel }}</span>
             </div>
           </div>
 
@@ -489,7 +804,7 @@ onUnmounted(() => {
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3.5 8.2l3 3 6-6.2" />
             </svg>
-            <span>已保存快照 <code>08d0383</code> · <code>main</code> · 历史仅存本机 Git 仓库</span>
+            <span>{{ t.ai.toastA }} <code>08d0383</code> · <code>main</code> · {{ t.ai.toastB }}</span>
           </div>
         </div>
 
@@ -505,19 +820,19 @@ onUnmounted(() => {
     <div v-else-if="activeId === 'mentor-merge'" class="wg-wf-stage wg-wf-merge-grid">
       <div class="wg-wf-subpane wg-wf-graph-pane">
         <div class="wg-wf-subhead">
-          <span class="wg-wf-subhead-title">三方合并提交图</span>
-          <span class="wg-wf-chip">自动保留原稿分支</span>
+          <span class="wg-wf-subhead-title">{{ t.merge.graphTitle }}</span>
+          <span class="wg-wf-chip">{{ t.merge.keepBranch }}</span>
         </div>
 
-        <svg class="wg-wf-svg" viewBox="0 0 408 264" role="img" aria-label="三方修订合并分支演进图">
+        <svg class="wg-wf-svg" viewBox="0 0 408 264" role="img" :aria-label="t.merge.svgAria">
           <line x1="84" y1="224" x2="84" y2="132" class="wg-g-line main" :class="{ drawn: mergeDiverged }" />
           <path d="M 84 224 C 84 186, 174 186, 174 132" class="wg-g-line mentor" :class="{ drawn: mergeDiverged }" />
           <line x1="84" y1="132" x2="84" y2="46" class="wg-g-line merge-ray" :class="{ active: mergeDraftReady, solid: mergeDone }" />
           <path d="M 174 132 C 174 88, 84 90, 84 46" class="wg-g-line merge-ray mentor-ray" :class="{ active: mergeDraftReady, solid: mergeDone }" />
 
           <circle cx="84" cy="224" r="6.5" class="wg-g-node base" />
-          <text x="104" y="219" class="wg-g-title">a9d4e21 · 送审基准（一审初稿）</text>
-          <text x="104" y="236" class="wg-g-sub">共同祖先 · 用于隔离双方改动</text>
+          <text x="104" y="219" class="wg-g-title">{{ t.merge.baseTitle }}</text>
+          <text x="104" y="236" class="wg-g-sub">{{ t.merge.baseSub }}</text>
 
           <g class="wg-g-group" :class="{ visible: mergeDiverged }">
             <circle cx="84" cy="132" r="6.5" class="wg-g-node main" />
@@ -527,17 +842,17 @@ onUnmounted(() => {
 
           <g class="wg-g-group" :class="{ visible: mergeDiverged }">
             <circle cx="174" cy="132" r="6.5" class="wg-g-node mentor" />
-            <text x="192" y="127" class="wg-g-title">f4e8102 · 导师返稿</text>
-            <text x="192" y="144" class="wg-g-sub">独立保留于 review/mentor</text>
+            <text x="192" y="127" class="wg-g-title">{{ t.merge.mentorTitle }}</text>
+            <text x="192" y="144" class="wg-g-sub">{{ t.merge.mentorSub }}</text>
           </g>
 
           <g class="wg-g-group" :class="{ visible: mergeDraftReady }">
             <circle cx="84" cy="46" r="8" class="wg-g-node" :class="mergeDone ? 'merged' : 'pending'" />
             <text x="104" y="41" class="wg-g-title">
-              {{ mergeDone ? '08d0383 · 已合并导师返稿（双父提交）' : '修订合并草稿 · 等待逐条确认' }}
+              {{ mergeDone ? t.merge.mergedTitle : t.merge.draftTitle }}
             </text>
             <text x="104" y="59" class="wg-g-sub">
-              {{ mergeDone ? '分支 main 已更新，本地改动与导师意见完整融合' : '不覆盖本地新写段落，仅以修订标记标出差异' }}
+              {{ mergeDone ? t.merge.mergedSub : t.merge.draftSub }}
             </text>
           </g>
         </svg>
@@ -547,35 +862,35 @@ onUnmounted(() => {
         <div class="wg-wf-dlg-titlebar">
           <span class="wg-wf-dlg-brand">
             <span class="wg-wf-w-icon">W</span>
-            Word 原生修订逐条确认
+            {{ t.merge.paneTitle }}
           </span>
           <span class="wg-wf-branch-pill" :class="{ ok: pendingRevCount === 0 }">
-            {{ pendingRevCount === 0 ? '已全部确认 ✓' : `待确认 ${pendingRevCount} 条` }}
+            {{ pendingRevCount === 0 ? t.merge.allConfirmed : t.merge.pending(pendingRevCount) }}
           </span>
         </div>
 
         <div class="wg-wf-dlg-body wg-wf-rev-list">
           <div class="wg-wf-rev-card" :class="{ visible: mergeDraftReady, accepted: mergeRev1Accepted }">
             <div class="wg-wf-rev-top">
-              <span class="wg-wf-rev-tag ins">新增 · 张教授 · 第 3 页</span>
+              <span class="wg-wf-rev-tag ins">{{ t.merge.rev1Tag }}</span>
               <span class="wg-wf-rev-btn" :class="{ done: mergeRev1Accepted }">
-                {{ mergeRev1Accepted ? '已接受 ✓' : '接受修订' }}
+                {{ mergeRev1Accepted ? t.merge.accepted : t.merge.accept }}
               </span>
             </div>
             <p class="wg-wf-rev-quote ins">
-              建议在此处增加与基准模型在 300 K 与 500 K 下的定量对比说明。
+              {{ t.merge.rev1Text }}
             </p>
           </div>
 
           <div class="wg-wf-rev-card" :class="{ visible: mergeDraftReady, accepted: mergeRev2Accepted }">
             <div class="wg-wf-rev-top">
-              <span class="wg-wf-rev-tag del">删除 · 张教授 · 第 4 页</span>
+              <span class="wg-wf-rev-tag del">{{ t.merge.rev2Tag }}</span>
               <span class="wg-wf-rev-btn" :class="{ done: mergeRev2Accepted }">
-                {{ mergeRev2Accepted ? '已接受 ✓' : '接受修订' }}
+                {{ mergeRev2Accepted ? t.merge.accepted : t.merge.accept }}
               </span>
             </div>
             <p class="wg-wf-rev-quote del">
-              删去本段与第 1.2 节重复的文献背景综述，使实验讨论更紧凑。
+              {{ t.merge.rev2Text }}
             </p>
           </div>
 
@@ -583,7 +898,7 @@ onUnmounted(() => {
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3.5 8.2l3 3 6-6.2" />
             </svg>
-            <span>完成双父合并提交 <code>08d0383</code> · 原始返稿已归档于 <code>review/mentor</code></span>
+            <span>{{ t.merge.toastA }} <code>08d0383</code> · {{ t.merge.toastB }} <code>review/mentor</code></span>
           </div>
         </div>
       </div>
@@ -593,13 +908,13 @@ onUnmounted(() => {
     <div v-else-if="activeId === 'project-workspace'" class="wg-wf-stage wg-wf-proj-grid">
       <div class="wg-wf-subpane">
         <div class="wg-wf-subhead">
-          <span class="wg-wf-subhead-title">WordGit · 项目侧栏</span>
-          <span class="wg-wf-chip">毕业论文2026</span>
+          <span class="wg-wf-subhead-title">{{ t.proj.sidebarTitle }}</span>
+          <span class="wg-wf-chip">{{ t.proj.projectName }}</span>
         </div>
 
         <div class="wg-wf-tree">
           <div class="wg-wf-tree-meta">
-            <span class="wg-wf-tree-ok">● WordGit 项目 · 共用单一 Git 仓库</span>
+            <span class="wg-wf-tree-ok">{{ t.proj.treeMeta }}</span>
           </div>
           <div
             v-for="file in projectFiles"
@@ -617,8 +932,8 @@ onUnmounted(() => {
         </div>
 
         <div class="wg-wf-subfoot wg-wf-open-tabs">
-          <span class="wg-wf-tab-chip" :class="{ current: projActiveFile === '毕业论文.docx' }">毕业论文.docx</span>
-          <span class="wg-wf-tab-chip" :class="{ current: projActiveFile === '第3章_实验分析.docx' }">第3章_实验分析.docx</span>
+          <span class="wg-wf-tab-chip" :class="{ current: projActiveFile === projFiles.thesis }">{{ projFiles.thesis }}</span>
+          <span class="wg-wf-tab-chip" :class="{ current: projActiveFile === projFiles.ch3 }">{{ projFiles.ch3 }}</span>
         </div>
       </div>
 
@@ -626,26 +941,26 @@ onUnmounted(() => {
         <div class="wg-wf-dlg-titlebar">
           <span class="wg-wf-dlg-brand">
             <span class="wg-wf-w-icon">W</span>
-            项目概览与跨文档统一快照
+            {{ t.proj.dlgTitle }}
           </span>
           <span class="wg-wf-branch-pill" :class="{ ok: projCommitted }">
-            {{ projCommitted ? '全项目已同步 ✓' : `${projStagedCount} 个文档待提交` }}
+            {{ projCommitted ? t.proj.allSynced : t.proj.pendingDocs(projStagedCount) }}
           </span>
         </div>
 
         <div class="wg-wf-dlg-body wg-wf-proj-body">
           <div class="wg-wf-stat-row">
             <div class="wg-wf-stat-box">
-              <span class="wg-wf-stat-k">跟踪文档</span>
+              <span class="wg-wf-stat-k">{{ t.proj.tracked }}</span>
               <span class="wg-wf-stat-v">{{ projCommitted ? '5 / 5' : '4 / 5' }}</span>
             </div>
             <div class="wg-wf-stat-box">
-              <span class="wg-wf-stat-k">共享分支</span>
+              <span class="wg-wf-stat-k">{{ t.proj.sharedBranch }}</span>
               <span class="wg-wf-stat-v mono">main</span>
             </div>
             <div class="wg-wf-stat-box">
-              <span class="wg-wf-stat-k">未提交改动</span>
-              <span class="wg-wf-stat-v" :class="{ ok: projCommitted }">{{ projCommitted ? '0' : `${projStagedCount} 处` }}</span>
+              <span class="wg-wf-stat-k">{{ t.proj.uncommitted }}</span>
+              <span class="wg-wf-stat-v" :class="{ ok: projCommitted }">{{ projCommitted ? '0' : t.proj.changeCount(projStagedCount) }}</span>
             </div>
           </div>
 
@@ -668,7 +983,7 @@ onUnmounted(() => {
           </div>
 
           <div class="wg-wf-dlg-foot">
-            <span class="wg-wf-shortcut">跨章节统一打快照，随时按项目回溯</span>
+            <span class="wg-wf-shortcut">{{ t.proj.footHint }}</span>
             <span
               class="wg-wf-submit-btn"
               :class="{
@@ -677,7 +992,7 @@ onUnmounted(() => {
                 done: projCommitted,
               }"
             >
-              {{ projCommitted ? '已保存项目快照 ✓' : '一键提交整个项目' }}
+              {{ projCommitted ? t.proj.savedBtn : t.proj.commitAll }}
             </span>
           </div>
 
@@ -685,7 +1000,7 @@ onUnmounted(() => {
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3.5 8.2l3 3 6-6.2" />
             </svg>
-            <span>项目快照 <code>9c4e12a</code> 已写入 · 5 个文档共享同一分支与远程地址</span>
+            <span>{{ t.proj.toastA }} <code>9c4e12a</code> {{ t.proj.toastB }}</span>
           </div>
         </div>
       </div>
@@ -695,11 +1010,11 @@ onUnmounted(() => {
     <div v-else class="wg-wf-stage wg-wf-collab-grid">
       <div class="wg-wf-subpane wg-wf-graph-pane">
         <div class="wg-wf-subhead">
-          <span class="wg-wf-subhead-title">团队远程同步拓扑</span>
+          <span class="wg-wf-subhead-title">{{ t.collab.topoTitle }}</span>
           <span class="wg-wf-chip">GitHub · origin/main</span>
         </div>
 
-        <svg class="wg-wf-svg wg-wf-collab-svg" viewBox="0 0 400 258" role="img" aria-label="GitHub 多人协作同步流程图">
+        <svg class="wg-wf-svg wg-wf-collab-svg" viewBox="0 0 400 258" role="img" :aria-label="t.collab.svgAria">
           <!-- Connection curves: Teammate -> Remote -> Local -->
           <path
             d="M 294 74 C 254 74, 240 120, 200 124"
@@ -721,8 +1036,8 @@ onUnmounted(() => {
 
           <!-- Top-right node: Teammate -->
           <rect x="268" y="34" width="116" height="58" rx="8" class="wg-c-box" :class="{ active: collabFetched && !collabSynced }" />
-          <text x="282" y="57" class="wg-g-title">同伴 · 李同学</text>
-          <text x="282" y="76" class="wg-g-sub">{{ collabPulled ? '已合入 b7f20a4' : '推送了第 4 章修改' }}</text>
+          <text x="282" y="57" class="wg-g-title">{{ t.collab.mate }}</text>
+          <text x="282" y="76" class="wg-g-sub">{{ collabPulled ? t.collab.mateMerged : t.collab.matePushed }}</text>
 
           <!-- Center node: GitHub / Gitee Remote -->
           <rect x="134" y="100" width="132" height="52" rx="8" class="wg-c-box remote" :class="{ synced: collabSynced }" />
@@ -733,22 +1048,14 @@ onUnmounted(() => {
 
           <!-- Bottom-left node: Local Word -->
           <rect x="16" y="158" width="124" height="58" rx="8" class="wg-c-box" :class="{ active: collabPhase === 'pull-merge' || collabPushing, synced: collabSynced }" />
-          <text x="30" y="181" class="wg-g-title">本机 WordGit</text>
+          <text x="30" y="181" class="wg-g-title">{{ t.collab.local }}</text>
           <text x="30" y="200" class="wg-g-sub">
-            {{ collabSynced ? '与远程完全同步 ✓' : collabPulled ? '准备推送 d2e91c0' : '本地有 ↑1 新提交' }}
+            {{ collabSynced ? t.collab.localSynced : collabPulled ? t.collab.localReady : t.collab.localAhead }}
           </text>
 
           <!-- Status pill callout on bottom-right -->
           <text x="218" y="220" class="wg-g-sub">
-            {{
-              collabPhase === 'fetch'
-                ? '1. 获取远程元数据（不改本地文件）'
-                : collabPhase === 'pull-merge'
-                  ? '2. 拉取并生成 Word 修订，保留双方改动'
-                  : collabPhase === 'push'
-                    ? '3. 推送合并版本 d2e91c0 至远程仓库'
-                    : '4. 团队成员随时一键拉取最新正稿'
-            }}
+            {{ t.collab.steps[collabPhase] }}
           </text>
         </svg>
       </div>
@@ -757,47 +1064,47 @@ onUnmounted(() => {
         <div class="wg-wf-dlg-titlebar">
           <span class="wg-wf-dlg-brand">
             <span class="wg-wf-w-icon">W</span>
-            远程协作 · 零命令行推拉
+            {{ t.collab.dlgTitle }}
           </span>
           <span class="wg-wf-branch-pill" :class="{ ok: collabSynced }">
-            {{ collabSynced ? 'origin/main 已同步 ✓' : collabPulled ? '↑1 待推送' : '↓1 · ↑1' }}
+            {{ collabSynced ? t.collab.pillSynced : collabPulled ? t.collab.pillToPush : '↓1 · ↑1' }}
           </span>
         </div>
 
         <div class="wg-wf-dlg-body wg-wf-collab-body">
           <div class="wg-wf-sync-bar">
             <span class="wg-wf-sync-btn" :class="{ active: collabPhase === 'fetch', done: collabFetched }">
-              {{ collabFetched ? '✓ 获取' : '获取中…' }}
+              {{ collabFetched ? t.collab.fetched : t.collab.fetching }}
             </span>
             <span class="wg-wf-sync-btn" :class="{ active: collabPhase === 'pull-merge', done: collabPulled }">
-              {{ collabPulled ? '✓ 拉取合并' : '拉取' }}
+              {{ collabPulled ? t.collab.pulled : t.collab.pull }}
             </span>
             <span class="wg-wf-sync-btn" :class="{ active: collabPhase === 'push', done: collabSynced }">
-              {{ collabSynced ? '✓ 已推送' : '推送' }}
+              {{ collabSynced ? t.collab.pushed : t.collab.push }}
             </span>
           </div>
 
           <div class="wg-wf-rev-card visible" :class="{ accepted: collabPulled }">
             <div class="wg-wf-rev-top">
-              <span class="wg-wf-rev-tag ins">远程提交 · 李同学 · b7f20a4</span>
+              <span class="wg-wf-rev-tag ins">{{ t.collab.remoteTag }}</span>
               <span class="wg-wf-rev-btn" :class="{ done: collabPulled }">
-                {{ collabPulled ? '修订已合入 ✓' : '待拉取 ↓1' }}
+                {{ collabPulled ? t.collab.remoteMerged : t.collab.remotePending }}
               </span>
             </div>
             <p class="wg-wf-rev-quote">
-              补充第 4 章数值仿真算例、结果对比图与参考文献 [18–24]。
+              {{ t.collab.remoteText }}
             </p>
           </div>
 
           <div class="wg-wf-rev-card visible" :class="{ accepted: collabSynced }">
             <div class="wg-wf-rev-top">
-              <span class="wg-wf-rev-tag local">本地提交 · 张同学 · 08d0383</span>
+              <span class="wg-wf-rev-tag local">{{ t.collab.localTag }}</span>
               <span class="wg-wf-rev-btn" :class="{ done: collabSynced }">
-                {{ collabSynced ? '已推送 ✓' : '待推送 ↑1' }}
+                {{ collabSynced ? t.collab.pushedOk : t.collab.localPending }}
               </span>
             </div>
             <p class="wg-wf-rev-quote">
-              完善第 3 章实验条件与图 3.2 误差棒，与远程修订无损合并。
+              {{ t.collab.localText }}
             </p>
           </div>
 
@@ -805,7 +1112,7 @@ onUnmounted(() => {
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3.5 8.2l3 3 6-6.2" />
             </svg>
-            <span>已推送合并版本 <code>d2e91c0</code> 至 <code>GitHub</code> · 团队进度完全一致</span>
+            <span>{{ t.collab.toastA }} <code>d2e91c0</code> {{ t.collab.toastB }} <code>GitHub</code> · {{ t.collab.toastC }}</span>
           </div>
         </div>
       </div>
@@ -813,7 +1120,7 @@ onUnmounted(() => {
 
     <div class="wg-wf-foot">
       <span>{{ activeMeta.footerText }}</span>
-      <a :href="withBase(activeMeta.docLink)">{{ activeMeta.docLabel }} →</a>
+      <a :href="link(activeMeta.docLink)">{{ activeMeta.docLabel }} →</a>
     </div>
   </div>
 </template>

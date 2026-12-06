@@ -23,6 +23,6 @@
         WordGitLinkRemote: { action: "linkRemote", icon: "link" },
         WordGitCloneRemote: { action: "cloneRemote", icon: "clone" },
         WordGitAbout: { action: "about", icon: "about" },
-        WordGitDataDirectory: { action: "dataDirectory", icon: "storage" }
+        WordGitSettings: { action: "settings", icon: "settings" }
     };
 })(window);

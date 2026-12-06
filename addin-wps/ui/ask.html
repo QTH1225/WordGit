@@ -12,7 +12,7 @@
             <label id="label" class="hint" style="margin:0"></label>
             <div id="aiActions" class="ai-actions" style="display:none">
                 <button id="aiGenerate" type="button" class="small" data-text="commit.autoSummary"></button>
-                <button id="aiToggle" type="button" class="small">AI 设置</button>
+                <button id="aiToggle" type="button" class="small" data-text="ai.settings"></button>
             </div>
         </div>
         <input id="value" type="text">
@@ -31,7 +31,7 @@
             </div>
             <div class="field">
                 <label>API Key</label>
-                <input id="aiKey" type="password" placeholder="本地 Ollama 可留空">
+                <input id="aiKey" type="password" autocomplete="off">
             </div>
             <div class="field">
                 <label data-text="ai.style"></label>
@@ -42,9 +42,9 @@
             </div>
             <div class="row end" style="margin-top:8px">
                 <button id="aiClear" type="button" class="small" data-text="ai.clear"></button>
-                <button id="aiSave" type="button" class="small primary">保存设置</button>
+                <button id="aiSave" type="button" class="small primary" data-text="settings.save"></button>
             </div>
-            <div class="ai-note">仅在点击生成时发送精简变动文本；使用本地 Ollama 可完全离线。</div>
+            <div class="ai-note" data-text="ai.offlineNote"></div>
         </div>
         <div id="detailBox" style="display:none; margin-top:10px">
             <label id="detailLabel" class="hint"></label>
@@ -55,7 +55,7 @@
     </div>
     <div class="buttons">
         <button id="cancel" data-text="common.cancel"></button>
-        <button id="ok" class="primary">确定</button>
+        <button id="ok" class="primary" data-text="common.ok"></button>
     </div>
     <script>
         WordGit.applyText();
@@ -83,29 +83,36 @@
             var aiStyle = document.getElementById("aiStyle");
             aiActions.style.display = "flex";
 
-            WordGit.aiPresets.forEach(function (preset, index) {
+            var presets = WordGit.aiPresets();
+            presets.forEach(function (preset, index) {
                 var opt = document.createElement("option");
                 opt.value = String(index);
                 opt.textContent = preset.name;
                 aiPreset.appendChild(opt);
             });
 
-            function refreshAiUi() {
-                var cfg = WordGit.aiSettings();
+            // The AI configuration is kept by the kernel (shared with Word and 「设置 · AI 摘要」);
+            // the API key itself never comes back here, an empty field keeps the stored one.
+            var aiConfig = { baseUrl: "", model: "", style: "detailed", hasApiKey: false };
+            async function refreshAiUi() {
+                try { aiConfig = await WordGit.aiSettings(); }
+                catch (err) { errorBox.textContent = await WordGit.formatError(err); }
+                var cfg = aiConfig;
                 aiGenerate.textContent = WordGit.T(WordGit.isAiConfigured(cfg) ? "commit.aiGenerate" : "commit.autoSummary");
                 aiBaseUrl.value = cfg.baseUrl;
                 aiModel.value = cfg.model;
-                aiKey.value = cfg.apiKey;
+                aiKey.value = "";
+                aiKey.placeholder = cfg.hasApiKey ? WordGit.T("settings.apiKeyKept") : "";
                 aiStyle.value = cfg.style;
-                var matched = WordGit.aiPresets.findIndex(function (p) {
+                var matched = presets.findIndex(function (p) {
                     return p.baseUrl && p.baseUrl.toLowerCase() === cfg.baseUrl.replace(/\/+$/, "").toLowerCase();
                 });
-                aiPreset.value = String(matched >= 0 ? matched : (cfg.baseUrl ? WordGit.aiPresets.length - 1 : 0));
+                aiPreset.value = String(matched >= 0 ? matched : (cfg.baseUrl ? presets.length - 1 : 0));
             }
-            refreshAiUi();
+            void refreshAiUi();
 
             aiPreset.onchange = function () {
-                var preset = WordGit.aiPresets[Number(aiPreset.value)];
+                var preset = presets[Number(aiPreset.value)];
                 if (preset && preset.baseUrl) {
                     aiBaseUrl.value = preset.baseUrl;
                     aiModel.value = preset.model;
@@ -114,22 +121,32 @@
             aiToggle.onclick = function () {
                 aiPanel.style.display = aiPanel.style.display === "none" ? "block" : "none";
             };
-            document.getElementById("aiSave").onclick = function () {
+            document.getElementById("aiSave").onclick = async function () {
                 var url = aiBaseUrl.value.trim(), model = aiModel.value.trim(), key = aiKey.value.trim();
-                if (!/^https?:\/\//i.test(url)) { errorBox.textContent = "请输入 http:// 或 https:// 开头的接口地址。"; return; }
-                if (!model) { errorBox.textContent = "请填写模型名称。"; return; }
-                if (!WordGit.isLocalAiUrl(url) && !key) { errorBox.textContent = "远程接口需要填写 API Key；本机 Ollama 可留空。"; return; }
+                if (!/^https?:\/\//i.test(url)) { errorBox.textContent = WordGit.T("ai.badUrl"); return; }
+                if (!model) { errorBox.textContent = WordGit.T("ai.needModel"); return; }
+                if (!WordGit.isLocalAiUrl(url) && !key && !aiConfig.hasApiKey) { errorBox.textContent = WordGit.T("ai.needKey"); return; }
                 errorBox.textContent = "";
-                WordGit.saveAiSettings({ baseUrl: url, model: model, apiKey: key, style: aiStyle.value });
+                try {
+                    await WordGit.saveAiSettings({ baseUrl: url, model: model, apiKey: key, style: aiStyle.value });
+                } catch (err) {
+                    errorBox.textContent = await WordGit.formatError(err);
+                    return;
+                }
                 aiPanel.style.display = "none";
-                refreshAiUi();
+                await refreshAiUi();
                 aiStatus.textContent = WordGit.T("commit.aiSaved");
             };
-            document.getElementById("aiClear").onclick = function () {
-                WordGit.clearAiSettings();
+            document.getElementById("aiClear").onclick = async function () {
                 errorBox.textContent = "";
+                try {
+                    await WordGit.clearAiSettings();
+                } catch (err) {
+                    errorBox.textContent = await WordGit.formatError(err);
+                    return;
+                }
                 aiPanel.style.display = "none";
-                refreshAiUi();
+                await refreshAiUi();
                 aiStatus.textContent = WordGit.T("commit.aiCleared");
             };
             aiGenerate.onclick = async function () {
@@ -161,7 +178,7 @@
 
         function submit() {
             var text = value.value.trim();
-            if (!text) { errorBox.textContent = "请填写" + (data.label || "内容") + "。"; value.focus(); return; }
+            if (!text) { errorBox.textContent = WordGit.T("ask.required", data.label || WordGit.T("ask.content")); value.focus(); return; }
             WordGit.finishDialog(data.multiline ? { value: text, detail: detail.value.trim() } : { value: text });
         }
         document.getElementById("ok").onclick = submit;

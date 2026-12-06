@@ -363,7 +363,7 @@ namespace WordGit
         {
             var panes = Panes;
             if (panes == null || application.Windows.Count == 0)
-                throw new InvalidOperationException("请先新建或打开一个 Word 窗口。");
+                throw new InvalidOperationException(UiText.WorkspaceNeedWindow);
             object editor = application.ActiveWindow;
             try
             {
@@ -452,7 +452,7 @@ namespace WordGit
         private void PickDocument()
         {
             using (var picker = new OpenFileDialog { Title = UiText.WorkspaceOpenDocument,
-                Filter = "文字文档|*" + String.Join(";*", WordExtensions) })
+                Filter = UiText.WorkspaceDocumentFilter + "|*" + String.Join(";*", WordExtensions) })
                 if (picker.ShowDialog(word.Owner) == DialogResult.OK)
                     OpenFile(picker.FileName, workspaceFolder);
         }
@@ -468,7 +468,7 @@ namespace WordGit
             if (selected == null)
             {
                 var remoteDocument = path.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-                if (!remoteDocument && !File.Exists(path)) throw new FileNotFoundException("找不到文件。", path);
+                if (!remoteDocument && !File.Exists(path)) throw new FileNotFoundException(UiText.WorkspaceFileNotFound, path);
                 var extension = Path.GetExtension(path);
                 if (!remoteDocument && ReferenceExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
                 {

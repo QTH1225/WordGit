@@ -7,7 +7,7 @@
     <script src="../js/core.js"></script>
 </head>
 <body class="dialog">
-    <div class="grow"><p id="status" class="message"></p><p class="hint">可以继续编辑正文。网络操作可随时取消，不会留下半个版本。</p></div>
+    <div class="grow"><p id="status" class="message"></p><p class="hint" data-text="progress.note"></p></div>
     <div class="buttons"><button id="cancel" data-text="common.cancel"></button></div>
     <script>
         WordGit.applyText();
@@ -19,7 +19,7 @@
         var cancelling = false;
         var polling = false;
         var ticks = 0;
-        statusEl.textContent = state.status || "正在处理…";
+        statusEl.textContent = state.status || WordGit.T("progress.working");
         document.getElementById("cancel").onclick = async function () {
             cancelling = true;
             this.disabled = true;

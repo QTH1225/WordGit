@@ -1,0 +1,40 @@
+<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">
+    <ribbon startFromScratch="false">
+        <tabs>
+            <tab id="WordGitTab" label="WordGit">
+                <group id="WordGitVersions" label="Commit &amp; Review">
+                    <button id="WordGitCommit" label="Commit" size="large" getImage="GetImage" onAction="OnAction" supertip="Save the current document and create a local commit."/>
+                    <button id="WordGitHistory" label="Commit Graph" size="large" getImage="GetImage" onAction="OnAction" supertip="Show comments, tracked changes, branches and commits in the side pane; preview or compare past versions."/>
+                    <button id="WordGitImportReview" label="Returned&#xA;Draft" size="large" getImage="GetImage" onAction="OnAction" supertip="Choose the version sent for review and the returned file to create a merged draft with tracked changes; optionally keep the returned draft as its own branch."/>
+                    <button id="WordGitCompare" label="Compare" size="large" getImage="GetImage" onAction="OnAction" supertip="Compare one version with the current draft, or select two versions to compare."/>
+                </group>
+                <group id="WordGitBranches" label="Branches">
+                    <button id="WordGitCreateBranch" label="New&#xA;Branch" size="large" getImage="GetImage" onAction="OnAction" supertip="Choose a starting version and name the new branch."/>
+                    <button id="WordGitSwitchBranch" label="Switch Branch" size="normal" getImage="GetImage" onAction="OnAction" supertip="Switch the current draft to the version on another local branch."/>
+                    <button id="WordGitMergeBranch" label="Merge Branch" size="normal" getImage="GetImage" onAction="OnAction" supertip="Merge the selected branch into the current one, reviewing the tracked changes first."/>
+                    <button id="WordGitDeleteBranch" label="Delete Branch" size="normal" getImage="GetImage" onAction="OnAction" supertip="Delete other local branches that are already merged into the current branch."/>
+                </group>
+                <group id="WordGitRetrieve" label="Past Versions">
+                    <button id="WordGitPreview" label="Preview" size="normal" getImage="GetImage" onAction="OnAction" supertip="Open a past version read-only."/>
+                    <button id="WordGitExport" label="Save Old Version" size="normal" getImage="GetImage" onAction="OnAction" supertip="Save the selected version as a new DOCX document."/>
+                    <button id="WordGitRestore" label="Restore" size="normal" getImage="GetImage" onAction="OnAction" supertip="Commit the current draft, then restore the selected version as a new commit."/>
+                </group>
+                <group id="WordGitWorkspaceGroup" label="Project">
+                    <button id="WordGitWorkspace" label="Project&#xA;Panel" size="large" getImage="GetImage" onAction="OnAction" supertip="Browse the project folder and open documents in the left pane."/>
+                    <button id="WordGitProject" label="Project&#xA;Overview" size="large" getImage="GetImage" onAction="OnAction" supertip="Make a WordGit project, or see every document's status, commit several at once and sync the whole project."/>
+                </group>
+                <group id="WordGitRemote" label="Collaboration">
+                    <button id="WordGitPullRemote" label="Pull" size="large" getImage="GetImage" onAction="OnAction" supertip="Fetch, then update the current draft; when both sides changed, a merged draft with tracked changes is created."/>
+                    <button id="WordGitPushRemote" label="Push" size="large" getImage="GetImage" onAction="OnAction" supertip="Push the committed versions of the current branch. If the server rejects a non-fast-forward update, pull first."/>
+                    <button id="WordGitFetchRemote" label="Fetch" size="normal" getImage="GetImage" onAction="OnAction" supertip="Download remote commits and branches without changing the current document."/>
+                    <button id="WordGitLinkRemote" label="Link Repository" size="normal" getImage="GetImage" onAction="OnAction" supertip="Link the current document (or the whole project) to a repository on GitHub, Gitee or your own Git server and fetch its history."/>
+                    <button id="WordGitCloneRemote" label="Clone Repository" size="normal" getImage="GetImage" onAction="OnAction" supertip="Clone a remote WordGit repository into a folder: a project restores all documents and folders, a single document restores one DOCX."/>
+                </group>
+                <group id="WordGitInformation" label="Settings &amp; About">
+                    <button id="WordGitAbout" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Version, update check, diagnostics, author and project links."/>
+                    <button id="WordGitSettings" label="Settings" size="large" getImage="GetImage" onAction="OnAction" supertip="Interface language, commit author, AI summary, data folder, update channel and diagnostics."/>
+                </group>
+            </tab>
+        </tabs>
+    </ribbon>
+</customUI>

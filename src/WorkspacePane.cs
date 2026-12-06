@@ -118,7 +118,8 @@ namespace WordGit
         public override string ToString()
         {
             if (IsSection) return Label ?? "";
-            return System.IO.Path.GetFileName(Path) + (History ? " · 历史" : "");
+            var name = System.IO.Path.GetFileName(Path);
+            return History ? UiText.Format(UiText.WorkspaceHistoryTab, name) : name;
         }
 
         // Documents with the same file name get the shortest trailing part of their folder that
@@ -263,10 +264,10 @@ namespace WordGit
 
             pathBox.AccessibleName = UiText.WorkspacePathName;
             copyPath.AccessibleName = UiText.WorkspaceCopyPathName;
-            tips.SetToolTip(copyPath, "复制当前文件夹完整路径");
-            tree.AccessibleName = "项目文件树";
+            tips.SetToolTip(copyPath, UiText.WorkspaceCopyFullPathTip);
+            tree.AccessibleName = UiText.WorkspaceTreeName;
             outside.AccessibleName = UiText.WorkspaceTabs;
-            outside.AccessibleDescription = "回车打开所选文件，Delete 关闭所选文档，右键定位文件夹或管理历史记录。";
+            outside.AccessibleDescription = UiText.WorkspaceTabsDescription;
             tabOptions.Opening += PopulateTabMenu;
             outside.ContextMenuStrip = tabOptions;
             treeOptions.Opening += PopulateTreeMenu;
@@ -300,7 +301,7 @@ namespace WordGit
                 args.SuppressKeyPress = true;
             };
             choose.Click += (sender, args) => {
-                using (var picker = new FolderBrowserDialog { Description = "选择要浏览的项目文件夹", ShowNewFolderButton = false, SelectedPath = root ?? "" })
+                using (var picker = new FolderBrowserDialog { Description = UiText.WorkspaceBrowseFolder, ShowNewFolderButton = false, SelectedPath = root ?? "" })
                     if (picker.ShowDialog(this) == DialogResult.OK && host != null && host.SelectFolder != null) host.SelectFolder(picker.SelectedPath);
             };
             refresh.Click += (sender, args) => { if (host != null && host.RefreshTree != null) host.RefreshTree(); else ReloadTreeInPlace(); };
@@ -552,8 +553,8 @@ namespace WordGit
                 treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFolderCopied));
                 return;
             }
-            treeOptions.Items.Add("打开文件", null, (s, e) => { if (host.OpenFile != null) host.OpenFile(item.Path, root); });
-            treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, "已复制文件路径。"));
+            treeOptions.Items.Add(UiText.WorkspaceOpenFileItem, null, (s, e) => { if (host.OpenFile != null) host.OpenFile(item.Path, root); });
+            treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFilePathCopied));
         }
 
         private static string ParentFolder(string path)
@@ -684,7 +685,7 @@ namespace WordGit
         private TreeNode FolderNode(string name, string path, bool isRoot = false)
         {
             var node = EntryNode(new WorkspaceEntry { Name = name, Path = path, Directory = true });
-            node.Nodes.Add(new TreeNode("展开以查看") { ImageKey = WorkspaceIcons.Other, SelectedImageKey = WorkspaceIcons.Other });
+            node.Nodes.Add(new TreeNode(UiText.WorkspaceExpandToView) { ImageKey = WorkspaceIcons.Other, SelectedImageKey = WorkspaceIcons.Other });
             return node;
         }
 
@@ -765,7 +766,7 @@ namespace WordGit
                     {
                         if (node.TreeView != tree) return;
                         node.Nodes.Clear();
-                        node.Nodes.Add(new TreeNode("无法读取，收起后重试"));
+                        node.Nodes.Add(new TreeNode(UiText.WorkspaceReadFailed));
                         status.Text = error.Message;
                     });
                 }
@@ -853,28 +854,28 @@ namespace WordGit
                 }
                 else if (target.History)
                 {
-                    tabOptions.Items.Add("重新打开 " + name, null, (s, e) => OpenExternal(target));
+                    tabOptions.Items.Add(UiText.Format(UiText.WorkspaceReopen, name), null, (s, e) => OpenExternal(target));
                     if (host != null && host.RemoveHistory != null)
-                        tabOptions.Items.Add("从历史移除", null, (s, e) => { host.RemoveHistory(target.Path); RefreshExternal(); });
+                        tabOptions.Items.Add(UiText.WorkspaceRemoveFromHistory, null, (s, e) => { host.RemoveHistory(target.Path); RefreshExternal(); });
                 }
                 if (host != null && host.SelectFolder != null && !target.Path.Contains("://") && Path.IsPathRooted(target.Path))
                 {
                     var folder = Path.GetDirectoryName(target.Path);
                     if (!String.IsNullOrEmpty(folder) && Directory.Exists(folder) &&
                         !String.Equals(folder, root, StringComparison.OrdinalIgnoreCase))
-                        tabOptions.Items.Add("定位所在文件夹", null, (s, e) => host.SelectFolder(folder));
+                        tabOptions.Items.Add(UiText.WorkspaceLocateFolder, null, (s, e) => host.SelectFolder(folder));
                 }
             }
             var hasHistory = outside.Items.Cast<WorkspaceTab>().Any(tab => tab.History);
             if (hasHistory && host != null && host.ClearHistory != null)
             {
                 if (tabOptions.Items.Count > 0) tabOptions.Items.Add(new ToolStripSeparator());
-                tabOptions.Items.Add("清空历史记录", null, (s, e) => { host.ClearHistory(); RefreshExternal(); });
+                tabOptions.Items.Add(UiText.WorkspaceClearHistory, null, (s, e) => { host.ClearHistory(); RefreshExternal(); });
             }
             if (WorkspaceClosePreferences.Action != WorkspaceCloseAction.Ask)
             {
                 if (tabOptions.Items.Count > 0) tabOptions.Items.Add(new ToolStripSeparator());
-                tabOptions.Items.Add("恢复关闭窗口提示", null, (s, e) => WorkspaceClosePreferences.Action = WorkspaceCloseAction.Ask);
+                tabOptions.Items.Add(UiText.WorkspaceRestoreClosePrompt, null, (s, e) => WorkspaceClosePreferences.Action = WorkspaceCloseAction.Ask);
             }
             contextTab = null;
             args.Cancel = tabOptions.Items.Count == 0;
@@ -902,7 +903,7 @@ namespace WordGit
                 if (!item.IsSection && TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
                 {
                     if (item.CanClose) tooltip = UiText.Format(UiText.WorkspaceCloseTab, Path.GetFileName(item.Path));
-                    else if (item.History) tooltip = "历史文件 · 点击重新打开（右键可移除）";
+                    else if (item.History) tooltip = UiText.WorkspaceHistoryTabTip;
                 }
             }
             if (tips.GetToolTip(outside) != tooltip) tips.SetToolTip(outside, tooltip);

@@ -33,6 +33,8 @@ fn start() -> Service {
     let child = Command::new(env!("CARGO_BIN_EXE_wordgit"))
         .args(["serve", "--port", &port.to_string()])
         .env("WORDGIT_HOME", &home)
+        // The assertions read Chinese messages; without this the service follows the system language.
+        .env("WORDGIT_LANGUAGE", "zh-CN")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -406,6 +408,7 @@ fn moves_history_without_invalidating_review_sessions() {
     let cli = Command::new(env!("CARGO_BIN_EXE_wordgit"))
         .arg("data-directory")
         .env("WORDGIT_HOME", &service.home)
+        .env("WORDGIT_LANGUAGE", "zh-CN")
         .output()
         .unwrap();
     assert!(cli.status.success());
@@ -428,4 +431,75 @@ fn moves_history_without_invalidating_review_sessions() {
     let progress = api(&service, "operation/progress", json!({ "operation": "nonexistent-op" }));
     assert_eq!(progress.status, 200, "{:?}", progress.body);
     assert_eq!(progress.body["active"], false);
+}
+
+/// Settings shared by both editors: the signature reaches commits, the API key is stored
+/// encrypted and only `settings/secret` returns it, several documents commit in one call, the
+/// reminder line appears once the interval passed, and diagnostics come out redacted.
+#[test]
+fn settings_signature_batch_commit_and_diagnostics() {
+    use serde_json::json;
+    let service = start();
+
+    let defaults = api(&service, "settings/get", json!({}));
+    assert_eq!(defaults.status, 200, "{:?}", defaults.body);
+    assert_eq!(defaults.body["language"], "auto");
+    assert_eq!(defaults.body["ai"]["hasApiKey"], false);
+    assert_eq!(defaults.body["reminder"]["minutes"], 60);
+
+    let saved = api(&service, "settings/set", json!({
+        "author": { "name": "张三", "email": "zhang@example.com" },
+        "ai": { "baseUrl": "https://api.deepseek.com/v1", "model": "deepseek-chat", "apiKey": "sk-test-secret-0123456789" },
+        "reminder": { "minutes": 5 }
+    }));
+    assert_eq!(saved.status, 200, "{:?}", saved.body);
+    assert_eq!(saved.body["ai"]["hasApiKey"], true);
+    assert!(saved.body["ai"].get("apiKey").is_none());
+    let file = std::fs::read_to_string(service.home.join("settings.json")).unwrap();
+    assert!(!file.contains("sk-test-secret"), "{file}");
+    assert_eq!(api(&service, "settings/secret", json!({})).body["apiKey"], "sk-test-secret-0123456789");
+    let bad = api(&service, "settings/set", json!({ "author": { "email": "no-at-sign" } }));
+    assert_eq!(bad.status, 400, "{:?}", bad.body);
+
+    // Commits carry the configured signature instead of the editor's user name.
+    let folder = service.home.join("批量");
+    std::fs::create_dir_all(&folder).unwrap();
+    let one = folder.join("一.docx");
+    let two = folder.join("二.docx");
+    std::fs::write(&one, docx("一 v1")).unwrap();
+    std::fs::write(&two, docx("二 v1")).unwrap();
+    let one_path = one.to_string_lossy().into_owned();
+    let committed = api(&service, "commit", json!({ "document": one_path, "message": "初稿", "author": "Word 用户" }));
+    assert_eq!(committed.status, 200, "{:?}", committed.body);
+    let history = api(&service, "history", json!({ "document": one_path }));
+    assert_eq!(history.body["history"][0]["author"], "张三", "{:?}", history.body);
+    let reminder = api(&service, "status", json!({ "document": one_path, "workingOnly": true, "unsaved": true }));
+    assert!(reminder.body["reminder"].is_null(), "fresh commit must not remind: {:?}", reminder.body);
+
+    // One message for several documents of a project.
+    assert_eq!(api(&service, "project/create", json!({ "document": one_path })).status, 200);
+    std::fs::write(&one, docx("一 v2")).unwrap();
+    let batch = api(&service, "project/commit", json!({
+        "folder": folder.to_string_lossy(), "paths": ["一.docx", "二.docx", "../外面.docx"], "message": "批量更新", "author": "Word 用户"
+    }));
+    assert_eq!(batch.status, 200, "{:?}", batch.body);
+    assert_eq!(batch.body["committed"].as_array().unwrap().len(), 2, "{:?}", batch.body);
+    assert_eq!(batch.body["failed"].as_array().unwrap().len(), 1, "{:?}", batch.body);
+    assert!(batch.body["message"].as_str().unwrap().contains("已提交 2 份稿件"), "{:?}", batch.body);
+    let files = batch.body["project"]["files"].as_array().unwrap();
+    assert!(files.iter().all(|f| f["workingState"] == "clean"), "{files:?}");
+    let empty = api(&service, "project/commit", json!({ "folder": folder.to_string_lossy(), "paths": ["一.docx"], "message": " " }));
+    assert_eq!(empty.status, 400);
+
+    let exported = api(&service, "diagnostics/export", json!({
+        "report": format!("token {} key sk-test-secret-0123456789 https://alice:pw@example.com/x.git", service.token),
+        "client": "word"
+    }));
+    assert_eq!(exported.status, 200, "{:?}", exported.body);
+    let zip = std::fs::read(exported.body["file"].as_str().unwrap()).unwrap();
+    let text = String::from_utf8_lossy(&zip);
+    assert!(text.contains("report.txt") && text.contains("kernel.json") && text.contains("README.txt"));
+    // Members are deflated; the redaction itself is covered by diagnostics::tests. This only
+    // guards against secrets leaking into names or stored (uncompressed) data.
+    assert!(!text.contains("sk-test-secret") && !text.contains(&service.token) && !text.contains("alice:pw"));
 }

@@ -17,8 +17,9 @@
         </div>
         <div class="pane-meta">
             <span id="file" class="pane-filename pane-ellipsis muted"></span>
-            <span id="state" class="pane-state pane-ellipsis" role="status">正在读取…</span>
+            <span id="state" class="pane-state pane-ellipsis" role="status" data-text="pane.reading"></span>
         </div>
+        <div id="reminder" class="pane-state pane-reminder pane-ellipsis" role="status" hidden></div>
         <div class="pane-primary-actions">
             <button id="commit" class="pane-primary" disabled data-text="pane.commit"></button>
             <button id="compareLatest" disabled data-text="pane.compareLatest" data-text-title="pane.compareLatestTip"></button>
@@ -26,7 +27,7 @@
         </div>
         <div class="pane-remote">
             <div class="pane-remote-head">
-                <div id="remoteCaption" class="pane-ellipsis muted">尚未关联远程仓库</div>
+                <div id="remoteCaption" class="pane-ellipsis muted" data-text="pane.noRemote"></div>
                 <button id="link" disabled data-text="pane.link" data-text-title="pane.linkTip"></button>
             </div>
             <div id="remoteSyncRow" class="pane-grid remote-buttons" hidden>
@@ -55,7 +56,7 @@
                 <span class="muted" id="reviewStatus" role="status"></span>
             </div>
         </section>
-        <div id="splitter" class="pane-splitter" role="separator" aria-label="调整批注与提交图的高度"
+        <div id="splitter" class="pane-splitter" role="separator" data-text-aria="pane.splitter"
             aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42" tabindex="0"></div>
         <section class="pane-versions" data-text-aria="pane.commitsName">
             <div class="pane-history">

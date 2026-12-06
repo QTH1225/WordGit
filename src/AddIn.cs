@@ -39,7 +39,8 @@ namespace WordGit
     }
 
     // Ribbon callbacks (ui/ribbon.json names them). DispIds stay fixed and are never reused: 7
-    // (OnMergeReview) and 14 (OnCheckUpdates) belonged to callbacks without a button and were removed.
+    // (OnMergeReview) and 14 (OnCheckUpdates) belonged to callbacks without a button and were removed;
+    // 21 (OnDataDirectory) was replaced by the Settings button (26), which includes the data directory.
     [ComVisible(true), Guid("C899209F-FEEC-43D3-A795-8CBA4C979E96"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
     public interface IWordGitActions
     {
@@ -60,11 +61,11 @@ namespace WordGit
         [DispId(18)] void OnFetchRemote([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(19)] void OnPullRemote([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(20)] void OnPushRemote([MarshalAs(UnmanagedType.IDispatch)] object control);
-        [DispId(21)] void OnDataDirectory([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(22)] void OnProject([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(23)] void OnWorkspace([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(24)] bool OnWordGitTabShown([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(25)] [return: MarshalAs(UnmanagedType.IDispatch)] object GetImage([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(26)] void OnSettings([MarshalAs(UnmanagedType.IDispatch)] object control);
     }
 
     // The COM entry point Word loads. It only wires Word's callbacks to the workflows; the state
@@ -90,6 +91,7 @@ namespace WordGit
             ribbon = new RibbonView(context);
             merges = new MergeCoordinator(context);
             versions = new VersionWorkflow(context, merges);
+            SettingsDialog.Host = versions;
             remotes = new RemoteWorkflow(context, merges);
             historyPanes = new HistoryPaneHost(context, versions, remotes);
             context.UsePaneShower(historyPanes.Show);
@@ -160,7 +162,7 @@ namespace WordGit
         public void OnImportReview(object control) { versions.OpenHistory(HistoryAction.ImportReview); }
 
         public void OnAbout(object control) { context.Guard(() => AboutDialog.ShowWindow(context.Word.Owner, false)); }
-        public void OnDataDirectory(object control) { context.Guard(versions.ShowDataDirectory); }
+        public void OnSettings(object control) { context.Guard(() => versions.ShowSettings(SettingsPage.General)); }
 
         public void OnLinkRemote(object control) { context.Guard(remotes.LinkRemote); }
         public void OnCloneRemote(object control) { context.Guard(remotes.CloneRemote); }

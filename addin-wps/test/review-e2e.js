@@ -31,6 +31,10 @@
 
     async function test() {
         app = WG.app();
+        // The checks compare Chinese prompts (e.g. 「提交当前稿并继续」): pin the add-in and the
+        // isolated test service to zh-CN.
+        WG.setLanguage("zh-CN");
+        try { await WG.call("settings/set", { language: "zh-CN" }); } catch (e) { /* later steps report it */ }
         var dialog = WG.dialog, ask = WG.ask, notify = WG.notify, call = WG.call, showPane = WG.showPane;
         WG.dialog = async function (kind) {
             check(kind === "import", "Unexpected dialog: " + kind);

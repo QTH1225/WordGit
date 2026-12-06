@@ -50,7 +50,7 @@ namespace WordGit
             {
                 var data = await LoadPaneAsync(DocumentForWindow(handle));
                 if (!String.Equals(WordDocuments.LocalPath(DocumentForWindow(handle)), data.DocumentPath, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("此窗口的文档已变化，请刷新提交图。");
+                    throw new InvalidOperationException(UiText.PaneDocumentChangedGraph);
                 data.NavigateReviewItem = item => context.Guard(() => Word.GoToReviewItem(DocumentForWindow(handle), item));
                 data.ResolveReviewItem = (item, accept) =>
                 {
@@ -59,7 +59,7 @@ namespace WordGit
                     {
                         var document = DocumentForWindow(handle);
                         if (!String.Equals(WordDocuments.LocalPath(document), data.DocumentPath, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException("此窗口的文档已变化，请先刷新列表。");
+                            throw new InvalidOperationException(UiText.PaneDocumentChangedList);
                         Word.ResolveReviewItem(document, item, accept);
                         resolved = true;
                     });
@@ -76,7 +76,7 @@ namespace WordGit
             var document = DocumentForWindow(handle);
             var path = WordDocuments.LocalPath(document);
             if (!String.Equals(shownPath, path, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("此窗口的文档已变化，请先刷新提交图。");
+                throw new InvalidOperationException(UiText.PaneDocumentChanged);
             switch (action)
             {
                 case HistoryAction.ImportReview:
@@ -130,7 +130,7 @@ namespace WordGit
         private void EnsureOriginal(object document, string path)
         {
             if (Kernel.Status(path).Review != null)
-                throw new InvalidOperationException("请在原文档中执行此操作。");
+                throw new InvalidOperationException(UiText.DocumentUseOriginalHere);
             Word.ActivateIfNeeded(document);
             context.EnsureIdle(path);
         }
@@ -145,7 +145,7 @@ namespace WordGit
                 foreach (object window in application.Windows)
                     if ((int)((dynamic)window).Hwnd == handle) return ((dynamic)window).Document;
             }
-            throw new InvalidOperationException("此文档窗口已关闭。");
+            throw new InvalidOperationException(UiText.PaneWindowClosed);
         }
 
         private static async Task<HistoryPaneData> LoadPaneAsync(object document)
@@ -159,14 +159,14 @@ namespace WordGit
                 var client = ServiceClient.Connect();
                 var status = client.Status(path);
                 var review = status.Review;
-                var workingCopy = new WorkingCopy(path, () => client.WorkingState(path));
+                var workingCopy = new WorkingCopy(path, unsaved => client.WorkingState(path, unsaved));
                 return new HistoryPaneData
                 {
                     DocumentPath = path, HistoryPath = AddInContext.HistoryPath(path, review),
                     Head = status.Head, InitialHistory = status.Commits,
                     View = status.View, Working = status.Working,
                     Load = name => client.History(path, name),
-                    WorkingState = workingCopy.State, Remote = status.Remote
+                    WorkingState = workingCopy.State, UnsavedState = workingCopy.Unsaved, Remote = status.Remote
                 };
             });
             result.IsSaved = () => (bool)((dynamic)document).Saved;

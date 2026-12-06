@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace WordGit
 {
-    internal enum ProjectAction { None, Create, Fetch, Push, Receive, Open, Relink }
+    internal enum ProjectAction { None, Create, Fetch, Push, Receive, Open, Relink, Commit }
 
     // A WordGit project is a folder whose documents share one history repository and one remote,
     // each document keeping its own branches. Without a project the dialog offers to create one;
@@ -21,6 +21,9 @@ namespace WordGit
         internal string SelectedDocument { get; private set; }
         internal string SelectedFileId { get; private set; }
         internal string RelinkTarget { get; private set; }
+        // ProjectAction.Commit: the project paths to commit and the shared message.
+        internal string[] CommitPaths { get; private set; }
+        internal string CommitMessage { get; private set; }
 
         private ProjectDialog(string title)
         {
@@ -75,7 +78,7 @@ namespace WordGit
                 var folder = dialog.Folder.Text.Trim();
                 if (!Directory.Exists(folder))
                 {
-                    ThemedMessageBox.Show(dialog, "请选择一个已经存在的文件夹。", "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    ThemedMessageBox.Show(dialog, UiText.ProjectNeedExistingFolder, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 dialog.Finish(ProjectAction.Create, Path.GetFullPath(folder), null);
@@ -114,10 +117,10 @@ namespace WordGit
             layout.Controls.Add(remote, 0, 1);
             var documents = dialog.Documents;
             documents.Name = "projectDocuments";
-            var pathColumn = documents.Columns.Add("稿件", 260);
-            var branchColumn = documents.Columns.Add("当前分支", 100);
-            var localColumn = documents.Columns.Add("本地", 130);
-            var remoteColumn = documents.Columns.Add("远程", 150);
+            var pathColumn = documents.Columns.Add(UiText.ProjectColumnDocument, 260);
+            var branchColumn = documents.Columns.Add(UiText.ProjectColumnBranch, 100);
+            var localColumn = documents.Columns.Add(UiText.ProjectColumnLocal, 130);
+            var remoteColumn = documents.Columns.Add(UiText.ProjectColumnRemote, 150);
             Action fitColumns = () =>
             {
                 var available = documents.ClientSize.Width;
@@ -162,6 +165,19 @@ namespace WordGit
             push.Name = "projectPush";
             var fetch = DialogLayout.Button(UiText.ProjectFetchAll);
             fetch.Name = "projectFetch";
+            var commitAll = DialogLayout.Button(UiText.ProjectCommitAll);
+            commitAll.Name = "projectCommitAll";
+            var commitCandidates = CommitCandidates(project);
+            commitAll.Enabled = commitCandidates.Length > 0;
+            commitAll.Click += (sender, args) =>
+            {
+                string message;
+                var paths = PickCommitDocuments(dialog, commitCandidates, out message);
+                if (paths == null) return;
+                dialog.CommitPaths = paths;
+                dialog.CommitMessage = message;
+                dialog.Finish(ProjectAction.Commit, project.Root, null);
+            };
             fetch.Enabled = push.Enabled = linked;
             receive.Enabled = project.IncomingFiles.Any(file => !file.Blocked);
             Func<string> selected = () => documents.SelectedItems.Count == 1 ? documents.SelectedItems[0].Tag as string : null;
@@ -195,6 +211,7 @@ namespace WordGit
             actions.Controls.Add(close);
             actions.Controls.Add(relink);
             actions.Controls.Add(open);
+            actions.Controls.Add(commitAll);
             actions.Controls.Add(receive);
             actions.Controls.Add(push);
             actions.Controls.Add(fetch);
@@ -204,11 +221,84 @@ namespace WordGit
             return dialog;
         }
 
+        // Documents the batch commit offers: registered ones with changes or without a commit,
+        // and documents of the folder not yet in the project.
+        internal static string[] CommitCandidates(ProjectOverview project)
+        {
+            return project.Files.Where(file => file.WorkingState == "changed" || file.WorkingState == "noCommit")
+                .Select(file => file.Path).Concat(project.Untracked ?? new string[0]).ToArray();
+        }
+
+        // Lets the user tick the documents to commit and write the shared message; null when cancelled.
+        internal static string[] PickCommitDocuments(IWin32Window owner, string[] candidates, out string message)
+        {
+            message = null;
+            if (candidates.Length == 0)
+            {
+                ThemedMessageBox.Show(owner, UiText.ProjectCommitAllNone, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return null;
+            }
+            using (var form = CommitPicker(candidates))
+            {
+                if (form.ShowDialog(owner) != DialogResult.OK) return null;
+                var list = (CheckedListBox)form.Controls.Find("commitDocuments", true)[0];
+                message = ((TextBox)form.Controls.Find("commitAllMessage", true)[0]).Text.Trim();
+                return list.CheckedItems.Cast<string>().ToArray();
+            }
+        }
+
+        internal static Form CommitPicker(string[] candidates)
+        {
+            var form = new ProjectDialog(UiText.ProjectCommitAllTitle);
+            form.FormBorderStyle = FormBorderStyle.Sizable;
+            form.ShowInTaskbar = false;
+            form.ClientSize = new Size(DialogLayout.ScaleWidth(560, form.Font), DialogLayout.ScaleWidth(400, form.Font));
+            form.MinimumSize = new Size(DialogLayout.ScaleWidth(460, form.Font), DialogLayout.ScaleWidth(320, form.Font));
+            var layout = DialogLayout.Stack(5);
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            form.Controls.Add(layout);
+            var intro = DialogLayout.Label(UiText.ProjectCommitAllIntro);
+            layout.Controls.Add(intro, 0, 0);
+            var list = new CheckedListBox { Name = "commitDocuments", Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false,
+                AccessibleName = UiText.ProjectDocuments };
+            foreach (var path in candidates) list.Items.Add(path, true);
+            layout.Controls.Add(list, 0, 1);
+            layout.Controls.Add(DialogLayout.Label(UiText.ProjectCommitAllMessage), 0, 2);
+            var message = new TextBox { Name = "commitAllMessage", Dock = DockStyle.Top, MaxLength = 400,
+                AccessibleName = UiText.ProjectCommitAllMessage, Text = UiText.Format(UiText.ProjectCommitAllDefault, candidates.Length) };
+            layout.Controls.Add(message, 0, 3);
+            var buttons = DialogLayout.Buttons(true);
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
+            cancel.DialogResult = DialogResult.Cancel;
+            var accept = DialogLayout.Button(UiText.ProjectCommitAllOk);
+            accept.Name = "commitAllAccept";
+            accept.DialogResult = DialogResult.OK;
+            DialogTheme.MarkPrimary(accept);
+            Action update = () => accept.Enabled = list.CheckedItems.Count > 0 && !String.IsNullOrWhiteSpace(message.Text);
+            // ItemCheck fires before the check state changes.
+            list.ItemCheck += (sender, args) => form.BeginInvoke(update);
+            message.TextChanged += (sender, args) => update();
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(accept);
+            layout.Controls.Add(buttons, 0, 4);
+            form.AcceptButton = accept;
+            form.CancelButton = cancel;
+            form.ActiveControl = message;
+            layout.SizeChanged += (sender, args) => intro.MaximumSize = new Size(Math.Max(120, layout.ClientSize.Width - 8), 0);
+            DialogLayout.UseCrispText(form);
+            update();
+            return form;
+        }
+
         private static string PickRelinkTarget(Form owner, ProjectOverview project, ProjectOverview.File missing)
         {
             if (project.Untracked != null && project.Untracked.Length > 0)
             {
-                using (var picker = new ProjectDialog("WordGit · 关联新路径") { ClientSize = new Size(560, 320), MinimumSize = new Size(500, 280) })
+                using (var picker = new ProjectDialog(UiText.ProjectRelinkTitle) { ClientSize = new Size(560, 320), MinimumSize = new Size(500, 280) })
                 {
                     var layout = DialogLayout.Stack(3);
                     layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -263,7 +353,7 @@ namespace WordGit
             using (var dialog = new OpenFileDialog
             {
                 Title = UiText.ProjectRelinkPick,
-                Filter = "Word 文档 (*.docx)|*.docx",
+                Filter = UiText.PickerWordDocuments + " (*.docx)|*.docx",
                 InitialDirectory = Directory.Exists(folder) ? folder : ""
             })
                 return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.FileName : null;

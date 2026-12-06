@@ -12,12 +12,12 @@ namespace WordGit
 
     internal sealed class RemoteDialog : Form
     {
-        internal readonly TextBox Url = new TextBox { Dock = DockStyle.Fill, AccessibleName = "远程仓库地址" };
+        internal readonly TextBox Url = new TextBox { Dock = DockStyle.Fill, AccessibleName = UiText.RemoteUrlName };
         internal readonly TextBox Branch = new TextBox { Dock = DockStyle.Fill, AccessibleName = UiText.RemoteBranch };
-        internal readonly TextBox Folder = new TextBox { Dock = DockStyle.Fill, AccessibleName = "克隆到的文件夹" };
+        internal readonly TextBox Folder = new TextBox { Dock = DockStyle.Fill, AccessibleName = UiText.RemoteFolderName };
         internal RemoteOptions Options { get; private set; }
 
-        internal const string InsecureRemoteWarning = UiText.RemoteInsecure;
+        internal static string InsecureRemoteWarning { get { return UiText.RemoteInsecure; } }
 
         // clone: download a project or a standalone document into a folder; otherwise link the
         // current document (or its whole project, when `project` names one) to a remote.
@@ -39,10 +39,10 @@ namespace WordGit
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             for (var row = 0; row < 9; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(layout);
-            var intro = DialogLayout.Label(clone ? "支持 GitHub、Gitee 或自建的 Gitea / GitLab 上的 WordGit 仓库。"
+            var intro = DialogLayout.Label(clone ? UiText.RemoteCloneIntro
                 : project != null ? UiText.Format(UiText.RemoteProjectIntro, project)
                 : UiText.RemoteDocumentIntro);
-            var urlLabel = DialogLayout.Label("仓库地址（HTTPS / SSH，例如 https://git.example.com/用户/仓库.git）");
+            var urlLabel = DialogLayout.Label(UiText.RemoteUrlLabel);
             layout.Controls.Add(intro, 0, 0);
             layout.Controls.Add(urlLabel, 0, 1);
             Url.Text = url ?? "";
@@ -55,10 +55,10 @@ namespace WordGit
             var folderRow = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, ColumnCount = 2, Visible = clone };
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var choose = DialogLayout.Button("选择文件夹…");
+            var choose = DialogLayout.Button(UiText.RemoteChooseFolder);
             choose.Margin = new Padding(8, 0, 0, 0);
             choose.Click += (sender, args) => {
-                using (var picker = new FolderBrowserDialog { Description = "选择克隆到的文件夹（项目会还原其中的目录结构）", ShowNewFolderButton = true })
+                using (var picker = new FolderBrowserDialog { Description = UiText.RemoteChooseFolderDescription, ShowNewFolderButton = true })
                     if (picker.ShowDialog(this) == DialogResult.OK) Folder.Text = picker.SelectedPath;
             };
             folderRow.Controls.Add(Folder, 0, 0);
@@ -72,7 +72,7 @@ namespace WordGit
                 Name = "remoteNote", AutoSize = true,
                 Margin = new Padding(0, 10, 0, 4),
                 Text = clone ? UiText.RemoteCloneNote + "\r\n\r\n" + UiText.RemoteCloneLogin
-                    : UiText.RemoteLinkNote + "\r\n\r\n首次 HTTPS 连接可能由 Git 凭据管理器打开浏览器登录。获取不会覆盖当前稿，双方修改通过 Word 修订合并。"
+                    : UiText.RemoteLinkNote + "\r\n\r\n" + UiText.RemoteLinkLogin
             };
             DialogTheme.MarkMuted(note);
             layout.Controls.Add(note, 0, 7);
@@ -91,7 +91,7 @@ namespace WordGit
                     var normalized = Url.Text.Trim();
                     var folder = clone ? Path.GetFullPath(Folder.Text.Trim()) : null;
                     if (clone && File.Exists(folder))
-                        throw new IOException("请选择一个文件夹作为克隆位置。");
+                        throw new IOException(UiText.RemoteFolderIsFile);
                     if (normalized.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                         ThemedMessageBox.Show(this, InsecureRemoteWarning, UiText.RemoteInsecureTitle, MessageBoxButtons.YesNo,
                             MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;

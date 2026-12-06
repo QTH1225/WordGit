@@ -52,7 +52,7 @@ impl PendingReview {
         let apply = saved.len() == 6 && saved[5] == APPLY_MARKER;
         let record = saved.len() == 6 && saved[5] == RECORD_MARKER;
         if (saved.len() != 2 && saved.len() != 5 && !apply && !record) || !Path::new(saved[0]).is_absolute() {
-            return Err(Error::data("合并稿的版本关联已损坏。"));
+            return Err(Error::data(t!("review.badLink")));
         }
         let optional = |index: usize| saved.get(index).filter(|v| !v.is_empty()).map(|v| v.to_string());
         Ok(Some(PendingReview {
@@ -92,9 +92,7 @@ pub fn history_path(paths: &AppPaths, document: &Path) -> Result<PathBuf> {
         return Ok(review.original);
     }
     if paths.is_session_file(document) {
-        return Err(Error::invalid(
-            "这是 WordGit 生成的临时预览或比较稿，没有自己的版本历史。如需保留，请先「另存为」到其他位置。",
-        ));
+        return Err(Error::invalid(t!("review.sessionFile")));
     }
     Ok(document.to_path_buf())
 }
@@ -103,12 +101,12 @@ pub fn history_path(paths: &AppPaths, document: &Path) -> Result<PathBuf> {
 pub fn ensure_replaceable(path: &Path) -> Result<()> {
     let text = path.to_string_lossy();
     if text.starts_with("\\\\") || text.starts_with("//") {
-        return Err(Error::invalid("请在本地文件副本上切换、恢复或合并分支。"));
+        return Err(Error::invalid(t!("review.networkPath")));
     }
     for variable in ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"] {
         if let Some(folder) = std::env::var_os(variable).filter(|v| !v.is_empty()) {
             if crate::paths::starts_with_folder(path, Path::new(&folder)) {
-                return Err(Error::invalid("为避免覆盖共编修改，请在 OneDrive 同步目录之外的本地副本上切换、恢复或合并分支。"));
+                return Err(Error::invalid(t!("review.oneDrive")));
             }
         }
     }
@@ -127,22 +125,22 @@ pub fn replace_working_copy(
 ) -> Result<()> {
     ensure_replaceable(path)?;
     if let Some(leftover) = journal::recover(repo)? {
-        return Err(Error::invalid(format!("{leftover}\n请确认当前稿后重试。")));
+        return Err(Error::invalid(t!("review.leftover", leftover)));
     }
     if fsutil::checksum(path)?.as_deref() != Some(current_hash) {
-        return Err(Error::invalid("磁盘上的当前稿已变化，未替换文件。"));
+        return Err(Error::invalid(t!("review.currentChanged")));
     }
     if current_hash == replacement_hash {
         return publish();
     }
-    let folder = path.parent().ok_or_else(|| Error::invalid("无效的文档路径。"))?;
+    let folder = path.parent().ok_or_else(|| Error::invalid(t!("error.badDocumentPath")))?;
     clean_restore_leftovers(folder);
     let staged = folder.join(format!(".wordgit-restore-{}.tmp", crate::random_hex(16)));
     let backup = fsutil::sibling(&staged, ".bak");
     std::fs::copy(replacement_file, &staged)?;
     if fsutil::checksum(&staged)?.as_deref() != Some(replacement_hash) {
         fsutil::try_remove(&staged);
-        return Err(Error::data("替换内容在操作期间发生变化，未覆盖当前稿。"));
+        return Err(Error::data(t!("review.replacementChanged")));
     }
     journal::write(
         repo,
@@ -157,13 +155,13 @@ pub fn replace_working_copy(
     let mut replaced = false;
     let result = (|| -> Result<()> {
         if fsutil::checksum(path)?.as_deref() != Some(current_hash) {
-            return Err(Error::invalid("磁盘文件在操作期间发生变化，未覆盖。请重新打开后重试。"));
+            return Err(Error::invalid(t!("review.diskChanged")));
         }
         fsutil::replace_with_backup(&staged, path, &backup)?;
         replaced = true;
         if let Err(error) = publish() {
             if fsutil::checksum(path)?.as_deref() != Some(replacement_hash) {
-                return Err(Error::invalid(format!("当前稿在操作期间被其他程序修改，原稿备份保留在：{}", backup.display())));
+                return Err(Error::invalid(t!("review.modifiedElsewhere", backup = backup.display())));
             }
             std::fs::rename(&backup, path)?;
             fsutil::sync_parent(path);

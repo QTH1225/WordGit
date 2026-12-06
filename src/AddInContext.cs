@@ -23,7 +23,7 @@ namespace WordGit
         internal WorkspaceController Workspace;
         internal UpdateCoordinator Updates;
 
-        internal const string ReplacingStatus = "正在后台准备版本，完成后当前稿会重新打开。请暂时不要编辑当前稿。";
+        internal static string ReplacingStatus { get { return UiText.VersionReplacing; } }
 
         // Every repository operation lives in the Rust kernel; the add-in only calls its local
         // service and drives Word's own compare and merge.
@@ -128,7 +128,7 @@ namespace WordGit
         internal void EnsureIdle(string historyPath)
         {
             if (Operations.IsBusy(Key(historyPath)))
-                throw new InvalidOperationException("这份文档正在后台" + Operations.Describe() + "，请等待当前操作完成。");
+                throw new InvalidOperationException(UiText.Format(UiText.OperationBusy, Operations.Describe()));
         }
 
         // Long kernel operations are cancellable with an id the add-in can signal from the

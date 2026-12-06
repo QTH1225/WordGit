@@ -7,8 +7,8 @@ $compiler = Join-Path $framework 'csc.exe'
 if (-not (Test-Path -LiteralPath $compiler)) { throw '需要 Windows .NET Framework 4.8。' }
 $bin = Join-Path $repoRoot 'bin'
 New-Item -ItemType Directory -Path $bin -Force | Out-Null
-# The ribbons and the shared interface text are generated from ui/*.json (scripts/generate-ui.js);
-# the committed files must match. The Linux check (scripts/linux-tasks.sh) runs the same test.
+# The ribbons and the interface text are generated from ui/ribbon.json and i18n/*/ui.json
+# (scripts/generate-ui.js); the committed files must match. The Linux check (scripts/linux-tasks.sh) runs the same test.
 $node = Get-Command node -ErrorAction SilentlyContinue
 if ($node) {
     & $node.Source (Join-Path $PSScriptRoot 'generate-ui.js') --check
@@ -57,6 +57,11 @@ function Invoke-TestProgram([string]$Name, [string]$Label, [string[]]$Arguments 
     & $exe @Arguments
     if ($LASTEXITCODE -ne 0) { $failures.Add($Label) }
 }
+# Tests compare Chinese text: pin the add-in and the kernels they start to the base language
+# whatever the Windows display language is.
+$previousLanguage = $env:WORDGIT_LANGUAGE
+$env:WORDGIT_LANGUAGE = 'zh-CN'
+try {
 if ($Test) { Invoke-TestProgram 'UpdatesSmoke' '更新检查测试' }
 if ($KernelTest) {
     if (-not (Test-Path -LiteralPath $kernel)) { throw '缺少 bin\wordgit.exe，请先不带 -NoRust 构建。' }
@@ -65,4 +70,5 @@ if ($KernelTest) {
 }
 if ($PaneTest) { Invoke-TestProgram 'PaneProbe' '侧栏首帧测试' }
 if ($UiTest) { Invoke-TestProgram 'UiSmoke' '界面布局测试' -Arguments @($bin) }
+} finally { $env:WORDGIT_LANGUAGE = $previousLanguage }
 if ($failures.Count -gt 0) { throw ('测试失败：' + ($failures -join '、')) }

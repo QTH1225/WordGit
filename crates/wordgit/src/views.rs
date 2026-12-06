@@ -10,6 +10,7 @@ use std::path::Path;
 use wordgit_core::project::{ProjectView, WorkspaceFileStatus, WorkspaceProjectInfo};
 use wordgit_core::remote::{self, RemoteState, REMOTE_PREFIX};
 use wordgit_core::review::PendingReview;
+use wordgit_core::t;
 
 fn line(label: impl Into<String>, tone: &str, tooltip: impl Into<String>) -> Value {
     json!({ "label": label.into(), "tone": tone, "tooltip": tooltip.into() })
@@ -27,44 +28,62 @@ pub fn folder_name(path: &Path) -> String {
 
 // ---- document status (history pane) -----------------------------------------------------------
 
+/// The uncommitted-work reminder after `elapsed` seconds since the last commit.
+pub fn reminder(elapsed: i64) -> Value {
+    let duration = duration_text(elapsed);
+    line(t!("reminder.label", duration = &duration), "warning", t!("reminder.tooltip", duration))
+}
+
+/// "45 分钟", "2 小时 5 分钟", "3 天" in the current language.
+pub fn duration_text(seconds: i64) -> String {
+    let minutes = (seconds.max(0) / 60).max(1);
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    match (hours, rest) {
+        (0, n) => t!("duration.minutes", n),
+        (h, _) if h >= 48 => t!("duration.days", n = h / 24),
+        (n, 0) => t!("duration.hours", n),
+        (h, m) => t!("duration.hoursMinutes", h, m),
+    }
+}
+
 /// The working-copy line for both values of the editor's own "saved" flag, which only the
 /// add-in knows: it shows `unsaved` while the editor reports unsaved edits, `saved` otherwise.
 /// `state` is the kernel's `workingState` (`noCommit`, `clean`, `changed`, `review`).
 pub fn working(state: &str, pending_merge: bool) -> Value {
     let saved = match state {
-        _ if pending_merge => plain("合并审阅稿", "dirty"),
-        "noCommit" => plain("尚无提交", "muted"),
-        "clean" => plain("与最新提交一致", "clean"),
-        _ => plain("有未提交修改", "dirty"),
+        _ if pending_merge => plain(&t!("view.mergeDraft"), "dirty"),
+        "noCommit" => plain(&t!("view.noCommit"), "muted"),
+        "clean" => plain(&t!("view.clean"), "clean"),
+        _ => plain(&t!("view.changed"), "dirty"),
     };
-    json!({ "saved": saved, "unsaved": plain("有未保存修改", "dirty") })
+    json!({ "saved": saved, "unsaved": plain(&t!("view.unsaved"), "dirty") })
 }
 
 /// `workingView` of a WordGit preview or comparison file, which has no history of its own.
 pub fn session_working() -> Value {
-    let session = plain("临时预览或比较稿", "muted");
+    let session = plain(&t!("view.session"), "muted");
     json!({ "saved": session, "unsaved": session })
 }
 
 /// `view` of a WordGit preview or comparison file.
 pub fn session_status() -> Value {
-    json!({ "pendingMerge": false, "branch": plain("当前分支  —", "muted") })
+    json!({ "pendingMerge": false, "branch": plain(&t!("view.noBranch"), "muted") })
 }
 
 /// The pane's remote line: `项目「name」 · <caption>` and a tooltip with the address.
 pub fn remote_line(state: &RemoteState, project: Option<&str>) -> Value {
     let label = match project {
-        Some(name) => format!("项目「{name}」 · {}", state.caption),
+        Some(name) => t!("view.projectRemote", name, caption = &state.caption),
         None => state.caption.clone(),
     };
     let mut tooltip = Vec::new();
     if project.is_some() {
-        tooltip.push("项目内所有稿件共用这个远程仓库。".to_string());
+        tooltip.push(t!("view.projectRemoteShared"));
     }
     if state.linked {
         tooltip.push(state.url.clone().unwrap_or_default());
         tooltip.push(state.caption.clone());
-        tooltip.push("同步数量以最近一次获取为准。".into());
+        tooltip.push(t!("view.remoteCountsNote"));
     } else {
         tooltip.push(state.caption.clone());
     }
@@ -73,9 +92,9 @@ pub fn remote_line(state: &RemoteState, project: Option<&str>) -> Value {
 
 /// Entries of the pane's branch filter: "all branches" first, remote branches as `远程 origin/x`.
 pub fn branch_filter(branches: &[String]) -> Value {
-    let mut options = vec![json!({ "value": "", "label": "全部分支" })];
+    let mut options = vec![json!({ "value": "", "label": t!("view.allBranches") })];
     for branch in branches {
-        let label = if branch.starts_with(REMOTE_PREFIX) { format!("远程 {}", remote::reference_label(branch)) } else { branch.clone() };
+        let label = if branch.starts_with(REMOTE_PREFIX) { t!("view.remoteBranch", name = remote::reference_label(branch)) } else { branch.clone() };
         options.push(json!({ "value": branch, "label": label }));
     }
     Value::Array(options)
@@ -93,8 +112,8 @@ pub fn status(
 ) -> Value {
     let merging = review.filter(|review| review.is_pending_merge());
     let branch_label = match merging {
-        Some(review) => format!("合入分支  {}", review.branch),
-        None => format!("当前分支  {branch}"),
+        Some(review) => t!("view.mergingBranch", branch = &review.branch),
+        None => t!("view.currentBranch", branch),
     };
     let (commit, dialog) = if let Some(review) = merging {
         // A branch or returned-draft merge is written back to the original through
@@ -102,19 +121,19 @@ pub fn status(
         let dialog = if review.source_branch.is_some() || review.apply_to_original {
             let summary = match review.source_branch.as_deref() {
                 Some(source) if !source.starts_with(wordgit_core::history::REVIEW_ARCHIVE_PREFIX) => {
-                    format!("合并分支 {}", remote::reference_label(source))
+                    t!("view.mergeBranchMessage", name = remote::reference_label(source))
                 }
-                _ => "合并返稿".to_string(),
+                _ => t!("view.mergeReturnedMessage"),
             };
-            json!({ "title": format!("确认合并到「{}」", review.branch), "defaultMessage": summary, "ok": "完成合并" })
+            json!({ "title": t!("view.confirmMergeTitle", branch = &review.branch), "defaultMessage": summary, "ok": t!("view.finishMerge") })
         } else {
-            json!({ "title": format!("完成合并到「{document_name}」 · {branch}"), "defaultMessage": "合并审阅稿", "ok": "完成合并" })
+            json!({ "title": t!("view.finishMergeTitle", document = document_name, branch), "defaultMessage": t!("view.mergeDraft"), "ok": t!("view.finishMerge") })
         };
-        (json!({ "label": "完成合并", "tooltip": "处理完剩余修订后，确认并提交合并结果。" }), dialog)
+        (json!({ "label": t!("view.finishMerge"), "tooltip": t!("view.finishMergeTooltip") }), dialog)
     } else {
         (
-            json!({ "label": "提交版本", "tooltip": "保存当前文档，并提交到当前分支。" }),
-            json!({ "title": format!("提交到「{document_name}」 · {branch}"), "defaultMessage": "", "ok": "提交" }),
+            json!({ "label": t!("view.commit"), "tooltip": t!("view.commitTooltip") }),
+            json!({ "title": t!("view.commitTitle", document = document_name, branch), "defaultMessage": "", "ok": t!("view.commitOk") }),
         )
     };
     json!({
@@ -132,10 +151,10 @@ pub fn status(
 /// the commit dialog for committing to the current `branch` first.
 pub fn switch_dialog(branch: &str) -> Value {
     json!({
-        "confirm": format!("当前稿有未提交的修改。是否先提交到「{branch}」再切换？"),
-        "title": format!("切换前提交到「{branch}」"),
-        "defaultMessage": "切换前保存当前稿",
-        "ok": "提交",
+        "confirm": t!("view.switchConfirm", branch),
+        "title": t!("view.switchTitle", branch),
+        "defaultMessage": t!("view.switchMessage"),
+        "ok": t!("view.commitOk"),
     })
 }
 
@@ -145,12 +164,12 @@ pub fn switch_dialog(branch: &str) -> Value {
 /// `<file> · 当前稿` for the working draft), the suggested-subject line and the summary text.
 pub fn diff_summary(document_name: &str, revision: Option<&str>, subject: &str, text: &str) -> Value {
     let heading = match revision {
-        Some(id) => format!("{document_name} · 提交 {}", short_id(id)),
-        None => format!("{document_name} · 当前稿"),
+        Some(id) => t!("view.summaryCommit", document = document_name, id = short_id(id)),
+        None => t!("view.summaryDraft", document = document_name),
     };
-    let subtitle = if subject.is_empty() { "无实质内容差异".to_string() } else { format!("建议标题：{subject}") };
-    let text = if text.is_empty() { "没有检测到改动。" } else { text };
-    json!({ "title": "WordGit · 变更摘要", "heading": heading, "subtitle": subtitle, "text": text })
+    let subtitle = if subject.is_empty() { t!("view.summaryNoChange") } else { t!("view.summarySubject", subject) };
+    let text = if text.is_empty() { t!("view.summaryEmpty") } else { text.to_string() };
+    json!({ "title": t!("view.summaryTitle"), "heading": heading, "subtitle": subtitle, "text": text })
 }
 
 fn short_id(id: &str) -> &str {
@@ -161,9 +180,10 @@ fn short_id(id: &str) -> &str {
 
 /// An entry of `branch/deletable`: the branch, its tip and the confirmation before deleting it.
 pub fn deletable_branch(name: &str, tip: Option<&str>, current: &str) -> Value {
-    let mut confirm = format!("删除已合入「{current}」的分支「{name}」？");
+    let mut confirm = t!("view.deleteBranchConfirm", current, name);
     if let Some(tip) = tip {
-        confirm.push_str(&format!("\n最后一次提交  {}。", short_id(tip)));
+        confirm.push('\n');
+        confirm.push_str(&t!("view.deleteBranchTip", id = short_id(tip)));
     }
     json!({ "name": name, "shortId": tip.map(short_id), "confirm": confirm })
 }
@@ -176,22 +196,22 @@ pub fn git(info: &mut Value) {
     let found = info["found"].as_bool().unwrap_or(false);
     let source = info["source"].as_str().unwrap_or("");
     let source_label = match source {
-        "bundled" => "WordGit 下载的 MinGit",
-        "explicit" => "WORDGIT_GIT 指定",
-        "system" => "系统已安装",
-        other => other,
-    }
-    .to_string();
+        "bundled" => t!("view.gitBundled"),
+        "explicit" => t!("view.gitExplicit"),
+        "system" => t!("view.gitSystem"),
+        other => other.to_string(),
+    };
     let describe = if found {
-        let version = info["version"].as_str().filter(|v| !v.is_empty()).unwrap_or("未知版本");
-        format!("{version}（{source_label}）")
+        let unknown = t!("view.gitUnknownVersion");
+        let version = info["version"].as_str().filter(|v| !v.is_empty()).unwrap_or(&unknown);
+        t!("view.gitDescribe", version, source = &source_label)
     } else {
         match info["pinnedVersion"].as_str().filter(|v| !v.is_empty() && info["downloadable"].as_bool() == Some(true)) {
-            Some(pinned) => format!("未找到（可下载 MinGit {pinned}）"),
-            None => "未找到".to_string(),
+            Some(pinned) => t!("view.gitMissingDownloadable", version = pinned),
+            None => t!("view.gitMissing"),
         }
     };
-    info["summary"] = json!(format!("当前 Git：{describe}"));
+    info["summary"] = json!(t!("view.gitSummary", describe = &describe));
     info["sourceLabel"] = json!(source_label);
     info["describe"] = json!(describe);
 }
@@ -199,9 +219,9 @@ pub fn git(info: &mut Value) {
 /// Live progress view of a MinGit download (`operation/progress`).
 pub fn download_progress(done: u64, total: u64, host: &str) -> Value {
     const MIB: f64 = 1024.0 * 1024.0;
-    let done_mb = done as f64 / MIB;
+    let done_mb = format!("{:.1}", done as f64 / MIB);
     if total > 0 && done >= total {
-        let total_mb = total as f64 / MIB;
+        let total_mb = format!("{:.1}", total as f64 / MIB);
         return json!({
             "active": true,
             "phase": "extracting",
@@ -209,26 +229,17 @@ pub fn download_progress(done: u64, total: u64, host: &str) -> Value {
             "total": total,
             "percent": 100,
             "host": host,
-            "message": format!("下载完成（{total_mb:.1} MB），正在解压并安装 MinGit…\n可继续编辑正文。"),
+            "message": t!("view.downloadExtracting", total = total_mb),
         });
     }
     let (percent, message) = if done == 0 {
-        (
-            Some(0u8),
-            format!("正在连接 {host} 下载 MinGit…\n完成后自动校验 SHA-256，可继续编辑正文。"),
-        )
+        (Some(0u8), t!("view.downloadConnecting", host))
     } else if let Some(raw_pct) = done.saturating_mul(100).checked_div(total) {
         let pct = raw_pct.min(99) as u8;
-        let total_mb = total as f64 / MIB;
-        (
-            Some(pct),
-            format!("正在从 {host} 下载 MinGit：{done_mb:.1} / {total_mb:.1} MB（{pct}%）\n完成后自动校验 SHA-256，可继续编辑正文。"),
-        )
+        let total_mb = format!("{:.1}", total as f64 / MIB);
+        (Some(pct), t!("view.downloadProgress", host, done = done_mb, total = total_mb, percent = pct))
     } else {
-        (
-            None,
-            format!("正在从 {host} 下载 MinGit：{done_mb:.1} MB…\n完成后自动校验 SHA-256，可继续编辑正文。"),
-        )
+        (None, t!("view.downloadProgressUnknown", host, done = done_mb))
     };
     json!({
         "active": true,
@@ -250,7 +261,7 @@ pub fn archive_install_progress() -> Value {
         "total": 0,
         "percent": Value::Null,
         "host": "",
-        "message": "正在校验 SHA-256 并解压所选压缩包…\n可继续编辑正文。",
+        "message": t!("view.archiveExtracting"),
     })
 }
 
@@ -266,28 +277,28 @@ pub fn workspace_file(status: &WorkspaceFileStatus) -> Value {
         "changed" => {
             badges.push("●".into());
             tone = "dirty";
-            tooltip.push("状态：有未提交修改".into());
+            tooltip.push(t!("view.fileState", state = t!("view.changed")));
         }
         "untracked" => {
-            badges.push("未提交".into());
+            badges.push(t!("view.badgeUntracked"));
             tone = "muted";
-            tooltip.push("状态：尚未纳入版本".into());
+            tooltip.push(t!("view.fileState", state = t!("view.untracked")));
         }
         "noCommit" => {
-            badges.push("尚无提交".into());
+            badges.push(t!("view.noCommit"));
             tone = "muted";
-            tooltip.push("状态：尚无提交".into());
+            tooltip.push(t!("view.fileState", state = t!("view.noCommit")));
         }
-        "clean" => tooltip.push("状态：与最新提交一致".into()),
+        "clean" => tooltip.push(t!("view.fileState", state = t!("view.clean"))),
         _ => {}
     }
     if status.ahead > 0 {
         badges.push(format!("↑{}", status.ahead));
-        tooltip.push(format!("领先远程 {} 个版本", status.ahead));
+        tooltip.push(t!("view.fileAhead", count = status.ahead));
     }
     if status.behind > 0 {
         badges.push(format!("↓{}", status.behind));
-        tooltip.push(format!("落后远程 {} 个版本", status.behind));
+        tooltip.push(t!("view.fileBehind", count = status.behind));
     }
     json!({ "badge": badges.join(" "), "tone": tone, "tooltip": tooltip.join("\n") })
 }
@@ -295,13 +306,16 @@ pub fn workspace_file(status: &WorkspaceFileStatus) -> Value {
 /// The `project` object of `workspace/list`, with the project bar's line as `view`.
 pub fn workspace_project(info: &WorkspaceProjectInfo) -> Value {
     let linked = info.url.as_deref().is_some_and(|url| !url.is_empty());
-    let mut label = format!("WordGit 项目 · {}", if linked { "已关联远程" } else { "仅本地" });
+    let state = if linked { t!("view.projectLinked") } else { t!("view.projectLocal") };
+    let mut label = t!("view.projectBar", state);
     if info.missing_count > 0 {
-        label.push_str(&format!(" · {} 份待关联", info.missing_count));
+        label.push_str(" · ");
+        label.push_str(&t!("view.projectMissing", count = info.missing_count));
     }
-    let mut tooltip = format!("项目目录：{}", info.root.display());
+    let mut tooltip = t!("view.projectFolderTip", path = info.root.display());
     if let Some(url) = info.url.as_deref().filter(|_| linked) {
-        tooltip.push_str(&format!("\n远程：{url}"));
+        tooltip.push('\n');
+        tooltip.push_str(&t!("view.projectRemoteTip", url));
     }
     let mut value = serde_json::to_value(info).unwrap_or(Value::Null);
     value["view"] = line(label, if info.missing_count > 0 { "warning" } else { "accent" }, tooltip);
@@ -311,12 +325,12 @@ pub fn workspace_project(info: &WorkspaceProjectInfo) -> Value {
 // ---- project overview -------------------------------------------------------------------------
 
 /// The "local" column of a project document.
-pub fn working_text(state: &str) -> &'static str {
+pub fn working_text(state: &str) -> String {
     match state {
-        "clean" => "与最新提交一致",
-        "changed" => "有未提交修改",
-        "missing" => "文件不在原位置",
-        _ => "尚无提交",
+        "clean" => t!("view.clean"),
+        "changed" => t!("view.changed"),
+        "missing" => t!("view.missing"),
+        _ => t!("view.noCommit"),
     }
 }
 
@@ -324,13 +338,13 @@ pub fn working_text(state: &str) -> &'static str {
 pub fn remote_text(state: &RemoteState) -> Option<String> {
     state.local_tip.as_ref()?;
     Some(if state.remote_tip.is_none() {
-        "尚未推送".into()
+        t!("view.notPushed")
     } else if state.unrelated {
-        "没有共同历史".into()
+        t!("view.unrelated")
     } else if state.ahead == 0 && state.behind == 0 {
-        "已同步".into()
+        t!("view.synced")
     } else {
-        format!("领先 {} / 落后 {}", state.ahead, state.behind)
+        t!("view.aheadBehind", ahead = state.ahead, behind = state.behind)
     })
 }
 
@@ -351,28 +365,29 @@ pub fn project(overview: &ProjectView) -> Value {
         let remote = if linked { remote_text(&file.remote) } else { None };
         let tone = if file.working_state == "missing" { "warning" } else { "normal" };
         if let Some(entry) = value["files"].get_mut(index) {
-            entry["view"] = row(working_text(&file.working_state), remote.as_deref(), tone);
+            entry["view"] = row(&working_text(&file.working_state), remote.as_deref(), tone);
         }
     }
     for (index, file) in overview.incoming.iter().enumerate() {
         if let Some(entry) = value["incoming"].get_mut(index) {
-            let local = if file.blocked { "同名文件已存在" } else { "尚未获取" };
+            let local = if file.blocked { t!("view.incomingBlocked") } else { t!("view.incomingNew") };
+            let added = t!("view.incomingAdded");
             // Reads "协作者新增 · 尚未获取" as one line.
-            let mut view = row(local, Some("协作者新增"), "muted");
-            view["state"] = json!(format!("协作者新增 · {local}"));
+            let mut view = row(&local, Some(added.as_str()), "muted");
+            view["state"] = json!(format!("{added} · {local}"));
             entry["view"] = view;
         }
     }
     let name = folder_name(&overview.root);
     value["view"] = json!({
+        "title": t!("view.projectTitle", name = &name),
         "name": name,
-        "title": format!("WordGit · 项目「{name}」"),
-        "folder": format!("项目文件夹：{}", overview.root.display()),
+        "folder": t!("view.projectFolder", path = overview.root.display()),
         "remote": match overview.url.as_deref().filter(|_| linked) {
-            Some(url) => format!("远程仓库：{url}"),
-            None => "远程仓库：尚未关联（在任一稿件中点击「关联仓库」，项目内所有稿件共用）".into(),
+            Some(url) => t!("view.projectRemoteUrl", url),
+            None => t!("view.projectRemoteNone"),
         },
-        "untracked": row("尚未提交", None, "muted"),
+        "untracked": row(&t!("view.untrackedRow"), None, "muted"),
     });
     value
 }
@@ -381,20 +396,20 @@ pub fn project(overview: &ProjectView) -> Value {
 
 /// Title of the dialog for conflict `index` (0-based) of `total`.
 pub fn conflict_title(index: usize, total: usize) -> String {
-    format!("WordGit · 处理冲突 {} / {total}", index + 1)
+    t!("view.conflictTitle", index = index + 1, total)
 }
 
 /// The sentence above the two versions, quoting at most 60 characters of the original text.
 pub fn conflict_heading(original: &str) -> String {
     let original = original.split_whitespace().collect::<Vec<_>>().join(" ");
     if original.is_empty() {
-        return "双方修改了同一处。请选择这一处要保留的版本。".into();
+        return t!("view.conflictHeadingEmpty");
     }
     let mut quoted: String = original.chars().take(60).collect();
     if original.chars().count() > 60 {
         quoted.push('…');
     }
-    format!("双方修改了同一处 · 原文「{quoted}」")
+    t!("view.conflictHeading", quoted)
 }
 
 #[cfg(test)]
@@ -402,6 +417,18 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use wordgit_core::project::{IncomingFile, ProjectFileView};
+
+    #[test]
+    fn reminder_durations() {
+        assert_eq!(duration_text(30), "1 分钟");
+        assert_eq!(duration_text(45 * 60), "45 分钟");
+        assert_eq!(duration_text(2 * 3600), "2 小时");
+        assert_eq!(duration_text(2 * 3600 + 5 * 60), "2 小时 5 分钟");
+        assert_eq!(duration_text(3 * 86_400), "3 天");
+        let line = reminder(2 * 3600 + 5 * 60);
+        assert_eq!(line["label"], "距上次提交已 2 小时 5 分钟 · 建议提交");
+        assert_eq!(line["tone"], "warning");
+    }
 
     fn remote_state(url: Option<&str>, local: Option<&str>, remote_tip: Option<&str>, ahead: usize, behind: usize) -> RemoteState {
         RemoteState {

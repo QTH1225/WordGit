@@ -31,11 +31,19 @@ async function run() {
     ]);
     const calls = [];
     const scheduled = [];
+    const kernel = {updates: {beta: false}};
     const win = {
         WORDGIT_VERSION: "0.12.0", navigator: {platform: "Linux x86_64"},
         WordGit: {
             readText: name => files.get(name),
             addinFolder: () => "/addin",
+            // The Beta channel lives in the kernel's settings (settings/get, settings/set).
+            call: async (endpoint, body) => {
+                if (endpoint === "settings/set" && body.updates && typeof body.updates.beta === "boolean")
+                    kernel.updates.beta = body.updates.beta;
+                else assert.equal(endpoint, "settings/get");
+                return JSON.parse(JSON.stringify(kernel));
+            },
             dialog: async (page, title, width, height, data, modal) => {
                 assert.equal(page, "update");
                 assert.equal(modal, false);
@@ -60,7 +68,18 @@ async function run() {
     };
     inject();
     const wg = win.WordGit;
-    assert.equal(wg.updatePreferences().beta, false);
+    // A Beta flag kept locally by older versions moves to the kernel once and leaves the file.
+    files.set(prefsPath, '{"beta":true,"ignoredVersion":""}');
+    assert.equal(wg.updatePreferences().legacyBeta, true);
+    assert.equal((await wg.migrateUpdateBeta({updates: {beta: false}})).updates.beta, true);
+    assert.equal(kernel.updates.beta, true);
+    assert.equal(wg.updatePreferences().legacyBeta, null);
+    assert.equal(JSON.parse(files.get(prefsPath)).beta, undefined);
+    const untouched = {updates: {beta: true}};
+    assert.equal(await wg.migrateUpdateBeta(untouched), untouched, "Nothing to migrate keeps the settings");
+    kernel.updates.beta = false;
+    files.set(prefsPath, '{"shown":["0.12.1-beta.10"]}');
+    assert.equal(await wg.updateBeta(), false);
     assert.equal((await wg.checkUpdates(false)).version, undefined);
     let result = await wg.checkUpdates(true);
     assert.equal(result.version, "0.12.1-beta.10");
@@ -90,7 +109,7 @@ async function run() {
     win.WORDGIT_VERSION = "0.12.1-beta.11";
     assert.equal((await wg.checkUpdates(true)).version, undefined);
     win.WORDGIT_VERSION = "0.12.0";
-    wg.setUpdateBeta(true);
+    assert.equal(await wg.setUpdateBeta(true), true);
     wg.scheduleUpdateCheck();
     wg.scheduleUpdateCheck();
     assert.equal(scheduled.length, 1);
@@ -98,8 +117,8 @@ async function run() {
     assert.equal(calls.length, 1);
     wg.scheduleUpdateCheck();
     assert.equal(scheduled.length, 0);
-    inject(); // Simulate restarting WPS with its persisted preferences.
-    assert.equal(wg.updatePreferences().beta, true);
+    inject(); // Simulate restarting WPS; the kernel keeps the Beta choice.
+    assert.equal(await wg.updateBeta(), true);
     wg.scheduleUpdateCheck();
     await scheduled.shift()();
     assert.equal(calls.length, 2, "A reminder without a choice disappeared on the next launch");
@@ -125,20 +144,23 @@ async function run() {
     await wg.showUpdates();
     await scheduled.shift()();
     assert.equal(calls.length, 5, "A manual check must not be followed by a duplicate automatic popup");
-    let requested = 0;
+    let requested = 0, started = 0;
     const ribbon = { WordGit: {
-        app: () => ({}), showNotices: () => {}, showPane: () => {}, showUpdates: () => {},
+        app: () => ({}), startup: () => { started++; }, showPane: () => {}, showUpdates: () => {},
         scheduleUpdateCheck: () => { requested++; }
     } };
     for (const file of ["../js/ribbon-buttons.js", "../js/ribbon.js"])
-        vm.runInNewContext(fs.readFileSync(path.join(__dirname, file), "utf8"), {window: ribbon, setTimeout: () => {}});
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, file), "utf8"), {window: ribbon, setTimeout: fn => fn()});
     ribbon.OnAddinLoad({});
+    assert.equal(started, 1, "Loading the add-in reads the kernel settings (language) and notices");
     assert.equal(requested, 0);
     ribbon.OnAction({Id: "WordGitUpdates"});
     assert.equal(requested, 0, "An id without a ribbon button does nothing");
     ribbon.OnAction({Id: "WordGitHistory"});
     assert.equal(requested, 1);
     assert.equal(ribbon.GetImage({Id: "WordGitHistory"}), "images/graph.svg");
-    console.log("PASS: WPS stable/Beta ordering, downloads, later and ignore choices, higher releases and manual checks");
+    assert.equal(ribbon.WordGit.ribbonButtons.WordGitSettings.action, "settings");
+    assert.equal(ribbon.GetImage({Id: "WordGitSettings"}), "images/settings.svg");
+    console.log("PASS: WPS stable/Beta ordering, kernel Beta setting and its migration, downloads, later and ignore choices, higher releases and manual checks");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

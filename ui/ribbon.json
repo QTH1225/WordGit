@@ -1,81 +1,56 @@
 {
-  "$comment": "WordGit 功能区的唯一来源。改动后运行 node scripts/generate-ui.js，生成 src/RibbonMarkup.g.cs（Word）、addin-wps/ribbon.xml 与 addin-wps/js/ribbon-buttons.js（WPS）。size 省略时为 large（大图标，四字标签用 \\n 断行），normal 为紧凑小按钮（单行标签）。word.onAction 是 Connect 的 COM 回调名，wps.action 是 WordGit（WG）上的函数名，icon 对应 addin-wps/images/<icon>.svg 与 Word 的 RibbonIcons 绘制名称。",
+  "$comment": "WordGit 功能区的唯一来源（结构）。文字在 i18n/<语言>/ui.json：分组标签为 ribbonGroup.<名称>，按钮标签与提示为 ribbon.<名称> / ribbonTip.<名称>，<名称> 由 id 去掉 WordGit 前缀并首字母小写得到（WordGitCommit → ribbon.commit）。改动后运行 node scripts/generate-ui.js，生成 src/RibbonMarkup.g.cs（Word）、addin-wps/ribbon.xml、addin-wps/ribbon.<语言>.xml 与 addin-wps/js/ribbon-buttons.js（WPS）。size 省略时为 large（大图标，中文四字标签用 \\n 断行），normal 为紧凑小按钮（单行标签）。word.onAction 是 Connect 的 COM 回调名，wps.action 是 WordGit（WG）上的函数名，icon 对应 addin-wps/images/<icon>.svg 与 Word 的 RibbonIcons 绘制名称。",
   "tab": { "id": "WordGitTab", "label": "WordGit" },
   "groups": [
     {
       "id": "WordGitVersions",
-      "label": "提交与审阅",
       "buttons": [
-        { "id": "WordGitCommit", "icon": "commit", "label": "提交\n版本", "supertip": "保存当前文档并创建本地提交。",
-          "word": { "onAction": "OnCommit" }, "wps": { "action": "commit" } },
-        { "id": "WordGitHistory", "icon": "graph", "label": "提交图", "supertip": "在右侧查看批注、修订、分支和提交记录，预览或对比历史版本。",
-          "word": { "onAction": "OnHistory" }, "wps": { "action": "showPane" } },
-        { "id": "WordGitImportReview", "icon": "review", "label": "返稿\n合并", "supertip": "选择送审版本和返稿文件，生成修订合并稿，可选择将原始返稿保存为独立分支。",
-          "word": { "onAction": "OnImportReview" }, "wps": { "action": "importReview" } },
-        { "id": "WordGitCompare", "icon": "compare", "label": "对比\n版本", "supertip": "选一版与当前稿对比，或多选两版对比。",
-          "word": { "onAction": "OnCompare" }, "wps": { "action": "compareVersions" } }
+        { "id": "WordGitCommit", "icon": "commit", "word": { "onAction": "OnCommit" }, "wps": { "action": "commit" } },
+        { "id": "WordGitHistory", "icon": "graph", "word": { "onAction": "OnHistory" }, "wps": { "action": "showPane" } },
+        { "id": "WordGitImportReview", "icon": "review", "word": { "onAction": "OnImportReview" }, "wps": { "action": "importReview" } },
+        { "id": "WordGitCompare", "icon": "compare", "word": { "onAction": "OnCompare" }, "wps": { "action": "compareVersions" } }
       ]
     },
     {
       "id": "WordGitBranches",
-      "label": "分支",
       "buttons": [
-        { "id": "WordGitCreateBranch", "icon": "branch-new", "label": "新建\n分支", "supertip": "选择起始版本并输入新分支名称。",
-          "word": { "onAction": "OnCreateBranch" }, "wps": { "action": "createBranch" } },
-        { "id": "WordGitSwitchBranch", "size": "normal", "icon": "branch-switch", "label": "切换分支", "supertip": "将当前稿切换到另一个本地分支的版本。",
-          "word": { "onAction": "OnSwitchBranch" }, "wps": { "action": "switchBranch" } },
-        { "id": "WordGitMergeBranch", "size": "normal", "icon": "merge", "label": "合并分支", "supertip": "将所选分支合入当前分支，先审阅修订。",
-          "word": { "onAction": "OnMergeBranch" }, "wps": { "action": "mergeBranch" } },
-        { "id": "WordGitDeleteBranch", "size": "normal", "icon": "branch-delete", "label": "删除分支", "supertip": "删除已经合入当前分支的其他本地分支。",
-          "word": { "onAction": "OnDeleteBranch" }, "wps": { "action": "deleteBranch" } }
+        { "id": "WordGitCreateBranch", "icon": "branch-new", "word": { "onAction": "OnCreateBranch" }, "wps": { "action": "createBranch" } },
+        { "id": "WordGitSwitchBranch", "size": "normal", "icon": "branch-switch", "word": { "onAction": "OnSwitchBranch" }, "wps": { "action": "switchBranch" } },
+        { "id": "WordGitMergeBranch", "size": "normal", "icon": "merge", "word": { "onAction": "OnMergeBranch" }, "wps": { "action": "mergeBranch" } },
+        { "id": "WordGitDeleteBranch", "size": "normal", "icon": "branch-delete", "word": { "onAction": "OnDeleteBranch" }, "wps": { "action": "deleteBranch" } }
       ]
     },
     {
       "id": "WordGitRetrieve",
-      "label": "历史旧版",
       "buttons": [
-        { "id": "WordGitPreview", "size": "normal", "icon": "preview", "label": "预览版本", "supertip": "选一个历史版本，只读打开。",
-          "word": { "onAction": "OnPreview" }, "wps": { "action": "preview" } },
-        { "id": "WordGitExport", "size": "normal", "icon": "export", "label": "另存旧版", "supertip": "将所选版本另存为新的 DOCX 文档。",
-          "word": { "onAction": "OnExport" }, "wps": { "action": "exportVersion" } },
-        { "id": "WordGitRestore", "size": "normal", "icon": "restore", "label": "恢复旧版", "supertip": "先保存当前稿，再恢复所选版本，并记录一次新提交。",
-          "word": { "onAction": "OnRestore" }, "wps": { "action": "restoreVersion" } }
+        { "id": "WordGitPreview", "size": "normal", "icon": "preview", "word": { "onAction": "OnPreview" }, "wps": { "action": "preview" } },
+        { "id": "WordGitExport", "size": "normal", "icon": "export", "word": { "onAction": "OnExport" }, "wps": { "action": "exportVersion" } },
+        { "id": "WordGitRestore", "size": "normal", "icon": "restore", "word": { "onAction": "OnRestore" }, "wps": { "action": "restoreVersion" } }
       ]
     },
     {
       "id": "WordGitWorkspaceGroup",
-      "label": "项目管理",
+      "labelKey": "workspace",
       "buttons": [
-        { "id": "WordGitWorkspace", "icon": "workspace", "label": "项目\n侧栏", "supertip": "在左侧浏览项目目录和已打开的文档。",
-          "word": { "onAction": "OnWorkspace" }, "wps": { "action": "showWorkspacePane" } },
-        { "id": "WordGitProject", "icon": "project", "label": "项目\n概览", "supertip": "设为 WordGit 项目，或查看稿件版本状态并同步整个项目。",
-          "word": { "onAction": "OnProject" }, "wps": { "action": "project" } }
+        { "id": "WordGitWorkspace", "icon": "workspace", "word": { "onAction": "OnWorkspace" }, "wps": { "action": "showWorkspacePane" } },
+        { "id": "WordGitProject", "icon": "project", "word": { "onAction": "OnProject" }, "wps": { "action": "project" } }
       ]
     },
     {
       "id": "WordGitRemote",
-      "label": "远程协作",
       "buttons": [
-        { "id": "WordGitPullRemote", "icon": "pull", "label": "拉取", "supertip": "获取后更新当前稿；双方有修改时生成修订合并稿。",
-          "word": { "onAction": "OnPullRemote" }, "wps": { "action": "pullRemote" } },
-        { "id": "WordGitPushRemote", "icon": "push", "label": "推送", "supertip": "推送当前分支已经提交的版本。服务器拒绝非快进更新时请先拉取。",
-          "word": { "onAction": "OnPushRemote" }, "wps": { "action": "pushRemote" } },
-        { "id": "WordGitFetchRemote", "size": "normal", "icon": "fetch", "label": "获取", "supertip": "下载远程提交和分支，不改动当前文档。",
-          "word": { "onAction": "OnFetchRemote" }, "wps": { "action": "fetchRemote" } },
-        { "id": "WordGitLinkRemote", "size": "normal", "icon": "link", "label": "关联仓库", "supertip": "为当前稿件（在项目中时为整个项目）关联 GitHub、Gitee 或自建 Git 服务器上的仓库并获取远程历史。",
-          "word": { "onAction": "OnLinkRemote" }, "wps": { "action": "linkRemote" } },
-        { "id": "WordGitCloneRemote", "size": "normal", "icon": "clone", "label": "克隆仓库", "supertip": "把远程 WordGit 仓库克隆到所选文件夹：项目还原全部稿件和目录结构，单份稿件还原为一个 DOCX。",
-          "word": { "onAction": "OnCloneRemote" }, "wps": { "action": "cloneRemote" } }
+        { "id": "WordGitPullRemote", "icon": "pull", "word": { "onAction": "OnPullRemote" }, "wps": { "action": "pullRemote" } },
+        { "id": "WordGitPushRemote", "icon": "push", "word": { "onAction": "OnPushRemote" }, "wps": { "action": "pushRemote" } },
+        { "id": "WordGitFetchRemote", "size": "normal", "icon": "fetch", "word": { "onAction": "OnFetchRemote" }, "wps": { "action": "fetchRemote" } },
+        { "id": "WordGitLinkRemote", "size": "normal", "icon": "link", "word": { "onAction": "OnLinkRemote" }, "wps": { "action": "linkRemote" } },
+        { "id": "WordGitCloneRemote", "size": "normal", "icon": "clone", "word": { "onAction": "OnCloneRemote" }, "wps": { "action": "cloneRemote" } }
       ]
     },
     {
       "id": "WordGitInformation",
-      "label": "设置与关于",
       "buttons": [
-        { "id": "WordGitAbout", "icon": "about", "label": "WordGit {version}", "supertip": "查看版本、检查更新、诊断信息、作者和项目链接。",
-          "word": { "onAction": "OnAbout", "getEnabled": "OnWordGitTabShown" }, "wps": { "action": "about" } },
-        { "id": "WordGitDataDirectory", "icon": "storage", "label": "数据\n目录", "supertip": "查看或更改提交历史的存放目录。",
-          "word": { "onAction": "OnDataDirectory" }, "wps": { "action": "dataDirectory" } }
+        { "id": "WordGitAbout", "icon": "about", "word": { "onAction": "OnAbout", "getEnabled": "OnWordGitTabShown" }, "wps": { "action": "about" } },
+        { "id": "WordGitSettings", "icon": "settings", "word": { "onAction": "OnSettings" }, "wps": { "action": "settings" } }
       ]
     }
   ]

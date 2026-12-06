@@ -22,7 +22,9 @@ const MAX_SECTION_STATS: usize = 12;
 const MAX_COMMENTS_REPORTED: usize = 20;
 const MAX_COMMENT_SNIPPET_CHARS: usize = 80;
 /// Label for paragraphs that come before the document's first heading.
-const LEADING_SECTION: &str = "开头（首个标题之前）";
+fn leading_section() -> String {
+    t!("diff.leadingSection")
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paragraph {
@@ -111,7 +113,7 @@ impl DiffSummary {
             comments_added: Vec::new(),
             comments_removed: Vec::new(),
             comments_resolved: Vec::new(),
-            diff_text: "文件内容与最新提交一致，没有检测到改动。".into(),
+            diff_text: t!("diff.unchanged"),
             suggested_subject: String::new(),
             suggested_body: String::new(),
         }
@@ -135,7 +137,7 @@ pub fn diff_files(base: Option<&Path>, revised: &Path, bytes_identical: bool) ->
 pub fn extract_document(path: &Path) -> Result<DocContent> {
     let mut file = File::open(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            Error::invalid(format!("找不到文件：{}", path.display()))
+            Error::invalid(t!("fsutil.notFound", path = path.display()))
         } else {
             Error::Io(error)
         }
@@ -143,7 +145,7 @@ pub fn extract_document(path: &Path) -> Result<DocContent> {
     let mut header = [0u8; 8];
     let read = read_prefix(&mut file, &mut header)?;
     if read == header.len() && docx::is_encrypted(&header) {
-        return Err(Error::data("文档已加密或受密码保护，无法提取改动摘要。"));
+        return Err(Error::data(t!("diff.encrypted")));
     }
     file.seek(SeekFrom::Start(0))?;
     if read >= 4 && header[0] == 0x50 && header[1] == 0x4b {
@@ -152,13 +154,13 @@ pub fn extract_document(path: &Path) -> Result<DocContent> {
     if looks_like_xml(&header[..read]) {
         let len = file.metadata().map(|m| m.len()).unwrap_or(0);
         if len > MAX_FLAT_OPC_BYTES {
-            return Err(Error::data("未保存文档的临时快照过大，请先保存文档后再生成摘要。"));
+            return Err(Error::data(t!("diff.snapshotTooLarge")));
         }
         let mut text = String::new();
         file.read_to_string(&mut text)?;
         return extract_from_flat_opc(&text);
     }
-    Err(Error::data("文件不是可读取的 Word .docx 或快照文件。"))
+    Err(Error::data(t!("diff.notDocxOrSnapshot")))
 }
 
 fn read_prefix<R: Read>(reader: &mut R, buffer: &mut [u8]) -> std::io::Result<usize> {
@@ -189,17 +191,17 @@ pub fn extract_from_bytes(bytes: &[u8]) -> Result<DocContent> {
     if bytes.len() >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b {
         extract_from_zip(&mut Cursor::new(bytes))
     } else if looks_like_xml(&bytes[..bytes.len().min(16)]) {
-        let text = std::str::from_utf8(bytes).map_err(|_| Error::data("快照文件编码无效。"))?;
+        let text = std::str::from_utf8(bytes).map_err(|_| Error::data(t!("diff.badSnapshotEncoding")))?;
         extract_from_flat_opc(text)
     } else {
-        Err(Error::data("文件不是可读取的 Word .docx。"))
+        Err(Error::data(t!("docx.notDocx")))
     }
 }
 
 // ---- ZIP parts ---------------------------------------------------------------------------------
 
 fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
-    let entries = read_central_directory(stream).map_err(|_| Error::data("文件不是可读取的 Word .docx。"))?;
+    let entries = read_central_directory(stream).map_err(|_| Error::data(t!("docx.notDocx")))?;
     let mut document_xml: Option<String> = None;
     let mut styles_xml: Option<String> = None;
     let mut comments_xml: Option<String> = None;
@@ -229,7 +231,7 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
         }
     }
 
-    let document_xml = document_xml.ok_or_else(|| Error::data("文档缺少正文部件 word/document.xml。"))?;
+    let document_xml = document_xml.ok_or_else(|| Error::data(t!("diff.noDocumentPart")))?;
     let heading_styles = styles_xml.as_deref().map(parse_heading_styles).unwrap_or_default();
     let (paragraphs, tables, equations) = parse_document_xml(&document_xml, &heading_styles);
     let comments = comments_xml
@@ -241,9 +243,9 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
 
 fn read_zip_member<R: Read + Seek>(stream: &mut R, entry: &ZipCentralEntry, max_bytes: usize) -> Result<Vec<u8>> {
     if entry.uncompressed_size > max_bytes as u64 {
-        return Err(Error::data("文档正文 XML 过大，无法生成摘要。"));
+        return Err(Error::data(t!("diff.bodyTooLarge")));
     }
-    seek_to_data(stream, entry).map_err(|_| Error::data("DOCX 部件头损坏。"))?;
+    seek_to_data(stream, entry).map_err(|_| Error::data(t!("diff.badPartHeader")))?;
     let mut compressed = vec![0u8; entry.compressed_size as usize];
     stream.read_exact(&mut compressed)?;
     match entry.method {
@@ -253,11 +255,11 @@ fn read_zip_member<R: Read + Seek>(stream: &mut R, entry: &ZipCentralEntry, max_
             let mut out = Vec::with_capacity((entry.uncompressed_size as usize).min(max_bytes));
             decoder.read_to_end(&mut out)?;
             if out.len() > max_bytes {
-                return Err(Error::data("文档正文 XML 解压后过大，无法生成摘要。"));
+                return Err(Error::data(t!("diff.bodyTooLargeUnpacked")));
             }
             Ok(out)
         }
-        _ => Err(Error::data("不支持的 DOCX 压缩方式。")),
+        _ => Err(Error::data(t!("diff.unsupportedMethod"))),
     }
 }
 
@@ -299,7 +301,7 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
     let document_xml = match document_xml {
         Some(doc) => doc,
         None if xml.contains("<w:document") => xml,
-        None => return Err(Error::data("快照文件缺少正文内容。")),
+        None => return Err(Error::data(t!("diff.snapshotNoBody"))),
     };
     let heading_styles = styles_xml.map(parse_heading_styles).unwrap_or_default();
     let (paragraphs, tables, equations) = parse_document_xml(document_xml, &heading_styles);
@@ -777,7 +779,7 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
                 changed_sections.push(sec.clone());
             }
         }
-        let title = section.clone().unwrap_or_else(|| LEADING_SECTION.to_string());
+        let title = section.clone().unwrap_or_else(leading_section);
         let index = match sections.iter().position(|s| s.title == title) {
             Some(index) => Some(index),
             None if sections.len() < MAX_SECTION_STATS => {
@@ -845,13 +847,13 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
     );
 
     let diff_text = if format_only {
-        "正文文字、图片、表格与批注均未变化，仅调整格式、样式或排版。".into()
+        t!("diff.formatOnly")
     } else {
         build_diff_text(&changed_sections, &stats_line, &comment_changes, &hunks)
     };
 
     let (suggested_subject, suggested_body) = if format_only {
-        ("调整格式与排版".into(), "正文文字与图表数量未变化，仅调整样式、排版或文档属性。".into())
+        (t!("diff.formatSubject"), t!("diff.formatBody"))
     } else {
         build_local_suggestion(
             &changed_sections,
@@ -955,44 +957,50 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         .collect();
 
     let mut diff_text = String::new();
-    diff_text.push_str("[首次提交 / 初始版本]\n");
-    diff_text.push_str(&format!(
-        "统计：{} 个段落，{} 张图片，{} 个表格，{} 处公式，{} 条批注\n",
-        doc.paragraphs.len(),
-        doc.media.len(),
-        doc.tables,
-        doc.equations,
-        doc.comments.len()
+    diff_text.push_str(&t!("diff.initialHeader"));
+    diff_text.push('\n');
+    diff_text.push_str(&t!(
+        "diff.initialStats",
+        paragraphs = doc.paragraphs.len(),
+        pictures = doc.media.len(),
+        tables = doc.tables,
+        equations = doc.equations,
+        comments = doc.comments.len()
     ));
+    diff_text.push('\n');
     if !headings.is_empty() {
-        diff_text.push_str("目录结构：\n");
+        diff_text.push_str(&t!("diff.outline"));
+        diff_text.push('\n');
         for h in &headings {
             diff_text.push_str("- ");
             diff_text.push_str(h);
             diff_text.push('\n');
         }
     }
-    diff_text.push_str("正文节选：\n");
+    diff_text.push_str(&t!("diff.excerpt"));
+    diff_text.push('\n');
     let mut used = diff_text.chars().count();
     for para in doc.paragraphs.iter().take(16) {
         let snippet = truncate_chars(&para.text, MAX_PARAGRAPH_SNIPPET_CHARS);
         let line = if para.heading { format!("## {snippet}\n") } else { format!("{snippet}\n") };
         let line_chars = line.chars().count();
         if used + line_chars > MAX_DIFF_TEXT_CHARS {
-            diff_text.push_str("…（其余正文已省略）");
+            diff_text.push_str(&t!("diff.excerptOmitted"));
             break;
         }
         diff_text.push_str(&line);
         used += line_chars;
     }
 
-    let suggested_subject = "文档初始化".to_string();
+    let suggested_subject = t!("diff.initialSubject");
+    let list_separator = t!("diff.listSeparator");
+    let excerpt_separator = t!("diff.excerptSeparator");
     let mut body_parts = Vec::new();
     if headings.len() == 1 {
-        body_parts.push(format!("- 文档主题：{}", headings[0]));
+        body_parts.push(t!("diff.topic", topic = headings[0]));
     } else if headings.len() > 1 {
         let outline: Vec<&str> = headings.iter().take(6).map(String::as_str).collect();
-        body_parts.push(format!("- 主要章节：{}", outline.join("、")));
+        body_parts.push(t!("diff.mainSections", sections = outline.join(&list_separator)));
     }
 
     let excerpts: Vec<String> = doc
@@ -1003,29 +1011,29 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         .take(3)
         .collect();
     if !excerpts.is_empty() {
-        body_parts.push(format!("- 内容概要：{}", truncate_chars(&excerpts.join("；"), 180)));
+        body_parts.push(t!("diff.contentSummary", summary = truncate_chars(&excerpts.join(&excerpt_separator), 180)));
     } else if headings.is_empty() && !doc.paragraphs.is_empty() {
         let fallback: Vec<String> = doc.paragraphs.iter().map(|p| truncate_chars(&p.text, 68)).take(2).collect();
-        body_parts.push(format!("- 内容概要：{}", truncate_chars(&fallback.join("；"), 180)));
+        body_parts.push(t!("diff.contentSummary", summary = truncate_chars(&fallback.join(&excerpt_separator), 180)));
     }
 
     if doc.paragraphs.is_empty() && doc.media.is_empty() && doc.tables == 0 && doc.equations == 0 && doc.comments.is_empty() {
-        body_parts.push("- 空白文档初始化。".into());
+        body_parts.push(t!("diff.blankInitial"));
     } else {
-        let mut counts = vec![format!("{} 个段落", doc.paragraphs.len())];
+        let mut counts = vec![t!("diff.countParagraphs", n = doc.paragraphs.len())];
         if !doc.media.is_empty() {
-            counts.push(format!("{} 张图片", doc.media.len()));
+            counts.push(t!("diff.countPictures", n = doc.media.len()));
         }
         if doc.tables > 0 {
-            counts.push(format!("{} 个表格", doc.tables));
+            counts.push(t!("diff.countTables", n = doc.tables));
         }
         if doc.equations > 0 {
-            counts.push(format!("{} 处公式", doc.equations));
+            counts.push(t!("diff.countEquations", n = doc.equations));
         }
         if !doc.comments.is_empty() {
-            counts.push(format!("{} 条批注", doc.comments.len()));
+            counts.push(t!("diff.countComments", n = doc.comments.len()));
         }
-        body_parts.push(format!("- 文档概览：含 {}", counts.join("、")));
+        body_parts.push(t!("diff.overview", counts = counts.join(&list_separator)));
     }
 
     DiffSummary {
@@ -1078,52 +1086,54 @@ fn format_stats_line(
 ) -> String {
     let mut parts = Vec::new();
     if modified > 0 {
-        parts.push(format!("修改 {modified} 段"));
+        parts.push(t!("diff.statModified", n = modified));
     }
     if added > 0 {
-        parts.push(format!("新增 {added} 段"));
+        parts.push(t!("diff.statAdded", n = added));
     }
     if removed > 0 {
-        parts.push(format!("删除 {removed} 段"));
+        parts.push(t!("diff.statRemoved", n = removed));
     }
     if media_added > 0 {
-        parts.push(format!("新增 {media_added} 张图片"));
+        parts.push(t!("diff.statPicturesAdded", n = media_added));
     }
     if media_removed > 0 {
-        parts.push(format!("移除 {media_removed} 张图片"));
+        parts.push(t!("diff.statPicturesRemoved", n = media_removed));
     }
     if media_modified > 0 {
-        parts.push(format!("替换 {media_modified} 张图片"));
+        parts.push(t!("diff.statPicturesReplaced", n = media_modified));
     }
     if tables_delta > 0 {
-        parts.push(format!("新增 {tables_delta} 个表格"));
+        parts.push(t!("diff.statTablesAdded", n = tables_delta));
     } else if tables_delta < 0 {
-        parts.push(format!("删除 {} 个表格", -tables_delta));
+        parts.push(t!("diff.statTablesRemoved", n = -tables_delta));
     }
     if equations_delta > 0 {
-        parts.push(format!("新增 {equations_delta} 处公式"));
+        parts.push(t!("diff.statEquationsAdded", n = equations_delta));
     } else if equations_delta < 0 {
-        parts.push(format!("删除 {} 处公式", -equations_delta));
+        parts.push(t!("diff.statEquationsRemoved", n = -equations_delta));
     }
     if !comments.added.is_empty() {
-        parts.push(format!("新增 {} 条批注", comments.added.len()));
+        parts.push(t!("diff.statCommentsAdded", n = comments.added.len()));
     }
     if !comments.resolved.is_empty() {
-        parts.push(format!("解决 {} 条批注", comments.resolved.len()));
+        parts.push(t!("diff.statCommentsResolved", n = comments.resolved.len()));
     }
     if !comments.removed.is_empty() {
-        parts.push(format!("删除 {} 条批注", comments.removed.len()));
+        parts.push(t!("diff.statCommentsRemoved", n = comments.removed.len()));
     }
-    parts.join("，")
+    parts.join(&t!("diff.separator"))
 }
 
-/// Lists comment changes as `+ 作者：内容` (added), `✓` (resolved) and `- ` (removed).
+/// Lists comment changes as `+ author: text` (added), `✓` (resolved) and `- ` (removed).
 fn comment_lines(comments: &CommentChanges) -> String {
     let mut out = String::new();
+    let anonymous = t!("diff.anonymous");
     for (mark, list) in [("+", &comments.added), ("✓", &comments.resolved), ("-", &comments.removed)] {
         for change in list.iter().take(8) {
-            let author = if change.author.is_empty() { "未署名" } else { change.author.as_str() };
-            out.push_str(&format!("{mark} {author}：{}\n", change.text));
+            let author = if change.author.is_empty() { anonymous.as_str() } else { change.author.as_str() };
+            out.push_str(&t!("diff.commentLine", mark, author, text = change.text));
+            out.push('\n');
         }
     }
     out
@@ -1137,17 +1147,17 @@ fn build_diff_text(
 ) -> String {
     let mut out = String::new();
     if !stats_line.is_empty() {
-        out.push_str("改动统计：");
-        out.push_str(stats_line);
+        out.push_str(&t!("diff.statsLabel", stats = stats_line));
         out.push('\n');
     }
     if !changed_sections.is_empty() {
-        out.push_str("涉及章节：");
-        out.push_str(&changed_sections.join("、"));
+        out.push_str(&t!("diff.sectionsLabel", sections = changed_sections.join(&t!("diff.listSeparator"))));
         out.push('\n');
     }
     if !comments.is_empty() {
-        out.push_str("\n## 批注\n");
+        out.push_str("\n## ");
+        out.push_str(&t!("diff.commentsHeading"));
+        out.push('\n');
         out.push_str(&comment_lines(comments));
     }
     let mut used = out.chars().count();
@@ -1183,7 +1193,8 @@ fn build_diff_text(
         used += block_chars;
     }
     if omitted > 0 {
-        out.push_str(&format!("\n…（其余 {omitted} 处段落变更已省略）"));
+        out.push('\n');
+        out.push_str(&t!("diff.hunksOmitted", n = omitted));
     }
     out.trim().to_string()
 }
@@ -1204,72 +1215,73 @@ fn build_local_suggestion(
     stats_line: &str,
 ) -> (String, String) {
     let verb = if added > 0 && modified == 0 && removed == 0 {
-        "补充"
+        t!("diff.verbAdd")
     } else if removed > 0 && modified == 0 && added == 0 {
-        "精简"
+        t!("diff.verbTrim")
     } else {
-        "更新"
+        t!("diff.verbUpdate")
     };
+    let separator = t!("diff.separator");
 
     let subject = if !changed_sections.is_empty() {
-        let shown: Vec<String> = changed_sections
-            .iter()
-            .take(2)
-            .map(|s| format!("「{}」", truncate_chars(s, 14)))
-            .collect();
+        let shown = match changed_sections {
+            [only] => t!("diff.oneSection", name = truncate_chars(only, 14)),
+            [first, second, ..] => t!("diff.twoSections", first = truncate_chars(first, 14), second = truncate_chars(second, 14)),
+            [] => String::new(),
+        };
         let suffix = if changed_sections.len() > 2 {
-            format!("等 {} 节", changed_sections.len())
+            t!("diff.moreSections", n = changed_sections.len())
         } else {
             String::new()
         };
         let extra = if media_added > 0 && modified == 0 && added == 0 {
-            format!("（新增 {media_added} 张图片）")
+            t!("diff.picturesAddedNote", n = media_added)
         } else {
             String::new()
         };
-        format!("{verb}{}{suffix}{extra}", shown.join(""))
+        format!("{}{suffix}{extra}", t!("diff.sectionSubject", verb, sections = shown))
     } else if modified == 0 && added == 0 && removed == 0 {
         if media_added > 0 || media_removed > 0 || media_modified > 0 {
-            "更新文档图片".into()
+            t!("diff.subjectPictures")
         } else if !comments.is_empty() {
             let mut parts = Vec::new();
             if !comments.added.is_empty() {
-                parts.push(format!("新增 {} 条", comments.added.len()));
+                parts.push(t!("diff.commentsAddedShort", n = comments.added.len()));
             }
             if !comments.resolved.is_empty() {
-                parts.push(format!("解决 {} 条", comments.resolved.len()));
+                parts.push(t!("diff.commentsResolvedShort", n = comments.resolved.len()));
             }
             if !comments.removed.is_empty() {
-                parts.push(format!("删除 {} 条", comments.removed.len()));
+                parts.push(t!("diff.commentsRemovedShort", n = comments.removed.len()));
             }
-            format!("处理批注（{}）", parts.join("，"))
+            t!("diff.subjectComments", parts = parts.join(&separator))
         } else if tables_delta != 0 {
-            "调整文档表格".into()
+            t!("diff.subjectTables")
         } else if equations_delta != 0 {
-            "更新文档公式".into()
+            t!("diff.subjectEquations")
         } else {
-            "更新文档内容".into()
+            t!("diff.subjectContent")
         }
     } else if let Some(first_added) = hunks.iter().find_map(|(_, _, ins)| ins.first().copied()) {
         if modified + added + removed <= 2 {
-            format!("{verb}：{}", truncate_chars(first_added, 24))
+            t!("diff.subjectFirstAdded", verb, text = truncate_chars(first_added, 24))
         } else {
-            format!("更新正文（{stats_line}）")
+            t!("diff.subjectStats", stats = stats_line)
         }
     } else {
-        format!("更新正文（{stats_line}）")
+        t!("diff.subjectStats", stats = stats_line)
     };
 
     let mut body = Vec::new();
     if !changed_sections.is_empty() {
-        body.push(format!("- 涉及章节：{}", changed_sections.join("、")));
+        body.push(t!("diff.bodySections", sections = changed_sections.join(&t!("diff.listSeparator"))));
     }
     if !stats_line.is_empty() {
-        body.push(format!("- 变更概览：{stats_line}"));
+        body.push(t!("diff.bodyStats", stats = stats_line));
     }
     if let Some(first) = comments.resolved.first().or_else(|| comments.added.first()) {
-        let verb = if comments.resolved.is_empty() { "新增批注" } else { "已解决批注" };
-        body.push(format!("- {verb}：{}", truncate_chars(&first.text, 40)));
+        let text = truncate_chars(&first.text, 40);
+        body.push(if comments.resolved.is_empty() { t!("diff.bodyCommentAdded", text) } else { t!("diff.bodyCommentResolved", text) });
     }
     (truncate_chars(&subject, 52), body.join("\n"))
 }
@@ -1654,7 +1666,7 @@ mod tests {
         assert_eq!(
             summary.sections,
             vec![
-                SectionChange { title: LEADING_SECTION.into(), added: 0, removed: 0, modified: 1 },
+                SectionChange { title: leading_section(), added: 0, removed: 0, modified: 1 },
                 SectionChange { title: "1 引言".into(), added: 1, removed: 0, modified: 0 },
             ]
         );

@@ -272,9 +272,18 @@ namespace WordGit
             }
         }
 
+        private static AppSettings DemoSettings()
+        {
+            return new AppSettings
+            {
+                Languages = new[] { "zh-CN", "en" }, AuthorName = "张三", AuthorEmail = "zhang@example.com",
+                AiBaseUrl = "https://api.deepseek.com/v1", AiModel = "deepseek-chat", HasApiKey = true, ReminderMinutes = 60
+            };
+        }
+
         private static void VerifyAiSettingsAndDiffDialogs(string output)
         {
-            using (var dialog = new AiSettingsDialog(new AiCommitSettings { BaseUrl = "https://api.deepseek.com/v1", Model = "deepseek-chat", ApiKey = "sk-demo", Style = "detailed" }))
+            using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
             {
                 Render(dialog, Path.Combine(output, "ai-settings.png"));
                 VerifyNoOverlap(dialog);
@@ -294,11 +303,46 @@ namespace WordGit
                 var keyBox = Named<TextBox>(dialog, "apiKey");
                 var showCheck = Named<CheckBox>(dialog, "showApiKey");
                 if (!keyBox.UseSystemPasswordChar) throw new InvalidOperationException("API Key must be masked by default");
+                if (keyBox.Text.Length != 0 || !Named<Label>(dialog, "apiKeyKept").Visible)
+                    throw new InvalidOperationException("A stored API key must not be shown, only noted as kept");
                 showCheck.Checked = true;
                 if (keyBox.UseSystemPasswordChar) throw new InvalidOperationException("Show key checkbox did not reveal the API Key");
+
+                // Saving without typing a key keeps the stored one (no apiKey in the patch).
+                Dictionary<string, object> sent = null;
+                dialog.SaveSettings = patch => { sent = patch; return DemoSettings(); };
+                if (!dialog.Accept() || sent == null || ((Dictionary<string, object>)sent["ai"]).ContainsKey("apiKey") ||
+                    (string)((Dictionary<string, object>)sent["author"])["email"] != "zhang@example.com" || (string)sent["language"] != "auto")
+                    throw new InvalidOperationException("Settings dialog did not build the expected patch");
+            }
+            using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
+            {
+                dialog.Show();
+                Application.DoEvents();
                 Named<Button>(dialog, "clearAiSettings").PerformClick();
-                if (dialog.DialogResult != DialogResult.OK || !dialog.Cleared)
-                    throw new InvalidOperationException("Clear AI configuration button did not mark settings cleared");
+                Dictionary<string, object> sent = null;
+                dialog.SaveSettings = patch => { sent = patch; return new AppSettings(); };
+                if (!dialog.Accept() || !(bool)((Dictionary<string, object>)sent["ai"])["clear"])
+                    throw new InvalidOperationException("Clear AI configuration button did not clear the settings");
+            }
+            using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.General))
+            {
+                dialog.Show();
+                Application.DoEvents();
+                Render(dialog, Path.Combine(output, "settings-general.png"));
+                VerifyNoOverlap(dialog);
+                Named<TextBox>(dialog, "authorEmail").Text = "not an email";
+                string warned = null;
+                dialog.Warning = message => warned = message;
+                if (dialog.BuildPatch() != null || warned != UiText.SettingsAuthorEmailInvalid)
+                    throw new InvalidOperationException("Invalid email was accepted");
+                foreach (var page in new[] { SettingsPage.Storage, SettingsPage.Updates })
+                {
+                    dialog.ShowPage((int)page);
+                    Application.DoEvents();
+                    Render(dialog, Path.Combine(output, "settings-" + page.ToString().ToLowerInvariant() + ".png"));
+                    VerifyNoOverlap(dialog);
+                }
             }
             var summary = new DiffSummary
             {
@@ -1199,8 +1243,9 @@ namespace WordGit
                 !buttons.Any(button => button.GetAttribute("label").Replace('\u00A0', ' ') == "WordGit " + AppInfo.DisplayVersion &&
                     button.GetAttribute("onAction") == "OnAbout" && button.GetAttribute("size") == "large") ||
                 !callbacks.Contains("OnImportReview") ||
-                !buttons.Any(button => button.GetAttribute("onAction") == "OnDataDirectory" &&
-                    button.GetAttribute("label") == "数据\n目录" && button.GetAttribute("size") == "large") ||
+                !buttons.Any(button => button.GetAttribute("onAction") == "OnSettings" &&
+                    button.GetAttribute("label").Replace("⁠", "") == "设置" && button.GetAttribute("size") == "large") ||
+                callbacks.Contains("OnDataDirectory") ||
                 new[] { "OnWorkspace", "OnProject", "OnLinkRemote", "OnCloneRemote", "OnFetchRemote", "OnPullRemote", "OnPushRemote" }.Any(action => !callbacks.Contains(action)) ||
                 callbacks.Contains("OnCompressHistory") || ribbon.GetElementsByTagName("menu").Cast<System.Xml.XmlElement>().Any(menu => menu.GetAttribute("id") == "WordGitMaintenance") ||
                 buttons.Any(button => !String.IsNullOrEmpty(button.GetAttribute("imageMso")) || button.GetAttribute("getImage") != "GetImage") ||
@@ -1683,7 +1728,8 @@ namespace WordGit
                 var status = Named<Label>(dialog, "updateStatus");
                 VerifyAboutContent(dialog);
                 var aboutButtons = Descendants(dialog).OfType<Button>().ToList();
-                if (status.Visible || aboutButtons.Count != 5 || !aboutButtons.Any(button => button.Name == "installGit") ||
+                if (status.Visible || aboutButtons.Count != 6 || !aboutButtons.Any(button => button.Name == "installGit") ||
+                    !aboutButtons.Any(button => button.Name == "exportDiagnostics") ||
                     Named<Label>(dialog, "aboutVersion").Text != "版本 " + AppInfo.DisplayVersion)
                     throw new InvalidOperationException("About overview has unexpected buttons or lacks the current version");
                 Render(dialog, Path.Combine(output, "about-dialog.png"));
@@ -1890,11 +1936,11 @@ namespace WordGit
                     VerifyDarkSurface(dialog, "WorkspaceCloseDialog");
                 }
 
-                using (var dialog = new AiSettingsDialog(new AiCommitSettings { BaseUrl = "https://api.deepseek.com/v1", Model = "deepseek-chat", ApiKey = "sk-demo", Style = "detailed" }))
+                using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
                 {
                     Render(dialog, Path.Combine(output, "ai-settings-dark.png"));
                     VerifyNoOverlap(dialog);
-                    VerifyDarkSurface(dialog, "AiSettingsDialog");
+                    VerifyDarkSurface(dialog, "SettingsDialog");
                 }
 
                 using (var dialog = new HistoryDialog("毕业论文.docx", graph, true, items[0].Id, "main",

@@ -36,10 +36,10 @@ namespace WordGit
             };
             var browse = new Button
             {
-                Text = "\uED25", Font = folderFont, AccessibleName = "选择文件夹", Enabled = canMove,
+                Text = "\uED25", Font = folderFont, AccessibleName = UiText.DataDirectoryBrowse, Enabled = canMove,
                 Size = new Size(33, directory.PreferredHeight + 6), Margin = new Padding(6, 0, 0, 0)
             };
-            hints.SetToolTip(browse, "选择文件夹");
+            hints.SetToolTip(browse, UiText.DataDirectoryBrowse);
             browse.Name = "browseDataDirectory";
             browse.Click += (sender, args) =>
             {
@@ -59,8 +59,7 @@ namespace WordGit
             folder.Controls.Add(directory, 0, 0);
             folder.Controls.Add(browse, 1, 0);
             layout.Controls.Add(folder, 0, 0);
-            var hint = DialogLayout.Label(canMove ? "迁移时会保留已有提交历史。"
-                : "当前操作完成后即可更改目录。");
+            var hint = DialogLayout.Label(canMove ? UiText.DataDirectoryKeepsHistory : UiText.DataDirectoryWait);
             DialogTheme.MarkMuted(hint);
             layout.Controls.Add(hint, 0, 1);
 

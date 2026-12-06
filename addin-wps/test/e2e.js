@@ -74,6 +74,11 @@
         var v2 = "WordGit 端到端测试\r第一段：初稿内容，已补充。\r第二段：送审前的内容。";
         var ids = {};
 
+        // The assertions compare Chinese text from the add-in and the kernel: pin both to zh-CN
+        // (the test runs against its own service and data folder).
+        WG.setLanguage("zh-CN");
+        try { await WG.call("settings/set", { language: "zh-CN" }); } catch (e) { /* reported by service.info */ }
+
         await step("service.info", async function () {
             var info = await WG.call("info", {});
             check(info.service === "wordgit", "服务标识");

@@ -9,10 +9,33 @@ namespace WordGit
     internal static class UpdatePreferences
     {
         private const string Key = @"Software\WordGit\Updates";
+        private const string LegacyBeta = "IncludeBeta";
+
+        // Beta releases are an option of the settings shared with WPS (Settings · Updates).
         internal static bool IncludeBeta
         {
-            get { return Equals(Read("IncludeBeta", 0), 1); }
-            set { Write("IncludeBeta", value ? 1 : 0, RegistryValueKind.DWord); }
+            get
+            {
+                var settings = SharedSettings.Current;
+                return settings != null && settings.BetaUpdates;
+            }
+        }
+
+        // The beta choice older versions kept in the registry (migrated by SharedSettings), or null.
+        internal static bool? LegacyIncludeBeta()
+        {
+            var value = Read(LegacyBeta, null);
+            return value == null ? (bool?)null : Equals(value, 1);
+        }
+
+        internal static void DeleteLegacyIncludeBeta()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(Key, true))
+                    if (key != null) key.DeleteValue(LegacyBeta, false);
+            }
+            catch (Exception error) { AppPaths.LogError("delete legacy beta preference: " + error.Message); }
         }
 
         private const string IgnoredVersion = "IgnoredVersion";

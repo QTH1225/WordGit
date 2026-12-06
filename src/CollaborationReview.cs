@@ -125,7 +125,7 @@ namespace WordGit
         internal void CompleteCollaboration(CollaborationReview review, bool[] selected, string output)
         {
             if (selected.Length != review.Conflicts.Length || review.Marks.Count != review.Decisions.Length)
-                throw new InvalidOperationException("合并选择不完整，请重新拉取。");
+                throw new InvalidOperationException(UiText.ConflictIncomplete);
             dynamic doc = Open(review.File, false);
             try
             {
@@ -133,12 +133,12 @@ namespace WordGit
                 if (reloaded.Length != review.Marks.Count || !reloaded.Zip(review.Marks, (a, b) =>
                     a.Key == b.Key && a.ScopeStart == b.ScopeStart && a.ScopeEnd == b.ScopeEnd &&
                     a.RevisionType == b.RevisionType && a.RangeText == b.RangeText).All(equal => equal))
-                    throw new InvalidOperationException("编辑器重新打开后修订范围发生变化，请重新拉取。");
+                    throw new InvalidOperationException(UiText.ConflictRangesChanged);
                 foreach (var position in Enumerable.Range(0, reloaded.Length).OrderByDescending(i => reloaded[i].ScopeStart)
                     .ThenByDescending(i => reloaded[i].Index))
                 {
                     var decision = review.Decisions[position];
-                    if (decision == null) throw new InvalidOperationException("合并选择不完整，请重新拉取。");
+                    if (decision == null) throw new InvalidOperationException(UiText.ConflictIncomplete);
                     var accept = decision.Conflict.HasValue ? selected[decision.Conflict.Value] : decision.Incoming;
                     ResolveReviewItem((object)doc, reloaded[position], accept);
                 }
@@ -220,7 +220,7 @@ namespace WordGit
             List<CollaborationComment> actual = CaptureCollaborationComments(doc);
             if (actual.Count != required.Count ||
                 required.Any(expected => !actual.Any(note => SameComment(expected, note) && (!expected.Resolved || note.Resolved))))
-                throw new InvalidOperationException("编辑器未能完整保留批注，合并稿未生成。");
+                throw new InvalidOperationException(UiText.ConflictCommentsLost);
         }
 
         private static object FindCollaborationAnchor(dynamic doc, CollaborationComment note)

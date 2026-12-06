@@ -38,13 +38,13 @@ namespace WordGit
         {
             string current;
             if (running.TryGetValue(key, out current))
-                throw new InvalidOperationException("这份文档正在后台" + current + "，请等待当前操作完成。");
+                throw new InvalidOperationException(UiText.Format(UiText.OperationBusy, current));
             running.Add(key, title);
         }
 
         internal void End(string key) { running.Remove(key); }
 
-        internal string Describe() { return String.Join("、", running.Values); }
+        internal string Describe() { return String.Join(UiText.OperationSeparator, running.Values); }
 
         // Shown from OnBeginShutdown: pumps messages so the background continuations can finish.
         internal void WaitForCompletion()
@@ -62,11 +62,11 @@ namespace WordGit
                 layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                var status = DialogLayout.Label("正在完成后台操作：" + Describe() + "。完成后 Word 会继续退出。");
+                var status = DialogLayout.Label(UiText.Format(UiText.OperationWaitShutdown, Describe()));
                 layout.Controls.Add(status, 0, 0);
                 layout.Controls.Add(new ThemedProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Height = 14 }, 0, 1);
                 var actions = DialogLayout.Buttons(true);
-                var skip = DialogLayout.Button("不再等待");
+                var skip = DialogLayout.Button(UiText.OperationStopWaiting);
                 skip.Click += (sender, args) => dialog.Close();
                 actions.Controls.Add(skip);
                 layout.Controls.Add(actions, 0, 2);

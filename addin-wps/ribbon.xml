@@ -21,7 +21,7 @@
                 </group>
                 <group id="WordGitWorkspaceGroup" label="项目管理">
                     <button id="WordGitWorkspace" label="项目&#xA;侧栏" size="large" getImage="GetImage" onAction="OnAction" supertip="在左侧浏览项目目录和已打开的文档。"/>
-                    <button id="WordGitProject" label="项目&#xA;概览" size="large" getImage="GetImage" onAction="OnAction" supertip="设为 WordGit 项目，或查看稿件版本状态并同步整个项目。"/>
+                    <button id="WordGitProject" label="项目&#xA;概览" size="large" getImage="GetImage" onAction="OnAction" supertip="设为 WordGit 项目，或查看稿件版本状态、批量提交并同步整个项目。"/>
                 </group>
                 <group id="WordGitRemote" label="远程协作">
                     <button id="WordGitPullRemote" label="拉取" size="large" getImage="GetImage" onAction="OnAction" supertip="获取后更新当前稿；双方有修改时生成修订合并稿。"/>
@@ -32,7 +32,7 @@
                 </group>
                 <group id="WordGitInformation" label="设置与关于">
                     <button id="WordGitAbout" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="查看版本、检查更新、诊断信息、作者和项目链接。"/>
-                    <button id="WordGitDataDirectory" label="数据&#xA;目录" size="large" getImage="GetImage" onAction="OnAction" supertip="查看或更改提交历史的存放目录。"/>
+                    <button id="WordGitSettings" label="设置" size="large" getImage="GetImage" onAction="OnAction" supertip="界面语言、提交署名、AI 摘要、数据目录、更新渠道与诊断包。"/>
                 </group>
             </tab>
         </tabs>

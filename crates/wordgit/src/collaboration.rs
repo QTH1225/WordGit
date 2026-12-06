@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
-use wordgit_core::{Error, Result};
+use wordgit_core::{t, Error, Result};
 
 #[derive(Deserialize)]
 pub struct CollaborationRequest {
@@ -140,7 +140,7 @@ pub fn plan(request: &CollaborationRequest) -> Result<Value> {
         .flatten()
         .any(|e| e.start > e.end)
     {
-        return Err(Error::invalid("编辑器返回了无效的修订范围。"));
+        return Err(Error::invalid(t!("collaboration.badRange")));
     }
     let local = changes(&request.local);
     let remote = changes(&request.remote);
@@ -214,11 +214,7 @@ pub fn plan(request: &CollaborationRequest) -> Result<Value> {
             {
                 json!({ "conflict": id })
             }
-            _ => {
-                return Err(Error::invalid(
-                    "编辑器把几处改动合成了一条无法安全拆开的修订，主稿与远端历史均已保留。",
-                ))
-            }
+            _ => return Err(Error::invalid(t!("collaboration.combinedRevision"))),
         };
         for i in edit.marks {
             decisions[i] = decision.clone();
@@ -230,9 +226,9 @@ pub fn plan(request: &CollaborationRequest) -> Result<Value> {
             .map(|&i| {
                 let edit = &side[i];
                 if edit.after.is_empty() && !edit.before.is_empty() {
-                    format!("删除「{}」", edit.before)
+                    t!("collaboration.deleted", text = &edit.before)
                 } else if edit.after.is_empty() {
-                    String::from("格式或结构变更")
+                    t!("collaboration.formatChange")
                 } else {
                     edit.after.clone()
                 }

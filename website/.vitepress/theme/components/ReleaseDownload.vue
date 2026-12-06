@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { withBase } from 'vitepress'
+import { useLocale } from '../i18n'
 import {
   type DetectedOs,
   type ReleaseEntry,
+  type ReleaseNoteKey,
   FALLBACK_VERSION,
+  RELEASE_NOTES,
   detectUserOs,
   fallbackRelease,
   fetchGitHubReleases,
@@ -24,11 +26,104 @@ const props = withDefaults(
 
 type OsId = 'windows' | 'windows-wps' | 'linux' | 'macos'
 
+const { locale, link, pick } = useLocale()
+
+const T = {
+  zh: {
+    detected: '已识别当前环境：',
+    beta: 'Beta 预览版',
+    stable: '正式版',
+    publishedOn: '发布于',
+    sub: '内置预编译 Rust 静态内核，免管理员权限、免装 VC++ 运行库与 Rust 工具链。',
+    selectLabel: '选择发行版本',
+    selectAria: '选择 WordGit 版本',
+    stableGroup: '正式发布版 (Stable)',
+    latestStable: '（最新正式版）',
+    betaSuffix: '（Beta）',
+    betaGroup: '测试预览版 (Beta)',
+    directDownload: '直接下载',
+    goToRelease: (tag: string) => `前往 ${tag} 发布页查看资产 →`,
+    releasePage: 'GitHub Release 页面 ↗',
+    cardWinBadge: '推荐向导',
+    cardWinDesc: '适用于安装桌面版 Microsoft Word 的 Windows 10/11 电脑；若同时装有 WPS 文字会自动一并部署。',
+    cardZipOs: 'Windows · 免安装 ZIP / 仅 WPS',
+    cardZipBadge: '离线 / 纯 WPS',
+    cardZipDesc: '内含图形安装器、环境检查脚本与独立二进制；未安装 Word、仅用 WPS 文字的电脑下载此包部署。',
+    cardLinuxOs: 'Linux x86_64 · WPS 文字',
+    cardLinuxBadge: 'musl 静态包',
+    cardLinuxDesc: '零动态库依赖静态内核 + WPS JS 加载项，适用于 Ubuntu / Debian / Arch / Fedora 等主流发行版。',
+    cardMacBadge: 'M 系列 / Intel',
+    cardMacDesc: 'Universal 通用二进制，双击 Install.command 自动部署到 WPS 沙盒容器并配置 LaunchAgent 保活。',
+    download: '直接下载 ↓',
+    unavailable: '该版未附带',
+    buildFromSource: '源码构建指南 →',
+    macGuideHash: '#安装-macos',
+    stepsAria: '切换安装步骤说明',
+    tabWin: 'Windows 向导安装',
+    tabWinWps: 'Windows 仅 WPS',
+    fullDocs: '完整安装与排障文档 →',
+    hideNotes: '收起此版本更新说明 ▴',
+    showNotes: (tag: string) => `查看 ${tag} 更新说明 ▾`,
+    copied: '已复制 ✓',
+    copy: '复制命令',
+    notesTitle: (name: string) => `${name} 更新说明`,
+    viewOnGitHub: '在 GitHub 查看 ↗',
+    macOsLabel: 'macOS（Apple Silicon / Intel）',
+    linuxEditor: 'WPS 文字个人版 12.1+',
+    winEditor: 'Microsoft Word & WPS 文字',
+  },
+  en: {
+    detected: 'Detected environment: ',
+    beta: 'Beta preview',
+    stable: 'Stable',
+    publishedOn: 'Released',
+    sub: 'Ships a prebuilt static Rust core: no admin rights, no VC++ runtime and no Rust toolchain required.',
+    selectLabel: 'Release',
+    selectAria: 'Choose a WordGit version',
+    stableGroup: 'Stable releases',
+    latestStable: ' (latest stable)',
+    betaSuffix: ' (Beta)',
+    betaGroup: 'Beta previews',
+    directDownload: 'Download',
+    goToRelease: (tag: string) => `See the assets on the ${tag} release page →`,
+    releasePage: 'GitHub Release page ↗',
+    cardWinBadge: 'Recommended installer',
+    cardWinDesc: 'For Windows 10/11 PCs with desktop Microsoft Word; if WPS Writer is also installed, it is set up too.',
+    cardZipOs: 'Windows · Portable ZIP / WPS only',
+    cardZipBadge: 'Offline / WPS only',
+    cardZipDesc: 'Includes the graphical installer, environment-check script and standalone binaries; use it on PCs that have only WPS Writer and no Word.',
+    cardLinuxOs: 'Linux x86_64 · WPS Writer',
+    cardLinuxBadge: 'Static musl build',
+    cardLinuxDesc: 'Static core with no dynamic-library dependencies plus the WPS JS add-in, for Ubuntu, Debian, Arch, Fedora and other mainstream distributions.',
+    cardMacBadge: 'Apple Silicon / Intel',
+    cardMacDesc: 'Universal binary; double-click Install.command to deploy into the WPS sandbox container and set up a LaunchAgent to keep it running.',
+    download: 'Download ↓',
+    unavailable: 'Not in this release',
+    buildFromSource: 'Build from source →',
+    macGuideHash: '#install-macos',
+    stepsAria: 'Choose installation instructions',
+    tabWin: 'Windows installer',
+    tabWinWps: 'Windows WPS only',
+    fullDocs: 'Full installation & troubleshooting guide →',
+    hideNotes: 'Hide release notes ▴',
+    showNotes: (tag: string) => `Show ${tag} release notes ▾`,
+    copied: 'Copied ✓',
+    copy: 'Copy command',
+    notesTitle: (name: string) => `${name} release notes`,
+    viewOnGitHub: 'View on GitHub ↗',
+    macOsLabel: 'macOS (Apple Silicon / Intel)',
+    linuxEditor: 'WPS Writer Personal Edition 12.1+',
+    winEditor: 'Microsoft Word & WPS Writer',
+  },
+}
+const t = computed(() => pick(T))
+
 const releases = ref<ReleaseEntry[]>([fallbackRelease()])
 const selectedTag = ref(`v${FALLBACK_VERSION}`)
 const detectedOs = ref<DetectedOs>('windows')
 const activeGuideOs = ref<OsId>('windows')
-const apiNote = ref('')
+const apiNote = ref<ReleaseNoteKey>('')
+const apiNoteText = computed(() => (apiNote.value ? RELEASE_NOTES[locale.value][apiNote.value] : ''))
 const notesOpen = ref(false)
 const copiedKey = ref('')
 
@@ -67,76 +162,119 @@ const recommended = computed(() => {
   const p = packages.value
   if (detectedOs.value === 'macos') {
     return {
-      osLabel: 'macOS（Apple Silicon / Intel）',
+      osLabel: t.value.macOsLabel,
       editorLabel: 'WPS Office for Mac',
       pkg: p.macos,
-      fallbackGuide: '#3-linux-与-macos-安装-wps-文字',
     }
   }
   if (detectedOs.value === 'linux') {
     return {
       osLabel: 'Linux x86_64',
-      editorLabel: 'WPS 文字个人版 12.1+',
+      editorLabel: t.value.linuxEditor,
       pkg: p.linux,
-      fallbackGuide: '#3-linux-与-macos-安装-wps-文字',
     }
   }
   return {
     osLabel: 'Windows 10 / 11 x64',
-    editorLabel: 'Microsoft Word & WPS 文字',
+    editorLabel: t.value.winEditor,
     pkg: p.setup,
-    fallbackGuide: '#2-windows-安装-microsoft-word-wps',
   }
 })
 
 const quickSteps = computed(() => {
   const v = ver.value
+  const en = locale.value === 'en'
   switch (activeGuideOs.value) {
     case 'windows':
-      return {
-        title: 'Windows 图形向导安装（装有 Word，或同时装有 Word + WPS）',
-        steps: [
-          '保存正在编辑的文档，完全关闭所有 Microsoft Word 与 WPS 文字窗口。',
-          `双击下载好的 WordGit-${v}-Setup.exe（若弹出 SmartScreen 提示，点击「更多信息 → 仍要运行」）。`,
-          '按需选择历史数据目录（默认 %LOCALAPPDATA%\\WordGit；无 Git 2.46+ 时向导会自动从国内镜像下载精简版 MinGit），勾选同意免责声明后点击「安装 / 更新」。',
-          '重新打开 Word 或 WPS 文字，顶部功能区出现 WordGit 选项卡即安装完成。',
-        ],
-        commandLabel: '可选：PowerShell 校验安装包 SHA-256',
-        command: `Get-FileHash .\\WordGit-${v}-Setup.exe -Algorithm SHA256`,
-      }
+      return en
+        ? {
+            title: 'Windows graphical installer (Word installed, or both Word and WPS)',
+            steps: [
+              'Save your work and fully close every Microsoft Word and WPS Writer window.',
+              `Double-click the downloaded WordGit-${v}-Setup.exe (if SmartScreen appears, click "More info → Run anyway").`,
+              'Choose the history data folder if needed (default %LOCALAPPDATA%\\WordGit; without Git 2.46+ the wizard downloads a lightweight MinGit from a mirror in China), accept the disclaimer and click "Install / Update" (安装 / 更新).',
+              'Reopen Word or WPS Writer; once the WordGit tab appears on the ribbon, installation is complete.',
+            ],
+            commandLabel: 'Optional: verify the installer SHA-256 in PowerShell',
+            command: `Get-FileHash .\\WordGit-${v}-Setup.exe -Algorithm SHA256`,
+          }
+        : {
+            title: 'Windows 图形向导安装（装有 Word，或同时装有 Word + WPS）',
+            steps: [
+              '保存正在编辑的文档，完全关闭所有 Microsoft Word 与 WPS 文字窗口。',
+              `双击下载好的 WordGit-${v}-Setup.exe（若弹出 SmartScreen 提示，点击「更多信息 → 仍要运行」）。`,
+              '按需选择历史数据目录（默认 %LOCALAPPDATA%\\WordGit；无 Git 2.46+ 时向导会自动从国内镜像下载精简版 MinGit），勾选同意免责声明后点击「安装 / 更新」。',
+              '重新打开 Word 或 WPS 文字，顶部功能区出现 WordGit 选项卡即安装完成。',
+            ],
+            commandLabel: '可选：PowerShell 校验安装包 SHA-256',
+            command: `Get-FileHash .\\WordGit-${v}-Setup.exe -Algorithm SHA256`,
+          }
     case 'windows-wps':
-      return {
-        title: 'Windows 仅使用 WPS 文字（电脑未安装 Microsoft Word）',
-        steps: [
-          `下载 WordGit-${v}-windows.zip，完整解压到长期保留的目录（如 D:\\Tools\\WordGit）。`,
-          '保存文档并关闭 WPS 文字，在解压目录打开 PowerShell 执行下方两条部署命令。',
-          '重新打开 WPS 文字，首次弹出信任加载项提示时点击「确定」，顶部即出现 WordGit 选项卡。',
-        ],
-        commandLabel: '在解压目录运行部署命令（PowerShell）',
-        command: `.\\bin\\wordgit.exe git install\n.\\bin\\wordgit.exe install --addin .\\addin-wps`,
-      }
+      return en
+        ? {
+            title: 'Windows with WPS Writer only (Microsoft Word not installed)',
+            steps: [
+              `Download WordGit-${v}-windows.zip and extract it completely to a folder you will keep (e.g. D:\\Tools\\WordGit).`,
+              'Save your documents and close WPS Writer, then open PowerShell in the extracted folder and run the two deployment commands below.',
+              'Reopen WPS Writer; when asked whether to trust the add-in the first time, click "OK" and the WordGit tab appears.',
+            ],
+            commandLabel: 'Run the deployment commands in the extracted folder (PowerShell)',
+            command: `.\\bin\\wordgit.exe git install\n.\\bin\\wordgit.exe install --addin .\\addin-wps`,
+          }
+        : {
+            title: 'Windows 仅使用 WPS 文字（电脑未安装 Microsoft Word）',
+            steps: [
+              `下载 WordGit-${v}-windows.zip，完整解压到长期保留的目录（如 D:\\Tools\\WordGit）。`,
+              '保存文档并关闭 WPS 文字，在解压目录打开 PowerShell 执行下方两条部署命令。',
+              '重新打开 WPS 文字，首次弹出信任加载项提示时点击「确定」，顶部即出现 WordGit 选项卡。',
+            ],
+            commandLabel: '在解压目录运行部署命令（PowerShell）',
+            command: `.\\bin\\wordgit.exe git install\n.\\bin\\wordgit.exe install --addin .\\addin-wps`,
+          }
     case 'linux':
-      return {
-        title: 'Linux x86_64 安装（WPS 文字个人版 12.1+）',
-        steps: [
-          '确认系统已安装 git 与 WPS 文字个人版 12.1+，保存并退出 WPS。',
-          `在下载目录打开终端执行下方一键解压与安装命令（安装完成后解压目录可删除）。`,
-          '重新启动 WPS 文字，首次载入询问「是否信任 WordGit 加载项」时点击「确定」。',
-        ],
-        commandLabel: '终端一键解压安装命令',
-        command: `tar -xzf WordGit-${v}-linux-x86_64.tar.gz && cd WordGit-${v}-linux-x86_64 && ./install.sh`,
-      }
+      return en
+        ? {
+            title: 'Linux x86_64 (WPS Writer Personal Edition 12.1+)',
+            steps: [
+              'Make sure git and WPS Writer Personal Edition 12.1+ are installed, then save your work and quit WPS.',
+              'Open a terminal in the download folder and run the extract-and-install command below (the extracted folder can be deleted afterwards).',
+              'Restart WPS Writer; when it first asks whether to trust the WordGit add-in, click "OK".',
+            ],
+            commandLabel: 'One-line extract & install (terminal)',
+            command: `tar -xzf WordGit-${v}-linux-x86_64.tar.gz && cd WordGit-${v}-linux-x86_64 && ./install.sh`,
+          }
+        : {
+            title: 'Linux x86_64 安装（WPS 文字个人版 12.1+）',
+            steps: [
+              '确认系统已安装 git 与 WPS 文字个人版 12.1+，保存并退出 WPS。',
+              `在下载目录打开终端执行下方一键解压与安装命令（安装完成后解压目录可删除）。`,
+              '重新启动 WPS 文字，首次载入询问「是否信任 WordGit 加载项」时点击「确定」。',
+            ],
+            commandLabel: '终端一键解压安装命令',
+            command: `tar -xzf WordGit-${v}-linux-x86_64.tar.gz && cd WordGit-${v}-linux-x86_64 && ./install.sh`,
+          }
     case 'macos':
-      return {
-        title: 'macOS 安装（Apple Silicon / Intel 通用，WPS Office ≥ 6.15）',
-        steps: [
-          '确认已安装 Git（xcode-select --install 或 brew install git），保存并按 ⌘ + Q 完全退出 WPS Office。',
-          `解压下载的 WordGit-${v}-macos-universal.tar.gz，双击目录中的 Install.command（自动清除隔离属性并部署到沙盒），或运行下方终端命令。`,
-          '重新打开 WPS Office，首次提示信任 WordGit 加载项时点击「确定」。',
-        ],
-        commandLabel: '终端解压并安装命令',
-        command: `tar -xzf WordGit-${v}-macos-universal.tar.gz && cd WordGit-${v}-macos-universal && ./install.sh`,
-      }
+      return en
+        ? {
+            title: 'macOS (universal: Apple Silicon / Intel, WPS Office ≥ 6.15)',
+            steps: [
+              'Make sure Git is installed (xcode-select --install or brew install git), save your work and press ⌘ + Q to fully quit WPS Office.',
+              `Extract the downloaded WordGit-${v}-macos-universal.tar.gz and double-click Install.command in the folder (it clears the quarantine flag and deploys into the sandbox), or run the terminal command below.`,
+              'Reopen WPS Office; when first asked to trust the WordGit add-in, click "OK".',
+            ],
+            commandLabel: 'Extract & install (terminal)',
+            command: `tar -xzf WordGit-${v}-macos-universal.tar.gz && cd WordGit-${v}-macos-universal && ./install.sh`,
+          }
+        : {
+            title: 'macOS 安装（Apple Silicon / Intel 通用，WPS Office ≥ 6.15）',
+            steps: [
+              '确认已安装 Git（xcode-select --install 或 brew install git），保存并按 ⌘ + Q 完全退出 WPS Office。',
+              `解压下载的 WordGit-${v}-macos-universal.tar.gz，双击目录中的 Install.command（自动清除隔离属性并部署到沙盒），或运行下方终端命令。`,
+              '重新打开 WPS Office，首次提示信任 WordGit 加载项时点击「确定」。',
+            ],
+            commandLabel: '终端解压并安装命令',
+            command: `tar -xzf WordGit-${v}-macos-universal.tar.gz && cd WordGit-${v}-macos-universal && ./install.sh`,
+          }
   }
 })
 
@@ -170,33 +308,33 @@ onMounted(async () => {
       <div class="wg-dl-rec">
         <div class="wg-dl-eyebrow">
           <span class="wg-dl-dot" />
-          <span>已识别当前环境：{{ recommended.osLabel }} · {{ recommended.editorLabel }}</span>
+          <span>{{ t.detected }}{{ recommended.osLabel }} · {{ recommended.editorLabel }}</span>
         </div>
         <div class="wg-dl-headline">
           WordGit <span>v{{ ver }}</span>
-          <span v-if="currentRelease.prerelease" class="wg-dl-tag beta">Beta 预览版</span>
-          <span v-else class="wg-dl-tag">正式版</span>
+          <span v-if="currentRelease.prerelease" class="wg-dl-tag beta">{{ t.beta }}</span>
+          <span v-else class="wg-dl-tag">{{ t.stable }}</span>
           <span v-if="currentRelease.publishedAt" class="wg-dl-date">
-            发布于 {{ formatDate(currentRelease.publishedAt) }}
+            {{ t.publishedOn }} {{ formatDate(currentRelease.publishedAt) }}
           </span>
         </div>
         <p class="wg-dl-sub">
-          内置预编译 Rust 静态内核，免管理员权限、免装 VC++ 运行库与 Rust 工具链。
+          {{ t.sub }}
         </p>
       </div>
 
       <div class="wg-dl-controls">
         <label class="wg-dl-select-wrap">
-          <span class="wg-dl-select-label">选择发行版本</span>
-          <select v-model="selectedTag" class="wg-dl-select" aria-label="选择 WordGit 版本">
-            <optgroup v-if="stableReleases.length" label="正式发布版 (Stable)">
+          <span class="wg-dl-select-label">{{ t.selectLabel }}</span>
+          <select v-model="selectedTag" class="wg-dl-select" :aria-label="t.selectAria">
+            <optgroup v-if="stableReleases.length" :label="t.stableGroup">
               <option v-for="(rel, idx) in stableReleases" :key="rel.tag" :value="rel.tag">
-                {{ rel.tag }}{{ idx === 0 ? '（最新正式版）' : '' }}{{ rel.publishedAt ? ` · ${formatDate(rel.publishedAt)}` : '' }}
+                {{ rel.tag }}{{ idx === 0 ? t.latestStable : '' }}{{ rel.publishedAt ? ` · ${formatDate(rel.publishedAt)}` : '' }}
               </option>
             </optgroup>
-            <optgroup v-if="betaReleases.length" label="测试预览版 (Beta)">
+            <optgroup v-if="betaReleases.length" :label="t.betaGroup">
               <option v-for="rel in betaReleases" :key="rel.tag" :value="rel.tag">
-                {{ rel.tag }}（Beta）{{ rel.publishedAt ? ` · ${formatDate(rel.publishedAt)}` : '' }}
+                {{ rel.tag }}{{ t.betaSuffix }}{{ rel.publishedAt ? ` · ${formatDate(rel.publishedAt)}` : '' }}
               </option>
             </optgroup>
           </select>
@@ -210,7 +348,7 @@ onMounted(async () => {
             target="_blank"
             rel="noopener noreferrer"
           >
-            <span>直接下载 {{ recommended.pkg.fileName }}</span>
+            <span>{{ t.directDownload }} {{ recommended.pkg.fileName }}</span>
             <span v-if="recommended.pkg.sizeText" class="wg-dl-size">{{ recommended.pkg.sizeText }}</span>
           </a>
           <a
@@ -220,7 +358,7 @@ onMounted(async () => {
             target="_blank"
             rel="noopener noreferrer"
           >
-            前往 {{ tag }} 发布页查看资产 →
+            {{ t.goToRelease(tag) }}
           </a>
           <a
             class="wg-dl-btn secondary"
@@ -228,7 +366,7 @@ onMounted(async () => {
             target="_blank"
             rel="noopener noreferrer"
           >
-            GitHub Release 页面 ↗
+            {{ t.releasePage }}
           </a>
         </div>
       </div>
@@ -245,10 +383,10 @@ onMounted(async () => {
         <div class="wg-dl-card-top">
           <div class="wg-dl-card-head">
             <span class="wg-dl-os">Windows · Word &amp; WPS</span>
-            <span class="wg-dl-badge">推荐向导</span>
+            <span class="wg-dl-badge">{{ t.cardWinBadge }}</span>
           </div>
           <p class="wg-dl-desc">
-            适用于安装桌面版 Microsoft Word 的 Windows 10/11 电脑；若同时装有 WPS 文字会自动一并部署。
+            {{ t.cardWinDesc }}
           </p>
         </div>
         <div class="wg-dl-card-foot">
@@ -263,9 +401,9 @@ onMounted(async () => {
               rel="noopener noreferrer"
               @click.stop
             >
-              直接下载 ↓
+              {{ t.download }}
             </a>
-            <span v-else class="wg-dl-unavailable">该版未附带</span>
+            <span v-else class="wg-dl-unavailable">{{ t.unavailable }}</span>
           </div>
         </div>
       </div>
@@ -278,11 +416,11 @@ onMounted(async () => {
       >
         <div class="wg-dl-card-top">
           <div class="wg-dl-card-head">
-            <span class="wg-dl-os">Windows · 免安装 ZIP / 仅 WPS</span>
-            <span class="wg-dl-badge">离线 / 纯 WPS</span>
+            <span class="wg-dl-os">{{ t.cardZipOs }}</span>
+            <span class="wg-dl-badge">{{ t.cardZipBadge }}</span>
           </div>
           <p class="wg-dl-desc">
-            内含图形安装器、环境检查脚本与独立二进制；未安装 Word、仅用 WPS 文字的电脑下载此包部署。
+            {{ t.cardZipDesc }}
           </p>
         </div>
         <div class="wg-dl-card-foot">
@@ -297,9 +435,9 @@ onMounted(async () => {
               rel="noopener noreferrer"
               @click.stop
             >
-              直接下载 ↓
+              {{ t.download }}
             </a>
-            <span v-else class="wg-dl-unavailable">该版未附带</span>
+            <span v-else class="wg-dl-unavailable">{{ t.unavailable }}</span>
           </div>
         </div>
       </div>
@@ -312,11 +450,11 @@ onMounted(async () => {
       >
         <div class="wg-dl-card-top">
           <div class="wg-dl-card-head">
-            <span class="wg-dl-os">Linux x86_64 · WPS 文字</span>
-            <span class="wg-dl-badge">musl 静态包</span>
+            <span class="wg-dl-os">{{ t.cardLinuxOs }}</span>
+            <span class="wg-dl-badge">{{ t.cardLinuxBadge }}</span>
           </div>
           <p class="wg-dl-desc">
-            零动态库依赖静态内核 + WPS JS 加载项，适用于 Ubuntu / Debian / Arch / Fedora 等主流发行版。
+            {{ t.cardLinuxDesc }}
           </p>
         </div>
         <div class="wg-dl-card-foot">
@@ -331,9 +469,9 @@ onMounted(async () => {
               rel="noopener noreferrer"
               @click.stop
             >
-              直接下载 ↓
+              {{ t.download }}
             </a>
-            <span v-else class="wg-dl-unavailable">该版未附带</span>
+            <span v-else class="wg-dl-unavailable">{{ t.unavailable }}</span>
           </div>
         </div>
       </div>
@@ -347,10 +485,10 @@ onMounted(async () => {
         <div class="wg-dl-card-top">
           <div class="wg-dl-card-head">
             <span class="wg-dl-os">macOS · WPS Office</span>
-            <span class="wg-dl-badge">M 系列 / Intel</span>
+            <span class="wg-dl-badge">{{ t.cardMacBadge }}</span>
           </div>
           <p class="wg-dl-desc">
-            Universal 通用二进制，双击 Install.command 自动部署到 WPS 沙盒容器并配置 LaunchAgent 保活。
+            {{ t.cardMacDesc }}
           </p>
         </div>
         <div class="wg-dl-card-foot">
@@ -365,15 +503,15 @@ onMounted(async () => {
               rel="noopener noreferrer"
               @click.stop
             >
-              直接下载 ↓
+              {{ t.download }}
             </a>
             <a
               v-else
               class="wg-dl-link muted"
-              :href="withBase('/guide/wps-and-macos#安装-macos')"
+              :href="link('/guide/wps-and-macos') + t.macGuideHash"
               @click.stop
             >
-              源码构建指南 →
+              {{ t.buildFromSource }}
             </a>
           </div>
         </div>
@@ -383,14 +521,14 @@ onMounted(async () => {
     <!-- Interactive Quick-Install Steps for Selected Card -->
     <div class="wg-dl-steps">
       <div class="wg-dl-steps-bar">
-        <div class="wg-dl-steps-tabs" role="tablist" aria-label="切换安装步骤说明">
+        <div class="wg-dl-steps-tabs" role="tablist" :aria-label="t.stepsAria">
           <button
             type="button"
             class="wg-dl-tab"
             :class="{ active: activeGuideOs === 'windows' }"
             @click="activeGuideOs = 'windows'"
           >
-            Windows 向导安装
+            {{ t.tabWin }}
           </button>
           <button
             type="button"
@@ -398,7 +536,7 @@ onMounted(async () => {
             :class="{ active: activeGuideOs === 'windows-wps' }"
             @click="activeGuideOs = 'windows-wps'"
           >
-            Windows 仅 WPS
+            {{ t.tabWinWps }}
           </button>
           <button
             type="button"
@@ -426,8 +564,8 @@ onMounted(async () => {
           >
             SHA256SUMS.txt ↗
           </a>
-          <a v-if="props.compact" :href="withBase('/guide/installation')">
-            完整安装与排障文档 →
+          <a v-if="props.compact" :href="link('/guide/installation')">
+            {{ t.fullDocs }}
           </a>
           <button
             v-else-if="currentRelease.body"
@@ -435,7 +573,7 @@ onMounted(async () => {
             class="wg-dl-notes-toggle"
             @click="notesOpen = !notesOpen"
           >
-            {{ notesOpen ? '收起此版本更新说明 ▴' : `查看 ${tag} 更新说明 ▾` }}
+            {{ notesOpen ? t.hideNotes : t.showNotes(tag) }}
           </button>
         </div>
       </div>
@@ -454,7 +592,7 @@ onMounted(async () => {
               class="wg-dl-copy"
               @click="copyText(quickSteps.command, 'cmd')"
             >
-              {{ copiedKey === 'cmd' ? '已复制 ✓' : '复制命令' }}
+              {{ copiedKey === 'cmd' ? t.copied : t.copy }}
             </button>
           </div>
           <pre class="wg-dl-pre"><code>{{ quickSteps.command }}</code></pre>
@@ -463,14 +601,14 @@ onMounted(async () => {
 
       <div v-if="!props.compact && notesOpen && currentRelease.body" class="wg-dl-notes">
         <div class="wg-dl-notes-head">
-          <strong>{{ currentRelease.name }} 更新说明</strong>
-          <a :href="currentRelease.htmlUrl" target="_blank" rel="noopener noreferrer">在 GitHub 查看 ↗</a>
+          <strong>{{ t.notesTitle(currentRelease.name) }}</strong>
+          <a :href="currentRelease.htmlUrl" target="_blank" rel="noopener noreferrer">{{ t.viewOnGitHub }}</a>
         </div>
         <pre class="wg-dl-notes-body">{{ currentRelease.body }}</pre>
       </div>
 
-      <div v-if="apiNote" class="wg-dl-footnote">
-        {{ apiNote }}
+      <div v-if="apiNoteText" class="wg-dl-footnote">
+        {{ apiNoteText }}
       </div>
     </div>
   </div>

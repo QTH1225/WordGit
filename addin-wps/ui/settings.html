@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/version.js"></script>
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+    <style>
+        body.dialog { padding-top: 12px; }
+        .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 12px; flex-shrink: 0; }
+        .tabs button { border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0; background: transparent;
+            color: var(--muted); padding: 6px 14px; margin-bottom: -1px; }
+        .tabs button:hover:not(:disabled) { border-color: transparent; color: var(--accent); }
+        .tabs button[aria-selected=true] { border-color: var(--line); background: var(--bg); color: var(--fg); font-weight: 600; }
+        .tab-panel[hidden] { display: none; }
+        .tab-panel h4 { margin: 14px 0 4px; font-size: 13px; }
+        .tab-panel h4:first-child { margin-top: 0; }
+        .tab-panel .field { grid-template-columns: 150px minmax(0, 1fr); }
+        .tab-panel .hint { margin: 2px 0 6px; font-size: 12px; }
+        .check { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+        .key-row, .folder-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
+        .key-row input, .folder-row input { flex: 1; min-width: 0; }
+        input[type=number] { width: 90px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+        .tab-panel .row { margin: 8px 0; flex-wrap: wrap; }
+        #storageStatus, #diagStatus { overflow-wrap: anywhere; }
+        .footer { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-shrink: 0; }
+        .footer #status { flex: 1; min-width: 0; font-size: 12px; }
+        .footer .buttons { margin-top: 0; flex-wrap: nowrap; }
+    </style>
+</head>
+<body class="dialog">
+    <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="general" data-text="settings.tabGeneral"></button>
+        <button type="button" role="tab" data-tab="ai" data-text="settings.tabAi"></button>
+        <button type="button" role="tab" data-tab="storage" data-text="settings.tabStorage"></button>
+        <button type="button" role="tab" data-tab="updates" data-text="settings.tabUpdates"></button>
+    </div>
+    <div class="grow">
+        <section id="tab-general" class="tab-panel" role="tabpanel">
+            <div class="field">
+                <label for="language" data-text="settings.language"></label>
+                <select id="language"></select>
+            </div>
+            <p class="hint" data-text="settings.languageRestart"></p>
+            <h4 data-text="settings.authorHeading"></h4>
+            <div class="field">
+                <label for="authorName" data-text="settings.authorName"></label>
+                <input type="text" id="authorName" autocomplete="off">
+            </div>
+            <div class="field">
+                <label for="authorEmail" data-text="settings.authorEmail"></label>
+                <input type="text" id="authorEmail" autocomplete="off">
+            </div>
+            <p class="hint" data-text="settings.authorNote"></p>
+            <h4 data-text="settings.reminderHeading"></h4>
+            <label class="check"><input type="checkbox" id="reminderEnabled"> <span data-text="settings.reminderEnabled"></span></label>
+            <div class="field">
+                <label for="reminderMinutes" data-text="settings.reminderMinutes"></label>
+                <div><input type="number" id="reminderMinutes" step="1"></div>
+            </div>
+        </section>
+
+        <section id="tab-ai" class="tab-panel" role="tabpanel" hidden>
+            <p class="hint" data-text="settings.aiIntro"></p>
+            <div class="field">
+                <label for="aiPreset" data-text="ai.preset"></label>
+                <select id="aiPreset"></select>
+            </div>
+            <div class="field">
+                <label for="aiBaseUrl" data-text="ai.baseUrl"></label>
+                <input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" autocomplete="off">
+            </div>
+            <div class="field">
+                <label for="aiModel" data-text="ai.model"></label>
+                <input type="text" id="aiModel" placeholder="deepseek-chat" autocomplete="off">
+            </div>
+            <div class="field">
+                <label for="aiKey" data-text="settings.apiKey"></label>
+                <div class="key-row">
+                    <input type="password" id="aiKey" autocomplete="off">
+                    <button type="button" id="showKey" class="small" aria-pressed="false" data-text="settings.showKey"></button>
+                </div>
+            </div>
+            <div class="field">
+                <label for="aiStyle" data-text="ai.style"></label>
+                <select id="aiStyle">
+                    <option value="detailed" data-text="ai.styleDetailed"></option>
+                    <option value="concise" data-text="ai.styleConcise"></option>
+                </select>
+            </div>
+            <div class="row end"><button type="button" id="aiClear" class="small" data-text="ai.clear"></button></div>
+            <p id="aiPrivacy" class="ai-note"></p>
+        </section>
+
+        <section id="tab-storage" class="tab-panel" role="tabpanel" hidden>
+            <label class="hint" for="directory" data-text="dataDirectory.label"></label>
+            <div class="folder-row">
+                <input type="text" id="directory" autocomplete="off">
+                <button type="button" id="browse" data-text="common.choose"></button>
+                <button type="button" id="move" data-text="dataDirectory.move"></button>
+            </div>
+            <p class="hint" style="margin-top:8px" data-text="settings.storageNote"></p>
+            <p id="storageStatus" class="message" role="status" aria-live="polite"></p>
+        </section>
+
+        <section id="tab-updates" class="tab-panel" role="tabpanel" hidden>
+            <h4 data-text="settings.updatesHeading"></h4>
+            <label class="check"><input type="checkbox" id="beta"> <span data-text="about.betaUpdates"></span></label>
+            <h4 data-text="settings.diagnosticsHeading"></h4>
+            <p class="hint" data-text="settings.diagnosticsNote"></p>
+            <div class="row">
+                <button type="button" id="exportDiag" data-text="diagnostics.export"></button>
+                <button type="button" id="openExport" data-text="diagnostics.openFolder" hidden></button>
+            </div>
+            <p id="diagStatus" class="message" role="status" aria-live="polite"></p>
+        </section>
+    </div>
+    <div class="footer">
+        <span id="status" class="message" role="status" aria-live="polite"></span>
+        <div class="buttons">
+            <button type="button" id="close" data-text="common.close"></button>
+            <button type="button" id="save" class="primary" data-text="settings.save"></button>
+        </div>
+    </div>
+    <script>
+        WordGit.applyText();
+        // data: { settings (settings/get), info (info or null), error, userName } from flows.js
+        // (WG.settings). Saving sends one settings/set; moving the data directory and exporting
+        // diagnostics run at once, like their own dialogs did.
+        var data = WordGit.dialogData();
+        var $ = function (id) { return document.getElementById(id); };
+        var current = data.settings || {};
+        var info = data.info || null;
+        var finished = false;
+        var statusEl = $("status");
+
+        function finish() {
+            finished = true;
+            WordGit.finishDialog({ effectiveLanguage: current.effectiveLanguage || null });
+        }
+        $("close").onclick = finish;
+        window.addEventListener("pagehide", function () { if (!finished) finish(); });
+        document.addEventListener("keydown", function (e) { if (e.key === "Escape") finish(); });
+
+        function setStatus(text, error) {
+            statusEl.textContent = text || "";
+            statusEl.className = "message" + (error ? " error" : " muted");
+        }
+
+        // ---- tabs ----
+        var tabs = Array.prototype.slice.call(document.querySelectorAll("[role=tab]"));
+        function showTab(name) {
+            tabs.forEach(function (tab) {
+                var selected = tab.getAttribute("data-tab") === name;
+                tab.setAttribute("aria-selected", String(selected));
+                tab.tabIndex = selected ? 0 : -1;
+                $("tab-" + tab.getAttribute("data-tab")).hidden = !selected;
+            });
+        }
+        tabs.forEach(function (tab, index) {
+            tab.onclick = function () { showTab(tab.getAttribute("data-tab")); };
+            tab.onkeydown = function (e) {
+                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                var next = tabs[(index + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+                showTab(next.getAttribute("data-tab"));
+                next.focus();
+            };
+        });
+        showTab("general");
+
+        // ---- general & author ----
+        // Language names are shown in their own language.
+        var AUTONYMS = { "zh-CN": "简体中文", "en": "English" };
+        var language = $("language");
+        function fillLanguages() {
+            var codes = ["auto"].concat(current.languages || WordGit.languages || []);
+            language.innerHTML = "";
+            codes.forEach(function (code) {
+                var option = document.createElement("option");
+                option.value = code;
+                option.textContent = code === "auto" ? WordGit.T("settings.languageAuto") : (AUTONYMS[code] || code);
+                language.appendChild(option);
+            });
+        }
+        $("authorName").placeholder = data.userName || "";
+
+        // ---- AI summary ----
+        var aiPreset = $("aiPreset"), aiBaseUrl = $("aiBaseUrl"), aiModel = $("aiModel"), aiKey = $("aiKey"), aiStyle = $("aiStyle");
+        var presets = WordGit.aiPresets();
+        presets.forEach(function (preset, index) {
+            var option = document.createElement("option");
+            option.value = String(index);
+            option.textContent = preset.name;
+            aiPreset.appendChild(option);
+        });
+        aiPreset.onchange = function () {
+            var preset = presets[Number(aiPreset.value)];
+            if (preset && preset.baseUrl) {
+                aiBaseUrl.value = preset.baseUrl;
+                aiModel.value = preset.model;
+            }
+        };
+        $("showKey").onclick = function () {
+            var show = aiKey.type === "password";
+            aiKey.type = show ? "text" : "password";
+            this.setAttribute("aria-pressed", String(show));
+            this.classList.toggle("primary", show);
+        };
+        function renderAi() {
+            var ai = current.ai || {};
+            aiBaseUrl.value = ai.baseUrl || "";
+            aiModel.value = ai.model || "";
+            aiStyle.value = ai.style === "concise" ? "concise" : "detailed";
+            // The stored key never comes back; an empty field keeps it.
+            aiKey.value = "";
+            aiKey.placeholder = ai.hasApiKey ? WordGit.T("settings.apiKeyKept") : "";
+            var base = String(ai.baseUrl || "").replace(/\/+$/, "").toLowerCase();
+            var matched = presets.findIndex(function (p) { return p.baseUrl && p.baseUrl.toLowerCase() === base; });
+            aiPreset.value = String(matched >= 0 ? matched : (base ? presets.length - 1 : 0));
+            $("aiPrivacy").textContent = WordGit.T(current.secretProtection === "dpapi" ? "settings.aiPrivacy" : "settings.aiPrivacyFile");
+        }
+        $("aiClear").onclick = async function () {
+            var button = this;
+            button.disabled = true;
+            try {
+                current = await WordGit.saveSettings({ ai: { clear: true } });
+                renderAi();
+                setStatus(WordGit.T("commit.aiCleared"));
+            } catch (error) {
+                setStatus(await WordGit.formatError(error), true);
+            } finally {
+                button.disabled = false;
+            }
+        };
+
+        function render() {
+            fillLanguages();
+            language.value = current.language || "auto";
+            if (language.selectedIndex < 0) language.value = "auto";
+            var author = current.author || {};
+            $("authorName").value = author.name || "";
+            $("authorEmail").value = author.email || "";
+            var reminder = current.reminder || {};
+            $("reminderEnabled").checked = reminder.enabled !== false;
+            $("reminderMinutes").value = reminder.minutes || "";
+            if (reminder.minMinutes) $("reminderMinutes").min = reminder.minMinutes;
+            if (reminder.maxMinutes) $("reminderMinutes").max = reminder.maxMinutes;
+            $("reminderMinutes").disabled = !$("reminderEnabled").checked;
+            $("beta").checked = !!(current.updates && current.updates.beta);
+            renderAi();
+        }
+        $("reminderEnabled").onchange = function () { $("reminderMinutes").disabled = !this.checked; };
+        render();
+
+        // ---- save ----
+        $("save").onclick = async function () {
+            var email = $("authorEmail").value.trim();
+            if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                showTab("general");
+                $("authorEmail").focus();
+                setStatus(WordGit.T("settings.authorEmailInvalid"), true);
+                return;
+            }
+            var minutes = Math.round(Number($("reminderMinutes").value));
+            var ai = { baseUrl: aiBaseUrl.value.trim(), model: aiModel.value.trim(), style: aiStyle.value };
+            var key = aiKey.value.trim();
+            if (key) ai.apiKey = key;
+            var patch = {
+                language: language.value,
+                author: { name: $("authorName").value.trim(), email: email },
+                reminder: { enabled: $("reminderEnabled").checked, minutes: isFinite(minutes) ? minutes : 0 },
+                ai: ai,
+                updates: { beta: $("beta").checked }
+            };
+            var before = current.effectiveLanguage;
+            var button = this;
+            button.disabled = true;
+            try {
+                current = await WordGit.saveSettings(patch);
+                render();
+                var text = WordGit.T("settings.saved");
+                if (current.effectiveLanguage && current.effectiveLanguage !== before) {
+                    WordGit.setLanguage(current.effectiveLanguage);
+                    text += " " + WordGit.T("settings.languageRestart");
+                }
+                setStatus(text);
+            } catch (error) {
+                setStatus(await WordGit.formatError(error), true);
+            } finally {
+                button.disabled = false;
+            }
+        };
+
+        // ---- storage (the logic of ui/data-directory.html) ----
+        var directory = $("directory"), browse = $("browse"), move = $("move"), storageStatus = $("storageStatus");
+        var currentDirectory = info && info.dataDirectory || "";
+        directory.value = currentDirectory;
+        function updateMove() {
+            move.disabled = !currentDirectory || !directory.value.trim() || directory.value.trim() === currentDirectory;
+        }
+        if (!currentDirectory) {
+            directory.disabled = browse.disabled = true;
+            if (data.error) { storageStatus.className = "message error"; storageStatus.textContent = data.error; }
+        }
+        updateMove();
+        directory.oninput = updateMove;
+        if (typeof WordGit.app().FileDialog !== "function") browse.hidden = true;
+        browse.onclick = function () {
+            var picked = WordGit.pickFolder(WordGit.T("dataDirectory.pick"), directory.value.trim());
+            if (picked) {
+                directory.value = picked;
+                updateMove();
+            }
+        };
+        move.onclick = async function () {
+            directory.disabled = browse.disabled = move.disabled = $("close").disabled = true;
+            storageStatus.className = "message muted";
+            storageStatus.textContent = WordGit.T("dataDirectory.moving");
+            try {
+                var result = await WordGit.call("settings/data-directory", { directory: directory.value.trim() });
+                currentDirectory = result.dataDirectory;
+                directory.value = currentDirectory;
+                storageStatus.textContent = result.message;
+                if (info) info.dataDirectory = currentDirectory;
+                WordGit.touch();
+            } catch (error) {
+                storageStatus.className = "message error";
+                storageStatus.textContent = await WordGit.formatError(error);
+            } finally {
+                directory.disabled = browse.disabled = $("close").disabled = false;
+                updateMove();
+            }
+        };
+
+        // ---- updates & diagnostics ----
+        var diagStatus = $("diagStatus"), exported = null;
+        $("exportDiag").onclick = async function () {
+            var button = this;
+            button.disabled = true;
+            $("openExport").hidden = true;
+            diagStatus.className = "message muted";
+            diagStatus.textContent = WordGit.T("diagnostics.exporting");
+            try {
+                exported = await WordGit.exportDiagnostics(WordGit.buildDiagnosticReport(info, data.error, current));
+                diagStatus.textContent = WordGit.T("diagnostics.exported", exported.file);
+                $("openExport").hidden = !exported.folder;
+            } catch (error) {
+                diagStatus.className = "message error";
+                diagStatus.textContent = await WordGit.formatError(error);
+            } finally {
+                button.disabled = false;
+            }
+        };
+        $("openExport").onclick = async function () {
+            if (!exported || !exported.folder) return;
+            if (WordGit.openFolder(exported.folder)) return;
+            try { await WordGit.copyText(exported.folder); } catch (e) { /* the path is shown below */ }
+            diagStatus.textContent = WordGit.T("diagnostics.openFailed", exported.folder);
+        };
+    </script>
+</body>
+</html>

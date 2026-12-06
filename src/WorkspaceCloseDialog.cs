@@ -151,13 +151,13 @@ namespace WordGit
 
     internal sealed class WorkspaceCloseDialog : Form
     {
-        private readonly CheckBox remember = new CheckBox { Text = "记住本次选择，不再询问", AutoSize = true };
+        private readonly CheckBox remember = new CheckBox { Text = UiText.WorkspaceCloseRemember, AutoSize = true };
         internal WorkspaceCloseAction Choice { get; private set; }
         internal bool Remember { get { return remember.Checked; } }
 
         internal WorkspaceCloseDialog(int count)
         {
-            Text = "WordGit · 关闭窗口";
+            Text = UiText.WorkspaceCloseTitle;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -176,7 +176,7 @@ namespace WordGit
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.Controls.Add(DialogLayout.Label("当前打开 " + count + " 个选项卡。请选择要关闭的范围。"), 0, 0);
+            layout.Controls.Add(DialogLayout.Label(UiText.Format(UiText.WorkspaceCloseIntro, count)), 0, 0);
             remember.Margin = new Padding(0, 12, 0, 12);
             layout.Controls.Add(remember, 0, 1);
 
@@ -190,11 +190,11 @@ namespace WordGit
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             actions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var all = DialogLayout.Button("关闭全部选项卡");
+            var all = DialogLayout.Button(UiText.WorkspaceCloseAll);
             all.Name = "closeAllTabs";
-            var current = DialogLayout.Button("关闭当前选项卡");
+            var current = DialogLayout.Button(UiText.WorkspaceCloseCurrent);
             current.Name = "closeCurrentTab";
-            var cancel = DialogLayout.Button("取消");
+            var cancel = DialogLayout.Button(UiText.CommonCancel);
             all.Click += (sender, args) => Choose(WorkspaceCloseAction.All);
             current.Click += (sender, args) => Choose(WorkspaceCloseAction.Current);
             cancel.DialogResult = DialogResult.Cancel;

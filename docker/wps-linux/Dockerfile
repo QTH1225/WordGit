@@ -8,8 +8,9 @@ FROM rust:1.96.1-bookworm AS rust-build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-# The kernel embeds the pinned MinGit description at compile time.
+# The kernel embeds the pinned MinGit description and its interface text (i18n/) at compile time.
 COPY toolchains/mingit.json toolchains/mingit.json
+COPY i18n i18n
 COPY poc/probe-server poc/probe-server
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \

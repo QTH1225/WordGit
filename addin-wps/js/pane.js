@@ -27,8 +27,11 @@ window.onerror = function (message, source, line) {
     }
 
     // Status lines, tones and button labels come from the kernel (`status.workingView`, `status.view`);
-    // tones map to the pane's CSS classes, the rest keep the default colour.
-    var STATE_CLASSES = { clean: "state-clean", dirty: "state-dirty", error: "state-error" };
+    // tones map to the pane's CSS classes, the rest keep the default colour. `warning` shares the
+    // `dirty` colour, as in Word's PaneTheme.
+    var STATE_CLASSES = { clean: "state-clean", dirty: "state-dirty", warning: "state-dirty", error: "state-error" };
+    // The working-only status is re-read this often so the kernel's reminder appears by itself.
+    var REMINDER_INTERVAL = 5 * 60 * 1000;
 
     function display() { return status && status.view || null; }
 
@@ -99,7 +102,7 @@ window.onerror = function (message, source, line) {
         var hint = $("historyStatus");
         var hintText = graphError || (loading || graphLoading ? WG.T("pane.loadingCommits") :
             visibleHistory.length === 0 ? "" :
-            ids.length === 2 ? "已选中两版，可以对比。" :
+            ids.length === 2 ? WG.T("pane.twoSelected") :
             WG.T("pane.count", visibleHistory.length));
         hint.textContent = hintText;
         hint.classList.toggle("error", !!graphError);
@@ -124,12 +127,13 @@ window.onerror = function (message, source, line) {
             pendingMerge() ? WG.T("pane.reviewMerging", remaining, comments) : WG.T("pane.reviewCounts", comments, revisions);
         list.setAttribute("aria-busy", view.doc && !reviewReady ? "true" : "false");
         if (!shown.length) {
-            list.innerHTML = '<div class="empty">' + (!view.doc ? "请先打开文档" :
-                !reviewReady ? WG.T("pane.loadingReview") : "没有" + $("filter").selectedOptions[0].text.replace(WG.T("pane.filterAll"), "批注或修订")) + "</div>";
+            var none = { all: "pane.noItems", comment: "pane.noComments", revision: "pane.noRevisions" }[$("filter").value] || "pane.noItems";
+            list.innerHTML = '<div class="empty">' + WG.escape(!view.doc ? WG.T("pane.openFirst") :
+                !reviewReady ? WG.T("pane.loadingReview") : WG.T(none)) + "</div>";
         } else {
             list.innerHTML = shown.map(function (item) {
                 var index = items.indexOf(item), selected = item === selectedItem;
-                var detail = [item.author || "未知", item.page > 0 ? WG.T("review.page", item.page) : ""].filter(Boolean).join(" · ");
+                var detail = [item.author || WG.T("common.unknown"), item.page > 0 ? WG.T("review.page", item.page) : ""].filter(Boolean).join(" · ");
                 var caption = item.comment ? detail : item.kind + " · " + detail;
                 return '<div class="review-item' + (selected ? " selected" : "") + '" role="option" aria-selected="' + selected +
                     '" tabindex="0" data-index="' + index + '" title="' + WG.escape(caption + "\n" + item.text) + '">' +
@@ -192,7 +196,7 @@ window.onerror = function (message, source, line) {
                 WG.goToItem(view.doc, selectedItem);
                 $("reviewStatus").textContent = WG.T(accept ? "pane.accepted" : "pane.rejected");
             } else {
-                $("reviewStatus").textContent = remaining ? "请在 WPS 的「审阅」中处理剩余修订。" : WG.T("pane.allResolved");
+                $("reviewStatus").textContent = remaining ? WG.T("pane.finishInReview") : WG.T("pane.allResolved");
             }
         } catch (error) {
             $("reviewStatus").textContent = WG.errorText(error);
@@ -232,20 +236,29 @@ window.onerror = function (message, source, line) {
         // States before or around the request (no document, loading, failed) stay local.
         var working = $("state");
         var line = null, text = "", tone = "";
-        if (!view.doc) text = "未打开文档";
+        if (!view.doc) text = WG.T("pane.noDocument");
         else if (view.error) { text = view.error; tone = "error"; }
         else if (status && status.workingView && (status.session || !loading)) line = status.workingView[view.saved ? "saved" : "unsaved"];
         else if (loading) text = WG.T("pane.checking");
-        else { text = "无法读取文档状态"; tone = "error"; }
+        else { text = WG.T("pane.statusFailed"); tone = "error"; }
         if (line) tone = line.tone;
         working.textContent = line ? line.label : text;
         working.className = "pane-state pane-ellipsis" + (STATE_CLASSES[tone] ? " " + STATE_CLASSES[tone] : "");
         working.title = line ? line.tooltip : text;
 
+        // "N since last commit · consider committing" (`status.reminder`, null when not due).
+        var reminder = view.doc && !view.error && status && !status.session && status.reminder || null;
+        var reminderLine = $("reminder");
+        reminderLine.hidden = !reminder;
+        reminderLine.textContent = reminder ? reminder.label : "";
+        reminderLine.title = reminder ? reminder.tooltip || reminder.label : "";
+        reminderLine.className = "pane-state pane-reminder pane-ellipsis" +
+            (reminder && STATE_CLASSES[reminder.tone] ? " " + STATE_CLASSES[reminder.tone] : "");
+
         var remote = lines && lines.remote;
-        $("remoteCaption").textContent = remote ? remote.label : "尚未关联远程仓库";
+        $("remoteCaption").textContent = remote ? remote.label : WG.T("pane.noRemote");
         $("remoteCaption").classList.toggle("linked", !!remote && remote.tone !== "muted");
-        $("remoteCaption").title = remote ? remote.tooltip : "尚未关联远程仓库";
+        $("remoteCaption").title = remote ? remote.tooltip : WG.T("pane.noRemote");
     }
 
     function showBranches(rememberedBranch) {
@@ -298,7 +311,7 @@ window.onerror = function (message, source, line) {
         $("reviewStatus").textContent = "";
         setReviewExpanded(false);
         showBranches();
-        renderGraph([], [], [], view.path ? WG.T("pane.loadingCommits") : "保存文档后即可提交版本。");
+        renderGraph([], [], [], view.path ? WG.T("pane.loadingCommits") : WG.T("pane.saveFirst"));
     }
 
     async function load() {
@@ -312,11 +325,12 @@ window.onerror = function (message, source, line) {
         updateButtons(view);
         try {
             if (!view.path) { loadItems(view); return; }
-            var data = await WG.call("status", { document: view.path });
+            var data = await WG.call("status", { document: view.path, unsaved: !view.saved });
             if (view.key !== currentDocument().key) { reloadQueued = true; return; }
             status = data;
+            lastWorking = Date.now(); // the full status carries the reminder too
             showBranches(remembered ? remembered.branch : null);
-            if (status.session) renderGraph([], [], [], "这份文档没有自己的版本历史。");
+            if (status.session) renderGraph([], [], [], WG.T("pane.noHistory"));
             else await fetchGraph(view, keep);
             if (view.key !== currentDocument().key) { reloadQueued = true; return; }
             if (remembered) $("graph").scrollTop = remembered.scroll;
@@ -460,8 +474,29 @@ window.onerror = function (message, source, line) {
         var view = currentDocument();
         if (view.key !== currentKey || (view.saved !== observedSave && view.saved)) { load(); return; }
         // Typing changes the saved indicator immediately; history is re-read only after a save.
+        var becameUnsaved = observedSave === true && !view.saved;
         observedSave = view.saved;
         if (!loading) showStatus(view);
+        // Unsaved edits count as uncommitted work for the reminder: ask the kernel once.
+        if (becameUnsaved) refreshWorking();
+    }
+
+    // Re-reads only the working state (`workingOnly`) to update the working line and the
+    // kernel's reminder without reloading the history.
+    var lastWorking = 0, workingRequest = 0;
+    async function refreshWorking() {
+        if (document.hidden || loading || !status || status.session) return;
+        var view = currentDocument(), target = status, request = ++workingRequest;
+        if (!view.path || view.key !== currentKey) return;
+        lastWorking = Date.now();
+        try {
+            var data = await WG.call("status", { document: view.path, workingOnly: true, unsaved: !view.saved });
+            if (request !== workingRequest || loading || status !== target || currentDocument().key !== view.key) return;
+            status.reminder = data.reminder || null;
+            if (data.workingView) status.workingView = data.workingView;
+            if (data.workingState) status.workingState = data.workingState;
+            showStatus(currentDocument());
+        } catch (error) { /* the next full load reports the problem */ }
     }
 
     setInterval(function () {
@@ -470,6 +505,8 @@ window.onerror = function (message, source, line) {
         if (changed !== lastChange) { lastChange = changed; load(); return; }
         checkDocument();
         if (loading) return;
+        // While the pane is visible, every REMINDER_INTERVAL (and when it becomes visible again).
+        if (Date.now() - lastWorking >= REMINDER_INTERVAL) refreshWorking();
         var view = currentDocument();
         if (!view.doc || view.key !== currentKey) return;
         reviewTicks++;

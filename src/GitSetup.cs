@@ -47,9 +47,7 @@ namespace WordGit
                     });
                 var client = ServiceClient.Connect();
                 return await Task.Run(() => client.InstallGit(archive, operation));
-            }, finished, archive == null
-                ? "正在下载 MinGit（约 50 MB），优先使用国内镜像，完成后校验 SHA-256。可继续编辑正文。"
-                : "正在校验并解压所选压缩包……", operation);
+            }, finished, archive == null ? UiText.GitDownloadingProgress : UiText.GitVerifyingProgress, operation);
         }
     }
 
@@ -73,11 +71,10 @@ namespace WordGit
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var intro = DialogLayout.Label((String.IsNullOrWhiteSpace(reason) ? "" : reason.Trim() + Environment.NewLine + Environment.NewLine) +
-                "WordGit 用 Git 保存版本历史。可以自动下载精简版 MinGit（约 50 MB，只供 WordGit 使用，不改动系统设置），" +
-                "也可以选择在别处下载好的 MinGit 压缩包。");
+                UiText.GitSetupIntro);
             intro.Name = "gitSetupIntro";
             layout.Controls.Add(intro, 0, 0);
-            var note = DialogLayout.Label("下载优先使用华为云、npmmirror 国内镜像，最后才用 GitHub；每个来源的文件都会校验 SHA-256。");
+            var note = DialogLayout.Label(UiText.GitSetupNote);
             DialogTheme.MarkMuted(note);
             layout.Controls.Add(note, 0, 1);
 
@@ -85,7 +82,7 @@ namespace WordGit
             var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.Name = "gitSetupCancel";
             cancel.DialogResult = DialogResult.Cancel;
-            var local = DialogLayout.Button("选择本地压缩包…");
+            var local = DialogLayout.Button(UiText.GitChooseLocal);
             local.Name = "gitSetupLocal";
             local.Click += (sender, args) => ChooseArchive();
             var download = DialogLayout.Button(UiText.GitAutoDownload);
@@ -111,7 +108,7 @@ namespace WordGit
             using (var picker = new OpenFileDialog
             {
                 Title = UiText.GitPickArchive,
-                Filter = "MinGit 压缩包 (MinGit-*.zip)|MinGit-*.zip|ZIP 文件 (*.zip)|*.zip",
+                Filter = UiText.GitArchiveFilter,
                 CheckFileExists = true
             })
             {

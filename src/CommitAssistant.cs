@@ -49,7 +49,10 @@ namespace WordGit
 
         internal string BaseUrl { get; set; }
         internal string Model { get; set; }
+        // Only filled right before an AI request (ServiceClient.ApiKey); settings read for display
+        // carry HasStoredKey instead, so the key never lingers in the add-in.
         internal string ApiKey { get; set; }
+        internal bool HasStoredKey { get; set; }
         internal string Style { get; set; } // "detailed" or "concise"
 
         internal bool IsLocalEndpoint
@@ -62,7 +65,7 @@ namespace WordGit
             get
             {
                 if (String.IsNullOrWhiteSpace(BaseUrl) || String.IsNullOrWhiteSpace(Model)) return false;
-                return IsLocalEndpoint || !String.IsNullOrWhiteSpace(ApiKey);
+                return IsLocalEndpoint || HasStoredKey || !String.IsNullOrWhiteSpace(ApiKey);
             }
         }
 
@@ -76,47 +79,54 @@ namespace WordGit
                 parsed.Host == "127.0.0.1" || parsed.Host == "::1";
         }
 
+        // The AI section of the settings shared with WPS (kept by the kernel, the key encrypted there).
         internal static AiCommitSettings Load()
         {
-            var settings = new AiCommitSettings { BaseUrl = "", Model = "", ApiKey = "", Style = "detailed" };
+            return From(SharedSettings.Current);
+        }
+
+        internal static AiCommitSettings From(AppSettings settings)
+        {
+            if (settings == null) return new AiCommitSettings { BaseUrl = "", Model = "", ApiKey = "", Style = "detailed" };
+            return new AiCommitSettings
+            {
+                BaseUrl = settings.AiBaseUrl ?? "",
+                Model = settings.AiModel ?? "",
+                ApiKey = "",
+                HasStoredKey = settings.HasApiKey,
+                Style = settings.AiStyle == "concise" ? "concise" : "detailed",
+            };
+        }
+
+        // ---- settings of add-in versions before the shared kernel settings (migrated once) ----
+
+        // The AI settings older versions kept in HKCU\Software\WordGit\AI (key DPAPI-protected), or null.
+        internal static AiCommitSettings LoadLegacy()
+        {
             try
             {
                 using (var key = Registry.CurrentUser.OpenSubKey(RegistryPath, false))
                 {
-                    if (key == null) return settings;
-                    settings.BaseUrl = (key.GetValue("BaseUrl") as string ?? "").Trim();
-                    settings.Model = (key.GetValue("Model") as string ?? "").Trim();
+                    if (key == null) return null;
                     var style = (key.GetValue("Style") as string ?? "detailed").Trim();
-                    settings.Style = style == "concise" ? "concise" : "detailed";
                     var protectedKey = key.GetValue("ApiKeyProtected") as string;
-                    if (!String.IsNullOrEmpty(protectedKey))
-                        settings.ApiKey = UnprotectSecret(protectedKey);
+                    return new AiCommitSettings
+                    {
+                        BaseUrl = (key.GetValue("BaseUrl") as string ?? "").Trim(),
+                        Model = (key.GetValue("Model") as string ?? "").Trim(),
+                        Style = style == "concise" ? "concise" : "detailed",
+                        ApiKey = String.IsNullOrEmpty(protectedKey) ? "" : UnprotectSecret(protectedKey),
+                    };
                 }
             }
             catch (Exception error)
             {
-                AppPaths.LogError("load AI settings: " + error.Message);
-            }
-            return settings;
-        }
-
-        internal void Save()
-        {
-            using (var key = Registry.CurrentUser.CreateSubKey(RegistryPath))
-            {
-                if (key == null) throw new InvalidOperationException("无法写入本机用户配置。");
-                key.SetValue("BaseUrl", (BaseUrl ?? "").Trim(), RegistryValueKind.String);
-                key.SetValue("Model", (Model ?? "").Trim(), RegistryValueKind.String);
-                key.SetValue("Style", Style == "concise" ? "concise" : "detailed", RegistryValueKind.String);
-                var rawKey = (ApiKey ?? "").Trim();
-                if (String.IsNullOrEmpty(rawKey))
-                    key.DeleteValue("ApiKeyProtected", false);
-                else
-                    key.SetValue("ApiKeyProtected", ProtectSecret(rawKey), RegistryValueKind.String);
+                AppPaths.LogError("load legacy AI settings: " + error.Message);
+                return null;
             }
         }
 
-        internal static void Clear()
+        internal static void DeleteLegacy()
         {
             try { Registry.CurrentUser.DeleteSubKeyTree(RegistryPath, false); }
             catch (Exception) { }
@@ -134,7 +144,7 @@ namespace WordGit
             try
             {
                 if (!CryptProtectData(ref inBlob, "WordGit AI API Key", ref entropyBlob, IntPtr.Zero, IntPtr.Zero, 0x1, out outBlob))
-                    throw new InvalidOperationException("无法使用 Windows 本机保护保存 API Key。");
+                    throw new InvalidOperationException(UiText.AiProtectFailed);
                 var encrypted = new byte[outBlob.cbData];
                 Marshal.Copy(outBlob.pbData, encrypted, 0, outBlob.cbData);
                 return Convert.ToBase64String(encrypted);
@@ -230,15 +240,18 @@ namespace WordGit
             catch (NotSupportedException) { }
         }
 
-        internal static Task<CommitSuggestion> GenerateAsync(DiffSummary diff, string documentName, CancellationToken cancellation)
+        internal static async Task<CommitSuggestion> GenerateAsync(DiffSummary diff, string documentName, CancellationToken cancellation)
         {
-            return GenerateAsync(diff, documentName, AiCommitSettings.Load(), SharedHttp, cancellation);
+            var settings = await Task.Run(() => AiCommitSettings.From(SharedSettings.Reload())).ConfigureAwait(true);
+            if (settings.IsConfigured && settings.HasStoredKey)
+                settings.ApiKey = await Task.Run(() => ServiceClient.Connect().ApiKey()).ConfigureAwait(true);
+            return await GenerateAsync(diff, documentName, settings, SharedHttp, cancellation).ConfigureAwait(true);
         }
 
         internal static async Task<CommitSuggestion> GenerateAsync(DiffSummary diff, string documentName,
             AiCommitSettings settings, HttpClient client, CancellationToken cancellation)
         {
-            if (diff == null) throw new InvalidOperationException("未能获取文档改动摘要。");
+            if (diff == null) throw new InvalidOperationException(UiText.AiNoDiff);
             if (diff.Unchanged)
             {
                 return new CommitSuggestion
@@ -303,7 +316,7 @@ namespace WordGit
                     {
                         var apiError = ExtractApiError(parsed);
                         throw new InvalidOperationException(String.IsNullOrEmpty(apiError)
-                            ? "AI 接口返回错误（HTTP " + (int)response.StatusCode + "）。请检查接口地址、模型名称与 API Key。"
+                            ? UiText.Format(UiText.AiHttpError, (int)response.StatusCode)
                             : UiText.Format(UiText.AiApiError, apiError));
                     }
 
@@ -335,7 +348,7 @@ namespace WordGit
             Uri uri;
             if (!Uri.TryCreate(trimmed, UriKind.Absolute, out uri) ||
                 (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                throw new InvalidOperationException("AI 接口地址无效，请输入 http:// 或 https:// 开头的地址。");
+                throw new InvalidOperationException(UiText.AiInvalidEndpoint);
             if (trimmed.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
                 return trimmed;
             return trimmed + "/chat/completions";
@@ -395,193 +408,6 @@ namespace WordGit
             var errorObj = Json.Object(parsed, "error");
             if (errorObj != null) return Json.String(errorObj, "message") ?? Json.String(errorObj, "code");
             return Json.String(parsed, "error") ?? Json.String(parsed, "message");
-        }
-    }
-
-    internal sealed class AiSettingsDialog : Form
-    {
-        private readonly ComboBox presetPicker = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiPreset };
-        private readonly TextBox baseUrlBox = new TextBox { Dock = DockStyle.Top, MaxLength = 400, AccessibleName = UiText.AiBaseUrl };
-        private readonly TextBox modelBox = new TextBox { Dock = DockStyle.Top, MaxLength = 150, AccessibleName = UiText.AiModel };
-        private readonly TextBox apiKeyBox = new TextBox { Name = "apiKey", Dock = DockStyle.Fill, MaxLength = 400, UseSystemPasswordChar = true, AccessibleName = "API Key" };
-        private readonly CheckBox showKey = new CheckBox { Name = "showApiKey", Text = "显示", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(8, 3, 0, 0) };
-        private readonly ComboBox stylePicker = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, AccessibleName = UiText.AiStyle };
-        private bool applyingPreset;
-
-        internal AiCommitSettings Settings { get; private set; }
-        internal bool Cleared { get; private set; }
-
-        internal AiSettingsDialog(AiCommitSettings current)
-        {
-            current = current ?? new AiCommitSettings();
-            Text = "WordGit · AI 提交摘要设置";
-            Font = DialogLayout.UiFont;
-            AutoScaleMode = AutoScaleMode.Font;
-            StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.Sizable;
-            MaximizeBox = MinimizeBox = false;
-            ShowInTaskbar = false;
-
-            var width = DialogLayout.ScaleWidth(560, Font);
-            ClientSize = new Size(width, 380);
-            MinimumSize = new Size(Math.Min(width, DialogLayout.ScaleWidth(460, Font)), 320);
-
-            var layout = DialogLayout.Stack(12);
-            layout.Dock = DockStyle.Top;
-            layout.AutoSize = true;
-            layout.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (var r = 0; r < 12; r++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Controls.Add(layout);
-
-            var intro = DialogLayout.Label("接入任意 OpenAI 兼容接口（DeepSeek、通义千问、智谱、OpenAI 或本地 Ollama），提交时自动根据文档改动生成中文说明。");
-            layout.Controls.Add(intro, 0, 0);
-
-            layout.Controls.Add(DialogLayout.Label(UiText.AiPreset), 0, 1);
-            foreach (var preset in AiCommitSettings.Presets) presetPicker.Items.Add(preset);
-            layout.Controls.Add(presetPicker, 0, 2);
-
-            layout.Controls.Add(DialogLayout.Label("接口地址（Base URL）"), 0, 3);
-            baseUrlBox.Text = current.BaseUrl ?? "";
-            layout.Controls.Add(baseUrlBox, 0, 4);
-
-            layout.Controls.Add(DialogLayout.Label(UiText.AiModel), 0, 5);
-            modelBox.Text = current.Model ?? "";
-            layout.Controls.Add(modelBox, 0, 6);
-
-            layout.Controls.Add(DialogLayout.Label("API Key（本地 Ollama 可留空）"), 0, 7);
-            var keyRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-            keyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            keyRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            apiKeyBox.Text = current.ApiKey ?? "";
-            showKey.CheckedChanged += (sender, args) => apiKeyBox.UseSystemPasswordChar = !showKey.Checked;
-            keyRow.Controls.Add(apiKeyBox, 0, 0);
-            keyRow.Controls.Add(showKey, 1, 0);
-            layout.Controls.Add(keyRow, 0, 8);
-
-            layout.Controls.Add(DialogLayout.Label(UiText.AiStyle), 0, 9);
-            stylePicker.Items.Add(UiText.AiStyleDetailed);
-            stylePicker.Items.Add(UiText.AiStyleConcise);
-            stylePicker.SelectedIndex = current.Style == "concise" ? 1 : 0;
-            layout.Controls.Add(stylePicker, 0, 10);
-
-            var bottom = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 6, 0, 0) };
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-            var privacy = DialogLayout.Label("隐私说明：仅在点击「AI 生成」时发送本次变更的精简文字片段；API Key 仅以 Windows 本机加密保存在当前用户下，不会写入文档仓库。");
-            DialogTheme.MarkMuted(privacy);
-            bottom.Controls.Add(privacy, 0, 0);
-
-            var actionRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 10, 0, 0) };
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-            var clearButton = DialogLayout.Button(UiText.AiClear);
-            clearButton.Name = "clearAiSettings";
-            clearButton.Margin = new Padding(0, 0, 8, 4);
-            clearButton.Click += (sender, args) =>
-            {
-                Cleared = true;
-                Settings = new AiCommitSettings { BaseUrl = "", Model = "", ApiKey = "", Style = "detailed" };
-                DialogResult = DialogResult.OK;
-            };
-            actionRow.Controls.Add(clearButton, 0, 0);
-
-            var rightButtons = DialogLayout.Buttons(true);
-            rightButtons.Margin = new Padding(0);
-            var cancel = DialogLayout.Button(UiText.CommonCancel);
-            cancel.DialogResult = DialogResult.Cancel;
-            var save = DialogLayout.Button("保存");
-            save.Click += (sender, args) => Accept();
-            rightButtons.Controls.Add(cancel);
-            rightButtons.Controls.Add(save);
-            actionRow.Controls.Add(rightButtons, 1, 0);
-            bottom.Controls.Add(actionRow, 0, 1);
-            layout.Controls.Add(bottom, 0, 11);
-
-            CancelButton = cancel;
-            AcceptButton = save;
-
-            presetPicker.SelectedIndex = MatchPresetIndex(current.BaseUrl);
-            presetPicker.SelectedIndexChanged += (sender, args) =>
-            {
-                if (applyingPreset) return;
-                var preset = presetPicker.SelectedItem as AiPreset;
-                if (preset == null || String.IsNullOrEmpty(preset.BaseUrl)) return;
-                applyingPreset = true;
-                try
-                {
-                    baseUrlBox.Text = preset.BaseUrl;
-                    modelBox.Text = preset.Model;
-                }
-                finally { applyingPreset = false; }
-            };
-
-            DialogLayout.UseCrispText(this);
-            DialogLayout.FitContentHeight(this, layout, wrapWidth =>
-            {
-                intro.MaximumSize = new Size(wrapWidth, 0);
-                privacy.MaximumSize = new Size(wrapWidth, 0);
-            });
-        }
-
-        private static int MatchPresetIndex(string baseUrl)
-        {
-            var trimmed = (baseUrl ?? "").Trim().TrimEnd('/');
-            for (var i = 0; i < AiCommitSettings.Presets.Length - 1; i++)
-            {
-                if (String.Equals(AiCommitSettings.Presets[i].BaseUrl, trimmed, StringComparison.OrdinalIgnoreCase))
-                    return i;
-            }
-            return String.IsNullOrEmpty(trimmed) ? 0 : AiCommitSettings.Presets.Length - 1;
-        }
-
-        private void Accept()
-        {
-            var url = baseUrlBox.Text.Trim();
-            var model = modelBox.Text.Trim();
-            var key = apiKeyBox.Text.Trim();
-            if (String.IsNullOrEmpty(url))
-            {
-                ThemedMessageBox.Show(this, "请填写接口地址（Base URL）。如需仅用本地规则摘要，可点击「清除配置」。",
-                    "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                baseUrlBox.Focus();
-                return;
-            }
-            try { CommitAssistant.ResolveChatEndpoint(url); }
-            catch (InvalidOperationException error)
-            {
-                ThemedMessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                baseUrlBox.Focus();
-                return;
-            }
-            if (String.IsNullOrEmpty(model))
-            {
-                ThemedMessageBox.Show(this, "请填写模型名称（例如 deepseek-chat、qwen-plus 或 qwen2.5:7b）。",
-                    "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                modelBox.Focus();
-                return;
-            }
-            if (!AiCommitSettings.CheckLocalEndpoint(url) && String.IsNullOrEmpty(key))
-            {
-                ThemedMessageBox.Show(this, "远程接口需要填写 API Key；若使用本机 Ollama / LM Studio，接口地址请填 http://localhost:11434/v1。",
-                    "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                apiKeyBox.Focus();
-                return;
-            }
-            Settings = new AiCommitSettings
-            {
-                BaseUrl = url,
-                Model = model,
-                ApiKey = key,
-                Style = stylePicker.SelectedIndex == 1 ? "concise" : "detailed"
-            };
-            DialogResult = DialogResult.OK;
         }
     }
 

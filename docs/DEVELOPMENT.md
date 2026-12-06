@@ -111,7 +111,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1 -T
 
 Word 加载项（`src/`）的结构：
 
-- `AddIn.cs` 的 `Connect` 只是 COM 入口：GUID、ProgID、DispId 与 Ribbon 回调名保持不变（没有按钮的 `OnMergeReview`/DispId 7 与 `OnCheckUpdates`/DispId 14 已删除，编号不复用），回调转给下列类；它们共享一个 `AddInContext`（Word 对象、侧栏、操作跟踪、`Guard`/`RunInBackground`/`EnsureIdle`/`RefreshPane` 等），不用静态全局量。
+- `AddIn.cs` 的 `Connect` 只是 COM 入口：GUID、ProgID、DispId 与 Ribbon 回调名保持不变（没有按钮的 `OnMergeReview`/DispId 7 与 `OnCheckUpdates`/DispId 14 已删除，「数据目录」的 `OnDataDirectory`/DispId 21 由「设置」的 `OnSettings`/DispId 26 取代，编号不复用），回调转给下列类；它们共享一个 `AddInContext`（Word 对象、侧栏、操作跟踪、`Guard`/`RunInBackground`/`EnsureIdle`/`RefreshPane` 等），不用静态全局量。
 - `RibbonView`（标记与选项卡回调，标记本身在 `RibbonDefinition`，由 `ui/ribbon.json` 生成的 `RibbonMarkup.g.cs` 提供）、`HistoryPaneHost`（每个窗口的提交图侧栏及其按钮动作）、`VersionWorkflow`（提交、版本选择、预览 / 对比 / 另存 / 恢复、改动摘要、分支新建 / 切换 / 删除）、`MergeCoordinator`（分支合并、两版合并、协作拉取、返稿合并、完成合并）、`RemoteWorkflow`（关联 / 克隆 / 获取 / 拉取 / 推送与项目）。
 - 所有内核请求都经 `ServiceClient` 的类型化方法，响应解析为 `ServiceModels.cs` 等处的模型（`X.From(...)`）；`ServiceClient` 之外不再直接调用 `Call`/`Args`。
 - 提交图只绘制内核返回的 `graph`（`CommitHistory` = `history` + `GraphRow`），C# 不再计算车道布局。
@@ -134,13 +134,13 @@ Git 的查找顺序（`Git::locate`）：`WORDGIT_GIT` → 2.46 及以上的系�
 
 ## 界面视图模型（内核 → 界面）
 
-Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分类、状态文案、色调和提示都由内核给出，实现在 `crates/wordgit/src/hints.rs`（错误码与排查建议）和 `crates/wordgit/src/views.rs`（文案）。下表字段均为新增，原有字段保持不变。只有依赖编辑器对象模型的状态（文档是否已保存、Word 进程内的修订与批注）留在界面判断。
+Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分类、状态文案、色调和提示都由内核给出，实现在 `crates/wordgit/src/hints.rs`（错误码与排查建议）和 `crates/wordgit/src/views.rs`（文案），文字取自 `i18n/<语言>/kernel.json`，随设置的界面语言输出（下文示例为中文）。下表字段均为新增，原有字段保持不变。只有依赖编辑器对象模型的状态（文档是否已保存、Word 进程内的修订与批注）留在界面判断。
 
 色调 `tone` 取值：`normal`、`muted`、`accent`、`clean`、`dirty`、`warning`、`error`，由界面映射到主题色（C# `StatusTone`/`PaneTheme`，WPS 的 CSS 类）。一行文案统一为 `{ "label", "tone", "tooltip" }`。
 
 ### 错误码与排查建议
 
-所有错误响应为 `{ "error", "kind", "code", "hint" }`：`kind` 不变（`invalid`/`data`/`timeout`/`cancelled`/`io`/`request`/`forbidden`），`code` 是稳定的机器码，`hint` 是中文排查建议或 `null`。界面显示 `error`，`hint` 非空时追加“排查建议：”+`hint`。内核先按错误变体与来源分类（取消、登录等待超时、Windows 共享冲突 32/33、权限拒绝、远程 Git 失败只看 Git 输出），再按文本规则匹配，最后退回 `kind`。
+所有错误响应为 `{ "error", "kind", "code", "hint" }`：`kind` 不变（`invalid`/`data`/`timeout`/`cancelled`/`io`/`request`/`forbidden`），`code` 是稳定的机器码，`hint` 是当前语言的排查建议或 `null`。界面显示 `error`，`hint` 非空时追加“排查建议：”+`hint`。内核先按错误变体与来源分类（取消、登录等待超时、Windows 共享冲突 32/33、权限拒绝、远程 Git 失败只看 Git 输出），再按文本规则匹配，最后退回 `kind`。
 
 | `code` | 含义 | 有 `hint` |
 |---|---|---|
@@ -268,21 +268,44 @@ Word（`src/`）与 WPS（`addin-wps/`）两套界面只负责渲染：错误分
 
 仍由 C# 拼接、不进契约的文字：`HistoryDialog` 说明列的“[引用]  标题”、详情里的父提交短号与秒级时间。WPS 没有这个版本浏览窗口（`pick.html` 只显示 `shortId · author` 与提交说明），不存在两边重复，放进内核只会让每条历史多带两个字段。
 
-## 共用界面定义（功能区与文字）
+## 共用界面定义（功能区与多语言文字）
 
-两边的功能区和静态界面文字各只有一份定义，生成器 `scripts/generate-ui.js`（Node.js，无依赖）从它们生成代码，生成结果随源码提交：
+功能区结构只有一份定义，所有界面文字按语言放在 `i18n/<语言>/` 下的资源文件中（`zh-CN` 为基准语言，现有 `en`），生成器 `scripts/generate-ui.js`（Node.js，无依赖）从它们生成代码，生成结果随源码提交：
 
-| 定义 | 生成 | 使用者 |
+| 定义 | 生成 / 使用 | 使用者 |
 |---|---|---|
-| `ui/ribbon.json`：选项卡、分组、按钮（顺序、`id`、`label`、`supertip`、`size`、Word 的 `imageMso`/`onAction`/`getEnabled`、WPS 的 `icon`/`action`） | `src/RibbonMarkup.g.cs`、`addin-wps/ribbon.xml`、`addin-wps/js/ribbon-buttons.js` | `RibbonDefinition.Markup()`（替换 `{WordGitVersion}`）；WPS `ribbon.js` 按 `WG.ribbonButtons[id]` 调用 `WG[action]()`、取 `images/<icon>.svg` |
-| `ui/strings.zh.json`：扁平键 `分组.名称`，`{0}`、`{1}` 为占位符 | `src/UiText.g.cs`、`addin-wps/js/strings.js` | C# `UiText.CommonCancel`、`UiText.Format(UiText.BranchOnlyOne, branch)`；JS `WordGit.T("common.cancel")`、`WordGit.T("branch.onlyOne", branch)`；HTML 用 `data-text`、`data-text-title`、`data-text-placeholder`、`data-text-aria`，页面脚本开头调用 `WordGit.applyText()` |
+| `ui/ribbon.json`：选项卡、分组、按钮（顺序、`id`、`size`、Word 的 `onAction`/`getEnabled`、WPS 的 `icon`/`action`） | `src/RibbonMarkup.g.cs`（每种语言一份标记）、`addin-wps/ribbon.xml`（基准语言）与 `addin-wps/ribbon.<语言>.xml`、`addin-wps/js/ribbon-buttons.js` | `RibbonDefinition.Markup()`（按 `UiLanguage` 取标记并替换 `{WordGitVersion}`）；WPS `ribbon.js` 按 `WG.ribbonButtons[id]` 调用 `WG[action]()`、取 `images/<icon>.svg` |
+| `i18n/<语言>/ui.json`：Word 与 WPS 的全部界面文字，扁平键 `分组.名称`，`{0}`、`{1}` 为占位符；功能区文字为 `ribbonGroup.<名称>`、`ribbon.<名称>`、`ribbonTip.<名称>`（`<名称>` 由 id 去掉 `WordGit` 前缀并首字母小写） | `src/UiText.g.cs`（每种语言一张表）、`addin-wps/js/strings.js`（全部语言） | C# `UiText.CommonCancel`、`UiText.Format(UiText.BranchOnlyOne, branch)`；JS `WordGit.T("common.cancel")`、`WordGit.T("branch.onlyOne", branch)`；HTML 用 `data-text`、`data-text-title`、`data-text-placeholder`、`data-text-aria`，页面脚本开头调用 `WordGit.applyText()` |
+| `i18n/<语言>/kernel.json`：内核的全部文字，占位符为 `{名称}` | 编译时由 `crates/wordgit-core/src/i18n.rs` 嵌入 | Rust `t!("history.stale")`、`t!("projectCommit.committed", count = n)`、`t!("view.currentBranch", branch)`（`branch` 即 `branch = branch`） |
 
-- 加一个功能区按钮：在 `ui/ribbon.json` 的分组里按顺序加一项，填好 Word 的 `onAction`（在 `IWordGitActions` 与 `Connect` 中加回调，DispId 取未用过的新号）和 WPS 的 `action`（`WordGit` 上的函数名）与 `icon`，运行 `node scripts/generate-ui.js`。标签里的 `\n` 是换行；四字标签在第二字后换行，二三字标签生成 Word 标记时自动用 U+2060 连接以免折行，WPS 保持原样；`{version}` 在 Word 中替换为版本号，在 WPS 中改用 `GetLabel` 回调。
-- 加一条共用文字：在 `ui/strings.zh.json` 加键值，运行生成器，然后在两边引用。只有一边用的文字留在各自源码；内核给出的文字（`views.rs`、`hints.rs`）不放进表里。用运行时拼出的键（如 `revision.` + 类型）列在 `$dynamic` 中。
-- 检查：`node scripts/generate-ui.js --check` 在生成文件过期、JS/HTML 引用了不存在的键、表里有没人用的键、占位符写错时失败。`scripts/build.ps1` 编译前执行（本机没有 Node.js 时警告跳过），`scripts/linux-tasks.sh check`（容器与 CI）必定执行。`UiSmoke` 另外核对 Word 标记与 `addin-wps/ribbon.xml` 的 id、顺序和提示完全一致。
+- **当前语言**：设置项 `language`（`auto` 或语言代码，见下文「设置」）保存在内核的 `settings.json`。`auto` 跟随系统界面语言：内核在 Windows 上用 `GetUserDefaultUILanguage`，其他系统读 `LC_ALL`/`LC_MESSAGES`/`LANG`；Word 加载项启动时直接读取 `settings.json`（功能区文字在内核启动前就要用），`auto` 时用 `CultureInfo.CurrentUICulture`（`src/UiLanguage.cs`）；WPS 加载项在主页面启动时读取 `settings/get` 的 `effectiveLanguage`，经 `WordGit.setLanguage` 存入 `PluginStorage`，同一会话的页面都用它。不支持的语言回退到英文。`WORDGIT_LANGUAGE` 环境变量强制指定语言（测试用：`scripts/build.ps1` 的测试与 `crates/wordgit/tests/service.rs` 固定为 `zh-CN`；内核在未应用设置前默认用基准语言，单元测试因此稳定）。
+- **切换语言**：改设置后内核立即切换；Word 的功能区与 WPS 的功能区在重启编辑器后生效（WPS 只在启动时读 `ribbon.xml`，内核在启动和改语言时把对应的 `ribbon.<语言>.xml` 复制成已安装加载项的 `ribbon.xml`，只处理 `wordgit-config.json` 的 `home` 与本数据根目录一致的安装），之后打开的对话框已经使用新语言。
+- **加一个功能区按钮**：在 `ui/ribbon.json` 的分组里按顺序加一项，填好 Word 的 `onAction`（在 `IWordGitActions` 与 `Connect` 中加回调，DispId 取未用过的新号）和 WPS 的 `action`（`WordGit` 上的函数名）与 `icon`，在每种语言的 `ui.json` 加 `ribbon.<名称>` 与 `ribbonTip.<名称>`，运行 `node scripts/generate-ui.js`。标签里的 `\n` 是换行；中文四字标签在第二字后换行，二三字中文标签生成 Word 标记时自动用 U+2060 连接以免折行，WPS 保持原样；`{version}` 在 Word 中替换为版本号，在 WPS 中改用 `GetLabel` 回调。
+- **加一条文字**：在 `i18n/zh-CN/` 与其他语言目录的对应文件中加相同的键，运行生成器，然后引用。只有一边用的文字也放进 `ui.json`（不再留在源码里）。用运行时拼出的键（如 `revision.` + 类型）列在 `ui.json` 的 `$dynamic` 中；`kernel.json` 的 `$dynamic` 还可写以 `.` 结尾的前缀。
+- **加一种语言**：新建 `i18n/<语言代码>/`，放入与 `zh-CN` 键和占位符完全相同的 `ui.json` 与 `kernel.json`，在 `crates/wordgit-core/src/i18n.rs` 的 `LANGUAGES`/`SOURCES` 中登记，设置对话框（Word `SettingsDialog.NativeName`、WPS `settings.html`）补上该语言的自称。
+- **检查**：`node scripts/generate-ui.js --check` 在生成文件过期、各语言的键或占位符不一致、JS/HTML 引用了不存在的键、内核用 `t!` 引用了不存在的键、表里有没人用的键、占位符写错时失败（普通生成模式下“没人用的键”和内核文件的问题只给警告，以便先加文字再写代码）。`scripts/build.ps1` 编译前执行（本机没有 Node.js 时警告跳过），`scripts/linux-tasks.sh check`（容器与 CI）必定执行；`cargo test` 另有 `i18n::tests::every_language_has_the_base_keys_and_placeholders`。`UiSmoke` 另外核对 Word 标记与 `addin-wps/ribbon.xml` 的 id、顺序和提示完全一致。
 - 所有 WPS 页面在 `core.js` 之前加载 `js/strings.js`（`core.js` 加载时就用到文字），隐藏主页 `index.html` 还加载 `js/ribbon-buttons.js`。
 
-迁移时两边措辞不同的按“对两种编辑器都成立”的写法统一（如功能区提示去掉“在 Word 中”、改用“修订合并稿”；对比按钮选两版时统一为“对比所选版本”）。仍留在各自源码的重复文字：诊断报告的行首（两边报告格式不同）、“请在 Word / WPS 的「审阅」中处理剩余修订。”（宿主名不同）、“正在…，请等待当前操作完成。”（句子不同）。
+迁移时两边措辞不同的按“对两种编辑器都成立”的写法统一（如功能区提示去掉“在 Word 中”、改用“修订合并稿”；对比按钮选两版时统一为“对比所选版本”）。
+
+## 设置、提交署名、防丢提醒、批量提交与诊断包
+
+Word 与 WPS 共用一份设置，由内核保存在 `<数据根目录>/settings.json`（与 `service.json` 同目录，数据目录不可用时也能读写；Unix 上权限为 0600），实现在 `crates/wordgit/src/settings.rs`。两个加载项都只通过服务接口读写，不再各自保存（旧版 Word 写在 `HKCU\Software\WordGit\AI` 与 `...\Updates\IncludeBeta`、WPS 写在 `PluginStorage` 的设置在首次读取时迁入内核并删除）。
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `settings/get` | — | `{ language, effectiveLanguage, languages, author: { name, email }, ai: { baseUrl, model, style, hasApiKey }, updates: { beta }, reminder: { enabled, minutes, minMinutes, maxMinutes }, secretProtection }` |
+| `settings/set` | 任意子集：`{ language?, author?: { name?, email? }, ai?: { baseUrl?, model?, style?, apiKey?, clear? }, updates?: { beta? }, reminder?: { enabled?, minutes? } }`；`ai.apiKey` 为空串时删除密钥，省略则保留；`ai.clear` 先清空整个 AI 部分 | 同 `settings/get` |
+| `settings/secret` | — | `{ apiKey }`，解密后的密钥，只在发 AI 请求前调用 |
+| `diagnostics/export` | `{ report, clientLog?, client: "word"\|"wps", target? }` | `{ file, folder, entries }` |
+| `project/commit` | `{ document \| folder, paths: [项目相对路径或绝对路径], message, author }` | `{ committed: [{ path, commit, branch }], unchanged: [{ path }], failed: [{ path, error }], message, project }` |
+
+- **密钥**：`crates/wordgit-core/src/secret.rs` 在 Windows 上用 DPAPI（当前用户）加密，保存为 `dpapi:<base64>`；其他系统没有免依赖的统一密钥环，保存为 `plain:<base64>`，靠设置文件 0600 权限保护（`secretProtection` 为 `file`，界面显示对应的隐私说明）。`settings/get` 从不返回密钥。
+- **提交署名**：设置了 `author.name`/`author.email` 时，服务在执行任何带 `author` 字段的请求前把它替换为 `姓名 <邮箱>`（姓名为空时沿用加载项发来的编辑器用户名）。`Git::command` 拆出邮箱写入 `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL`，未设置时仍为 `wordgit@local.invalid`；`history::normalize_identity` 清理两部分。
+- **防丢提醒**：`status`（完整与 `workingOnly`）接受 `unsaved: true`（编辑器有未保存修改），返回 `reminder`：当前稿有修改（或编辑器未保存）且距最近一次提交超过 `reminder.minutes` 时为一行 `{ label, tone: "warning", tooltip }`（如“距上次提交已 2 小时 5 分钟 · 建议提交”），否则为 `null`。Word 侧栏在文档名下显示（`HistoryPane.ShowReminder`，`WorkingCopy` 最多每 5 分钟重新询问一次，未保存时带 `unsaved`）；WPS 侧栏在工作状态行下显示（`pane.js` 的 `refreshWorking`）。
+- **批量提交**：项目概览的「批量提交…」列出有修改、尚无提交的登记稿件和未纳入项目的 `.docx`，勾选并填写一条提交说明；加载项先保存其中在编辑器里有未保存修改的稿件，再调用 `project/commit`。内核对每份稿件执行与 `commit` 相同的检查（待完成的合并稿等会单独失败），一份失败不影响其他稿件。
+- **诊断包**：`crates/wordgit/src/diagnostics.rs` 写出 zip（默认 `<数据根目录>/diagnostics/WordGit-diagnostics-<UTC 时间>.zip`）：`README.txt`、加载项报告 `report.txt`、`kernel.json`（版本、系统、Git、语言与设置摘要，不含密钥和署名内容）、`logs/`（内核日志末尾 512 KB 与轮转日志、加载项日志）。全部内容经 `diagnostics::scrub`：用户目录替换为 `~`、用户名替换为 `<user>`、服务口令与已保存的 API Key、`Bearer`/`x-wordgit-token` 值、`sk-`/`ghp_`/`glpat-` 等令牌、URL 中的用户信息都替换为 `[REDACTED]`。Word 在「设置 · 更新与诊断」和「关于」中导出并在资源管理器中定位文件；WPS 在设置页与关于页导出。
+- **设置界面**：Word 为 `src/SettingsDialog.cs`（左侧导航：常规与署名 / AI 摘要 / 存储与迁移 / 更新与诊断；功能区「设置」按钮，DispId 26，取代了 DispId 21 的「数据目录」；提交对话框的「AI 设置」打开同一窗口的 AI 页），读写经 `SharedSettings`；WPS 为 `addin-wps/ui/settings.html`（`WG.settings()`）。
 
 ## 官网与在线手册
 

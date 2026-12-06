@@ -138,16 +138,21 @@ namespace WordGit
         }
     }
 
-    // The kernel's working-copy lines of a saved file, read again only after the file changed on disk.
+    // The kernel's working-copy lines of a saved file, read again only after the file changed on disk
+    // or when the last read is older than Refresh (the uncommitted-work reminder depends on time).
+    // While Word holds unsaved edits, Unsaved() asks with "unsaved" at most once per Refresh.
     internal sealed class WorkingCopy
     {
+        internal static readonly TimeSpan Refresh = TimeSpan.FromMinutes(5);
         private readonly string path;
-        private readonly Func<WorkingView> readState;
-        private DateTime modified, created;
+        private readonly Func<bool, WorkingView> readState;
+        private DateTime modified, created, read, unsavedRead;
         private long length = -1;
-        private WorkingView cached;
+        private WorkingView cached, unsavedCached;
 
-        public WorkingCopy(string path, Func<WorkingView> readState)
+        public WorkingCopy(string path, Func<WorkingView> readState) : this(path, unsaved => readState()) { }
+
+        public WorkingCopy(string path, Func<bool, WorkingView> readState)
         {
             this.path = path;
             this.readState = readState;
@@ -159,15 +164,24 @@ namespace WordGit
             var size = file.Length;
             var lastWrite = file.LastWriteTimeUtc;
             var creation = file.CreationTimeUtc;
-            if (size == length && lastWrite == modified && creation == created)
+            if (size == length && lastWrite == modified && creation == created && DateTime.UtcNow - read < Refresh)
                 return cached;
 
             // Capture the stamp before the service read so a save during that read is checked again.
-            cached = readState();
+            cached = readState(false);
             length = size;
             modified = lastWrite;
             created = creation;
+            read = DateTime.UtcNow;
             return cached;
+        }
+
+        public WorkingView Unsaved()
+        {
+            if (unsavedCached != null && DateTime.UtcNow - unsavedRead < Refresh) return unsavedCached;
+            unsavedCached = readState(true);
+            unsavedRead = DateTime.UtcNow;
+            return unsavedCached;
         }
     }
 
@@ -186,7 +200,7 @@ namespace WordGit
 
         public object Current()
         {
-            if (word.Documents.Count == 0) throw new InvalidOperationException("请先在 Word 打开一份 .docx。");
+            if (word.Documents.Count == 0) throw new InvalidOperationException(UiText.DocumentOpenDocxFirst);
             return word.ActiveDocument;
         }
 
@@ -199,15 +213,15 @@ namespace WordGit
 
         private static object RequireReviewObject(object value, string part)
         {
-            if (value == null) throw new InvalidOperationException("Word 暂未返回" + part + "，请等文档加载完成后重试。");
+            if (value == null) throw new InvalidOperationException(UiText.Format(UiText.DocumentNotReturned, part));
             return value;
         }
 
         public static List<DocumentComment> Comments(object value, bool includeReviewStatus = false)
         {
-            dynamic document = RequireReviewObject(value, "文档");
+            dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
             var result = new List<DocumentComment>();
-            dynamic all = RequireReviewObject((object)document.Comments, "批注列表");
+            dynamic all = RequireReviewObject((object)document.Comments, UiText.WordObjectCommentList);
             try
             {
                 for (var index = 1; index <= (int)all.Count; index++)
@@ -215,9 +229,9 @@ namespace WordGit
                     dynamic comment = null, scope = null, range = null;
                     try
                     {
-                        comment = RequireReviewObject((object)all[index], "批注");
-                        scope = RequireReviewObject((object)comment.Scope, "批注锚点");
-                        range = RequireReviewObject((object)comment.Range, "批注内容");
+                        comment = RequireReviewObject((object)all[index], UiText.WordObjectComment);
+                        scope = RequireReviewObject((object)comment.Scope, UiText.WordObjectCommentAnchor);
+                        range = RequireReviewObject((object)comment.Range, UiText.WordObjectCommentContent);
                         result.Add(new DocumentComment
                         {
                             Index = index, Author = (string)comment.Author, Text = ((string)range.Text ?? "").Trim(),
@@ -243,8 +257,8 @@ namespace WordGit
 
         internal static int DocumentRevisionCount(object value)
         {
-            dynamic document = RequireReviewObject(value, "文档");
-            dynamic revisions = RequireReviewObject((object)document.Revisions, "修订列表");
+            dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
+            dynamic revisions = RequireReviewObject((object)document.Revisions, UiText.WordObjectRevisionList);
             try { return (int)revisions.Count; }
             finally { Release(revisions); }
         }
@@ -253,13 +267,13 @@ namespace WordGit
         // length changes; cheap enough to poll, unlike ReviewItems, which repaginates.
         public static string ReviewSignature(object value)
         {
-            dynamic document = RequireReviewObject(value, "文档");
+            dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
             dynamic comments = null, revisions = null, content = null;
             try
             {
-                comments = RequireReviewObject((object)document.Comments, "批注列表");
-                revisions = RequireReviewObject((object)document.Revisions, "修订列表");
-                content = RequireReviewObject((object)document.Content, "文档内容");
+                comments = RequireReviewObject((object)document.Comments, UiText.WordObjectCommentList);
+                revisions = RequireReviewObject((object)document.Revisions, UiText.WordObjectRevisionList);
+                content = RequireReviewObject((object)document.Content, UiText.WordObjectContent);
                 return (int)comments.Count + ":" + (int)revisions.Count + ":" + (int)content.End;
             }
             finally { Release(content); Release(revisions); Release(comments); }
@@ -269,10 +283,10 @@ namespace WordGit
         {
             dynamic document = value;
             if (selected.Index > (int)document.Comments.Count)
-                throw new InvalidOperationException("批注已更新，请刷新批注列表。");
+                throw new InvalidOperationException(UiText.DocumentCommentsChanged);
             dynamic comment = document.Comments[selected.Index];
             if (((string)comment.Range.Text).Trim() != selected.Text || (string)comment.Author != selected.Author)
-                throw new InvalidOperationException("批注已更新，请刷新批注列表。");
+                throw new InvalidOperationException(UiText.DocumentCommentsChanged);
             ActivateIfNeeded(value);
             dynamic scope = comment.Scope;
             scope.Select();
@@ -281,17 +295,17 @@ namespace WordGit
 
         public static List<DocumentReviewItem> ReviewItems(object value, bool includeResolvedComments = true, bool includeRevisionDates = false)
         {
-            dynamic document = RequireReviewObject(value, "文档");
+            dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
             var result = new List<DocumentReviewItem>();
             foreach (var comment in Comments(value, !includeResolvedComments))
                 if (includeResolvedComments || !comment.Resolved) result.Add(DocumentReviewItem.ForComment(comment));
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            dynamic stories = RequireReviewObject((object)document.StoryRanges, "文档范围");
+            dynamic stories = RequireReviewObject((object)document.StoryRanges, UiText.WordObjectStories);
             try
             {
                 foreach (object first in stories)
                 {
-                    dynamic story = RequireReviewObject(first, "文档范围项目");
+                    dynamic story = RequireReviewObject(first, UiText.WordObjectStory);
                     try
                     {
                         var storyType = (int)story.StoryType;
@@ -316,7 +330,7 @@ namespace WordGit
         private static void CollectRevisions(dynamic story, int storyType, int storyIndex, HashSet<string> seen,
             List<DocumentReviewItem> result, bool includeRevisionDates)
         {
-            dynamic changes = RequireReviewObject((object)story.Revisions, "修订范围");
+            dynamic changes = RequireReviewObject((object)story.Revisions, UiText.WordObjectRevisionRange);
             try
             {
                 var count = (int)changes.Count;
@@ -325,9 +339,9 @@ namespace WordGit
                     dynamic change = null, scope = null, anchor = null;
                     try
                     {
-                        change = RequireReviewObject((object)changes[index], "修订");
-                        scope = RequireReviewObject((object)change.Range, "修订位置");
-                        anchor = RequireReviewObject((object)scope.Duplicate, "修订锚点");
+                        change = RequireReviewObject((object)changes[index], UiText.WordObjectRevision);
+                        scope = RequireReviewObject((object)change.Range, UiText.WordObjectRevisionPosition);
+                        anchor = RequireReviewObject((object)scope.Duplicate, UiText.WordObjectRevisionAnchor);
                         anchor.Collapse(1);
                         var text = (string)scope.Text ?? "";
                         var format = (string)change.FormatDescription ?? "";
@@ -359,7 +373,7 @@ namespace WordGit
         private static object FindRevision(object value, DocumentReviewItem selected)
         {
             if (selected == null || selected.IsComment)
-                throw new InvalidOperationException("请先选择一条修订。");
+                throw new InvalidOperationException(UiText.DocumentSelectRevision);
             dynamic document = value;
             dynamic story = document.StoryRanges[selected.StoryType];
             for (var index = 0; index < selected.StoryIndex && story != null; index++) story = story.NextStoryRange;
@@ -395,11 +409,11 @@ namespace WordGit
             dynamic doc = value;
             if (String.IsNullOrEmpty((string)doc.Path) && allowSave) doc.Save();
             var filename = (string)doc.FullName;
-            if (String.IsNullOrEmpty((string)doc.Path)) throw new InvalidOperationException("请先将这份文档另存为 .docx。");
+            if (String.IsNullOrEmpty((string)doc.Path)) throw new InvalidOperationException(UiText.DocumentSaveAsDocxFirst);
             if (filename.Contains("://") || !Path.IsPathRooted(filename))
-                throw new InvalidOperationException("WordGit 需要可直接读取的本地 .docx。OneDrive/SharePoint 文件请使用同步到本机的文件夹中的副本，或另存一份到本地。");
+                throw new InvalidOperationException(UiText.DocumentNeedLocal);
             if (!String.Equals(Path.GetExtension(filename), ".docx", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("WordGit 只支持 .docx。");
+                throw new InvalidOperationException(UiText.DocumentDocxOnlyWord);
             return Path.GetFullPath(filename);
         }
 
@@ -412,7 +426,7 @@ namespace WordGit
                 if ((bool)doc.ReadOnly) throw new InvalidOperationException(UiText.DocumentReadOnlySave);
                 doc.Save();
             }
-            if (!(bool)doc.Saved) throw new InvalidOperationException("Word 尚未保存成功，未创建提交。");
+            if (!(bool)doc.Saved) throw new InvalidOperationException(UiText.DocumentWordNotSaved);
             return path;
         }
 
@@ -513,7 +527,7 @@ namespace WordGit
                         CompareTextboxes: true, CompareFields: true, CompareComments: !collaboration, CompareMoves: !collaboration,
                         Granularity: collaboration ? 0 : 1, RevisedAuthor: author ?? "WordGit",
                         IgnoreAllComparisonWarnings: true);
-                if (result == null) throw new InvalidOperationException("编辑器未生成独立的修订稿。");
+                if (result == null) throw new InvalidOperationException(UiText.DocumentNoRevisionDraft);
                 ActivateIfNeeded((object)result);
                 return result;
             }
@@ -550,8 +564,8 @@ namespace WordGit
             var folder = AppPaths.NewSession();
             var targetFile = Path.Combine(folder, "分支修订-当前.docx");
             var sourceFile = Path.Combine(folder, "分支修订-来源.docx");
-            SaveBranchRevisionsToFile(plan.Basis, plan.Target, plan.TargetBranch ?? "当前分支", targetFile);
-            SaveBranchRevisionsToFile(plan.Basis, plan.Incoming, plan.SourceBranch ?? "来源分支", sourceFile,
+            SaveBranchRevisionsToFile(plan.Basis, plan.Target, plan.TargetBranch ?? UiText.CompareCurrentBranch, targetFile);
+            SaveBranchRevisionsToFile(plan.Basis, plan.Incoming, plan.SourceBranch ?? UiText.BranchSourceLabel, sourceFile,
                 plan.SubmittedBase != null || plan.PreserveIncoming);
             return ReviewStaged(folder, targetFile, sourceFile, true, null);
         }
@@ -573,7 +587,7 @@ namespace WordGit
             var proposedFile = Path.Combine(folder, "返稿建议稿.docx");
             var rawReturn = Path.Combine(folder, "返稿副本.docx");
             var previousReturn = Path.Combine(folder, "上轮返稿副本.docx");
-            var currentAuthor = "当前主稿 " + Guid.NewGuid().ToString("N").Substring(0, 8);
+            var currentAuthor = UiText.Format(UiText.ReviewCurrentAuthor, Guid.NewGuid().ToString("N").Substring(0, 8));
             object result = null;
             try
             {
@@ -622,7 +636,7 @@ namespace WordGit
                         }
                     }
                     var proposal = continued == null ? ReviewFiles(basis, incoming, true) :
-                        ReviewFiles(continuedFile, incoming, false, "返稿");
+                        ReviewFiles(continuedFile, incoming, false, UiText.ReviewReturnedAuthor);
                     List<DocumentReviewItem> incomingItems;
                     try
                     {
@@ -651,7 +665,7 @@ namespace WordGit
                         CloseReviewInput(result);
                         result = null;
                         var authors = incomingItems.Where(item => !item.IsComment).Select(item => item.Author).Distinct().ToArray();
-                        result = ReviewStaged(folder, currentFile, proposedFile, false, authors.Length == 1 ? authors[0] : "返稿");
+                        result = ReviewStaged(folder, currentFile, proposedFile, false, authors.Length == 1 ? authors[0] : UiText.ReviewReturnedAuthor);
                     }
                     else ReturnReviewDecisions.KeepCurrentChanges(this, result, currentAuthor,
                         continued == null ? null : incomingItems, currentBody);
@@ -755,11 +769,11 @@ namespace WordGit
         public static void EnsureReplaceable(string path)
         {
             if (path.StartsWith(@"\\", StringComparison.Ordinal))
-                throw new InvalidOperationException("请在本地文件副本上切换、恢复或合并分支。");
+                throw new InvalidOperationException(UiText.DocumentNeedLocalCopy);
             foreach (var folder in new[] { Environment.GetEnvironmentVariable("OneDrive"),
                 Environment.GetEnvironmentVariable("OneDriveCommercial"), Environment.GetEnvironmentVariable("OneDriveConsumer") })
                 if (!String.IsNullOrEmpty(folder) && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("为避免覆盖共编修改，请在 OneDrive 同步目录之外的本地副本上切换、恢复或合并分支。");
+                    throw new InvalidOperationException(UiText.DocumentOneDrive);
         }
 
         // Closes the working copy, lets the kernel swap in the file it prepared and publish the

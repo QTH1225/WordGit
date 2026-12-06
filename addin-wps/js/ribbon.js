@@ -8,7 +8,9 @@
     global.OnAddinLoad = function (ribbonUI) {
         var app = WG.app();
         if (app && typeof app.ribbonUI !== "object") app.ribbonUI = ribbonUI;
-        setTimeout(WG.showNotices, 3000);
+        // Reads the kernel's settings (interface language, settings moved from older versions),
+        // then shows the kernel's startup notices.
+        setTimeout(WG.startup, 500);
         return true;
     };
 

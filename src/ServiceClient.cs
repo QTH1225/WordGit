@@ -36,7 +36,7 @@ namespace WordGit
         {
             var message = Json.String(body, "error");
             return new ServiceException(
-                String.IsNullOrEmpty(message) ? "WordGit 内核返回错误（" + status + "）。" : message,
+                String.IsNullOrEmpty(message) ? UiText.Format(UiText.ServiceStatusError, status) : message,
                 Json.String(body, "kind"), status == (int)HttpStatusCode.Unauthorized,
                 Json.String(body, "code"), Json.String(body, "hint"));
         }
@@ -124,15 +124,49 @@ namespace WordGit
             return result;
         }
 
-        internal DocumentStatus Status(string document)
+        internal DocumentStatus Status(string document, bool unsaved = false)
         {
-            return DocumentStatus.From(Call("status", Args("document", document)));
+            return DocumentStatus.From(Call("status", Args("document", document, "unsaved", unsaved)));
         }
 
-        // The working-copy line of a lightweight status request (no history read).
-        internal WorkingView WorkingState(string document)
+        // The working-copy line of a lightweight status request (no history read). `unsaved`:
+        // Word holds edits not yet on disk (only affects the uncommitted-work reminder).
+        internal WorkingView WorkingState(string document, bool unsaved = false)
         {
-            return WorkingView.From(Call("status", Args("document", document, "workingOnly", true)));
+            return WorkingView.From(Call("status", Args("document", document, "workingOnly", true, "unsaved", unsaved)));
+        }
+
+        // ---- settings shared with WPS (crates/wordgit/src/settings.rs) ----
+
+        internal AppSettings GetSettings()
+        {
+            return AppSettings.From(Call("settings/get", Args()));
+        }
+
+        // `patch` holds only the sections to change, e.g. { "ai": { "apiKey": "…" } }.
+        internal AppSettings SaveSettings(Dictionary<string, object> patch)
+        {
+            return AppSettings.From(Call("settings/set", patch));
+        }
+
+        // The decrypted AI API key, fetched right before an AI request; never stored in the add-in.
+        internal string ApiKey()
+        {
+            return Json.String(Call("settings/secret", Args()), "apiKey") ?? "";
+        }
+
+        // Writes a redacted diagnostics .zip (kernel adds its own environment and logs).
+        internal string ExportDiagnostics(string report, string clientLog, string target)
+        {
+            var body = Args("report", report ?? "", "clientLog", clientLog ?? "", "client", "word");
+            if (!String.IsNullOrEmpty(target)) body["target"] = target;
+            return Json.String(Call("diagnostics/export", body), "file");
+        }
+
+        // Commits several project documents with one message.
+        internal ProjectCommitResult ProjectCommit(string folder, string[] paths, string message, string author)
+        {
+            return ProjectCommitResult.From(Call("project/commit", Args("folder", folder, "paths", paths, "message", message, "author", author)));
         }
 
         internal ServiceInfo Info()
@@ -179,7 +213,7 @@ namespace WordGit
             try
             {
                 var running = FromServiceFile();
-                if (running == null) { errorMessage = "本地服务未运行"; return null; }
+                if (running == null) { errorMessage = UiText.ServiceNotStarted; return null; }
                 return ServiceInfo.From(running.CallOnce("info", Json.Send(Args()), Quick));
             }
             catch (Exception error)
@@ -386,7 +420,7 @@ namespace WordGit
         {
             var value = Call("plan/apply", Args("plan", plan));
             var message = Json.String(value, "message");
-            return String.IsNullOrEmpty(message) ? "已更新当前稿。" : message;
+            return String.IsNullOrEmpty(message) ? UiText.VersionCurrentUpdated : message;
         }
 
         // A pending plan keeps the document lock; releasing it makes the next attempt possible.
@@ -427,15 +461,15 @@ namespace WordGit
                 catch (HttpRequestException)
                 {
                     if (attempt == 0) { client = client.Refresh(); continue; }
-                    throw new ServiceException("无法连接 WordGit 内核，请重新打开编辑器后再试。", "io");
+                    throw Diagnostics.MarkKernelUnreachable(new ServiceException(UiText.ServiceUnreachableRetry, "io"));
                 }
                 catch (TaskCanceledException)
                 {
                     // Never retry after a client-side timeout: the kernel may still be running the first request.
-                    throw new ServiceException("WordGit 内核响应超时。", "timeout");
+                    throw Diagnostics.MarkKernelUnreachable(new ServiceException(UiText.ServiceTimeout, "timeout"));
                 }
             }
-            throw new ServiceException("无法连接 WordGit 内核。", "io");
+            throw Diagnostics.MarkKernelUnreachable(new ServiceException(UiText.ServiceUnreachable, "io"));
         }
 
         // Best effort: the operation reports the cancellation in its own response.
@@ -462,11 +496,11 @@ namespace WordGit
                 if (!response.IsSuccessStatusCode)
                 {
                     if (parsed == null)
-                        throw new ServiceException("WordGit 内核返回错误（" + (int)response.StatusCode + "）。", null,
+                        throw new ServiceException(UiText.Format(UiText.ServiceStatusError, (int)response.StatusCode), null,
                             response.StatusCode == HttpStatusCode.Unauthorized);
                     throw ServiceException.FromResponse(parsed, (int)response.StatusCode);
                 }
-                if (parsed == null) throw new ServiceException("WordGit 内核返回的数据无法识别。", "io");
+                if (parsed == null) throw new ServiceException(UiText.ServiceBadData, "io");
                 return parsed;
             }
         }
@@ -497,8 +531,7 @@ namespace WordGit
             Start(port);
             var started = WaitForStartup();
             if (started != null) return started;
-            throw new InvalidOperationException(
-                "WordGit 内核没有运行，也无法自动启动。请重新安装 WordGit，或手动运行 wordgit.exe serve。");
+            throw Diagnostics.MarkKernelUnreachable(new InvalidOperationException(UiText.ServiceNotRunning));
         }
 
         private static ServiceClient FromServiceFile()
@@ -578,7 +611,7 @@ namespace WordGit
                     var info = Json.Parse(text);
                     if (!Json.Bool(info, "ok")) return false;
                     if (Json.Int(info, "api") != 1)
-                        throw new ServiceException("WordGit 内核与本插件的版本不匹配，请重新安装 WordGit。", "version");
+                        throw new ServiceException(UiText.ServiceVersionMismatch, "version");
                     return true;
                 }
             }

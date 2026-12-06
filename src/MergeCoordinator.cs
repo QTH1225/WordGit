@@ -22,18 +22,18 @@ namespace WordGit
         {
             CheckMergeTarget(path);
             context.RunInBackground(historyPath, UiText.ActionMergeBranch, token => GenerateBranchMerge(document, path,
-                source, null), false, initialStatus: "正在生成 Word 修订合并稿…");
+                source, null), false, initialStatus: UiText.MergeGenerating);
         }
 
         internal void MergeVersions(string path, string historyPath, string basis, string other)
         {
             var versions = Kernel.MergeVersions(path, basis, other, context.Author);
-            context.RunInBackground(historyPath, "合并两个历史版本", async token =>
+            context.RunInBackground(historyPath, UiText.MergeVersionsTitle, async token =>
             {
                 await OpenBackgroundReview(versions.Draft, worker => worker.BuildVersionReviewFile(
                     versions.Original, versions.Revised, null, true, versions.Draft), versions.Review);
-                return versions.Notice ?? "已打开合并稿。处理修订后点击右侧的「完成合并」。";
-            }, false, initialStatus: "正在生成 Word 修订合并稿…");
+                return versions.Notice ?? UiText.MergeDraftOpened;
+            }, false, initialStatus: UiText.MergeGenerating);
         }
 
         // A merge draft only makes sense on top of committed work; the kernel enforces the same
@@ -52,13 +52,13 @@ namespace WordGit
             CheckMergeTarget(path);
             var client = Kernel;
             var plan = await Task.Run(() => client.MergeContext(path, source, submitted));
-            if (plan.UpToDate) return plan.Message ?? "来源分支的提交已包含在当前分支。";
-            if (plan.Draft == null) throw new InvalidOperationException("没能准备合并稿，请稍后重试。");
+            if (plan.UpToDate) return plan.Message ?? UiText.MergeUpToDate;
+            if (plan.Draft == null) throw new InvalidOperationException(UiText.MergeDraftFailed);
             if (!plan.BasisIsTarget && plan.SubmittedBase == null && plan.Review != null &&
                 (plan.Review.SourceBranch ?? "").StartsWith("refs/remotes/", StringComparison.Ordinal))
                 return await GenerateCollaborationReview(plan, document, path);
             await OpenBackgroundReview(plan.Draft, worker => worker.BuildBranchMergeFile(plan, plan.Draft), plan.Review);
-            return plan.Notice ?? "已打开合并稿。处理修订后点击右侧的「完成合并」。";
+            return plan.Notice ?? UiText.MergeDraftOpened;
         }
 
         private async Task<string> GenerateCollaborationReview(MergePlan plan, object document, string path)
@@ -74,10 +74,10 @@ namespace WordGit
                 await OpenBackgroundReview(plan.Draft, worker => worker.CompleteCollaboration(review, selected, plan.Draft),
                     plan.Review, () => {
                         if (!(bool)((dynamic)document).Saved)
-                            throw new InvalidOperationException("合并期间主稿有未保存修改，请先提交再重试。");
+                            throw new InvalidOperationException(UiText.MergeUnsavedDuring);
                         CheckMergeTarget(path);
                     });
-                return "双方修改已合入审阅稿。核对正文和批注后，点击「完成合并」。";
+                return UiText.MergeCollaborationReady;
             }
             finally
             {
@@ -146,7 +146,7 @@ namespace WordGit
             }
             UiThread.EnsureContext();
             var client = Kernel;
-            context.RunInBackground(path, options.CreateMergeDraft ? "生成返稿合并稿" : "保存返稿", async token =>
+            context.RunInBackground(path, options.CreateMergeDraft ? UiText.ImportMergeTitle : UiText.ImportSaveTitle, async token =>
             {
                 var expected = tip;
                 if (message != null)
@@ -156,8 +156,8 @@ namespace WordGit
                 }
                 var imported = await Task.Run(() => client.ImportReview(path, options.FilePath, basis.Id,
                     options.Branch, options.Reviewer, expected, branch));
-                var saved = imported.Message ?? "已归档原始返稿。";
-                if (!options.CreateMergeDraft) return saved + " 可在提交图中预览或对比返稿。";
+                var saved = imported.Message ?? UiText.ImportArchived;
+                if (!options.CreateMergeDraft) return UiText.Format(UiText.ImportSavedOnly, saved);
                 try
                 {
                     return saved + " " + await GenerateBranchMerge(document, path, imported.Source, basis.Id);
@@ -165,10 +165,10 @@ namespace WordGit
                 catch (Exception error)
                 {
                     AppPaths.LogError("import review merge: " + error);
-                    return saved + Environment.NewLine + "生成合并稿未完成：" + error.Message +
-                        Environment.NewLine + "再次选择同一返稿和送审版本时会继续使用这份记录。";
+                    return saved + Environment.NewLine + UiText.Format(UiText.ImportMergeIncomplete, error.Message) +
+                        Environment.NewLine + UiText.ImportMergeResume;
                 }
-            }, false, () => context.RefreshPane(path), options.CreateMergeDraft ? "正在准备返稿并生成 Word 修订合并稿…" : "正在保存返稿…");
+            }, false, () => context.RefreshPane(path), options.CreateMergeDraft ? UiText.ImportMergingProgress : UiText.ImportSavingProgress);
             return false;
         }
 
@@ -187,10 +187,10 @@ namespace WordGit
             var author = context.Author;
             var original = review.Original;
             var client = Kernel;
-            context.RunInBackground(original, "合并提交 · " + Path.GetFileName(original), async token =>
+            context.RunInBackground(original, UiText.Format(UiText.MergeCommitTitle, Path.GetFileName(original)), async token =>
             {
                 var prepared = await Task.Run(() => client.FinishMerge(path, message, author));
-                if (prepared.Id == null) throw new InvalidOperationException("没能准备合并结果，请稍后重试。");
+                if (prepared.Id == null) throw new InvalidOperationException(UiText.MergeResultFailed);
                 return Word.ApplyReplacement(prepared.Document ?? original, prepared.Id, true);
             }, false, () => context.RefreshMergePanes(original, path));
         }

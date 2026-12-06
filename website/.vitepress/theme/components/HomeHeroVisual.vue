@@ -1,67 +1,157 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { useLocale } from '../i18n'
 
 type TabId = 'graph' | 'ai' | 'merge' | 'workspace'
 const activeTab = ref<TabId>('graph')
 const selectedHash = ref('08d0383')
 
-const tabs: { id: TabId; label: string }[] = [
-  { id: 'graph', label: '提交图' },
-  { id: 'ai', label: 'AI 摘要' },
-  { id: 'merge', label: '返稿合并' },
-  { id: 'workspace', label: '项目侧栏' },
-]
+const { pick } = useLocale()
 
-const commits = [
-  {
-    hash: '08d0383',
-    branch: 'main',
-    title: '合并导师一审返稿并更新实验图',
-    meta: '今天 14:20 · 2 个父提交',
-    detail: '已合入 review/mentor 的 9 条修订，更新图 3 与表 2 数据标注。',
-    kind: 'merge',
+const T = {
+  zh: {
+    panelAria: 'WordGit 核心功能交互示意',
+    doc: '毕业论文.docx',
+    tabs: { graph: '提交图', ai: 'AI 摘要', merge: '返稿合并', workspace: '项目侧栏' } as Record<TabId, string>,
+    commits: [
+      {
+        hash: '08d0383',
+        branch: 'main',
+        title: '合并导师一审返稿并更新实验图',
+        meta: '今天 14:20 · 2 个父提交',
+        detail: '已合入 review/mentor 的 9 条修订，更新图 3 与表 2 数据标注。',
+        kind: 'merge',
+      },
+      {
+        hash: '6cc1b79',
+        branch: '',
+        title: '补充第 3 章边界条件与公式推导',
+        meta: '昨天 21:05 · +14 段 / ~3 表',
+        detail: '第 3.2 节新增收敛边界推导，第 4.1 节修正对照组采样频率。',
+        kind: 'normal',
+      },
+      {
+        hash: '35c3618',
+        branch: 'review/mentor',
+        title: '文档初始化',
+        meta: '3 天前 · 6 章 / 48 段',
+        detail: '首次提交自动汇总：包含摘要、研究背景、方法推导与实验结论。',
+        kind: 'root',
+      },
+    ],
+    graphHint: '点击任意提交查看变更摘要',
+    synced: '已同步 origin/main',
+    summaryLabel: '变更摘要',
+    aiHead: '自动摘要 · 语义差异分析',
+    aiBadge: '离线可用 / 支持大模型',
+    aiTitleLabel: '提交标题',
+    aiTitle: '补充第 3 章边界条件并修正图 2 标注',
+    aiBodyLabel: '详细内容',
+    aiBullets: [
+      '第 3.2 节：新增初值收敛边界推导（+4 段，+2 公式）',
+      '第 4.1 节：更新实验对照组表格数据与单位标注',
+      '摘要：精简结论表述，统一术语缩写',
+    ],
+    aiProviders: '支持 DeepSeek / 通义千问 / 智谱 GLM / OpenAI / 本地 Ollama',
+    mergeHead: '批注与修订 · 基准 6cc1b79',
+    mergeBadge: '保留原始返稿分支',
+    mergeItems: [
+      { type: '批注', author: '张老师', page: '第 4 页', text: '此处公式 (3.2) 的符号建议与表 2 保持一致' },
+      { type: '插入', author: '张老师', page: '第 6 页', text: '补充了收敛阶误差分析与对照组采样频率说明' },
+      { type: '删除', author: '张老师', page: '第 9 页', text: '精简重复背景叙述，直接衔接实验结果' },
+    ],
+    mergeFoot: '原生嵌入侧栏：点击跳转正文、逐条接受或拒绝、确认后写回原稿',
+    wsHead: 'WordGit 项目 · 毕业设计',
+    wsBadge: '共用去重历史与远程仓库',
+    workspaceFiles: [
+      { name: '论文正文.docx', badge: '● ↑1', state: '有未提交修改 · 领先远程 1 版', active: true },
+      { name: '开题报告.docx', badge: '已同步', state: '与最新提交一致 · origin/main', active: false },
+      { name: '附录/实验原始表.docx', badge: '↓2', state: '协作者已更新 2 个提交，可拉取', active: false },
+    ],
+    wsFoot: '左侧目录树秒切多份稿件，各稿件独立分支，一键获取或推送整套项目',
   },
-  {
-    hash: '6cc1b79',
-    branch: '',
-    title: '补充第 3 章边界条件与公式推导',
-    meta: '昨天 21:05 · +14 段 / ~3 表',
-    detail: '第 3.2 节新增收敛边界推导，第 4.1 节修正对照组采样频率。',
-    kind: 'normal',
+  en: {
+    panelAria: 'Interactive preview of WordGit core features',
+    doc: 'thesis.docx',
+    tabs: { graph: 'Commit graph', ai: 'AI summary', merge: 'Feedback merge', workspace: 'Projects' } as Record<TabId, string>,
+    commits: [
+      {
+        hash: '08d0383',
+        branch: 'main',
+        title: 'Merge advisor’s first-round feedback, update figures',
+        meta: 'Today 14:20 · 2 parents',
+        detail: 'Merged 9 tracked changes from review/mentor; updated data labels in Figure 3 and Table 2.',
+        kind: 'merge',
+      },
+      {
+        hash: '6cc1b79',
+        branch: '',
+        title: 'Add Chapter 3 boundary conditions and derivations',
+        meta: 'Yesterday 21:05 · +14 paragraphs / ~3 tables',
+        detail: 'Section 3.2 adds the convergence boundary derivation; Section 4.1 fixes the control-group sampling rate.',
+        kind: 'normal',
+      },
+      {
+        hash: '35c3618',
+        branch: 'review/mentor',
+        title: 'Initial version',
+        meta: '3 days ago · 6 chapters / 48 paragraphs',
+        detail: 'First-commit summary: abstract, background, method derivation and experimental conclusions.',
+        kind: 'root',
+      },
+    ],
+    graphHint: 'Click any commit to see its change summary',
+    synced: 'Synced with origin/main',
+    summaryLabel: 'Summary',
+    aiHead: 'Auto summary · semantic diff',
+    aiBadge: 'Works offline / LLM optional',
+    aiTitleLabel: 'Commit title',
+    aiTitle: 'Add Chapter 3 boundary conditions, fix Figure 2 labels',
+    aiBodyLabel: 'Details',
+    aiBullets: [
+      'Section 3.2: new initial-value convergence boundary derivation (+4 paragraphs, +2 equations)',
+      'Section 4.1: updated control-group table data and unit labels',
+      'Abstract: tightened conclusions, unified abbreviations',
+    ],
+    aiProviders: 'Works with DeepSeek / Qwen / Zhipu GLM / OpenAI / local Ollama',
+    mergeHead: 'Comments & revisions · base 6cc1b79',
+    mergeBadge: 'Returned draft kept as a branch',
+    mergeItems: [
+      { type: 'Comment', author: 'Prof. Zhang', page: 'Page 4', text: 'Keep the notation in Eq. (3.2) consistent with Table 2' },
+      { type: 'Insertion', author: 'Prof. Zhang', page: 'Page 6', text: 'Added convergence-order error analysis and a note on control-group sampling' },
+      { type: 'Deletion', author: 'Prof. Zhang', page: 'Page 9', text: 'Trimmed repeated background so it leads straight into the results' },
+    ],
+    mergeFoot: 'Built into the side pane: jump to the text, accept or reject one by one, then write back to the document',
+    wsHead: 'WordGit project · Graduation thesis',
+    wsBadge: 'Shared deduplicated history & remote',
+    workspaceFiles: [
+      { name: 'thesis-main.docx', badge: '● ↑1', state: 'Uncommitted changes · 1 ahead of remote', active: true },
+      { name: 'proposal.docx', badge: 'Synced', state: 'Matches latest commit · origin/main', active: false },
+      { name: 'appendix/raw-data.docx', badge: '↓2', state: 'A collaborator pushed 2 commits, ready to pull', active: false },
+    ],
+    wsFoot: 'Switch drafts from the folder tree; each document has its own branches; fetch or push the whole project at once',
   },
-  {
-    hash: '35c3618',
-    branch: 'review/mentor',
-    title: '文档初始化',
-    meta: '3 天前 · 6 章 / 48 段',
-    detail: '首次提交自动汇总：包含摘要、研究背景、方法推导与实验结论。',
-    kind: 'root',
-  },
-]
+}
+const t = computed(() => pick(T))
+
+const tabIds: TabId[] = ['graph', 'ai', 'merge', 'workspace']
+const tabs = computed(() => tabIds.map((id) => ({ id, label: t.value.tabs[id] })))
+const commits = computed(() => t.value.commits)
 
 const selectedCommit = computed(
-  () => commits.find((c) => c.hash === selectedHash.value) ?? commits[0]
+  () => commits.value.find((c) => c.hash === selectedHash.value) ?? commits.value[0]
 )
 
-const mergeItems = [
-  { type: '批注', author: '张老师', page: '第 4 页', text: '此处公式 (3.2) 的符号建议与表 2 保持一致' },
-  { type: '插入', author: '张老师', page: '第 6 页', text: '补充了收敛阶误差分析与对照组采样频率说明' },
-  { type: '删除', author: '张老师', page: '第 9 页', text: '精简重复背景叙述，直接衔接实验结果' },
-]
-
-const workspaceFiles = [
-  { name: '论文正文.docx', badge: '● ↑1', state: '有未提交修改 · 领先远程 1 版', active: true },
-  { name: '开题报告.docx', badge: '已同步', state: '与最新提交一致 · origin/main', active: false },
-  { name: '附录/实验原始表.docx', badge: '↓2', state: '协作者已更新 2 个提交，可拉取', active: false },
-]
+const mergeItems = computed(() => t.value.mergeItems)
+const workspaceFiles = computed(() => t.value.workspaceFiles)
 </script>
 
 <template>
-  <div class="wg-hero-panel" aria-label="WordGit 核心功能交互示意">
+  <div class="wg-hero-panel" :aria-label="t.panelAria">
     <div class="wg-hero-bar">
       <div class="wg-hero-title">
         <span class="wg-hero-dot" />
-        <span class="wg-hero-doc">毕业论文.docx</span>
+        <span class="wg-hero-doc">{{ t.doc }}</span>
         <span class="wg-hero-pill">main</span>
       </div>
       <div class="wg-hero-tabs" role="tablist">
@@ -82,8 +172,8 @@ const workspaceFiles = [
 
     <div v-if="activeTab === 'graph'" class="wg-hero-body">
       <div class="wg-hero-subbar">
-        <span>点击任意提交查看变更摘要</span>
-        <span class="wg-hero-sync">已同步 origin/main</span>
+        <span>{{ t.graphHint }}</span>
+        <span class="wg-hero-sync">{{ t.synced }}</span>
       </div>
       <div class="wg-commit-list">
         <button
@@ -108,35 +198,33 @@ const workspaceFiles = [
         </button>
       </div>
       <div class="wg-hero-detail">
-        <span class="wg-detail-label">变更摘要</span>
+        <span class="wg-detail-label">{{ t.summaryLabel }}</span>
         <span>{{ selectedCommit.detail }}</span>
       </div>
     </div>
 
     <div v-else-if="activeTab === 'ai'" class="wg-hero-body">
       <div class="wg-hero-subbar">
-        <span>自动摘要 · 语义差异分析</span>
-        <span class="wg-hero-sync">离线可用 / 支持大模型</span>
+        <span>{{ t.aiHead }}</span>
+        <span class="wg-hero-sync">{{ t.aiBadge }}</span>
       </div>
       <div class="wg-ai-box">
-        <div class="wg-ai-label">提交标题</div>
-        <div class="wg-ai-input">补充第 3 章边界条件并修正图 2 标注</div>
-        <div class="wg-ai-label">详细内容</div>
+        <div class="wg-ai-label">{{ t.aiTitleLabel }}</div>
+        <div class="wg-ai-input">{{ t.aiTitle }}</div>
+        <div class="wg-ai-label">{{ t.aiBodyLabel }}</div>
         <ul class="wg-ai-bullets">
-          <li>第 3.2 节：新增初值收敛边界推导（+4 段，+2 公式）</li>
-          <li>第 4.1 节：更新实验对照组表格数据与单位标注</li>
-          <li>摘要：精简结论表述，统一术语缩写</li>
+          <li v-for="line in t.aiBullets" :key="line">{{ line }}</li>
         </ul>
       </div>
       <div class="wg-hero-detail">
-        <span>支持 DeepSeek / 通义千问 / 智谱 GLM / OpenAI / 本地 Ollama</span>
+        <span>{{ t.aiProviders }}</span>
       </div>
     </div>
 
     <div v-else-if="activeTab === 'merge'" class="wg-hero-body">
       <div class="wg-hero-subbar">
-        <span>批注与修订 · 基准 6cc1b79</span>
-        <span class="wg-hero-sync">保留原始返稿分支</span>
+        <span>{{ t.mergeHead }}</span>
+        <span class="wg-hero-sync">{{ t.mergeBadge }}</span>
       </div>
       <div class="wg-merge-list">
         <div v-for="entry in mergeItems" :key="entry.page + entry.type" class="wg-merge-row">
@@ -148,14 +236,14 @@ const workspaceFiles = [
         </div>
       </div>
       <div class="wg-hero-detail">
-        <span>原生嵌入侧栏：点击跳转正文、逐条接受或拒绝、确认后写回原稿</span>
+        <span>{{ t.mergeFoot }}</span>
       </div>
     </div>
 
     <div v-else class="wg-hero-body">
       <div class="wg-hero-subbar">
-        <span>WordGit 项目 · 毕业设计</span>
-        <span class="wg-hero-sync">共用去重历史与远程仓库</span>
+        <span>{{ t.wsHead }}</span>
+        <span class="wg-hero-sync">{{ t.wsBadge }}</span>
       </div>
       <div class="wg-merge-list">
         <div
@@ -177,7 +265,7 @@ const workspaceFiles = [
         </div>
       </div>
       <div class="wg-hero-detail">
-        <span>左侧目录树秒切多份稿件，各稿件独立分支，一键获取或推送整套项目</span>
+        <span>{{ t.wsFoot }}</span>
       </div>
     </div>
   </div>

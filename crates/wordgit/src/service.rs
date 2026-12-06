@@ -5,7 +5,7 @@
 //! random token on every call except `ping`. The token lives in `service.json`, readable only by
 //! the user; the add-in reads it through WPS's file API, which ordinary web pages do not have.
 
-use crate::{data_directory, hints, ops::{self, Context}};
+use crate::{data_directory, diagnostics, hints, ops::{self, Context}, settings};
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 use std::thread::JoinHandle;
-use wordgit_core::Error;
+use wordgit_core::{t, Error};
 
 pub const DEFAULT_PORT: u16 = 47821;
 pub const TOKEN_HEADER: &str = "x-wordgit-token";
@@ -61,13 +61,13 @@ impl AppState {
     }
 
     fn read(&self) -> wordgit_core::Result<RwLockReadGuard<'_, RunningContext>> {
-        self.running.try_read().map_err(|_| Error::invalid("正在迁移 WordGit 历史，请稍后重试。"))
+        self.running.try_read().map_err(|_| Error::invalid(t!("service.migrating")))
     }
 
     fn change_data_directory(&self, directory: PathBuf) -> wordgit_core::Result<Value> {
-        let mut running = self.running.try_write().map_err(|_| Error::invalid("WordGit 正在处理文档，请完成当前操作后再迁移。"))?;
+        let mut running = self.running.try_write().map_err(|_| Error::invalid(t!("service.busyBeforeMigrate")))?;
         if running.ctx.has_pending_replacement() {
-            return Err(Error::invalid("有正在进行的恢复、切换或合并，请完成后再迁移。"));
+            return Err(Error::invalid(t!("service.pendingBeforeMigrate")));
         }
         running.stop_worker();
         let previous = &running.ctx;
@@ -102,17 +102,21 @@ fn error_response(error: &Error) -> Response {
 }
 
 /// Runs a blocking operation off the async runtime.
-async fn blocking<T, F>(state: AppState, body: Value, run: F) -> Response
+async fn blocking<T, F>(state: AppState, mut body: Value, run: F) -> Response
 where
     T: DeserializeOwned + Send + 'static,
     F: FnOnce(&Context, T) -> wordgit_core::Result<Value> + Send + 'static,
 {
+    // Commits carry the configured signature (settings) instead of the editor's user name.
+    if let Ok(running) = state.read() {
+        running.ctx.settings.apply_identity(&mut body);
+    }
     let request: T = match serde_json::from_value(body) {
         Ok(request) => request,
         Err(error) => {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(json!({ "error": format!("请求格式错误：{error}"), "kind": "request", "code": "request", "hint": null })),
+                Json(json!({ "error": t!("service.badRequest", error), "kind": "request", "code": "request", "hint": null })),
             )
                 .into_response()
         }
@@ -135,7 +139,7 @@ where
     match outcome {
         Ok(Ok(value)) => Json(value).into_response(),
         Ok(Err(error)) => error_response(&error),
-        Err(_) => error_response(&Error::invalid("WordGit 服务内部错误。")),
+        Err(_) => error_response(&Error::invalid(t!("service.internalError"))),
     }
 }
 
@@ -199,7 +203,52 @@ pub fn router(state: AppState) -> Router {
                 match tokio::task::spawn_blocking(move || state.change_data_directory(body.directory)).await {
                     Ok(Ok(value)) => Json(value).into_response(),
                     Ok(Err(error)) => error_response(&error),
-                    Err(_) => error_response(&Error::invalid("数据目录迁移中断。请重新打开设置检查当前目录。")),
+                    Err(_) => error_response(&Error::invalid(t!("service.migrationInterrupted"))),
+                }
+            }),
+        )
+        // Settings live next to service.json, so they work even while the data directory is
+        // unavailable (no `ensure_access`).
+        .route(
+            "/api/v1/settings/get",
+            post(|State(state): State<AppState>| async move {
+                match state.read() { Ok(running) => Json(running.ctx.settings.view()).into_response(), Err(error) => error_response(&error) }
+            }),
+        )
+        .route(
+            "/api/v1/settings/set",
+            post(|State(state): State<AppState>, Json(body): Json<settings::SettingsPatch>| async move {
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let running = state.read()?;
+                    running.ctx.settings.update(&body)
+                })
+                .await;
+                match outcome {
+                    Ok(Ok(value)) => Json(value).into_response(),
+                    Ok(Err(error)) => error_response(&error),
+                    Err(_) => error_response(&Error::invalid(t!("service.internalError"))),
+                }
+            }),
+        )
+        .route(
+            "/api/v1/settings/secret",
+            post(|State(state): State<AppState>| async move {
+                let key = state.read().and_then(|running| running.ctx.settings.api_key());
+                match key { Ok(key) => Json(json!({ "apiKey": key })).into_response(), Err(error) => error_response(&error) }
+            }),
+        )
+        .route(
+            "/api/v1/diagnostics/export",
+            post(|State(state): State<AppState>, Json(body): Json<diagnostics::ExportRequest>| async move {
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let running = state.read()?;
+                    diagnostics::export(&running.ctx, &state.token, &body)
+                })
+                .await;
+                match outcome {
+                    Ok(Ok(value)) => Json(value).into_response(),
+                    Ok(Err(error)) => error_response(&error),
+                    Err(_) => error_response(&Error::invalid(t!("service.internalError"))),
                 }
             }),
         );
@@ -234,6 +283,7 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/workspace/open", Context::workspace_open);
     route!(api, "/api/v1/project/create", Context::project_create);
     route!(api, "/api/v1/project/status", Context::project_status);
+    route!(api, "/api/v1/project/commit", Context::project_commit);
     route!(api, "/api/v1/project/relink", Context::project_relink);
     route!(api, "/api/v1/project/fetch", Context::project_fetch);
     route!(api, "/api/v1/project/push", Context::project_push);
@@ -293,7 +343,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
     let mut response = if public || token_ok {
         next.run(request).await
     } else {
-        refuse(StatusCode::UNAUTHORIZED, "unauthorized", "WordGit 服务口令不正确，请重新启动编辑器。")
+        refuse(StatusCode::UNAUTHORIZED, "unauthorized", &t!("service.badToken"))
     };
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     cors(response.headers_mut(), origin.as_ref());

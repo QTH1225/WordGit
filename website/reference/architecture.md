@@ -30,8 +30,9 @@ WordGit 采用 **「Rust 统一内核 + 轻量级编辑器客户端」** 分层�
 | --- | --- |
 | `crates/wordgit-core/` | 纯 Rust 版本历史内核：内容分块快照、`.docx` 语义差异摘要、Git 调用封装、分支与返稿合并、远程同步、后台压缩与崩溃恢复 |
 | `crates/wordgit/` | 本地常驻 HTTP 服务 `wordgit`（同时提供安装器与命令行子命令） |
-| `src/` | Windows Microsoft Word COM 加载项（无 VSTO 依赖）：功能区、左右两侧任务窗格、深浅色主题适配、AI 提交助手与 Word 原生合并适配 |
-| `addin-wps/` | 跨平台 WPS 文字 JS 加载项（功能区、侧栏、对话框与跨平台更新测试） |
+| `src/` | Windows Microsoft Word COM 加载项（无 VSTO 依赖）：功能区、左右两侧任务窗格、设置窗口、深浅色主题适配、AI 提交助手与 Word 原生合并适配 |
+| `addin-wps/` | 跨平台 WPS 文字 JS 加载项（功能区、侧栏、设置与对话框、跨平台更新测试） |
+| `ui/`、`i18n/` | 功能区结构的唯一定义，以及按语言（`zh-CN`、`en`）管理的 Word、WPS 与内核界面文字；生成器 `scripts/generate-ui.js` 据此生成两种加载项的功能区与文字表 |
 | `packaging/` | Windows 独立自解压安装维护程序（`Setup.exe`）及界面验证工具 |
 | `tests/` | 内核联调、UI 布局、侧栏首帧与安装器自动化测试 |
 | `website/` | 本官方网站与在线使用手册（VitePress） |
@@ -44,6 +45,8 @@ WordGit 采用 **「Rust 统一内核 + 轻量级编辑器客户端」** 分层�
 - **随机令牌鉴权**：每次启动生成 48 位十六进制随机口令并写入当前用户运行目录的 `service.json`（服务退出即删除）；除 `/api/v1/ping` 健康检查外，所有接口均强制校验 `x-wordgit-token` 请求头。
 - **Host / Origin 严格校验**：拒绝来自浏览器的跨站或非法 `Host` / `Origin` 请求，阻止 DNS Rebinding 与 CSRF 借用攻击。
 - **隔离的 Git 子进程调用**：所有 `git` 调用集中经过 `crates/wordgit-core/src/git.rs`，清理继承的 `GIT_*` 环境变量、开启 `core.longpaths` 与 `core.fsync=committed`，并支持超时中止与整棵进程树清理。
+- **设置与密钥由内核保管**：Word 与 WPS 共用的设置保存在运行目录的 `settings.json`（Unix 上权限为 `0600`）。AI 摘要的 API Key 在 Windows 上用 DPAPI 绑定当前用户加密，其他系统依靠文件权限保护；读取设置的接口从不返回密钥，加载项只在发出 AI 请求前临时取用。
+- **诊断包脱敏**：导出诊断包时，用户目录、用户名、服务口令、已保存的 API Key、`Bearer` 与 `x-wordgit-token` 值、常见访问令牌以及 URL 中的登录信息都会替换为 `[REDACTED]` 或占位符，且不包含任何稿件内容。
 
 ## 两段式原稿替换协议
 

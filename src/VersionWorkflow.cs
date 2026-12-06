@@ -8,7 +8,7 @@ namespace WordGit
 {
     // Commits and the version picker: preview, compare, export, restore, change summary, and
     // branch create / switch / delete. Merges are handed to MergeCoordinator.
-    internal sealed class VersionWorkflow
+    internal sealed class VersionWorkflow : ISettingsHost
     {
         private readonly AddInContext context;
         private readonly MergeCoordinator merges;
@@ -21,7 +21,7 @@ namespace WordGit
 
         private static ServiceClient Kernel { get { return AddInContext.Kernel; } }
 
-        private const string NoCommitInfo = "WordGit 内核没有返回提交信息，请刷新后重试。";
+        private static string NoCommitInfo { get { return UiText.VersionNoCommitInfo; } }
 
         private WordDocuments Word { get { return context.Word; } }
 
@@ -45,7 +45,7 @@ namespace WordGit
             var branch = status.Branch;
             var head = status.Head;
             if (review != null && (head != review.Head || branch != review.Branch))
-                throw new InvalidOperationException("审阅期间原文档的历史已更新。请先比较最新版本，再重新合并。");
+                throw new InvalidOperationException(UiText.VersionHistoryChanged);
             var finishingMerge = review != null && review.IsPendingMerge;
             if (finishingMerge) MergeCoordinator.CheckReviewComplete(document);
             var dialog = status.View == null ? null : status.View.CommitDialog;
@@ -60,7 +60,7 @@ namespace WordGit
             if (message == null) return;
             WordDocuments.SaveDocument(document);
             var author = context.Author;
-            context.RunInBackground(historyPath, "提交版本 · " + target, async token =>
+            context.RunInBackground(historyPath, UiText.Format(UiText.VersionCommitTitle, target), async token =>
             {
                 var result = await Task.Run(() => client.Commit(path, message, author, head));
                 return result.Message;
@@ -87,7 +87,7 @@ namespace WordGit
             var deleting = command == HistoryAction.DeleteBranch;
             var chooseBranch = command == HistoryAction.SwitchBranch || command == HistoryAction.MergeBranch || deleting;
             if (review != null && (chooseBranch || command == HistoryAction.CreateBranch || command == HistoryAction.Restore || command == HistoryAction.ImportReview))
-                throw new InvalidOperationException("请在原文档中执行此操作。");
+                throw new InvalidOperationException(UiText.DocumentUseOriginalHere);
 
             if (command == HistoryAction.ImportReview)
             {
@@ -171,7 +171,7 @@ namespace WordGit
         internal void PreviewVersion(string path, string revision)
         {
             var file = Kernel.PreviewVersion(path, revision, context.Author);
-            if (file == null) throw new InvalidOperationException("没能准备这个版本，请稍后重试。");
+            if (file == null) throw new InvalidOperationException(UiText.VersionPrepareFailed);
             Word.Open(file, true);
         }
 
@@ -188,7 +188,7 @@ namespace WordGit
         {
             var plan = Kernel.ComparePlan(path, basis, other, context.Author);
             context.EnsureIdle(path);
-            var resultPath = Path.Combine(AppPaths.NewSession(), Path.GetFileNameWithoutExtension(path) + "-版本对比.docx");
+            var resultPath = Path.Combine(AppPaths.NewSession(), Path.GetFileNameWithoutExtension(path) + UiText.VersionCompareFileSuffix + ".docx");
             var current = other == null ? WordDocuments.CaptureComparisonSource(document, AppPaths.NewSession()) : null;
             try
             {
@@ -198,10 +198,10 @@ namespace WordGit
                     {
                         await merges.OpenBackgroundReview(resultPath, worker => worker.BuildVersionReviewFile(
                             plan.Original, plan.Revised, current, false, resultPath), null, null, false);
-                        return "已打开版本对比结果。";
+                        return UiText.VersionCompareOpened;
                     }
                     finally { if (current != null) AddInContext.DiscardReviewOutput(current); }
-                }, false, initialStatus: "正在生成 Word 版本对比…");
+                }, false, initialStatus: UiText.VersionComparing);
             }
             catch
             {
@@ -216,7 +216,7 @@ namespace WordGit
             {
                 var exported = Kernel.ExportVersion(path, revision, context.Author);
                 if (exported.File != null) Word.Open(exported.File, false);
-                context.Notice(exported.Message ?? "已另存为新的 Word 文档。");
+                context.Notice(exported.Message ?? UiText.VersionExported);
             }
         }
 
@@ -247,11 +247,11 @@ namespace WordGit
             WordDocuments.SaveDocument(document);
             var author = context.Author;
             var client = Kernel;
-            context.RunInBackground(path, "恢复旧版 " + revision.Substring(0, 8), async token =>
+            context.RunInBackground(path, UiText.Format(UiText.VersionRestoreTitle, revision.Substring(0, 8)), async token =>
             {
                 var prepared = await Task.Run(() => client.RestoreVersion(path, revision, author));
-                if (prepared.Unchanged) return prepared.Message ?? "当前稿已经与所选旧版一致。";
-                if (prepared.Id == null) throw new InvalidOperationException("没能准备这个版本，请稍后重试。");
+                if (prepared.Unchanged) return prepared.Message ?? UiText.VersionUnchanged;
+                if (prepared.Id == null) throw new InvalidOperationException(UiText.VersionPrepareFailed);
                 return Word.ApplyReplacement(prepared.Document ?? path, prepared.Id, true);
             }, false, () => context.RefreshPane(path), AddInContext.ReplacingStatus);
         }
@@ -275,33 +275,66 @@ namespace WordGit
             }
             var author = context.Author;
             var client = Kernel;
-            context.RunInBackground(path, "切换到「" + target + "」", async token =>
+            context.RunInBackground(path, UiText.Format(UiText.VersionSwitchTitle, target), async token =>
             {
                 var prepared = await Task.Run(() => client.SwitchBranch(path, target, message, author));
-                if (prepared.Id == null) throw new InvalidOperationException("没能准备目标分支，请稍后重试。");
+                if (prepared.Id == null) throw new InvalidOperationException(UiText.VersionBranchFailed);
                 return Word.ApplyReplacement(prepared.Document ?? path, prepared.Id, true);
             }, false, () => context.RefreshPane(path), AddInContext.ReplacingStatus);
         }
 
         // Where the commit history is stored; moving it waits until no operation is running.
-        internal void ShowDataDirectory()
+        internal void ShowDataDirectory(IWin32Window owner = null)
         {
             var info = Kernel.Info();
             var current = info == null ? null : info.DataDirectory;
-            if (String.IsNullOrEmpty(current)) throw new InvalidOperationException("请更新 WordGit 内核后再查看数据目录。");
+            if (String.IsNullOrEmpty(current)) throw new InvalidOperationException(UiText.DataDirectoryUpdateKernel);
             string target;
             using (var dialog = new DataDirectoryDialog(current, context.Operations.Count == 0))
             {
-                if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner)) != DialogResult.OK) return;
+                if (dialog.ShowDialog(owner ?? DialogPlacement.Prepare(dialog, Word.Owner)) != DialogResult.OK) return;
                 target = dialog.SelectedDirectory;
             }
-            if (context.Operations.Count != 0) throw new InvalidOperationException("请等当前 WordGit 操作完成后再更改数据目录。");
-            context.RunInBackground(current, "迁移数据目录",
+            if (context.Operations.Count != 0) throw new InvalidOperationException(UiText.DataDirectoryWaitOperations);
+            context.RunInBackground(current, UiText.DataDirectoryMoveTitle,
                 token => Task.Run(() =>
                 {
                     var result = Kernel.ChangeDataDirectory(target);
                     return result.Message + Environment.NewLine + result.DataDirectory;
                 }), false, () => context.RefreshPane(context.VisiblePanePath()), UiText.DataDirectoryMoving);
         }
+
+        // ---- Settings (ribbon) and what the settings dialog asks of the add-in ----
+
+        internal void ShowSettings(SettingsPage page)
+        {
+            var settings = SharedSettings.Load();
+            using (var dialog = new SettingsDialog(settings, page, this))
+            {
+                if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner)) != DialogResult.OK) return;
+            }
+            // The reminder interval or language may have changed: show the pane with them.
+            context.RefreshPane(context.VisiblePanePath());
+        }
+
+        string ISettingsHost.DataDirectory()
+        {
+            var info = Kernel.Info();
+            return info == null ? null : info.DataDirectory;
+        }
+
+        bool ISettingsHost.CanMoveDataDirectory { get { return context.Operations.Count == 0; } }
+
+        void ISettingsHost.MoveDataDirectory(IWin32Window owner) { ShowDataDirectory(owner); }
+
+        string ISettingsHost.ExportDiagnostics()
+        {
+            string serviceError;
+            var info = ServiceClient.TryReadRunningInfo(out serviceError);
+            var report = Diagnostics.BuildReport(info, serviceError, "Microsoft Word / COM Add-in");
+            return Kernel.ExportDiagnostics(report, null, null);
+        }
+
+        void ISettingsHost.OpenLogs(IWin32Window owner) { Diagnostics.OpenLogDirectory(owner); }
     }
 }

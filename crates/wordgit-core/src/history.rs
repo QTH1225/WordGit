@@ -300,7 +300,7 @@ impl Repo {
         let backup = crate::remote::BACKUP_ROOT;
         let mut result = Vec::new();
         for line in lines(&text) {
-            let (id, name) = line.split_once(' ').ok_or_else(|| Error::data("无法读取仓库分支。"))?;
+            let (id, name) = line.split_once(' ').ok_or_else(|| Error::data(t!("history.badBranches")))?;
             let mine = match &self.file {
                 None => true,
                 Some(file) => {
@@ -376,7 +376,7 @@ impl Repo {
         reference
             .strip_prefix(&self.heads())
             .map(str::to_string)
-            .ok_or_else(|| Error::invalid("HEAD 未指向本地分支。"))
+            .ok_or_else(|| Error::invalid(t!("history.detachedHead")))
     }
 
     pub fn head(&self) -> Result<Option<String>> {
@@ -450,7 +450,7 @@ impl Repo {
         let reference = self.local_ref(name)?;
         self.run(None, None, &["check-ref-format", &reference])?;
         if self.branches(None)?.iter().any(|b| b.eq_ignore_ascii_case(name) || b.to_lowercase() == name.to_lowercase()) {
-            return Err(Error::invalid("同名分支已存在。"));
+            return Err(Error::invalid(t!("history.branchExists")));
         }
         let revision = object_id(revision)?;
         // Prove the starting version is intact before a branch can point at it.
@@ -474,7 +474,7 @@ impl Repo {
     ) -> Result<ImportedReview> {
         let identity = sanitize_identity(reviewer);
         if identity.is_empty() || reviewer.contains('\0') {
-            return Err(Error::invalid("请填写返稿来源。"));
+            return Err(Error::invalid(t!("history.reviewSourceRequired")));
         }
         let basis = object_id(basis)?;
         let expected = object_id(expected_target)?;
@@ -482,7 +482,7 @@ impl Repo {
             Ok(self.active_branch()? == target_branch && self.head()?.as_deref() == Some(expected.as_str()))
         };
         if !unchanged()? {
-            return Err(Error::invalid("当前分支或提交已变化，请刷新后重新导入。"));
+            return Err(Error::invalid(t!("history.importStale")));
         }
         let file = self.plan_file(path)?;
         let checksum = &file.plan.checksum;
@@ -507,7 +507,8 @@ impl Repo {
             let prepared = self.import_plan(path, &file)?;
             let tree = self.commit_tree(&prepared.tree)?;
             let file_name = path.file_name().map(|n| n.to_string_lossy().replace(['\r', '\n'], " ")).unwrap_or_default();
-            let message = format!("导入审阅稿：{file_name}\n\nWordGit-Review-Base: {basis}\nWordGit-Review-SHA256: {checksum}\n");
+            let subject = t!("history.importReviewSubject", fileName = file_name);
+            let message = format!("{subject}\n\nWordGit-Review-Base: {basis}\nWordGit-Review-SHA256: {checksum}\n");
             object_id(&self.text_with(message.as_bytes(), Some(&identity), &["commit-tree", &tree, "-p", &basis, "-F", "-"])?)?
         };
         let source = format!("{REVIEW_ARCHIVE_PREFIX}{commit}");
@@ -534,7 +535,7 @@ impl Repo {
             None
         };
         if !unchanged()? || fsutil::stamp(path)? != file.stamp {
-            return Err(Error::invalid("导入期间当前分支或返稿文件发生变化，请重试。"));
+            return Err(Error::invalid(t!("history.importChanged")));
         }
         if !updates.is_empty() {
             updates.push(format!("verify {} {expected}", self.local_ref(target_branch)?));
@@ -558,6 +559,12 @@ impl Repo {
 
     pub fn revision_author(&self, revision: &str) -> Result<String> {
         self.text(&["show", "-s", "--format=%an", &object_id(revision)?])
+    }
+
+    /// Commit time of `revision`, in seconds since the Unix epoch.
+    pub fn revision_time(&self, revision: &str) -> Result<i64> {
+        let text = self.text(&["show", "-s", "--format=%ct", &object_id(revision)?])?;
+        text.trim().parse().map_err(|_| Error::data(t!("history.badCommitTime")))
     }
 
     /// Commits that merged a return draft of `basis` into `tip`, in `git log` order.
@@ -593,7 +600,7 @@ impl Repo {
         let target_ref = self.local_ref(to)?;
         let head_ref = self.head_ref();
         if self.active_branch()? != from || self.branch_tip(from)?.as_deref() != Some(old_tip) {
-            return Err(Error::invalid("当前分支已变化，请刷新后重试。"));
+            return Err(Error::invalid(t!("history.currentBranchChanged")));
         }
         let new_tip = object_id(new_tip)?;
         if git_version(&self.git) >= (2, 46) {
@@ -609,7 +616,7 @@ impl Repo {
         // Older Git: the caller holds the repository lock, so verifying and then pointing HEAD
         // at the target cannot interleave with another WordGit operation.
         if self.branch_tip(to)?.as_deref() != Some(new_tip.as_str()) {
-            return Err(Error::invalid("目标分支已变化，请刷新后重试。"));
+            return Err(Error::invalid(t!("history.targetBranchChanged")));
         }
         self.run(None, None, &["symbolic-ref", &head_ref, &target_ref])?;
         Ok(())
@@ -618,16 +625,16 @@ impl Repo {
     pub fn delete_merged_branch(&self, current: &str, head: &str, target: &str, target_tip: &str) -> Result<()> {
         let active = self.active_branch()?;
         if current.eq_ignore_ascii_case(target) || active.eq_ignore_ascii_case(target) {
-            return Err(Error::invalid("不能删除当前分支。"));
+            return Err(Error::invalid(t!("history.deleteCurrent")));
         }
         if active != current
             || self.branch_tip(current)?.as_deref() != Some(head)
             || self.branch_tip(target)?.as_deref() != Some(target_tip)
         {
-            return Err(Error::invalid("分支或版本历史已变化，请刷新后重试。"));
+            return Err(Error::invalid(t!("history.branchesChangedRetry")));
         }
         if !self.is_ancestor(target_tip, head)? {
-            return Err(Error::invalid("该分支还有提交未合入当前分支。"));
+            return Err(Error::invalid(t!("history.unmergedBranch")));
         }
         // Git locks HEAD and its referent. If HEAD now points to the target, the two operations conflict.
         self.ref_transaction(
@@ -645,7 +652,7 @@ impl Repo {
     pub fn lock(&self) -> Result<FileLock> {
         std::fs::create_dir_all(&self.root)?;
         fsutil::lock_within(&self.root.join("wordgit.lock"), std::time::Duration::from_secs(2))?
-            .ok_or_else(|| Error::invalid("另一处 WordGit 正在处理这个文档或其所在项目，请稍后重试。"))
+            .ok_or_else(|| Error::invalid(t!("history.busy")))
     }
 
     /// The operation lock when it is free right now.
@@ -660,11 +667,11 @@ impl Repo {
     /// pack, and unreachable objects older than the expiration dropped.
     pub fn repack(&self) -> Result<RepackResult> {
         let Some(_packing) = self.try_repack_lock()? else {
-            return Err(Error::invalid("此文档的历史正在压缩。"));
+            return Err(Error::invalid(t!("history.compacting")));
         };
         let tips = self.repack_tips()?;
         if tips.is_empty() {
-            return Err(Error::invalid("尚无提交可压缩。"));
+            return Err(Error::invalid(t!("history.nothingToCompact")));
         }
         let before = self.object_bytes()?;
         self.repack_with(&tips, false, true)?;
@@ -796,7 +803,7 @@ impl Repo {
     pub fn merge_base(&self, left: &str, right: &str) -> Result<String> {
         let result = self.invoke(None, None, &["merge-base", &object_id(left)?, &object_id(right)?])?;
         if result.code == 1 {
-            return Err(Error::invalid("两个分支没有共同祖先，无法创建可靠的修订稿。"));
+            return Err(Error::invalid(t!("history.noCommonAncestor")));
         }
         object_id(&result.text()?)
     }
@@ -841,7 +848,7 @@ impl Repo {
         let raw = raw.strip_suffix('\0').unwrap_or(&raw);
         let fields: Vec<&str> = raw.split('\0').collect();
         if !fields.len().is_multiple_of(7) {
-            return Err(Error::data("无法读取此仓库的版本历史。"));
+            return Err(Error::data(t!("history.badLog")));
         }
         let mut revisions = Vec::with_capacity(fields.len() / 7);
         for record in fields.chunks(7) {
@@ -914,7 +921,7 @@ impl Repo {
         let output = self.text_with(format!("{}\n", specs.join("\n")).as_bytes(), None, &["cat-file", "--batch-check"])?;
         let found = lines(&output);
         if found.len() != specs.len() {
-            return Err(Error::data("无法读取版本格式。"));
+            return Err(Error::data(t!("history.badFormat")));
         }
         for (line, kind) in found.iter().zip([SnapshotKind::Chunked, SnapshotKind::Expanded, SnapshotKind::Whole]) {
             let fields: Vec<&str> = line.split(' ').collect();
@@ -924,19 +931,16 @@ impl Repo {
                 }
             }
         }
-        Err(Error::data(format!(
-            "版本 {} 不包含可识别的文档快照。请保留仓库并检查版本格式；此操作不会删除历史。",
-            &revision[..8.min(revision.len())]
-        )))
+        Err(Error::data(t!("history.noSnapshot", revision = &revision[..8.min(revision.len())])))
     }
 
     fn read_small_blob(&self, stored: &StoredSnapshot, limit: u64) -> Result<Vec<u8>> {
         if stored.size > limit {
-            return Err(Error::data("版本元数据过大，已拒绝读取。"));
+            return Err(Error::data(t!("history.metaTooLarge")));
         }
         let bytes = self.run(None, None, &["cat-file", "blob", &stored.object])?.stdout;
         if bytes.len() as u64 != stored.size {
-            return Err(Error::data("版本元数据读取不完整。"));
+            return Err(Error::data(t!("history.metaIncomplete")));
         }
         Ok(bytes)
     }
@@ -967,7 +971,7 @@ impl Repo {
             }
             SnapshotKind::Expanded => {
                 let text = String::from_utf8(self.read_small_blob(&stored, META_LIMIT)?)
-                    .map_err(|_| Error::data("无法读取此仓库的版本元数据。"))?;
+                    .map_err(|_| Error::data(t!("docx.badMeta")))?;
                 self.extract_expanded(&revision, &docx::parse_meta(&text)?, output)
             }
             SnapshotKind::Whole => {
@@ -989,7 +993,7 @@ impl Repo {
         names.sort_unstable();
         names.dedup();
         if meta.entries.is_empty() || names.len() != meta.entries.len() {
-            return Err(Error::data("旧版文档清单为空或包含重复部件。"));
+            return Err(Error::data(t!("history.legacyBadManifest")));
         }
         let request: String = meta.entries.iter().map(|e| format!("{revision}:{}\n", e.name)).collect();
         self.git.stream(
@@ -1000,14 +1004,14 @@ impl Repo {
                 let mut zip = docx::ZipWriter::new(&mut *output);
                 let mut buffer = vec![0u8; 64 * 1024];
                 for item in &meta.entries {
-                    let header = reader.header(8192).ok_or_else(|| Error::data("旧版文档部件读取不完整。"))?;
+                    let header = reader.header(8192).ok_or_else(|| Error::data(t!("history.legacyPartUnreadable")))?;
                     let fields: Vec<&str> = header.split(' ').collect();
                     let size_ok = fields.len() == 3
                         && fields[1] == "blob"
                         && crate::is_object_id(fields[0])
                         && fields[2].parse::<u64>().ok() == Some(item.size);
                     if !size_ok {
-                        return Err(Error::data(format!("旧版文档部件缺失或长度不符：{}", item.name)));
+                        return Err(Error::data(t!("history.legacyPartMissing", name = item.name)));
                     }
                     let mut entry = zip.start_entry(&item.name)?;
                     let mut sha = Sha256::new();
@@ -1016,22 +1020,22 @@ impl Repo {
                         let step = remaining.min(buffer.len() as u64) as usize;
                         reader
                             .read_exact(&mut buffer[..step])
-                            .map_err(|_| Error::data(format!("旧版文档部件内容不完整：{}", item.name)))?;
+                            .map_err(|_| Error::data(t!("history.legacyPartIncomplete", name = item.name)))?;
                         sha.update(&buffer[..step]);
                         zip.write_entry(&mut entry, &buffer[..step])?;
                         remaining -= step as u64;
                     }
                     zip.end_entry(entry)?;
                     if crate::hex(&sha.finalize()) != item.sha {
-                        return Err(Error::data(format!("旧版文档部件校验失败：{}", item.name)));
+                        return Err(Error::data(t!("history.legacyPartChecksum", name = item.name)));
                     }
                     if reader.byte() != Some(b'\n') {
-                        return Err(Error::data(format!("旧版文档部件内容不完整：{}", item.name)));
+                        return Err(Error::data(t!("history.legacyPartIncomplete", name = item.name)));
                     }
                 }
                 zip.finish()?;
                 if reader.byte().is_some() || docx::fingerprint(&meta.entries)? != meta.fingerprint {
-                    return Err(Error::data("旧版文档整体部件校验失败。"));
+                    return Err(Error::data(t!("history.legacyChecksum")));
                 }
                 Ok(())
             },
@@ -1049,7 +1053,7 @@ impl Repo {
         let plan = snapshot::plan(&mut fsutil::open_shared(path)?, format)?;
         let after = fsutil::stamp(path)?;
         if after != before || plan.length != before.length {
-            return Err(Error::invalid("文档在提交准备期间被修改，请重新提交。"));
+            return Err(Error::invalid(t!("history.changedDuringCommit")));
         }
         Ok(FileSnapshot { plan, stamp: before })
     }
@@ -1059,7 +1063,7 @@ impl Repo {
     /// changing mid-import.
     pub fn import_plan(&self, path: &Path, file: &FileSnapshot) -> Result<PreparedSnapshot> {
         let plan = &file.plan;
-        let changed = || Error::invalid("文档在提交准备期间被修改，请重新提交。");
+        let changed = || Error::invalid(t!("history.changedDuringCommit"));
         let missing = self.missing_chunk_indexes(&plan.objects)?;
         if !missing.is_empty() {
             let mut stream = fsutil::open_shared(path)?;
@@ -1074,7 +1078,7 @@ impl Repo {
                 Ok(())
             });
             if let Err(Error::Data(message)) = &result {
-                if message.contains("数据块写入校验失败") && fsutil::stamp(path).map(|s| s != file.stamp).unwrap_or(true) {
+                if message.contains(crate::i18n::text("history.chunkWriteMismatch")) && fsutil::stamp(path).map(|s| s != file.stamp).unwrap_or(true) {
                     return Err(changed());
                 }
             }
@@ -1099,7 +1103,7 @@ impl Repo {
         let request: String = unique.iter().map(|(_, id)| format!("{id}\n")).collect();
         let check = lines(&self.text_with(request.as_bytes(), None, &["cat-file", "--batch-check"])?);
         if check.len() != unique.len() {
-            return Err(Error::data("无法确认已保存的数据块。"));
+            return Err(Error::data(t!("history.chunksUnconfirmed")));
         }
         Ok(unique
             .iter()
@@ -1137,7 +1141,7 @@ impl Repo {
         let written = lines(&imported);
         let expected: Vec<&String> = missing.iter().map(|&i| &objects[i]).collect();
         if written.len() != expected.len() || written.iter().zip(&expected).any(|(a, b)| a != *b) {
-            return Err(Error::data("数据块写入校验失败。"));
+            return Err(Error::data(t!("history.chunkWriteMismatch")));
         }
         Ok(())
     }
@@ -1231,7 +1235,7 @@ impl Repo {
         source_tip: Option<&str>,
     ) -> Result<String> {
         if message.trim().is_empty() || message.contains('\0') {
-            return Err(Error::invalid("请填写有效的提交说明。"));
+            return Err(Error::invalid(t!("history.badMessage")));
         }
         self.ensure_repository()?;
         let branch = match branch {
@@ -1245,7 +1249,7 @@ impl Repo {
                 None => false,
             };
         if stale {
-            return Err(Error::invalid("分支或版本历史已变化。请刷新后再操作。"));
+            return Err(Error::invalid(t!("history.stale")));
         }
         Ok(branch)
     }
@@ -1268,15 +1272,15 @@ impl Repo {
             args.extend(["-p".into(), object_id(head)?]);
         }
         if source_branch.is_some() {
-            let source_tip = source_tip.ok_or_else(|| Error::invalid("来源分支已包含在当前分支。"))?;
+            let source_tip = source_tip.ok_or_else(|| Error::invalid(t!("history.sourceMerged")))?;
             match expected_head {
                 Some(head) if !self.is_ancestor(source_tip, head)? => {}
-                _ => return Err(Error::invalid("来源分支已包含在当前分支。")),
+                _ => return Err(Error::invalid(t!("history.sourceMerged"))),
             }
             args.extend(["-p".into(), object_id(source_tip)?]);
         }
         args.extend(["-F".into(), "-".into()]);
-        let mut identity = sanitize_identity(author);
+        let mut identity = normalize_identity(author);
         if identity.is_empty() {
             identity = "WordGit".into();
         }
@@ -1331,7 +1335,7 @@ impl Repo {
         }
         let stored = StoredSnapshot { kind: SnapshotKind::Whole, object: fields[0].into(), size: fields[2].parse().unwrap_or(u64::MAX) };
         let bytes = self.read_small_blob(&stored, PATH_LIMIT)?;
-        let path = String::from_utf8(bytes).map_err(|_| Error::data("版本记录的文件路径无效。"))?;
+        let path = String::from_utf8(bytes).map_err(|_| Error::data(t!("history.badRecordedPath")))?;
         validate_project_path(&path)?;
         Ok(Some(path))
     }
@@ -1348,10 +1352,34 @@ pub fn sanitize_identity(name: &str) -> String {
     name.chars().filter(|&c| c != '<' && c != '>' && (c as u32) >= 0x20).collect::<String>().trim().to_string()
 }
 
+/// A commit author as `Name` or `Name <email>` (the configured signature). Both parts are
+/// sanitized; an email without a name is dropped, since Git needs a name.
+pub fn normalize_identity(author: &str) -> String {
+    let (name, email) = split_identity(author);
+    let name = sanitize_identity(name);
+    let email = email.map(sanitize_identity).unwrap_or_default();
+    if name.is_empty() || email.is_empty() || email.chars().any(char::is_whitespace) {
+        name
+    } else {
+        format!("{name} <{email}>")
+    }
+}
+
+/// `Name <email>` → (`Name`, Some(`email`)); anything else → (whole, None).
+pub fn split_identity(author: &str) -> (&str, Option<&str>) {
+    let trimmed = author.trim();
+    if let Some(rest) = trimmed.strip_suffix('>') {
+        if let Some(open) = rest.rfind('<') {
+            return (rest[..open].trim(), Some(rest[open + 1..].trim()));
+        }
+    }
+    (trimmed, None)
+}
+
 /// Validates a local branch name and returns its full reference. Branch names must also be valid
 /// file names on Windows, because collaborators may use the Windows add-in.
 pub fn branch_ref(branch: &str) -> Result<String> {
-    let invalid = || Error::invalid("请输入有效的 Git 分支名，不包含空格或特殊符号。");
+    let invalid = || Error::invalid(t!("history.badBranchName"));
     if branch.trim().is_empty()
         || branch.encode_utf16().count() > 150
         || branch.chars().any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\\"<>|".contains(c))
@@ -1361,7 +1389,7 @@ pub fn branch_ref(branch: &str) -> Result<String> {
     for segment in branch.split('/') {
         let stem = segment.split('.').next().unwrap_or("");
         if segment.ends_with('.') || RESERVED_NAMES.contains(&upper_invariant(stem).as_str()) {
-            return Err(Error::invalid("分支名不能使用 Windows 保留名称（如 CON、NUL、COM1），也不能以句点结尾。"));
+            return Err(Error::invalid(t!("history.reservedBranchName")));
         }
     }
     Ok(format!("{HEADS}{branch}"))
@@ -1376,12 +1404,12 @@ pub fn review_branch_conflict(name: &str, branches: &[String]) -> Option<String>
             let other = branch.to_lowercase();
             other == lower || lower.starts_with(&format!("{other}/")) || other.starts_with(&format!("{lower}/"))
         })
-        .map(|conflict| format!("返稿分支「{name}」与已有分支「{conflict}」冲突。请换一个名称，例如 review-老师审阅。"))
+        .map(|conflict| t!("history.reviewBranchConflict", name, conflict))
 }
 
 /// A file id: one ref-safe segment `<name>-<4 hex digits>`.
 pub fn validate_file_id(id: &str) -> Result<()> {
-    let invalid = || Error::data(format!("项目文件标识无效：{id}"));
+    let invalid = || Error::data(t!("history.badFileId", id));
     let (name, suffix) = id.rsplit_once('-').ok_or_else(invalid)?;
     if name.is_empty() || id.contains('/') || suffix.len() != 4 || !suffix.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
         return Err(invalid());
@@ -1426,7 +1454,7 @@ pub fn new_file_id(path: &str) -> String {
 /// that could leave the project folder or is invalid on Windows. Checked again whenever a path
 /// comes from a remote, because a collaborator's history decides where a clone writes files.
 pub fn validate_project_path(path: &str) -> Result<()> {
-    let invalid = || Error::data(format!("项目内的文件路径无效：{path}"));
+    let invalid = || Error::data(t!("history.badProjectPath", path));
     if path.is_empty()
         || path.len() > 1024
         || path.starts_with('/')
@@ -1458,14 +1486,14 @@ fn copy_exactly(input: &mut dyn Read, output: &mut dyn Write, size: u64) -> Resu
         let want = remaining.min(buffer.len() as u64) as usize;
         let count = input.read(&mut buffer[..want])?;
         if count == 0 {
-            return Err(Error::data("历史文档读取不完整。"));
+            return Err(Error::data(t!("history.extractIncomplete")));
         }
         output.write_all(&buffer[..count])?;
         remaining -= count as u64;
     }
     let mut extra = [0u8; 1];
     if input.read(&mut extra)? > 0 {
-        return Err(Error::data("历史文档长度不符。"));
+        return Err(Error::data(t!("history.extractLength")));
     }
     Ok(())
 }
@@ -1500,7 +1528,7 @@ impl Write for HashingWriter {
 /// verified, so a failed restore never leaves a truncated document under the chosen name.
 pub fn extract_to_file(repo: &Repo, revision: &str, path: &Path) -> Result<()> {
     if path.exists() {
-        return Err(Error::invalid(format!("目标文件已存在：{}", path.display())));
+        return Err(Error::invalid(t!("history.targetExists", path = path.display())));
     }
     let temporary = fsutil::sibling(path, &format!(".{}.wordgit-tmp", crate::random_hex(4)));
     let result = (|| -> Result<()> {
@@ -1509,7 +1537,7 @@ pub fn extract_to_file(repo: &Repo, revision: &str, path: &Path) -> Result<()> {
         file.sync_all()?;
         drop(file);
         if path.exists() {
-            return Err(Error::invalid(format!("目标文件已存在：{}", path.display())));
+            return Err(Error::invalid(t!("history.targetExists", path = path.display())));
         }
         std::fs::rename(&temporary, path)?;
         fsutil::sync_parent(path);
@@ -1587,6 +1615,10 @@ mod tests {
     #[test]
     fn identities() {
         assert_eq!(sanitize_identity(" <张三>\n "), "张三");
+        assert_eq!(normalize_identity("张三 <zhang@example.com>"), "张三 <zhang@example.com>");
+        assert_eq!(normalize_identity(" <zhang@example.com>"), "");
+        assert_eq!(normalize_identity("张三 <bad mail>"), "张三");
+        assert_eq!(normalize_identity("张三"), "张三");
     }
 
     #[test]

@@ -319,14 +319,19 @@ namespace WordGit
                     }
                     return;
 
-                case "storage":
+                case "settings":
                     using (var pen = RoundPen(slate, width))
                     {
-                        graphics.DrawEllipse(pen, 6f, 4f, 20f, 8f);
-                        graphics.DrawLine(pen, 6f, 8f, 6f, 24f);
-                        graphics.DrawLine(pen, 26f, 8f, 26f, 24f);
-                        graphics.DrawArc(pen, 6f, 12f, 20f, 8f, 0f, 180f);
-                        graphics.DrawArc(pen, 6f, 20f, 20f, 8f, 0f, 180f);
+                        // A gear: eight teeth around a hub (outer and inner radius alternate in pairs).
+                        var points = new PointF[32];
+                        for (var i = 0; i < points.Length; i++)
+                        {
+                            var angle = (i * 11.25 - 5.625) * Math.PI / 180;
+                            var radius = (i % 4) < 2 ? 12.5f : 9.5f;
+                            points[i] = new PointF(16f + radius * (float)Math.Cos(angle), 16f + radius * (float)Math.Sin(angle));
+                        }
+                        graphics.DrawPolygon(pen, points);
+                        graphics.DrawEllipse(pen, 12f, 12f, 8f, 8f);
                     }
                     return;
 

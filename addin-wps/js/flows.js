@@ -9,7 +9,7 @@
 
     WG.run = async function (title, body) {
         if (busy) {
-            await WG.notify("正在" + busy + "，请等待当前操作完成。");
+            await WG.notify(WG.T("error.busy", busy));
             return;
         }
         busy = title;
@@ -43,12 +43,10 @@
         if (!reason && status) reason = status.summary || "";
         if (status && !status.downloadable) {
             // Linux / macOS: Git comes from the system package manager.
-            await WG.notify((reason ? reason + "\n\n" : "") + (status.error || "请先用系统包管理器安装 Git。"), WG.T("git.title"));
+            await WG.notify((reason ? reason + "\n\n" : "") + (status.error || WG.T("git.packageManager")), WG.T("git.title"));
             return;
         }
-        var download = await WG.confirm((reason ? reason + "\n\n" : "") +
-            "WordGit 用 Git 保存版本历史。点击「自动下载」获取精简版 MinGit（约 50 MB，优先国内镜像，校验 SHA-256，只供 WordGit 使用）。\n\n" +
-            "离线电脑请点「取消」，然后选择已下载的 MinGit 压缩包（MinGit-*-64-bit.zip）。", WG.T("git.title"), WG.T("git.autoDownload"));
+        var download = await WG.confirm((reason ? reason + "\n\n" : "") + WG.T("git.downloadPrompt"), WG.T("git.title"), WG.T("git.autoDownload"));
         var archive = null;
         if (!download) {
             archive = WG.pickFile(WG.T("git.pickArchive"), false, null, "*.zip");
@@ -56,10 +54,10 @@
         }
         try {
             var result = await WG.withProgress(WG.T(archive ? "git.install" : "git.download"),
-                archive ? "正在校验并解压所选压缩包…" : "正在下载 MinGit（约 50 MB）…", function (operation) {
+                WG.T(archive ? "git.verifying" : "git.downloading"), function (operation) {
                     return WG.call("git/install", archive ? { archive: archive, operation: operation } : { operation: operation });
                 });
-            await WG.notify(result.message || "Git 已安装。", WG.T("git.title"));
+            await WG.notify(result.message || WG.T("git.installed"), WG.T("git.title"));
         } catch (error) {
             await WG.notify(await WG.formatError(error), WG.T("git.title"));
         }
@@ -98,7 +96,7 @@
     }
 
     function requireOriginal(status, action) {
-        if (status.review) throw new Error("请在原文档中" + action + "。");
+        if (status.review) throw new Error(WG.T("document.useOriginal", action));
     }
 
     // Picker entries; `label` (`shortId · dateText · subject`) comes from the kernel.
@@ -119,7 +117,7 @@
         return WG.dialog("pick", "WordGit · " + title, 760, 520, {
             hint: hint, history: status.history, graph: status.graph, head: status.head,
             branch: status.branch, multi: !!(options && options.multi), requireTwo: !!(options && options.requireTwo),
-            action: (options && options.action) || "确定", preselectHead: !!(options && options.preselectHead)
+            action: (options && options.action) || WG.T("common.ok"), preselectHead: !!(options && options.preselectHead)
         });
     }
 
@@ -165,7 +163,7 @@
     // Shown in a dialog with 「复制摘要」, like Word's DiffSummaryDialog; the kernel's `view` holds
     // the window title, heading, suggested-subject line and text.
     WG.diffSummary = function (revision) {
-        return WG.run("变更摘要", async function () {
+        return WG.run(WG.T("action.summary"), async function () {
             var ctx = await currentStatus(false);
             requireHead(ctx.status);
             var view = (await WG.call("version/diff-summary", { document: ctx.path, revision: revision || null })).view;
@@ -177,11 +175,11 @@
     // ---- versions ---------------------------------------------------------------------------------
 
     WG.preview = function (revision) {
-        return WG.run("预览版本", async function () {
+        return WG.run(WG.T("action.preview"), async function () {
             var ctx = await currentStatus(false);
             requireHead(ctx.status);
             if (!revision) {
-                var picked = await pickRevision(ctx.status, "预览版本", WG.T("history.hintPreview"), { action: WG.T("history.openPreview") });
+                var picked = await pickRevision(ctx.status, WG.T("action.preview"), WG.T("history.hintPreview"), { action: WG.T("history.openPreview") });
                 if (!picked) return null;
                 revision = picked.revision;
             }
@@ -196,7 +194,7 @@
             var ctx = await currentStatus(false);
             requireHead(ctx.status);
             if (!revision) {
-                var picked = await pickRevision(ctx.status, WG.T("action.export"), WG.T("history.hintExport"), { action: "另存" });
+                var picked = await pickRevision(ctx.status, WG.T("action.export"), WG.T("history.hintExport"), { action: WG.T("action.saveAs") });
                 if (!picked) return null;
                 revision = picked.revision;
             }
@@ -212,7 +210,7 @@
             other: other || null, currentInMemory: useSnapshot });
         try {
             if (useSnapshot) WG.writeComparisonSnapshot(ctx.doc, files.revised);
-            var result = await WG.compare(files.original, files.revised, other ? "所选版本" : "当前稿", false);
+            var result = await WG.compare(files.original, files.revised, WG.T(other ? "compare.selected" : "compare.current"), false);
             result.Activate();
             return null;
         } finally {
@@ -225,7 +223,7 @@
             var ctx = await currentStatus(false);
             requireHead(ctx.status);
             if (!revision) {
-                var picked = await pickRevision(ctx.status, WG.T("action.compare"), WG.T("history.hintCompare", WG.modKey || "Ctrl"), { multi: true, action: "对比" });
+                var picked = await pickRevision(ctx.status, WG.T("action.compare"), WG.T("history.hintCompare", WG.modKey || "Ctrl"), { multi: true, action: WG.T("action.compareShort") });
                 if (!picked) return null;
                 revision = picked.revision;
                 other = picked.other;
@@ -272,13 +270,13 @@
             var locals = ctx.status.branches.filter(function (b) { return b.indexOf("refs/remotes/") !== 0 && b !== ctx.status.branch; });
             if (!locals.length) return WG.T("branch.onlyOne", ctx.status.branch);
             var target = await WG.dialog("branch", "WordGit · " + WG.T("action.switchBranch"), 460, 380, {
-                hint: "选择要切换到的本地分支。当前分支：" + ctx.status.branch, branches: locals, action: WG.T("history.switch")
+                hint: WG.T("branch.switchHint", ctx.status.branch), branches: locals, action: WG.T("history.switch")
             });
             if (!target) return null;
             var message = null;
             if (!ctx.doc.Saved || ctx.status.workingState === "changed") {
                 var ask = ctx.status.view.switchDialog; // question, title and default message from the kernel
-                if (!await WG.confirm(ask.confirm, "WordGit · " + WG.T("action.switchBranch"), "提交并切换")) return null;
+                if (!await WG.confirm(ask.confirm, "WordGit · " + WG.T("action.switchBranch"), WG.T("branch.commitAndSwitch"))) return null;
                 var answer = await WG.ask(ask.title, { label: WG.T("commit.subjectLabel"), value: ask.defaultMessage, ok: ask.ok });
                 if (!answer) return null;
                 message = answer.value;
@@ -290,17 +288,17 @@
     };
 
     WG.restoreVersion = function (revision) {
-        return WG.run("恢复旧版", async function () {
+        return WG.run(WG.T("action.restore"), async function () {
             var ctx = await currentStatus(false);
-            requireOriginal(ctx.status, "恢复旧版");
+            requireOriginal(ctx.status, WG.T("action.restore"));
             requireHead(ctx.status);
             if (ctx.doc.ReadOnly) throw new Error(WG.T("document.readOnlyRestore"));
             if (!revision) {
-                var picked = await pickRevision(ctx.status, "恢复旧版", WG.T("history.hintRestore"), { action: "恢复" });
+                var picked = await pickRevision(ctx.status, WG.T("action.restore"), WG.T("history.hintRestore"), { action: WG.T("action.restoreShort") });
                 if (!picked) return null;
                 revision = picked.revision;
             }
-            if (!await WG.confirm(WG.T("version.restoreConfirm"), "WordGit · 恢复旧版", "恢复")) return null;
+            if (!await WG.confirm(WG.T("version.restoreConfirm"), "WordGit · " + WG.T("action.restore"), WG.T("action.restoreShort"))) return null;
             WG.saveDocument(ctx.doc);
             var prepared = await WG.call("version/restore", { document: ctx.path, revision: revision, author: WG.userName() });
             return applyReplacement(prepared);
@@ -319,7 +317,7 @@
                 if (!picked) return null;
                 revision = picked.revision;
             }
-            var answer = await WG.ask(WG.T("branch.createFrom", shortIdOf(ctx.status, revision)), { label: WG.T("branch.nameLabel"), value: "", ok: "新建" });
+            var answer = await WG.ask(WG.T("branch.createFrom", shortIdOf(ctx.status, revision)), { label: WG.T("branch.nameLabel"), value: "", ok: WG.T("action.create") });
             if (!answer) return null;
             var result = await WG.call("branch/create", { document: ctx.path, name: answer.value, revision: revision });
             return result.message;
@@ -334,11 +332,11 @@
             var deletable = await WG.call("branch/deletable", { document: ctx.path });
             if (!deletable.branches.length) return WG.T("branch.noneDeletable");
             var target = await WG.dialog("branch", WG.T("branch.deleteTitle"), 460, 380, {
-                hint: "只能删除已经合入「" + deletable.current + "」的分支。", branches: deletable.branches, action: "删除"
+                hint: WG.T("branch.deleteHint", deletable.current), branches: deletable.branches, action: WG.T("common.delete")
             });
             if (!target) return null;
             var item = (deletable.items || []).find(function (entry) { return entry.name === target; });
-            if (!item || !await WG.confirm(item.confirm, WG.T("branch.deleteTitle"), "删除")) return null;
+            if (!item || !await WG.confirm(item.confirm, WG.T("branch.deleteTitle"), WG.T("common.delete"))) return null;
             return (await WG.call("branch/delete", { document: ctx.path, name: target })).message;
         });
     };
@@ -350,7 +348,7 @@
             plan.review && String(plan.review.sourceBranch || "").startsWith("refs/remotes/");
         var draft;
         if (plan.original) {
-            draft = await WG.compare(plan.original, plan.revised, "修订版本", false);
+            draft = await WG.compare(plan.original, plan.revised, WG.T("compare.revised"), false);
         } else if (plan.submittedBase) {
             draft = await WG.buildReturnedReview(plan);
         } else if (collaborative) {
@@ -372,9 +370,8 @@
         } });
         var notice = plan.notice;
         if (!plan.original && !plan.basisIsTarget && !plan.submittedBase && !collaborative) {
-            await WG.compare(plan.basis, plan.target, targetLabel || "当前分支", false);
-            notice += "\n\n双方都有修改：WPS 只能对比两份文稿，合并稿中也会出现「撤销当前分支修改」的修订。" +
-                "已另外打开一份「当前分支的修改」对照稿；合并稿中与对照稿相反的修订请选择「拒绝」。";
+            await WG.compare(plan.basis, plan.target, targetLabel || WG.T("compare.currentBranch"), false);
+            notice += "\n\n" + WG.T("merge.bothChanged");
         }
         var opened = await WG.open(plan.draft, false);
         opened.Activate();
@@ -392,7 +389,7 @@
                 var others = ctx.status.branches.filter(function (b) { return b !== ctx.status.branch; });
                 if (!others.length) return WG.T("branch.onlyOne", ctx.status.branch);
                 source = await WG.dialog("branch", "WordGit · " + WG.T("action.mergeBranch"), 460, 400, {
-                    hint: "选择要合入「" + ctx.status.branch + "」的来源分支。", branches: others, action: WG.T("import.merge")
+                    hint: WG.T("merge.sourceHint", ctx.status.branch), branches: others, action: WG.T("import.merge")
                 });
                 if (!source) return null;
             }
@@ -406,7 +403,7 @@
     WG.importReview = function () {
         return WG.run(WG.T("action.importReview"), async function () {
             var ctx = await currentStatus(false);
-            requireOriginal(ctx.status, "处理返稿");
+            requireOriginal(ctx.status, WG.T("action.processReturn"));
             requireHead(ctx.status);
             var options = await WG.dialog("import", WG.T("import.title"), 640, 560, {
                 document: ctx.path, history: revisionChoices(ctx.status), branch: ctx.status.branch, branches: ctx.status.branches
@@ -417,11 +414,11 @@
             if (options.createMergeDraft) {
                 var current = await WG.call("status", { document: ctx.path });
                 if (current.head !== expectedHead || current.branch !== ctx.status.branch) {
-                    throw new Error("当前分支或提交已变化，请刷新后重新选择。");
+                    throw new Error(WG.T("import.changed"));
                 }
                 if (!ctx.doc.Saved || current.workingState !== "clean") {
                     var answer = await WG.ask(WG.T("import.commitFirstTitle"), {
-                        label: WG.T("commit.subjectLabel"), detailLabel: WG.T("commit.detailLabel"), multiline: true, ok: "提交并继续"
+                        label: WG.T("commit.subjectLabel"), detailLabel: WG.T("commit.detailLabel"), multiline: true, ok: WG.T("import.commitContinue")
                     });
                     if (!answer) return null;
                     if (!WG.samePath(WG.localPath(ctx.doc, false), ctx.path)) throw new Error(WG.T("import.pathChanged"));
@@ -435,15 +432,15 @@
             var imported = await WG.call("review/import", { document: ctx.path, file: options.file, basis: options.basis,
                 branch: options.branch, reviewer: options.reviewer, archiveOnly: true,
                 expectedHead: expectedHead, expectedBranch: ctx.status.branch });
-            if (!options.createMergeDraft) return imported.message + " 可随时从「合并分支」继续审阅。";
+            if (!options.createMergeDraft) return imported.message + " " + WG.T("import.continueLater");
             try {
-                if (!ctx.doc.Saved) throw new Error("当前稿有新的未保存修改，请提交后重试。");
+                if (!ctx.doc.Saved) throw new Error(WG.T("import.newUnsaved"));
                 var branchPlan = await WG.call("merge/context", { document: ctx.path, source: imported.source, basis: options.basis });
-                if (branchPlan.upToDate) return imported.message + " 这份返稿已经合入当前分支。";
+                if (branchPlan.upToDate) return imported.message + " " + WG.T("import.alreadyMerged");
                 var notice = await buildMergeDraft(branchPlan, ctx.status.branch);
                 return imported.message + "\n" + notice;
             } catch (error) {
-                return imported.message + "\n生成合并稿未完成：" + WG.errorText(error) + "\n再次选择同一返稿和送审版本会复用这条记录。";
+                return imported.message + "\n" + WG.T("import.draftFailed", WG.errorText(error));
             }
         });
     };
@@ -462,7 +459,7 @@
         if (doc.Revisions.Count > 0) throw new Error(WG.T("merge.unresolved"));
         var status = await WG.call("status", { document: path });
         var review = status.review;
-        if (!review) throw new Error("这不是待完成的合并稿。");
+        if (!review) throw new Error(WG.T("merge.notDraft"));
         var dialog = status.view.commitDialog; // "确认合并到「分支」" and the default message from the kernel
         var answer = await WG.ask(dialog.title, { label: WG.T("commit.subjectLabel"), value: dialog.defaultMessage, ok: dialog.ok });
         if (!answer) return null;
@@ -472,7 +469,7 @@
     };
 
     WG.finishMergeAction = function () {
-        return WG.run("完成合并", WG.finishMerge);
+        return WG.run(WG.T("action.finishMerge"), WG.finishMerge);
     };
 
     // ---- remote ---------------------------------------------------------------------------------
@@ -480,20 +477,20 @@
     // Unencrypted http:// exposes the document and the login; the user confirms explicitly.
     async function acceptInsecureRemote(url) {
         if (!/^http:\/\//i.test(url)) return true;
-        return WG.confirm(WG.T("remote.insecure"), WG.T("remote.insecureTitle"), "继续");
+        return WG.confirm(WG.T("remote.insecure"), WG.T("remote.insecureTitle"), WG.T("common.continue"));
     }
 
     WG.linkRemote = function () {
-        return WG.run("关联仓库", async function () {
+        return WG.run(WG.T("action.linkRemote"), async function () {
             var ctx = await currentStatus(false);
-            requireOriginal(ctx.status, "关联远程仓库");
+            requireOriginal(ctx.status, WG.T("remote.linkProgress"));
             var remote = ctx.status.remote || {};
             var project = ctx.status.project;
             var options = await WG.dialog("remote", WG.T(project ? "remote.linkProjectTitle" : "remote.linkTitle"), 580, 440, {
                 clone: false, url: remote.url || "", branch: remote.remote_branch || "main", project: project ? project.name : null
             });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
-            var result = await WG.withProgress(WG.T("remote.linkProgress"), "正在关联并获取远程历史…", function (operation) {
+            var result = await WG.withProgress(WG.T("remote.linkProgress"), WG.T("remote.linking"), function (operation) {
                 return WG.call("remote/link", { document: ctx.path, url: options.url, branch: options.branch, operation: operation });
             });
             return result.message;
@@ -501,21 +498,101 @@
     };
 
     WG.cloneRemote = function () {
-        return WG.run("克隆仓库", async function () {
+        return WG.run(WG.T("action.cloneRemote"), async function () {
             var options = await WG.dialog("remote", WG.T("remote.cloneTitle"), 580, 500, { clone: true, branch: "main" });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
-            var result = await WG.withProgress("克隆仓库", "正在下载远程历史…", function (operation) {
+            var result = await WG.withProgress(WG.T("action.cloneRemote"), WG.T("remote.downloading"), function (operation) {
                 return WG.call("project/clone", { url: options.url, branch: options.branch, folder: options.folder, operation: operation });
             });
             var documents = result.documents || [];
             if (documents.length) await WG.open(documents[0], false);
-            return documents.length > 1 ? result.message + "\n已打开第一份稿件，其余稿件可在「项目概览」中打开。" : result.message;
+            return documents.length > 1 ? result.message + "\n" + WG.T("remote.clonedMore") : result.message;
         });
     };
 
+    function projectPath(root, path) {
+        var separator = String(root).indexOf("\\") >= 0 ? "\\" : "/";
+        return String(root).replace(/[\\/]$/, "") + separator + String(path).split("/").join(separator);
+    }
+
+    // Documents of the project that have something to commit: changed or never committed files,
+    // untracked .docx files, and documents open in WPS with unsaved edits.
+    function commitCandidates(project) {
+        var items = [];
+        (project.files || []).forEach(function (file) {
+            if (file.workingState === "missing") return;
+            var full = projectPath(project.root, file.path);
+            var open = WG.findDocument(full);
+            var unsaved = !!open && !open.Saved;
+            if (file.workingState === "changed" || file.workingState === "noCommit" || unsaved) {
+                items.push({ path: file.path, document: full, state: file.view ? file.view.state : "", unsaved: unsaved });
+            }
+        });
+        var untracked = project.view && project.view.untracked;
+        (project.untracked || []).forEach(function (path) {
+            var full = projectPath(project.root, path);
+            var open = WG.findDocument(full);
+            items.push({ path: path, document: full, state: untracked ? untracked.state : "", unsaved: !!open && !open.Saved });
+        });
+        return items;
+    }
+
+    // 「批量提交」 from the project overview: pick documents and one message, save the picked
+    // documents WPS holds unsaved (one at a time: several synchronous saves can crash WPS), then
+    // commit them through project/commit. Resolves to the project/commit result, or null.
+    async function commitProject(overview) {
+        var candidates = commitCandidates(overview);
+        if (!candidates.length) {
+            await WG.notify(WG.T("project.commitAllNone"), WG.T("project.commitAllTitle"));
+            return null;
+        }
+        var choice = await WG.dialog("commit-all", WG.T("project.commitAllTitle"), 600, 480, { items: candidates });
+        if (!choice || !choice.paths || !choice.paths.length) return null;
+        var picked = candidates.filter(function (item) { return choice.paths.indexOf(item.path) >= 0; });
+        var unsaved = picked.filter(function (item) {
+            var open = WG.findDocument(item.document);
+            return !!open && !open.Saved;
+        });
+        if (unsaved.length && !await WG.confirm(WG.T("project.commitAllUnsaved",
+            unsaved.map(function (item) { return "· " + item.path; }).join("\n")), WG.T("project.commitAllTitle"), WG.T("project.commitAllOk"))) {
+            return null;
+        }
+        var result = await WG.withProgress(WG.T("project.overview"),
+            WG.T(unsaved.length ? "project.commitAllSaving" : "project.commitAllProgress"), async function () {
+                for (var i = 0; i < unsaved.length; i++) {
+                    var open = WG.findDocument(unsaved[i].document);
+                    if (!open || open.Saved) continue;
+                    try {
+                        WG.saveDocument(open);
+                    } catch (error) {
+                        error.message = WG.T("project.commitAllSaveFailed", unsaved[i].path, WG.errorText(error));
+                        throw error;
+                    }
+                    await WG.settle(150);
+                }
+                return WG.call("project/commit", { folder: overview.root, paths: choice.paths, message: choice.message,
+                    author: WG.userName() });
+            });
+        WG.touch(); // the history pane re-reads the active document's history
+        await WG.notify(result.message, WG.T("project.commitAllTitle"));
+        return result;
+    }
+
     async function handleProjectOverview(overview) {
-        var action = await WG.dialog("project", overview.view.title, 700, 480, { mode: "overview", project: overview });
-        if (!action) return null;
+        var action;
+        for (;;) {
+            action = await WG.dialog("project", overview.view.title, 700, 480, { mode: "overview", project: overview });
+            if (!action) return null;
+            if (action.action !== "commitAll") break;
+            // Back to the overview afterwards, refreshed with the project the kernel returned.
+            try {
+                var committed = await commitProject(overview);
+                if (committed && committed.project) overview = committed.project;
+            } catch (error) {
+                WG.touch();
+                await WG.notify(await WG.formatError(error), WG.T("project.commitAllTitle"));
+            }
+        }
         if (action.action === "open") {
             var existing = WG.findDocument(action.document);
             if (existing) existing.Activate();
@@ -527,7 +604,7 @@
             return relinked.message;
         }
         var endpoints = { fetch: "project/fetch", push: "project/push", receive: "project/receive" };
-        var titles = { fetch: "正在获取整个项目…", push: "正在推送整个项目…", receive: "正在获取新稿件…" };
+        var titles = { fetch: WG.T("project.fetching"), push: WG.T("project.pushing"), receive: WG.T("project.receiving") };
         var result = await WG.withProgress(WG.T("project.overview"), titles[action.action], function (operation) {
             return WG.call(endpoints[action.action], { folder: overview.root, operation: operation });
         });
@@ -537,7 +614,7 @@
     async function createProjectInFolder(folder) {
         var choice = await WG.dialog("project", WG.T("project.createTitle"), 580, 380, { mode: "create", folder: folder });
         if (!choice) return null;
-        var created = await WG.withProgress(WG.T("project.create"), "正在创建项目并并入已有历史…", function () {
+        var created = await WG.withProgress(WG.T("project.create"), WG.T("project.creating"), function () {
             return WG.call("project/create", { folder: choice.folder });
         });
         return created.message;
@@ -574,8 +651,8 @@
             requireOriginal(ctx.status, titles[kind]);
             if (!ctx.status.remote || !ctx.status.remote.linked) throw new Error(WG.T("remote.linkFirst"));
             if (kind !== "fetch") requireHead(ctx.status);
-            if (kind === "pull" && !ctx.doc.Saved) throw new Error("当前稿有未保存的修改，请先保存并提交，再拉取。");
-            var result = await WG.withProgress(titles[kind], kind === "push" ? "正在推送当前分支…" : "正在获取远程历史…", function (operation) {
+            if (kind === "pull" && !ctx.doc.Saved) throw new Error(WG.T("remote.pullUnsaved"));
+            var result = await WG.withProgress(titles[kind], WG.T(kind === "push" ? "remote.pushing" : "remote.fetching"), function (operation) {
                 return WG.call("remote/" + kind, { document: ctx.path, operation: operation });
             });
             if (kind !== "pull") return result.message;
@@ -583,7 +660,7 @@
                 var plan = await WG.call("merge/branch", { document: ctx.path, source: result.source });
                 var notice = await buildMergeDraft(plan, ctx.status.branch);
                 if (!notice) return null;
-                return "双方修改已生成合并稿。" + notice + "\n确认修订后点击「完成合并」，再回到原稿推送。";
+                return WG.T("remote.pullMerged", notice);
             }
             if (result.action === "replace") return applyReplacement(result);
             return result.message;
@@ -626,11 +703,12 @@
     };
 
     WG.about = function () {
-        return WG.run("关于", async function () {
-            var info = null, error = null, git = null;
+        return WG.run(WG.T("action.about"), async function () {
+            var info = null, error = null, git = null, settings = null;
             try { info = await WG.call("info", {}); } catch (e) { error = WG.errorText(e); }
             if (info) try { git = await WG.call("git/status", {}); } catch (e) { git = null; }
-            var report = WG.buildDiagnosticReport(info, error);
+            try { settings = await WG.call("settings/get", {}); } catch (e) { settings = null; }
+            var report = WG.buildDiagnosticReport(info, error, settings);
             var choice = await WG.dialog("about", "WordGit", 520, 430, {
                 info: info, error: error, diagnostics: report, gitDownloadable: !!(git && git.downloadable)
             });
@@ -640,10 +718,33 @@
         });
     };
 
+    // 「设置」: language, commit signature, reminder, AI summary, data directory, update channel and
+    // diagnostics package, all kept by the kernel (settings/get, settings/set) and shared with Word.
+    WG.settings = function () {
+        return WG.run(WG.T("settings.label"), async function () {
+            var settings;
+            try {
+                settings = await WG.loadSettings();
+            } catch (failure) {
+                failure.message = WG.T("settings.unavailable", WG.errorText(failure));
+                throw failure;
+            }
+            var info = null, error = null;
+            try { info = await WG.call("info", {}); } catch (e) { error = WG.errorText(e); }
+            var result = await WG.dialog("settings", WG.T("settings.title"), 620, 560, {
+                settings: settings, info: info, error: error, userName: WG.userName()
+            });
+            // Pages opened from now on use the new language; the ribbon follows after a restart.
+            if (result && result.effectiveLanguage) WG.setLanguage(result.effectiveLanguage);
+            return null;
+        });
+    };
+
+    // Kept for compatibility; the data directory is moved from 「设置 · 存储与迁移」.
     WG.dataDirectory = function () {
         return WG.run(WG.T("dataDirectory.label"), async function () {
             var info = await WG.call("info", {});
-            if (!info.dataDirectory) throw new Error("请更新 WordGit 内核后再更改数据目录。");
+            if (!info.dataDirectory) throw new Error(WG.T("dataDirectory.kernelTooOld"));
             await WG.dialog("data-directory", WG.T("dataDirectory.title"), 540, 270, { directory: info.dataDirectory });
         });
     };
@@ -654,5 +755,20 @@
             var result = await WG.call("notices", {});
             if (result.notices && result.notices.length) await WG.notify(result.notices.join("\n\n"));
         } catch (e) { /* the service may not be running yet */ }
+    };
+
+    // When Writer starts (ribbon.js OnAddinLoad): use the kernel's interface language for every
+    // page opened in this session, move settings older versions kept locally, then show notices.
+    // The kernel may still be starting, so reading the settings is retried a few times.
+    WG.startup = async function () {
+        var settings = null;
+        for (var attempt = 0; attempt < 4 && !settings; attempt++) {
+            if (attempt) await WG.settle(3000);
+            try { settings = await WG.loadSettings(); } catch (e) { settings = null; }
+        }
+        if (settings) WG.setLanguage(settings.effectiveLanguage || settings.language);
+        await WG.settle(2500);
+        await WG.showNotices();
+        if (settings && settings.migrated) await WG.notify(WG.T("settings.migrated"), WG.T("settings.title"));
     };
 })(window);

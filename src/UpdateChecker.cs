@@ -98,7 +98,7 @@ namespace WordGit
             }
             catch (HttpRequestException)
             {
-                return new UpdateResult(UpdateState.Unavailable, "无法连接 GitHub，请检查网络后重试。");
+                return new UpdateResult(UpdateState.Unavailable, UiText.UpdateNoConnection);
             }
         }
 
@@ -169,7 +169,7 @@ namespace WordGit
                     (location.Host == "release-assets.githubusercontent.com" || location.Host == "objects.githubusercontent.com"))
                     page = installer;
             }
-            return Available(installed, latest, notes ?? "暂时无法读取此版本的更新日志。", page);
+            return Available(installed, latest, notes ?? UiText.UpdateNotesUnavailable, page);
         }
 
         private static ReleaseVersion VersionFromReleasePage(string url)
@@ -242,7 +242,7 @@ namespace WordGit
         {
             var notes = String.IsNullOrWhiteSpace(body) ? UiText.UpdateNoNotes : body.Trim();
             if (notes.Length > 24000) notes = notes.Substring(0, 24000) + "\n…";
-            return new UpdateResult(UpdateState.Available, "当前版本 " + installed.Text + "  →  新版本 " + latest.Text,
+            return new UpdateResult(UpdateState.Available, UiText.Format(UiText.UpdateVersions, installed.Text, latest.Text),
                 latest.Text, notes, link);
         }
 

@@ -11,17 +11,18 @@
 <body class="dialog">
     <div class="grow">
         <h3>WordGit <span id="version"></span></h3>
-        <p>Word / WPS 文档版本管理：提交、分支、返稿合并与远程协作。</p>
+        <p data-text="about.description"></p>
         <p id="service" class="message"></p>
-        <p>作者：QTH1225 · GPL-3.0-only</p>
-        <p class="muted">项目主页：https://github.com/QTH1225/WordGit</p>
-        <label><input type="checkbox" id="beta"> <span data-text="about.betaUpdates"></span></label>
+        <p data-text="about.author"></p>
+        <p class="muted" data-text="about.homepage"></p>
         <div class="buttons" style="justify-content:flex-start; margin-top:10px">
             <button id="copyDiag" data-text="about.copyDiagnostics"></button>
+            <button id="exportDiag" data-text="diagnostics.export"></button>
             <button id="openLogs" data-text="about.openLogs"></button>
             <button id="installGit" data-text="about.installGit" hidden></button>
         </div>
         <p id="diagStatus" class="ai-note message"></p>
+        <button id="openExport" class="small" data-text="diagnostics.openFolder" hidden></button>
     </div>
     <div class="buttons">
         <button id="updates" data-text="about.checkUpdates"></button>
@@ -35,33 +36,48 @@
         $("version").textContent = window.WORDGIT_VERSION || "";
         var service = $("service");
         if (data.info) {
-            service.textContent = "本地服务：已连接（" + data.info.version + "，" + data.info.os + "）\n数据目录：" + (data.info.dataDirectory || data.info.home);
+            service.textContent = WordGit.T("about.serviceConnected", data.info.version, data.info.os, data.info.dataDirectory || data.info.home);
         } else {
             service.className = "error";
-            service.textContent = "本地服务：未连接。" + (data.error || "");
+            service.textContent = WordGit.T("about.serviceMissing", data.error || "");
         }
 
-        async function copyText(text) {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(text);
-                return;
-            }
-            var area = document.createElement("textarea");
-            area.value = text;
-            document.body.appendChild(area);
-            area.select();
-            document.execCommand("copy");
-            document.body.removeChild(area);
+        function report() {
+            return data.diagnostics || WordGit.buildDiagnosticReport(data.info, data.error, null);
         }
 
         $("copyDiag").onclick = async function () {
-            var report = data.diagnostics || WordGit.buildDiagnosticReport(data.info, data.error);
             try {
-                await copyText(report);
+                await WordGit.copyText(report());
                 statusEl.textContent = WordGit.T("about.diagnosticsCopied");
             } catch (e) {
                 statusEl.textContent = WordGit.T("about.clipboardFailed");
             }
+        };
+
+        // diagnostics/export: a redacted .zip the user can attach to an issue report.
+        var exported = null;
+        $("exportDiag").disabled = !data.info;
+        $("exportDiag").onclick = async function () {
+            var button = this;
+            button.disabled = true;
+            $("openExport").hidden = true;
+            statusEl.textContent = WordGit.T("diagnostics.exporting");
+            try {
+                exported = await WordGit.exportDiagnostics(report());
+                statusEl.textContent = WordGit.T("diagnostics.exported", exported.file);
+                $("openExport").hidden = !exported.folder;
+            } catch (error) {
+                statusEl.textContent = await WordGit.formatError(error);
+            } finally {
+                button.disabled = false;
+            }
+        };
+        $("openExport").onclick = async function () {
+            if (!exported || !exported.folder) return;
+            if (WordGit.openFolder(exported.folder)) return;
+            try { await WordGit.copyText(exported.folder); } catch (e) { /* the path is shown below */ }
+            statusEl.textContent = WordGit.T("diagnostics.openFailed", exported.folder);
         };
 
         // The kernel reports where it logs (info.logDirectory).
@@ -75,39 +91,20 @@
             var files = window.wps && window.wps.FileSystem;
             try {
                 if (files && !files.Exists(folder)) {
-                    statusEl.textContent = "还没有日志（尚未记录过错误）。日志目录：\n" + folder;
+                    statusEl.textContent = WordGit.T("about.noLogs", folder);
                     return;
                 }
             } catch (e) { /* try to open it anyway */ }
-            // OAAssist.ShellExecute hands the folder to the system file manager (Explorer, xdg-open,
-            // Finder). Newer WPS builds may ignore it without an error (docs/RUST_PLAN.md), so the
-            // path is also copied and shown.
-            var opened = false;
-            try {
-                WordGit.app().OAAssist.ShellExecute(folder);
-                opened = true;
-            } catch (e) { opened = false; }
+            var opened = WordGit.openFolder(folder);
             var copied = false;
-            try { await copyText(folder); copied = true; } catch (e) { copied = false; }
-            statusEl.textContent = (opened ? "已请求系统打开日志目录；如未打开，" : "WPS 无法直接打开文件夹，") +
-                (copied ? "路径已复制到剪贴板：\n" : "请手动打开：\n") + folder;
+            try { await WordGit.copyText(folder); copied = true; } catch (e) { copied = false; }
+            statusEl.textContent = WordGit.T(opened ? (copied ? "about.logsOpenedCopied" : "about.logsOpened") :
+                (copied ? "diagnostics.openFailed" : "about.logsManual"), folder);
         };
 
         // Only Windows downloads MinGit; elsewhere Git comes from the system package manager.
         $("installGit").hidden = !data.gitDownloadable;
         $("installGit").onclick = function () { WordGit.finishDialog("git"); };
-
-        var beta = $("beta");
-        beta.checked = WordGit.updatePreferences().beta;
-        beta.onchange = function () {
-            try {
-                WordGit.setUpdateBeta(beta.checked);
-                statusEl.textContent = beta.checked ? "将同时提醒 Beta 版本。" : "只提醒正式版本。";
-            } catch (error) {
-                beta.checked = !beta.checked;
-                statusEl.textContent = WordGit.errorText(error);
-            }
-        };
 
         $("updates").onclick = function () { WordGit.finishDialog("updates"); };
         $("ok").onclick = function () { WordGit.finishDialog(true); };

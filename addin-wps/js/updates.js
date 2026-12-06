@@ -71,30 +71,55 @@
         return config.home.replace(/[\\/]+$/, "") + "/wps-updates.json";
     }
 
+    // The ignored version stays in a local file; the Beta channel is a kernel setting shared with
+    // Word (settings/get `updates.beta`). `legacyBeta` is the flag older versions kept here.
     function preferences() {
         try {
             var path = preferencesFile();
             var value = path && JSON.parse(WG.readText(path) || "{}") || {};
-            return { beta: value.beta === true, ignoredVersion: typeof value.ignoredVersion === "string" ? value.ignoredVersion : "" };
+            return { ignoredVersion: typeof value.ignoredVersion === "string" ? value.ignoredVersion : "",
+                legacyBeta: typeof value.beta === "boolean" ? value.beta : null };
         } catch (error) {
-            return { beta: false, ignoredVersion: "" };
+            return { ignoredVersion: "", legacyBeta: null };
         }
     }
 
     function save(value) {
         var path = preferencesFile();
-        if (!path) throw new Error("无法找到 WordGit 更新设置目录。");
-        global.wps.FileSystem.WriteFile(path, JSON.stringify(value));
+        if (!path) throw new Error(WG.T("update.ignoreFailed"));
+        global.wps.FileSystem.WriteFile(path, JSON.stringify({ ignoredVersion: value.ignoredVersion }));
         var saved = preferences();
-        if (saved.beta !== value.beta || saved.ignoredVersion !== value.ignoredVersion)
-            throw new Error("无法保存 WordGit 更新设置。");
+        if (saved.ignoredVersion !== value.ignoredVersion || saved.legacyBeta !== null)
+            throw new Error(WG.T("update.ignoreFailed"));
     }
 
     WG.updatePreferences = preferences;
-    WG.setUpdateBeta = function (enabled) {
-        var settings = preferences();
-        settings.beta = enabled;
-        save(settings);
+
+    // Whether Beta releases are offered (false when the kernel cannot be asked).
+    WG.updateBeta = async function () {
+        try {
+            var settings = await WG.call("settings/get", {});
+            return !!(settings && settings.updates && settings.updates.beta);
+        } catch (error) {
+            return false;
+        }
+    };
+
+    WG.setUpdateBeta = async function (enabled) {
+        var settings = await WG.call("settings/set", { updates: { beta: !!enabled } });
+        return !!(settings && settings.updates && settings.updates.beta);
+    };
+
+    // Called by WG.loadSettings with settings/get: moves a Beta choice older versions kept in
+    // wps-updates.json to the kernel once (when the kernel has none) and removes it locally.
+    WG.migrateUpdateBeta = async function (settings) {
+        var local = preferences();
+        if (local.legacyBeta === null) return settings;
+        if (local.legacyBeta && !(settings.updates && settings.updates.beta)) {
+            settings = await WG.call("settings/set", { updates: { beta: true } });
+        }
+        try { save(local); } catch (error) { /* retried on the next start */ }
+        return settings;
     };
 
     WG.checkUpdates = async function (beta) {
@@ -110,7 +135,7 @@
             if (data.length > 1024 * 1024) return { message: WG.T("update.badData") };
             return selectRelease(JSON.parse(data), global.WORDGIT_VERSION, beta, global.navigator.platform);
         } catch (error) {
-            return { message: controller.signal.aborted ? WG.T("update.timeout") : "无法读取 GitHub 更新，请稍后重试。" };
+            return { message: controller.signal.aborted ? WG.T("update.timeout") : WG.T("update.readFailed") };
         } finally {
             clearTimeout(timer);
         }
@@ -118,7 +143,7 @@
 
     WG.ignoreUpdate = function (release) {
         var candidate = version(release);
-        if (!candidate) throw new Error("无法识别要忽略的版本。");
+        if (!candidate) throw new Error(WG.T("update.badIgnore"));
         var settings = preferences();
         var ignored = version(settings.ignoredVersion);
         if (!ignored || compare(candidate, ignored) > 0) {
@@ -132,7 +157,7 @@
         if (dialogOpen) return;
         dialogOpen = true;
         try {
-            await WG.dialog("update", result ? WG.T("update.foundTitle") : "WordGit · 检查更新", 540, 410, { result: result }, false);
+            await WG.dialog("update", WG.T(result ? "update.foundTitle" : "update.checkTitle"), 540, 410, { result: result }, false);
         } finally {
             dialogOpen = false;
         }
@@ -143,11 +168,12 @@
         started = true;
         setTimeout(async function () {
             if (checkedManually) return;
-            var result = await WG.checkUpdates(preferences().beta);
+            var beta = await WG.updateBeta();
+            var result = await WG.checkUpdates(beta);
             var current = preferences();
             var candidate = version(result.version), ignored = version(current.ignoredVersion);
             if (!checkedManually && candidate && (!ignored || compare(candidate, ignored) > 0) &&
-                (current.beta || !candidate.beta)) {
+                (beta || !candidate.beta)) {
                 try { await WG.showUpdates(result); } catch (error) { /* host is busy or closing */ }
             }
         }, 5000);

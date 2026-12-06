@@ -2,6 +2,7 @@
 //! blocking and independent of HTTP; the editor add-in drives the editor itself (open, compare,
 //! close, reopen) and asks these operations for everything that touches history or files.
 
+use crate::settings::SettingsStore;
 use crate::views;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,12 +19,14 @@ use wordgit_core::paths::AppPaths;
 use wordgit_core::project::{self, Project, Resolved};
 use wordgit_core::remote::{self, REMOTE_PREFIX};
 use wordgit_core::review::{self, PendingReview};
-use wordgit_core::{diff, docx, journal, object_id, Error, Result};
+use wordgit_core::{diff, docx, journal, object_id, t, Error, Result};
 
 const PLAN_LIFETIME: Duration = Duration::from_secs(600);
 
 pub struct Context {
     pub paths: AppPaths,
+    /// Settings shared by both editors (`settings.json` next to `service.json`).
+    pub settings: SettingsStore,
     git: RwLock<Option<PathBuf>>,
     pub maintenance: Arc<Maintenance>,
     plans: Mutex<HashMap<String, ReplacePlan>>,
@@ -68,6 +71,7 @@ struct ReplacePlan {
 impl Context {
     pub fn new(paths: AppPaths, git: Option<PathBuf>, maintenance: Arc<Maintenance>) -> Arc<Context> {
         Arc::new(Context {
+            settings: SettingsStore::open(&paths.root),
             paths,
             git: RwLock::new(git),
             maintenance,
@@ -183,6 +187,10 @@ pub struct DocumentRequest {
     pub branch: Option<String>,
     #[serde(default)]
     pub working_only: bool,
+    /// The editor holds unsaved edits (the file on disk may still match the last commit); only
+    /// affects the uncommitted-work reminder.
+    #[serde(default)]
+    pub unsaved: bool,
 }
 
 #[derive(Deserialize)]
@@ -367,6 +375,21 @@ pub struct ProjectRequest {
     pub operation: Option<String>,
 }
 
+/// `project/commit`: commits several project documents with one message. `paths` are relative
+/// to the project folder (as `project/status` lists them) or absolute.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCommitRequest {
+    #[serde(default)]
+    pub document: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    pub paths: Vec<String>,
+    pub message: String,
+    #[serde(default)]
+    pub author: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectCloneRequest {
@@ -416,18 +439,18 @@ fn file_stem(path: &Path) -> String {
 /// A saved local `.docx` the service can read.
 fn document_path(document: &str) -> Result<PathBuf> {
     if document.trim().is_empty() {
-        return Err(Error::invalid("请先将这份文档保存为本地 .docx。"));
+        return Err(Error::invalid(t!("ops.saveLocalFirst")));
     }
     if document.contains("://") {
-        return Err(Error::invalid("WordGit 需要可直接读取的本地 .docx。云文档请先另存一份到本地文件夹。"));
+        return Err(Error::invalid(t!("ops.cloudDocument")));
     }
     let path = fsutil::full_path(Path::new(document));
     let is_docx = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"));
     if !is_docx {
-        return Err(Error::invalid("WordGit 只支持 .docx。请先另存为 .docx 格式。"));
+        return Err(Error::invalid(t!("ops.docxOnly")));
     }
     if !path.is_file() {
-        return Err(Error::invalid(format!("找不到文档：{}。请先保存。", path.display())));
+        return Err(Error::invalid(t!("ops.documentNotFound", path = path.display())));
     }
     Ok(path)
 }
@@ -491,10 +514,11 @@ impl Context {
     }
 
     /// The original document of an action that must run on the original (not a merge draft).
+    /// `action` is a translated verb phrase (`ops.action*`).
     fn open_original(&self, document: &str, action: &str) -> Result<Opened> {
         let opened = self.open(document)?;
         if opened.review.is_some() {
-            return Err(Error::invalid(format!("请在原文档中{action}。")));
+            return Err(Error::invalid(t!("ops.useOriginal", action)));
         }
         Ok(opened)
     }
@@ -504,7 +528,7 @@ impl Context {
 fn check_merge_target(repo: &Repo, path: &Path, tip: &str) -> Result<()> {
     review::ensure_replaceable(path)?;
     if fsutil::file_checksum(path)? != repo.snapshot_checksum(tip)? {
-        return Err(Error::invalid("请先提交当前分支的修改，再生成合并稿。"));
+        return Err(Error::invalid(t!("ops.commitBeforeMerge")));
     }
     Ok(())
 }
@@ -566,7 +590,7 @@ impl Context {
     /// Downloads (or imports) the pinned MinGit. Long-running; cancellable and observable via `operation`.
     pub fn git_install(&self, request: &GitInstallRequest) -> Result<Value> {
         if !cfg!(windows) {
-            return Err(Error::invalid("只有 Windows 版 WordGit 需要下载 Git；请用系统包管理器安装 Git。"));
+            return Err(Error::invalid(t!("ops.gitDownloadWindowsOnly")));
         }
         let root = self.paths.root.clone();
         let operation = request.operation.as_deref();
@@ -594,10 +618,11 @@ impl Context {
         // installed MinGit immediately without restarting wordgit.exe.
         self.refresh_git(Some(&executable));
         let version = wordgit_core::git::version_of(&executable).map(|(a, b, c)| format!("{a}.{b}.{c}")).unwrap_or_default();
+        let message = t!("ops.gitInstalled", version = &version);
         Ok(json!({
             "path": executable,
             "version": version,
-            "message": format!("Git {version} 已安装，可以继续使用 WordGit。"),
+            "message": message,
         }))
     }
 
@@ -622,11 +647,16 @@ impl Context {
         if request.working_only {
             let head = opened.repo.head()?;
             let working_state = opened.working_state(head.as_deref())?;
-            return Ok(json!({ "workingState": working_state, "workingView": views::working(working_state, pending_merge) }));
+            return Ok(json!({
+                "workingState": working_state,
+                "workingView": views::working(working_state, pending_merge),
+                "reminder": self.reminder(&opened.repo, head.as_deref(), working_state, request.unsaved),
+            }));
         }
         let view = opened.repo.read_view()?;
         let head = view.remote.local_tip.clone();
         let working_state = opened.working_state(head.as_deref())?;
+        let reminder = self.reminder(&opened.repo, head.as_deref(), working_state, request.unsaved);
         let graph = graph::layout(&view.history, head.as_deref());
         let project_name = opened.project.as_ref().map(|(project, _)| views::folder_name(project.root()));
         let display = views::status(
@@ -652,8 +682,24 @@ impl Context {
             "graph": graph,
             "workingState": working_state,
             "workingView": views::working(working_state, pending_merge),
+            "reminder": reminder,
             "view": display,
         }))
+    }
+
+    /// The pane's gentle "commit soon" line (`{ label, tone, tooltip }`) when the draft has
+    /// changes and the last commit is older than the configured interval; otherwise `null`.
+    fn reminder(&self, repo: &Repo, head: Option<&str>, working_state: &str, unsaved: bool) -> Value {
+        let settings = self.settings.get().reminder;
+        let changed = working_state == "changed" || (unsaved && working_state == "clean");
+        let Some(head) = head.filter(|_| settings.enabled && changed) else { return Value::Null };
+        let Ok(committed) = repo.revision_time(head) else { return Value::Null };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let elapsed = now - committed;
+        if elapsed < i64::from(settings.minutes) * 60 {
+            return Value::Null;
+        }
+        views::reminder(elapsed)
     }
 
     pub fn history(&self, request: &DocumentRequest) -> Result<Value> {
@@ -669,19 +715,19 @@ impl Context {
         let branch = repo.active_branch()?;
         let head = repo.head()?;
         if request.expected_branch.as_ref().is_some_and(|expected| expected != &branch) {
-            return Err(Error::invalid("分支已变化，请刷新后再操作。"));
+            return Err(Error::invalid(t!("ops.branchChanged")));
         }
         if let Some(expected) = &request.expected_head {
             if head.as_deref() != Some(expected.as_str()) {
-                return Err(Error::invalid("分支或版本历史已变化。请刷新后再操作。"));
+                return Err(Error::invalid(t!("ops.historyChanged")));
             }
         }
         if let Some(review) = &opened.review {
             if head.as_deref() != Some(review.head.as_str()) || branch != review.branch {
-                return Err(Error::invalid("审阅期间原文档的历史已更新。请先比较最新版本，再重新合并。"));
+                return Err(Error::invalid(t!("ops.originalUpdatedDuringReview")));
             }
             if review.source_branch.is_some() || review.apply_to_original {
-                return Err(Error::invalid("这是待完成的合并稿，请点击「完成合并」。"));
+                return Err(Error::invalid(t!("ops.finishMergeInstead")));
             }
         }
         let id = {
@@ -696,27 +742,27 @@ impl Context {
             }
         }
         let message = match &id {
-            Some(id) => format!("已提交 {}。提交时保存的版本已入库，之后的编辑可继续提交。", short(id)),
-            None => "文件内容与最新提交一致。".into(),
+            Some(id) => t!("ops.committed", id = short(id)),
+            None => t!("ops.matchesLatestCommit"),
         };
         Ok(json!({ "commit": id, "message": message, "branch": branch }))
     }
 
     pub fn create_branch(&self, request: &BranchRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "新建分支")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionCreateBranch"))?;
         let revision = match &request.revision {
             Some(revision) => revision.clone(),
-            None => opened.repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?,
+            None => opened.repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?,
         };
         let _lock = opened.repo.lock()?;
         opened.repo.create_branch(request.name.trim(), &revision)?;
-        Ok(json!({ "message": format!("已创建分支「{}」，当前仍在「{}」。", request.name.trim(), opened.repo.active_branch()?) }))
+        Ok(json!({ "message": t!("ops.branchCreated", name = request.name.trim(), current = opened.repo.active_branch()?) }))
     }
 
     pub fn deletable_branches(&self, request: &DocumentRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "删除分支")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionDeleteBranch"))?;
         let branch = opened.repo.active_branch()?;
-        let head = opened.repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?;
+        let head = opened.repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
         let branches: Vec<String> =
             opened.repo.branches(Some(&head))?.into_iter().filter(|b| !b.eq_ignore_ascii_case(&branch)).collect();
         let items = branches
@@ -727,14 +773,14 @@ impl Context {
     }
 
     pub fn delete_branch(&self, request: &BranchRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "删除分支")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionDeleteBranch"))?;
         let repo = &opened.repo;
         let current = repo.active_branch()?;
-        let head = repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?;
-        let tip = repo.branch_tip(&request.name)?.ok_or_else(|| Error::invalid("找不到要删除的分支。"))?;
+        let head = repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
+        let tip = repo.branch_tip(&request.name)?.ok_or_else(|| Error::invalid(t!("ops.branchToDeleteNotFound")))?;
         let _lock = repo.lock()?;
         repo.delete_merged_branch(&current, &head, &request.name, &tip)?;
-        Ok(json!({ "message": format!("已删除分支「{}」。", request.name) }))
+        Ok(json!({ "message": t!("ops.branchDeleted", name = &request.name) }))
     }
 
     /// Restores a revision to a fresh session file for read-only preview.
@@ -758,7 +804,7 @@ impl Context {
             index += 1;
         }
         history::extract_to_file(&opened.repo, &request.revision, &file)?;
-        Ok(json!({ "file": file, "message": format!("已另存为：{}", file.display()) }))
+        Ok(json!({ "file": file, "message": t!("ops.savedAs", path = file.display()) }))
     }
 
     /// Files for comparing a revision with the current draft, or two revisions.
@@ -797,7 +843,7 @@ impl Context {
         let document_name = views::folder_name(&opened.history_path);
         let with_view = |summary: diff::DiffSummary, revision: Option<&str>| -> Result<Value> {
             let view = views::diff_summary(&document_name, revision, &summary.suggested_subject, &summary.diff_text);
-            let mut value = serde_json::to_value(summary).map_err(|_| Error::data("无法序列化变更摘要。"))?;
+            let mut value = serde_json::to_value(summary).map_err(|_| Error::data(t!("ops.summaryUnserializable")))?;
             value["view"] = view;
             Ok(value)
         };
@@ -823,7 +869,7 @@ impl Context {
             Some(raw) => {
                 let full = fsutil::full_path(Path::new(raw));
                 if !self.paths.is_session_file(&full) || !full.is_file() {
-                    return Err(Error::invalid("无效的临时文档快照路径。"));
+                    return Err(Error::invalid(t!("ops.badSnapshotPath")));
                 }
                 Some(full)
             }
@@ -851,13 +897,13 @@ impl Context {
 
     /// Prepares switching the working copy to another branch.
     pub fn switch_prepare(&self, request: &BranchRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "切换分支")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionSwitchBranch"))?;
         let repo = opened.repo.clone();
         review::ensure_replaceable(&opened.path)?;
         let from = repo.active_branch()?;
-        let expected = repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?;
+        let expected = repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
         let target = request.name.clone();
-        let target_tip = repo.branch_tip(&target)?.ok_or_else(|| Error::invalid("找不到目标分支。"))?;
+        let target_tip = repo.branch_tip(&target)?.ok_or_else(|| Error::invalid(t!("ops.targetBranchNotFound")))?;
         let lock = repo.lock()?;
         let tip = match &request.message {
             Some(message) => repo
@@ -865,7 +911,7 @@ impl Context {
                 .unwrap_or(expected),
             None => {
                 if fsutil::file_checksum(&opened.path)? != repo.snapshot_checksum(&expected)? {
-                    return Err(Error::invalid("当前稿有未提交的修改，请先提交再切换。"));
+                    return Err(Error::invalid(t!("ops.commitBeforeSwitch")));
                 }
                 expected
             }
@@ -882,7 +928,7 @@ impl Context {
             staged,
             replacement_hash,
             publish: Publish::Switch { from, tip, to: target.clone(), target_tip },
-            done_message: format!("已切换到「{target}」。"),
+            done_message: t!("ops.switched", target = &target),
             created: Instant::now(),
             _lock: lock,
         });
@@ -891,19 +937,19 @@ impl Context {
 
     /// Prepares restoring an old version: the current draft is committed first.
     pub fn restore_prepare(&self, request: &RevisionRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "恢复旧版")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionRestore"))?;
         let repo = opened.repo.clone();
         review::ensure_replaceable(&opened.path)?;
         let lock = repo.lock()?;
         let current_hash = fsutil::file_checksum(&opened.path)?;
         let old_hash = repo.snapshot_checksum(&request.revision)?;
         if current_hash == old_hash {
-            return Ok(json!({ "unchanged": true, "message": "当前稿已经与所选旧版一致。" }));
+            return Ok(json!({ "unchanged": true, "message": t!("ops.alreadyMatchesOld") }));
         }
         let branch = repo.active_branch()?;
         let head = repo.head()?;
         let head = repo
-            .commit_file(&opened.path, "恢复前保存当前稿", &request.author, head.as_deref(), Some(&branch), None, None)?
+            .commit_file(&opened.path, &t!("ops.saveBeforeRestore"), &request.author, head.as_deref(), Some(&branch), None, None)?
             .or(head);
         let prepared = repo.prepared_from_revision(&request.revision)?;
         let staged = self.paths.new_session()?.join("恢复版本.docx");
@@ -916,7 +962,7 @@ impl Context {
             replacement_hash: old_hash,
             publish: Publish::Commit {
                 prepared,
-                message: format!("恢复版本 {}", short(&request.revision)),
+                message: t!("ops.restoreCommit", id = short(&request.revision)),
                 author: request.author.clone(),
                 head,
                 branch,
@@ -924,7 +970,7 @@ impl Context {
                 source_tip: None,
                 draft: None,
             },
-            done_message: "已恢复旧版。".into(),
+            done_message: t!("ops.restored"),
             created: Instant::now(),
             _lock: lock,
         });
@@ -934,17 +980,17 @@ impl Context {
     /// Prepares writing a finished merge draft back to the original and committing it.
     pub fn finish_merge_prepare(&self, request: &FinishMergeRequest) -> Result<Value> {
         let draft = document_path(&request.draft)?;
-        let review = PendingReview::load(&self.paths, &draft)?.ok_or_else(|| Error::invalid("这不是待完成的合并稿。"))?;
+        let review = PendingReview::load(&self.paths, &draft)?.ok_or_else(|| Error::invalid(t!("ops.notMergeDraft")))?;
         if !(review.source_branch.is_some() || review.apply_to_original) {
-            return Err(Error::invalid("这份合并稿直接提交即可。"));
+            return Err(Error::invalid(t!("ops.commitDraftDirectly")));
         }
         let repo = self.repo_for_history(&review.original)?;
         if repo.active_branch()? != review.branch || repo.head()?.as_deref() != Some(review.head.as_str()) {
-            return Err(Error::invalid("审阅期间原文档的历史已更新。请先比较最新版本，再重新合并。"));
+            return Err(Error::invalid(t!("ops.originalUpdatedDuringReview")));
         }
         if let Some(source) = &review.source_branch {
             if repo.branch_tip(source)? != review.source_tip {
-                return Err(Error::invalid("来源分支已更新，请重新生成合并修订稿。"));
+                return Err(Error::invalid(t!("ops.sourceBranchUpdated")));
             }
         }
         review::ensure_replaceable(&review.original)?;
@@ -954,11 +1000,11 @@ impl Context {
         let staged = self.paths.new_session()?.join("合并结果.docx");
         fsutil::copy_shared(&draft, &staged)?;
         if fsutil::file_checksum(&staged)? != prepared.checksum {
-            return Err(Error::invalid("合并稿在准备期间被修改，请保存后重试。"));
+            return Err(Error::invalid(t!("ops.draftChangedWhilePreparing")));
         }
         let summary = match &review.source_branch {
-            Some(source) => format!("已合并「{}」到「{}」", remote::reference_label(source), review.branch),
-            None => format!("已将返稿合并到「{}」", review.branch),
+            Some(source) => t!("ops.mergedBranch", source = remote::reference_label(source), branch = &review.branch),
+            None => t!("ops.mergedReturnedDraft", branch = &review.branch),
         };
         let changes_file = head_hash != prepared.checksum;
         let plan = self.store_plan(ReplacePlan {
@@ -991,7 +1037,7 @@ impl Context {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&request.plan)
-            .ok_or_else(|| Error::invalid("操作已过期，请重新开始。"))?;
+            .ok_or_else(|| Error::invalid(t!("ops.planExpired")))?;
         let mut commit: Option<String> = None;
         let repo = plan.repo.clone();
         let mut publish = || -> Result<()> {
@@ -1033,11 +1079,11 @@ impl Context {
                 review.save(draft, commit.as_deref().or(head.as_deref()).unwrap_or_default())?;
             }
             message = match &commit {
-                Some(id) => format!("{message}，提交 {}。", short(id)),
-                None => "合并结果与最新提交一致。".into(),
+                Some(id) => t!("ops.mergeCommitted", summary = &message, id = short(id)),
+                None => t!("ops.mergeMatchesLatest"),
             };
         } else if let (Publish::Commit { .. }, Some(id)) = (&plan.publish, &commit) {
-            message = format!("已恢复并创建新提交 {}。", short(id));
+            message = t!("ops.restoredWithCommit", id = short(id));
         }
         Ok(json!({ "message": message, "commit": commit, "document": plan.document }))
     }
@@ -1057,14 +1103,14 @@ impl Context {
     /// Files and options for merging a branch (or the remote branch) into the current one. The
     /// add-in builds the draft from them with the editor's compare function.
     pub fn merge_branch_plan(&self, request: &MergeBranchRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "合并分支")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionMergeBranch"))?;
         let repo = &opened.repo;
         let branch = repo.active_branch()?;
-        let tip = repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?;
+        let tip = repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
         check_merge_target(repo, &opened.path, &tip)?;
-        let source_tip = repo.branch_tip(&request.source)?.ok_or_else(|| Error::invalid("找不到来源分支。"))?;
+        let source_tip = repo.branch_tip(&request.source)?.ok_or_else(|| Error::invalid(t!("ops.sourceBranchNotFound")))?;
         if repo.is_ancestor(&source_tip, &tip)? {
-            return Ok(json!({ "upToDate": true, "message": "来源分支的提交已包含在当前分支。" }));
+            return Ok(json!({ "upToDate": true, "message": t!("ops.sourceAlreadyMerged") }));
         }
         let imported = repo.imported_review_base(&source_tip)?;
         let basis = match &imported {
@@ -1087,7 +1133,7 @@ impl Context {
                 "original": opened.path, "head": tip, "branch": branch,
                 "sourceBranch": request.source, "sourceTip": source_tip,
             },
-            "notice": format!("已打开「{label} → {branch}」的修订稿。请接受或拒绝修订，再点击「完成合并」。"),
+            "notice": t!("ops.mergeDraftOpened", source = &label, branch = &branch),
         }))
     }
 
@@ -1098,14 +1144,14 @@ impl Context {
     /// already went into this branch. The add-in merges a repeated return on top of the last round
     /// instead of re-merging the whole return, which would duplicate text.
     pub fn merge_context(&self, request: &MergeContextRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "合并分支")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionMergeBranch"))?;
         let repo = &opened.repo;
         let branch = repo.active_branch()?;
-        let tip = repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?;
+        let tip = repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
         check_merge_target(repo, &opened.path, &tip)?;
-        let source_tip = repo.branch_tip(&request.source)?.ok_or_else(|| Error::invalid("找不到来源分支。"))?;
+        let source_tip = repo.branch_tip(&request.source)?.ok_or_else(|| Error::invalid(t!("ops.sourceBranchNotFound")))?;
         if repo.is_ancestor(&source_tip, &tip)? {
-            return Ok(json!({ "upToDate": true, "message": "来源分支的提交已包含在当前分支。" }));
+            return Ok(json!({ "upToDate": true, "message": t!("ops.sourceAlreadyMerged") }));
         }
         let imported = repo.imported_review_base(&source_tip)?;
         let submitted = request.basis.clone().or_else(|| imported.clone());
@@ -1139,7 +1185,7 @@ impl Context {
                 "original": opened.path, "head": tip, "branch": branch,
                 "sourceBranch": request.source, "sourceTip": source_tip,
             },
-            "notice": format!("已打开「{label} → {branch}」的修订稿。请接受或拒绝修订，再点击「完成合并」。"),
+            "notice": t!("ops.mergeDraftOpened", source = &label, branch = &branch),
         }))
     }
 
@@ -1157,32 +1203,33 @@ impl Context {
     /// Preserves the original return as a commit, optionally exposes it as a local branch, and
     /// prepares a merge for clients that request the combined operation.
     pub fn import_review(&self, request: &ImportRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "处理返稿")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionImportReview"))?;
         let repo = &opened.repo;
         let file = fsutil::full_path(Path::new(request.file.trim()));
         let is_docx = file.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"));
         if !file.is_file() || !is_docx {
-            return Err(Error::invalid("请选择已经保存的 .docx 返稿。"));
+            return Err(Error::invalid(t!("ops.chooseSavedReturn")));
         }
         if fsutil::same_path(&file, &opened.path) {
-            return Err(Error::invalid("请选择收到的返稿文件。"));
+            return Err(Error::invalid(t!("ops.chooseReceivedReturn")));
         }
         docx::validate_file(&file)?;
         let prepare_merge = request.branch.is_none() && !request.archive_only;
         let imported = {
             let _lock = repo.lock()?;
             let branch = repo.active_branch()?;
-            let tip = repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?;
+            let tip = repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
             if request.expected_head.as_ref().is_some_and(|expected| expected != &tip)
                 || request.expected_branch.as_ref().is_some_and(|expected| expected != &branch)
             {
-                return Err(Error::invalid("当前分支或提交已变化，请刷新后重新导入。"));
+                return Err(Error::invalid(t!("ops.importStale")));
             }
             if prepare_merge {
                 check_merge_target(repo, &opened.path, &tip)?;
             }
+            let default_reviewer = t!("ops.defaultReviewer");
             repo.import_review_file(&file, &request.basis, request.branch.as_deref().map(str::trim),
-                request.reviewer.as_deref().unwrap_or("返稿"), &branch, &tip)?
+                request.reviewer.as_deref().unwrap_or(&default_reviewer), &branch, &tip)?
         };
         let mut result = if prepare_merge {
             self.merge_branch_plan(&MergeBranchRequest { document: request.document.clone(), source: imported.source.clone() })?
@@ -1190,12 +1237,14 @@ impl Context {
             json!({})
         };
         let message = if result["upToDate"] == true {
-            "这份返稿已经合入当前分支。".to_string()
+            t!("ops.returnAlreadyMerged")
         } else {
-            let label = if imported.reused { "已复用原始返稿" } else { "已归档原始返稿" };
-            match &imported.branch {
-                Some(name) => format!("{label} {}，分支「{name}」。", short(&imported.commit)),
-                None => format!("{label} {}。", short(&imported.commit)),
+            let id = short(&imported.commit);
+            match (&imported.branch, imported.reused) {
+                (Some(name), true) => t!("ops.returnReusedBranch", id, name),
+                (Some(name), false) => t!("ops.returnArchivedBranch", id, name),
+                (None, true) => t!("ops.returnReused", id),
+                (None, false) => t!("ops.returnArchived", id),
             }
         };
         result["message"] = json!(message);
@@ -1208,10 +1257,10 @@ impl Context {
 
     /// Files for merging two historical versions into a draft that is then committed normally.
     pub fn merge_versions_plan(&self, request: &RevisionRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "合并两个版本")?;
-        let other = request.other.clone().ok_or_else(|| Error::invalid("请选择两个版本。"))?;
+        let opened = self.open_original(&request.document, &t!("ops.actionMergeVersions"))?;
+        let other = request.other.clone().ok_or_else(|| Error::invalid(t!("ops.chooseTwoVersions")))?;
         let branch = opened.repo.active_branch()?;
-        let tip = opened.repo.head()?.ok_or_else(|| Error::invalid("还没有版本，请先提交。"))?;
+        let tip = opened.repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
         let folder = self.paths.new_session()?;
         let original = folder.join("基准版本.docx");
         let revised = folder.join("修订版本.docx");
@@ -1221,7 +1270,7 @@ impl Context {
             "draft": folder.join(format!("{}-合并稿.docx", file_stem(&opened.path))),
             "original": original, "revised": revised,
             "review": { "original": opened.path, "head": tip, "branch": branch, "recordOnlyMerge": true },
-            "notice": "已打开合并稿。请接受或拒绝修订，再点击「完成合并」。",
+            "notice": t!("ops.versionsDraftOpened"),
         }))
     }
 
@@ -1229,7 +1278,7 @@ impl Context {
     pub fn register_review(&self, request: &RegisterRequest) -> Result<Value> {
         let draft = document_path(&request.draft)?;
         if !self.paths.is_session_file(&draft) {
-            return Err(Error::invalid("合并稿必须保存在 WordGit 的会话目录中。"));
+            return Err(Error::invalid(t!("ops.draftOutsideSessions")));
         }
         let input = &request.review;
         let review = PendingReview {
@@ -1278,8 +1327,8 @@ impl Context {
     }
 
     pub fn remote_link(&self, request: &RemoteRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "关联远程仓库")?;
-        let url = request.url.clone().ok_or_else(|| Error::invalid("请输入仓库地址。"))?;
+        let opened = self.open_original(&request.document, &t!("ops.actionLinkRemote"))?;
+        let url = request.url.clone().ok_or_else(|| Error::invalid(t!("ops.enterRepositoryUrl")))?;
         let branch = request.branch.clone().unwrap_or_else(|| "main".into());
         let state = self.with_cancel(request.operation.as_deref(), |cancel| {
             let _lock = opened.repo.lock()?;
@@ -1287,58 +1336,58 @@ impl Context {
             opened.repo.fetch_remote(self.allow_local_remotes, cancel)
         })?;
         let linked = match &opened.project {
-            Some((project, _)) => format!("项目「{}」已关联仓库，项目内所有稿件共用它。获取不会覆盖当前稿。", views::folder_name(project.root())),
-            None => "仓库已关联。获取不会覆盖当前稿。".into(),
+            Some((project, _)) => t!("ops.projectRemoteLinked", project = views::folder_name(project.root())),
+            None => t!("ops.remoteLinked"),
         };
         Ok(json!({ "remote": state, "message": format!("{linked}\n{}", state.caption) }))
     }
 
     pub fn remote_fetch(&self, request: &RemoteRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "获取")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionFetch"))?;
         let state = self.with_cancel(request.operation.as_deref(), |cancel| {
             let _lock = opened.repo.lock()?;
             opened.repo.fetch_remote(self.allow_local_remotes, cancel)
         })?;
-        Ok(json!({ "remote": state, "message": format!("已获取远程历史，当前稿未变。\n{}", state.caption) }))
+        Ok(json!({ "remote": state, "message": t!("ops.fetched", state = &state.caption) }))
     }
 
     pub fn remote_push(&self, request: &RemoteRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "推送")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionPush"))?;
         let state = self.with_cancel(request.operation.as_deref(), |cancel| {
             let _lock = opened.repo.lock()?;
             opened.repo.push_remote(self.allow_local_remotes, cancel)
         })?;
-        Ok(json!({ "remote": state, "message": format!("已推送当前分支的已提交版本。\n{}", state.caption) }))
+        Ok(json!({ "remote": state, "message": t!("ops.pushed", state = &state.caption) }))
     }
 
     /// Fetches, then reports what pulling needs: nothing, a commit first, a merge draft, or a
     /// working-copy replacement plan (fast-forward).
     pub fn remote_pull(&self, request: &RemoteRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, "拉取")?;
+        let opened = self.open_original(&request.document, &t!("ops.actionPull"))?;
         let repo = opened.repo.clone();
         if repo.remote_url()?.is_none() {
-            return Err(Error::invalid("请先点击「关联仓库」。"));
+            return Err(Error::invalid(t!("ops.linkRemoteFirst")));
         }
         let branch = repo.active_branch()?;
-        let head = repo.head()?.ok_or_else(|| Error::invalid("请先提交当前稿，或使用「克隆仓库」。"))?;
+        let head = repo.head()?.ok_or_else(|| Error::invalid(t!("ops.commitOrCloneFirst")))?;
         let state = self.with_cancel(request.operation.as_deref(), |cancel| {
             let _lock = repo.lock()?;
             repo.fetch_remote(self.allow_local_remotes, cancel)
         })?;
         if state.unrelated {
-            return Err(Error::invalid("本地与远程没有共同历史，不能自动合并。请确认关联的是同一份稿件的 WordGit 仓库。"));
+            return Err(Error::invalid(t!("ops.unrelatedHistories")));
         }
         let Some(remote_tip) = state.remote_tip.clone().filter(|_| state.behind > 0) else {
-            return Ok(json!({ "action": "none", "remote": state, "message": format!("当前没有需要拉取的新版本。\n{}", state.caption) }));
+            return Ok(json!({ "action": "none", "remote": state, "message": t!("ops.nothingToPull", state = &state.caption) }));
         };
         if repo.active_branch()? != branch || repo.head()?.as_deref() != Some(head.as_str()) {
-            return Err(Error::invalid("获取期间当前分支已变化，请重新拉取。"));
+            return Err(Error::invalid(t!("ops.branchChangedDuringFetch")));
         }
         let head_hash = repo.snapshot_checksum(&head)?;
         if fsutil::file_checksum(&opened.path)? != head_hash {
             return Ok(json!({
                 "action": "commitFirst", "remote": state,
-                "message": "远程历史已获取。当前稿仍有未提交修改，请先提交，再点击「拉取」；当前稿没有被覆盖。",
+                "message": t!("ops.commitBeforePull"),
             }));
         }
         if state.ahead > 0 {
@@ -1358,7 +1407,7 @@ impl Context {
             staged,
             replacement_hash: remote_hash,
             publish: Publish::FastForward { branch, head, reference: state.remote_reference.clone(), remote_tip: remote_tip.clone() },
-            done_message: format!("已拉取远程版本 {}。原有提交继续保留。", short(&remote_tip)),
+            done_message: t!("ops.pulled", id = short(&remote_tip)),
             created: Instant::now(),
             _lock: lock,
         });
@@ -1385,7 +1434,7 @@ impl Context {
         })?;
         Ok(json!({
             "document": document,
-            "message": format!("远程历史已下载，稿件已还原到：\n{}", document.display()),
+            "message": t!("ops.cloned", path = document.display()),
         }))
     }
 
@@ -1404,7 +1453,7 @@ impl Context {
         const DISPLAY_LIMIT: usize = 500;
         const SCAN_LIMIT: usize = 4000;
         if !request.folder.is_absolute() {
-            return Err(Error::invalid("请选择本地项目文件夹。"));
+            return Err(Error::invalid(t!("ops.chooseLocalProjectFolder")));
         }
         let mut entries = Vec::new();
         let mut hit_scan_limit = false;
@@ -1477,11 +1526,11 @@ impl Context {
             "xlsx", "xls", "pptx", "ppt", "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "md", "csv",
         ];
         if !request.path.is_absolute() {
-            return Err(Error::invalid("只能打开本地参考文件。"));
+            return Err(Error::invalid(t!("ops.localReferenceOnly")));
         }
         let path = fsutil::full_path(&request.path);
         if !path.is_file() {
-            return Err(Error::invalid("找不到要打开的文件。"));
+            return Err(Error::invalid(t!("ops.fileToOpenNotFound")));
         }
         let extension = path
             .extension()
@@ -1489,7 +1538,7 @@ impl Context {
             .map(|ext| ext.to_ascii_lowercase())
             .unwrap_or_default();
         if !ALLOWED.contains(&extension.as_str()) {
-            return Err(Error::invalid("不支持在项目管理中打开这种文件。"));
+            return Err(Error::invalid(t!("ops.unsupportedFileType")));
         }
         open_with_os(&path)?;
         Ok(json!({ "ok": true }))
@@ -1503,10 +1552,10 @@ impl Context {
         let probe = match (&request.document, &request.folder) {
             (Some(document), _) => review::history_path(&self.paths, &document_path(document)?)?,
             (None, Some(folder)) => fsutil::full_path(Path::new(folder.trim())).join("新文档.docx"),
-            (None, None) => return Err(Error::invalid("请指定文档或项目文件夹。")),
+            (None, None) => return Err(Error::invalid(t!("ops.specifyDocumentOrFolder"))),
         };
         self.find_project(&probe)?
-            .ok_or_else(|| Error::invalid("这份文档不在 WordGit 项目中。可点击「项目概览」把它所在的文件夹设为项目。"))
+            .ok_or_else(|| Error::invalid(t!("ops.notInProject")))
     }
 
     /// Makes a folder (by default the document's folder) a project, bringing along the
@@ -1517,11 +1566,11 @@ impl Context {
             (None, Some(document)) => document_path(document)?
                 .parent()
                 .map(Path::to_path_buf)
-                .ok_or_else(|| Error::invalid("无效的文档路径。"))?,
-            (None, None) => return Err(Error::invalid("请选择要设为项目的文件夹。")),
+                .ok_or_else(|| Error::invalid(t!("ops.badDocumentPath")))?,
+            (None, None) => return Err(Error::invalid(t!("ops.chooseProjectFolder"))),
         };
         if self.paths.is_session_file(&folder.join("新文档.docx")) || fsutil::same_path(&folder, &self.paths.sessions()) {
-            return Err(Error::invalid("这是 WordGit 的临时会话目录，不能设为项目。"));
+            return Err(Error::invalid(t!("ops.sessionFolderNotProject")));
         }
         let git = self.git_path();
         let project = Project::create(&folder, &self.paths.repositories(), git.as_deref(), Some(self.commit_hook()))?;
@@ -1530,10 +1579,7 @@ impl Context {
             let lock = repo.lock()?;
             project.adopt_all(&lock)?
         };
-        let mut message = format!(
-            "已将「{}」设为 WordGit 项目。其中的稿件共用一个历史仓库和一个远程仓库，各自保留独立的分支与版本。",
-            project.root().display()
-        );
+        let mut message = t!("ops.projectCreated", path = project.root().display());
         for notice in notices {
             message.push('\n');
             message.push_str(&notice);
@@ -1544,6 +1590,69 @@ impl Context {
     pub fn project_status(&self, request: &ProjectRequest) -> Result<Value> {
         let project = self.project_for(request)?;
         Ok(json!({ "project": views::project(&project.overview()?) }))
+    }
+
+    /// Commits each of `paths` with one message, as `commit` would one by one (so drafts with a
+    /// pending merge or a moved history are refused the same way). A failure does not stop the
+    /// others; the result lists what was committed, unchanged and refused.
+    pub fn project_commit(&self, request: &ProjectCommitRequest) -> Result<Value> {
+        if request.message.trim().is_empty() {
+            return Err(Error::invalid(t!("projectCommit.emptyMessage")));
+        }
+        if request.paths.is_empty() {
+            return Err(Error::invalid(t!("projectCommit.none")));
+        }
+        let project = self.project_for(&ProjectRequest {
+            document: request.document.clone(),
+            folder: request.folder.clone(),
+            files: None,
+            operation: None,
+        })?;
+        let (mut committed, mut unchanged, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+        for path in &request.paths {
+            let candidate = Path::new(path.trim());
+            let absolute = if candidate.is_absolute() { fsutil::full_path(candidate) } else { project.root().join(candidate) };
+            let relative = absolute.strip_prefix(project.root()).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            let outcome = if relative.is_empty() || relative.starts_with("..") {
+                Err(Error::invalid(t!("projectCommit.outside", path)))
+            } else {
+                self.commit(&CommitRequest {
+                    document: absolute.to_string_lossy().into_owned(),
+                    message: request.message.clone(),
+                    author: request.author.clone(),
+                    expected_head: None,
+                    expected_branch: None,
+                })
+            };
+            match outcome {
+                Ok(result) if result["commit"].is_string() => {
+                    committed.push(json!({ "path": relative, "commit": result["commit"], "branch": result["branch"] }))
+                }
+                Ok(_) => unchanged.push(json!({ "path": relative })),
+                Err(error) => failed.push(json!({ "path": if relative.is_empty() { path.clone() } else { relative }, "error": error.to_string() })),
+            }
+        }
+        let mut lines = vec![t!("projectCommit.committed", count = committed.len())];
+        if !unchanged.is_empty() {
+            lines.push(t!("projectCommit.unchanged", count = unchanged.len()));
+        }
+        if !failed.is_empty() {
+            lines.push(t!("projectCommit.failed", count = failed.len()));
+            for entry in &failed {
+                lines.push(t!(
+                    "projectCommit.failedLine",
+                    path = entry["path"].as_str().unwrap_or(""),
+                    error = entry["error"].as_str().unwrap_or("")
+                ));
+            }
+        }
+        Ok(json!({
+            "committed": committed,
+            "unchanged": unchanged,
+            "failed": failed,
+            "message": lines.join("\n"),
+            "project": views::project(&project.overview()?),
+        }))
     }
 
     /// Reassociates a missing project document record with a renamed/edited `.docx` in the project.
@@ -1572,7 +1681,7 @@ impl Context {
         let project = self.project_for(request)?;
         let repo = project.repo()?;
         if repo.remote_url()?.is_none() {
-            return Err(Error::invalid("请先为项目关联远程仓库。"));
+            return Err(Error::invalid(t!("ops.linkProjectRemoteFirst")));
         }
         self.with_cancel(request.operation.as_deref(), |cancel| {
             let _lock = repo.lock()?;
@@ -1580,10 +1689,7 @@ impl Context {
         })?;
         let overview = project.overview()?;
         let behind = overview.files.iter().filter(|f| f.remote.behind > 0).count();
-        let message = format!(
-            "已获取项目的远程历史，本地稿件未变。\n{behind} 份稿件有远程新版本，{} 份是协作者新增的稿件。",
-            overview.incoming.len()
-        );
+        let message = t!("ops.projectFetched", behind, incoming = overview.incoming.len());
         Ok(json!({ "message": message, "project": views::project(&overview) }))
     }
 
@@ -1594,13 +1700,15 @@ impl Context {
             let _lock = project.repo()?.lock()?;
             project.push_all(self.allow_local_remotes, cancel)
         })?;
+        let separator = t!("ops.listSeparator");
         let mut message = if pushed.is_empty() {
-            "没有需要推送的新版本。".to_string()
+            t!("ops.nothingToPush")
         } else {
-            format!("已推送 {} 份稿件：{}。", pushed.len(), pushed.join("、"))
+            t!("ops.projectPushed", count = pushed.len(), documents = pushed.join(&separator))
         };
         if !blocked.is_empty() {
-            message.push_str(&format!("\n以下稿件在远程有新版本，请先打开该稿件拉取：{}。", blocked.join("、")));
+            message.push('\n');
+            message.push_str(&t!("ops.projectPushBlocked", documents = blocked.join(&separator)));
         }
         Ok(json!({ "message": message, "pushed": pushed, "blocked": blocked, "project": views::project(&project.overview()?) }))
     }
@@ -1614,9 +1722,9 @@ impl Context {
             project.receive(request.files.as_deref(), &lock)?
         };
         let mut message = if restored.is_empty() {
-            "没有可获取的新稿件。".to_string()
+            t!("ops.nothingToReceive")
         } else {
-            format!("已获取 {} 份协作者新增的稿件。", restored.len())
+            t!("ops.received", count = restored.len())
         };
         for notice in notices {
             message.push('\n');
@@ -1642,11 +1750,8 @@ impl Context {
             )
         })?;
         let mut message = match &cloned.project {
-            Some(root) => format!("项目已克隆到：\n{}\n共 {} 份稿件。", root.display(), cloned.documents.len()),
-            None => format!(
-                "远程历史已下载，稿件已还原到：\n{}",
-                cloned.documents.first().map(|d| d.display().to_string()).unwrap_or_default()
-            ),
+            Some(root) => t!("ops.projectCloned", path = root.display(), count = cloned.documents.len()),
+            None => t!("ops.cloned", path = cloned.documents.first().map(|d| d.display().to_string()).unwrap_or_default()),
         };
         for notice in &cloned.notices {
             message.push('\n');
@@ -1675,7 +1780,7 @@ fn open_with_os(path: &Path) -> Result<()> {
     // SAFETY: NUL-terminated UTF-16 buffers outlive the call; null pointers are documented optional parameters.
     let code = unsafe { ShellExecuteW(0, verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
     if code <= 32 {
-        return Err(Error::invalid(format!("系统无法打开文件「{}」（错误码 {code}）。", path.display())));
+        return Err(Error::invalid(t!("ops.osOpenFailed", path = path.display(), code)));
     }
     Ok(())
 }
@@ -1686,7 +1791,7 @@ fn open_with_os(path: &Path) -> Result<()> {
         .arg("--")
         .arg(path)
         .spawn()
-        .map_err(|error| Error::invalid(format!("无法打开文件：{error}")))?;
+        .map_err(|error| Error::invalid(t!("ops.openFailed", error)))?;
     Ok(())
 }
 
@@ -1695,7 +1800,7 @@ fn open_with_os(path: &Path) -> Result<()> {
     std::process::Command::new("xdg-open")
         .arg(path)
         .spawn()
-        .map_err(|error| Error::invalid(format!("无法打开文件：{error}")))?;
+        .map_err(|error| Error::invalid(t!("ops.openFailed", error)))?;
     Ok(())
 }
 

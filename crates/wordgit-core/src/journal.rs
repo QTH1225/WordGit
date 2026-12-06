@@ -77,7 +77,7 @@ pub fn read(repo: &Repo) -> Result<Option<Entry>> {
 }
 
 fn damaged(path: &Path) -> Error {
-    Error::data(format!("替换记录已损坏：{}", path.display()))
+    Error::data(t!("journal.damaged", path = path.display()))
 }
 
 fn file_name(path: &Path) -> String {
@@ -107,23 +107,19 @@ pub fn recover(repo: &Repo) -> Result<Option<String>> {
         // The file was swapped but the branch never moved: put the original back.
         if std::fs::rename(&entry.backup, &entry.document).is_err() {
             // Usually the document is held open; the record stays for the next attempt.
-            return Ok(Some(format!(
-                "上次切换或恢复在完成前中断，「{}」需要还原为操作前的内容。请先在编辑器中关闭这份文档，再重试；原稿备份在：{}",
-                file_name(&entry.document),
-                entry.backup.display()
+            return Ok(Some(t!(
+                "journal.restorePending",
+                name = file_name(&entry.document),
+                backup = entry.backup.display()
             )));
         }
         fsutil::sync_parent(&entry.document);
-        message = Some(format!("上次切换或恢复在完成前中断，已将「{}」还原为操作前的内容。", file_name(&entry.document)));
+        message = Some(t!("journal.restored", name = file_name(&entry.document)));
     } else if current.as_deref() == Some(if published { entry.replacement_hash.as_str() } else { entry.original_hash.as_str() }) {
         // Consistent already: either fully published, or interrupted before the swap.
         fsutil::try_remove(&entry.backup);
     } else if entry.backup.exists() {
-        message = Some(format!(
-            "上次替换「{}」时被中断，且文件之后又有变化。操作前的原稿备份保留在：{}",
-            file_name(&entry.document),
-            entry.backup.display()
-        ));
+        message = Some(t!("journal.changedSince", name = file_name(&entry.document), backup = entry.backup.display()));
     }
     clear(repo);
     Ok(message)

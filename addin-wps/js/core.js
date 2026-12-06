@@ -29,7 +29,7 @@
     };
 
     WG.errorText = function (error) {
-        if (!error) return "未知错误";
+        if (!error) return WG.T("error.unknown");
         return String(error.message || error.description || error);
     };
 
@@ -37,7 +37,6 @@
     // `WG.call` keeps `code`/`hint` of an error response on the thrown error, and errors raised
     // here (WPS COM failures, file paths, fetch failures) are classified through `ui/hint`. The
     // only rule kept locally is "the kernel is unreachable", which the kernel cannot answer.
-    var UNREACHABLE_HINT = "请重启 WPS 或重新运行安装程序；也可在「关于 WordGit」中复制诊断信息。";
 
     // { code, hint } of an error; `hint` is "" when there is nothing to add.
     WG.errorDetails = async function (error) {
@@ -53,7 +52,7 @@
     WG.formatError = async function (error) {
         var text = WG.errorText(error);
         var details = await WG.errorDetails(error);
-        return details.hint ? text + "\n\n排查建议：" + details.hint : text;
+        return details.hint ? text + "\n\n" + WG.T("error.hint", details.hint) : text;
     };
 
     WG.scrubSecrets = function (text) {
@@ -69,77 +68,173 @@
         return out;
     };
 
-    WG.buildDiagnosticReport = function (info, error) {
-        var ai = WG.aiSettings();
+    // `settings` is the kernel's settings/get result (null when it could not be read).
+    WG.buildDiagnosticReport = function (info, error, settings) {
+        var ai = settings && settings.ai;
+        var unknown = WG.T("common.unknown");
         var lines = [
-            "=== WordGit 诊断信息 (WPS) ===",
-            "时间：" + new Date().toISOString(),
-            "插件版本：" + (global.WORDGIT_VERSION || "unknown"),
-            "平台：" + ((global.navigator && global.navigator.platform) || "unknown"),
-            "本地服务：" + (info ? "已连接 v" + info.version + " (" + info.os + "/" + info.arch + ")" : "未连接（" + WG.scrubSecrets(error || "") + "）"),
-            "数据目录：" + (info ? WG.scrubSecrets(info.dataDirectory || info.home || "") : "未知"),
-            "Git：" + (info && info.git ? info.git.describe || "" : "未知"),
-            "日志目录：" + (info && info.logDirectory ? WG.scrubSecrets(info.logDirectory) : "未知"),
-            "AI 摘要：" + (WG.isAiConfigured(ai) ? "已配置（模型：" + ai.model + "）" : "未配置（本地规则摘要）")
+            WG.T("report.title"),
+            WG.T("report.time", new Date().toISOString()),
+            WG.T("report.version", global.WORDGIT_VERSION || "unknown"),
+            WG.T("report.platform", (global.navigator && global.navigator.platform) || "unknown"),
+            WG.T("report.service", info ? WG.T("report.connected", info.version, info.os, info.arch) :
+                WG.T("report.disconnected", WG.scrubSecrets(error || ""))),
+            WG.T("report.dataDirectory", info ? WG.scrubSecrets(info.dataDirectory || info.home || "") : unknown),
+            WG.T("report.git", info && info.git ? info.git.describe || "" : unknown),
+            WG.T("report.logDirectory", info && info.logDirectory ? WG.scrubSecrets(info.logDirectory) : unknown),
+            WG.T("report.ai", !ai ? unknown : WG.isAiConfigured(ai) ? WG.T("report.aiConfigured", ai.model) : WG.T("report.aiLocal"))
         ];
+        var paneError = WG.clientLog();
+        if (paneError) lines.push(WG.T("report.paneError", paneError));
+        return lines.join("\n");
+    };
+
+    // Recent WPS-side errors (the task pane records its last uncaught error), redacted.
+    WG.clientLog = function () {
         try {
             var paneError = WG.app().PluginStorage.getItem("wordgit.pane.error");
-            if (paneError) lines.push("最近侧栏错误：" + WG.scrubSecrets(paneError));
-        } catch (e) { /* ignore */ }
-        return lines.join("\n");
+            return paneError ? WG.scrubSecrets(paneError) : "";
+        } catch (e) { return ""; }
+    };
+
+    // diagnostics/export: the kernel redacts the report again and zips it with its own logs.
+    // Resolves to { file, folder, entries }.
+    WG.exportDiagnostics = function (report) {
+        return WG.call("diagnostics/export", { report: report, clientLog: WG.clientLog(), client: "wps" });
+    };
+
+    WG.copyText = async function (text) {
+        if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+            await global.navigator.clipboard.writeText(text);
+            return;
+        }
+        var area = global.document.createElement("textarea");
+        area.value = text;
+        global.document.body.appendChild(area);
+        area.select();
+        global.document.execCommand("copy");
+        global.document.body.removeChild(area);
+    };
+
+    // OAAssist.ShellExecute hands a folder to the system file manager (Explorer, xdg-open, Finder).
+    // Newer WPS builds may ignore it without an error (docs/RUST_PLAN.md); false when it threw.
+    WG.openFolder = function (folder) {
+        try {
+            WG.app().OAAssist.ShellExecute(folder);
+            return true;
+        } catch (e) { return false; }
+    };
+
+    // ---- settings (kept by the kernel, shared with Word) ------------------------------------
+    //
+    // settings/get → { language, effectiveLanguage, languages, author, ai: { baseUrl, model, style,
+    // hasApiKey }, updates: { beta }, reminder, secretProtection }. The API key itself never
+    // reaches PluginStorage: settings/secret returns it only right before an AI request.
+
+    var LEGACY_AI_KEY = "wordgit.ai.settings";
+
+    function pluginStorage() {
+        try { return WG.app().PluginStorage; } catch (e) { return null; }
+    }
+
+    // Older versions kept the AI configuration (key included) in PluginStorage. Hand it to the
+    // kernel once when the kernel has none, and drop the local copy in any case.
+    async function migrateLegacyAi(settings) {
+        var store = pluginStorage(), raw = null;
+        try { raw = store && store.getItem(LEGACY_AI_KEY); } catch (e) { raw = null; }
+        if (!raw) return settings;
+        var ai = settings.ai || {};
+        if (!ai.baseUrl && !ai.hasApiKey) {
+            var legacy = null;
+            try { legacy = JSON.parse(raw); } catch (e) { legacy = null; }
+            if (legacy && (legacy.baseUrl || legacy.apiKey)) {
+                try {
+                    settings = await WG.call("settings/set", { ai: {
+                        baseUrl: String(legacy.baseUrl || "").trim(),
+                        model: String(legacy.model || "").trim(),
+                        style: legacy.style === "concise" ? "concise" : "detailed",
+                        apiKey: String(legacy.apiKey || "").trim()
+                    } });
+                    settings.migrated = true;
+                } catch (error) {
+                    // Keep the local copy until the kernel can be reached; drop values it rejects.
+                    if (error && error.code === "unreachable") throw error;
+                }
+            }
+        }
+        try { store.removeItem(LEGACY_AI_KEY); } catch (e) { /* removed next time */ }
+        return settings;
+    }
+
+    // The kernel's settings, after moving settings that older versions kept locally (the AI
+    // configuration here, the Beta flag in updates.js). `migrated` is true when the AI
+    // configuration moved during this call.
+    WG.loadSettings = async function () {
+        var settings = await WG.call("settings/get", {});
+        settings = await migrateLegacyAi(settings);
+        if (typeof WG.migrateUpdateBeta === "function") {
+            var migrated = !!settings.migrated;
+            settings = await WG.migrateUpdateBeta(settings);
+            if (migrated) settings.migrated = true;
+        }
+        return settings;
+    };
+
+    WG.saveSettings = function (patch) {
+        return WG.call("settings/set", patch || {});
     };
 
     // ---- AI commit message assistant ----------------------------------------------------------
 
-    var AI_STORAGE_KEY = "wordgit.ai.settings";
-
-    WG.aiPresets = [
-        { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-        { name: WG.T("ai.presetQwen"), baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
-        { name: WG.T("ai.presetGlm"), baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
-        { name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-        { name: WG.T("ai.presetOllama"), baseUrl: "http://localhost:11434/v1", model: "qwen2.5:7b" },
-        { name: WG.T("ai.presetCustom"), baseUrl: "", model: "" }
-    ];
+    // Built on each call so the names follow the language in use (WG.setLanguage may change it
+    // after this file loaded).
+    WG.aiPresets = function () {
+        return [
+            { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+            { name: WG.T("ai.presetQwen"), baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+            { name: WG.T("ai.presetGlm"), baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
+            { name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+            { name: WG.T("ai.presetOllama"), baseUrl: "http://localhost:11434/v1", model: "qwen2.5:7b" },
+            { name: WG.T("ai.presetCustom"), baseUrl: "", model: "" }
+        ];
+    };
 
     WG.isLocalAiUrl = function (url) {
         return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(String(url || "").trim());
     };
 
-    WG.aiSettings = function () {
-        var fallback = { baseUrl: "", model: "", apiKey: "", style: "detailed" };
-        try {
-            var raw = WG.app().PluginStorage.getItem(AI_STORAGE_KEY);
-            if (!raw) return fallback;
-            var parsed = JSON.parse(raw);
-            return {
-                baseUrl: String(parsed.baseUrl || "").trim(),
-                model: String(parsed.model || "").trim(),
-                apiKey: String(parsed.apiKey || "").trim(),
-                style: parsed.style === "concise" ? "concise" : "detailed"
-            };
-        } catch (e) { return fallback; }
+    // { baseUrl, model, style, hasApiKey } from the kernel.
+    WG.aiSettings = async function () {
+        var ai = (await WG.loadSettings()).ai || {};
+        return {
+            baseUrl: String(ai.baseUrl || ""),
+            model: String(ai.model || ""),
+            style: ai.style === "concise" ? "concise" : "detailed",
+            hasApiKey: !!ai.hasApiKey
+        };
     };
 
-    WG.saveAiSettings = function (cfg) {
-        var clean = {
+    // Saves the AI section; `cfg.apiKey` replaces the key when it is a non-empty string (leave it
+    // out to keep the stored key). Resolves to the new AI section.
+    WG.saveAiSettings = async function (cfg) {
+        var ai = {
             baseUrl: String((cfg && cfg.baseUrl) || "").trim(),
             model: String((cfg && cfg.model) || "").trim(),
-            apiKey: String((cfg && cfg.apiKey) || "").trim(),
             style: cfg && cfg.style === "concise" ? "concise" : "detailed"
         };
-        WG.app().PluginStorage.setItem(AI_STORAGE_KEY, JSON.stringify(clean));
-        return clean;
+        var key = String((cfg && cfg.apiKey) || "").trim();
+        if (key) ai.apiKey = key;
+        return (await WG.saveSettings({ ai: ai })).ai;
     };
 
-    WG.clearAiSettings = function () {
-        try { WG.app().PluginStorage.removeItem(AI_STORAGE_KEY); } catch (e) { /* ignore */ }
+    WG.clearAiSettings = async function () {
+        return (await WG.saveSettings({ ai: { clear: true } })).ai;
     };
 
-    WG.isAiConfigured = function (cfg) {
-        cfg = cfg || WG.aiSettings();
-        if (!cfg.baseUrl || !cfg.model) return false;
-        return WG.isLocalAiUrl(cfg.baseUrl) || !!cfg.apiKey;
+    // `ai` is the AI section of settings/get (synchronous check, no request).
+    WG.isAiConfigured = function (ai) {
+        if (!ai || !ai.baseUrl || !ai.model) return false;
+        return WG.isLocalAiUrl(ai.baseUrl) || !!ai.hasApiKey;
     };
 
     function parseAiCommitText(raw, concise) {
@@ -151,6 +246,7 @@
         }
         if (first < 0) throw new Error(WG.T("ai.emptyResult"));
         var subject = lines[first].trim()
+            // Prefixes a model may put in front of the subject (model output, matched in both languages).
             .replace(/^(?:提交标题|标题|Subject|Commit\s*Message)\s*[:：]\s*/i, "")
             .replace(/^#+\s*/, "")
             .replace(/^["“](.+)["”]$/, "$1")
@@ -169,7 +265,7 @@
             return { diff: diff, subject: "", detail: "", note: WG.T("ai.unchanged") };
         }
         var initialCommit = !diff.hasHead;
-        var cfg = WG.aiSettings();
+        var cfg = await WG.aiSettings();
         if (!WG.isAiConfigured(cfg)) {
             return {
                 diff: diff,
@@ -184,7 +280,9 @@
         var systemPrompt = WG.T(initialCommit ? "ai.promptInitial" : (concise ? "ai.promptConcise" : "ai.promptDetailed"));
         var userPrompt = (documentName ? WG.T("ai.documentLine", documentName) + "\n" : "") + (diff.diffText || "");
         var headers = { "Content-Type": "application/json" };
-        if (cfg.apiKey) headers["Authorization"] = "Bearer " + cfg.apiKey;
+        // The key is decrypted by the kernel only for this request and never stored here.
+        var apiKey = cfg.hasApiKey ? String((await WG.call("settings/secret", {})).apiKey || "") : "";
+        if (apiKey) headers["Authorization"] = "Bearer " + apiKey;
         var response = await fetch(endpoint, {
             method: "POST",
             headers: headers,
@@ -235,11 +333,11 @@
         var xml;
         try { xml = String(doc.WordOpenXML || ""); } catch (e) { xml = ""; }
         if (!xml || !xml.includes("http://schemas.microsoft.com/office/2006/xmlPackage")) {
-            throw new Error("当前 WPS 无法生成未保存稿的对比副本。请改为对比两个已提交版本。");
+            throw new Error(WG.T("document.snapshotUnsupported"));
         }
         var files = fs();
         files.WriteFile(path, xml);
-        if (!files.Exists(path)) throw new Error("无法写入当前稿的临时对比副本。");
+        if (!files.Exists(path)) throw new Error(WG.T("document.snapshotFailed"));
     };
 
     WG.removeComparisonSnapshot = function (path) {
@@ -296,10 +394,9 @@
     }
 
     WG.serviceMissing = function () {
-        var error = new Error("没有连接到 WordGit 服务。请确认已运行安装程序（wordgit install），" +
-            "或在终端执行 wordgit serve 后重试。");
+        var error = new Error(WG.T("error.serviceMissing"));
         error.code = "unreachable";
-        error.hint = UNREACHABLE_HINT;
+        error.hint = WG.T("error.unreachableHint");
         return error;
     };
 
@@ -332,7 +429,7 @@
                 if (timer) clearTimeout(timer);
             }
             if (!response.ok) {
-                var error = new Error(data.error || ("WordGit 服务返回错误 " + response.status));
+                var error = new Error(data.error || WG.T("error.serviceStatus", response.status));
                 error.kind = data.kind || null;
                 error.code = data.code || null;
                 error.hint = data.hint || null;
@@ -351,7 +448,7 @@
 
     WG.activeDocument = function () {
         var app = WG.app();
-        if (!app || app.Documents.Count === 0) throw new Error("请先打开一份 .docx 文档。");
+        if (!app || app.Documents.Count === 0) throw new Error(WG.T("document.openFirst"));
         return app.ActiveDocument;
     };
 
@@ -359,9 +456,9 @@
     WG.localPath = function (doc, allowSave) {
         if (!doc.Path && allowSave) doc.Save();
         var name = String(doc.FullName || "");
-        if (!doc.Path) throw new Error("请先将这份文档保存为本地 .docx。");
-        if (name.indexOf("://") >= 0) throw new Error("WordGit 需要可直接读取的本地 .docx。云文档请先另存一份到本地文件夹。");
-        if (!/\.docx$/i.test(name)) throw new Error("WordGit 只支持 .docx。请先另存为 .docx 格式。");
+        if (!doc.Path) throw new Error(WG.T("document.saveLocalFirst"));
+        if (name.indexOf("://") >= 0) throw new Error(WG.T("document.cloud"));
+        if (!/\.docx$/i.test(name)) throw new Error(WG.T("document.docxOnly"));
         return name;
     };
 
@@ -371,7 +468,7 @@
             if (doc.ReadOnly) throw new Error(WG.T("document.readOnlySave"));
             doc.Save();
         }
-        if (!doc.Saved) throw new Error("文档尚未保存成功，未创建提交。");
+        if (!doc.Saved) throw new Error(WG.T("document.notSaved"));
         return path;
     };
 
@@ -406,6 +503,7 @@
     WG.userName = function () {
         try {
             var name = String(WG.app().UserName || "");
+            // "未知" is the user name WPS itself reports when none is set (host data, not our text).
             return name && name !== "未知" ? name : "";
         } catch (e) { return ""; }
     };
@@ -590,7 +688,7 @@
             return readComments(doc).map(function (note, i) {
                 var scope = doc.Comments.Item(i + 1).Scope;
                 note.story = scope.StoryType;
-                if (note.story !== 1) throw new Error("无法校验这条批注所在的文档区域，合并稿未生成。");
+                if (note.story !== 1) throw new Error(WG.T("merge.commentArea"));
                 note.anchor = String(scope.Text || "");
                 note.before = String(doc.Range(Math.max(0, scope.Start - 32), scope.Start).Text || "");
                 note.after = String(doc.Range(scope.End, Math.min(doc.Content.End, scope.End + 32)).Text || "");
@@ -673,7 +771,7 @@
                 return !checked.has(i) && same(item, note) && (!note.done || item.done) &&
                     doc.Comments.Item(i + 1).Scope.Start === scope.Start;
             });
-            if (index < 0) throw new Error("编辑器未能保留批注的作者或原文，合并稿未生成。");
+            if (index < 0) throw new Error(WG.T("merge.commentsLost"));
             checked.add(index);
         });
     }
@@ -701,7 +799,7 @@
                 var revision = doc.Revisions.Item(mark.index);
                 var range = revision.Range;
                 if (revision.Type !== mark.kind || range.Start !== mark.start || range.End !== mark.end ||
-                    String(range.Text || "") !== mark.text) throw new Error("修订范围已变化，请重新拉取。");
+                    String(range.Text || "") !== mark.text) throw new Error(WG.T("merge.rangeChanged"));
                 var accept = decision.conflict == null ? decision.incoming : choices[decision.conflict] === "remote";
                 if (accept) revision.Accept(); else revision.Reject();
             }
@@ -842,7 +940,7 @@
     };
 
     WG.confirm = async function (message, title, okLabel) {
-        var result = await WG.dialog("message", title || "WordGit", 440, 240, { message: message, kind: "confirm", ok: okLabel || "确定" });
+        var result = await WG.dialog("message", title || "WordGit", 440, 240, { message: message, kind: "confirm", ok: okLabel || WG.T("common.ok") });
         return result === true;
     };
 
@@ -860,7 +958,7 @@
             try { dialog.AllowMultiSelect = false; } catch (e) { /* optional */ }
             if (initial) try { dialog.InitialFileName = initial; } catch (e) { /* optional */ }
             if (!save) {
-                try { dialog.Filters.Clear(); dialog.Filters.Add(extensions ? "文档与图片" : "Word 文档", extensions || "*.docx"); } catch (e) { /* optional */ }
+                try { dialog.Filters.Clear(); dialog.Filters.Add(WG.T(extensions ? "picker.documentsAndImages" : "picker.wordDocuments"), extensions || "*.docx"); } catch (e) { /* optional */ }
             }
             if (dialog.Show() === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
         } catch (e) { /* fall back to typing the path */ }

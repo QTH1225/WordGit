@@ -37,16 +37,17 @@
     </div>
     <div id="relink-panel" class="grow" hidden>
         <p id="relink-hint" class="hint"></p>
-        <div id="relink-list" class="list grow" role="listbox" aria-label="可选新稿件"></div>
+        <div id="relink-list" class="list grow" role="listbox" data-text-aria="project.relinkList"></div>
         <div id="relink-error" class="error"></div>
     </div>
     <div class="buttons">
         <button id="cancel" data-text="common.close"></button>
-        <button id="relink-back" hidden>返回</button>
+        <button id="relink-back" hidden data-text="common.back"></button>
         <button id="relink-browse" hidden data-text="project.relinkBrowse"></button>
         <button id="relink-ok" class="primary" hidden disabled data-text="project.relinkOk"></button>
         <button id="relink" hidden disabled data-text="project.relink"></button>
         <button id="open" hidden disabled data-text="project.open"></button>
+        <button id="commitAll" hidden data-text="project.commitAll"></button>
         <button id="receive" hidden data-text="project.receive"></button>
         <button id="push" hidden data-text="project.pushAll"></button>
         <button id="fetch" hidden data-text="project.fetchAll"></button>
@@ -76,14 +77,14 @@
             };
             $("create-ok").onclick = function () {
                 var folder = $("folder").value.trim();
-                if (!folder) { $("error").textContent = "请选择文件夹。"; return; }
+                if (!folder) { $("error").textContent = WordGit.T("project.needFolder"); return; }
                 finish({ action: "create", folder: folder });
             };
             $("folder").focus();
         } else {
             var project = data.project || {};
             var linked = !!project.url;
-            var overviewButtons = ["relink", "open", "receive", "push", "fetch"];
+            var overviewButtons = ["relink", "open", "commitAll", "receive", "push", "fetch"];
             var relinkButtons = ["relink-back", "relink-browse", "relink-ok"];
             function showOverviewMode() {
                 $("relink-panel").hidden = true;
@@ -197,6 +198,8 @@
             $("fetch").disabled = $("push").disabled = !linked;
             $("receive").disabled = !(project.incoming || []).some(function (f) { return !f.blocked; });
             $("open").onclick = function () { if (selected) finish({ action: "open", document: selected }); };
+            // The picker (ui/commit-all.html) and the commit run in flows.js, which reopens this overview.
+            $("commitAll").onclick = function () { finish({ action: "commitAll" }); };
             $("fetch").onclick = function () { finish({ action: "fetch" }); };
             $("push").onclick = function () { finish({ action: "push" }); };
             $("receive").onclick = function () { finish({ action: "receive" }); };

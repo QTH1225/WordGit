@@ -9,7 +9,7 @@
 <body class="dialog">
     <div class="grow">
         <p id="hint" class="hint"></p>
-        <div class="field"><label>仓库地址</label><input id="url" type="text" placeholder="https://git.example.com/用户/仓库.git 或 git@gitee.com:用户/仓库.git"></div>
+        <div class="field"><label data-text="remote.url"></label><input id="url" type="text" data-text-placeholder="remote.urlPlaceholder"></div>
         <div class="field"><label id="branchLabel" data-text="remote.branch"></label><input id="branch" type="text" value="main"></div>
         <div id="folderField" class="field" style="display:none"><label data-text="remote.folder"></label>
             <div class="row"><input id="folder" type="text"><button id="browse" data-text="common.choose"></button></div></div>
@@ -17,7 +17,7 @@
     </div>
     <div class="buttons">
         <button id="cancel" data-text="common.cancel"></button>
-        <button id="ok" class="primary">确定</button>
+        <button id="ok" class="primary" data-text="common.ok"></button>
     </div>
     <script>
         WordGit.applyText();
@@ -30,7 +30,7 @@
             $("branchLabel").textContent = WordGit.T("remote.branchClone");
             $("folderField").style.display = "grid";
             var home = WordGit.homePath();
-            $("folder").value = home ? home.replace(/[\\/]$/, "") + (home.indexOf("\\") >= 0 ? "\\" : "/") + "协作项目" : "";
+            $("folder").value = home ? home.replace(/[\\/]$/, "") + (home.indexOf("\\") >= 0 ? "\\" : "/") + WordGit.T("remote.defaultFolder") : "";
             $("ok").textContent = WordGit.T("remote.clone");
         } else {
             $("hint").textContent = (data.project ? WordGit.T("remote.projectIntro", data.project) : WordGit.T("remote.documentIntro")) +
@@ -38,19 +38,19 @@
             $("ok").textContent = WordGit.T("remote.linkFetch");
         }
         $("browse").onclick = function () {
-            var path = WordGit.pickFolder("选择克隆到的文件夹", $("folder").value);
+            var path = WordGit.pickFolder(WordGit.T("remote.pickFolder"), $("folder").value);
             if (path) $("folder").value = path;
         };
         $("ok").onclick = function () {
             var url = $("url").value.trim(), branch = $("branch").value.trim();
             if (!/^(https?:\/\/[^\/\s]+\/\S+|ssh:\/\/[^@\/\s]+@[^\/\s]+\/\S+|[^@:\/\s]+@[^:\/\s]+:\S+)$/i.test(url)) {
-                $("error").textContent = "请输入仓库的 HTTPS、HTTP 或 SSH 地址，例如 https://git.example.com/用户/仓库.git 或 git@git.example.com:用户/仓库.git。"; return;
+                $("error").textContent = WordGit.T("remote.badUrl"); return;
             }
-            if (!branch) { $("error").textContent = "请填写远程分支。"; return; }
+            if (!branch) { $("error").textContent = WordGit.T("remote.needBranch"); return; }
             var result = { url: url, branch: branch };
             if (data.clone) {
                 result.folder = $("folder").value.trim();
-                if (!result.folder) { $("error").textContent = "请选择克隆到的文件夹。"; return; }
+                if (!result.folder) { $("error").textContent = WordGit.T("remote.needFolder"); return; }
             }
             WordGit.finishDialog(result);
         };

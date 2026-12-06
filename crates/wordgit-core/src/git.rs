@@ -39,7 +39,7 @@ impl GitResult {
     /// Fails with Git's own message unless the command succeeded.
     pub fn checked(self) -> Result<GitResult> {
         if self.code != 0 {
-            return Err(Error::invalid(format!("Git 操作失败：{}", self.stderr.trim())));
+            return Err(Error::invalid(t!("git.failed", detail = self.stderr.trim())));
         }
         Ok(self)
     }
@@ -47,7 +47,7 @@ impl GitResult {
     /// Strict UTF-8 output, trimmed like the original add-in (spaces and line breaks).
     pub fn text(self) -> Result<String> {
         let result = self.checked()?;
-        let text = String::from_utf8(result.stdout).map_err(|_| Error::data("Git 输出不是有效的 UTF-8。"))?;
+        let text = String::from_utf8(result.stdout).map_err(|_| Error::data(t!("git.badUtf8")))?;
         Ok(trim_output(&text).to_string())
     }
 
@@ -158,7 +158,7 @@ impl Git {
         if let Some(explicit) = std::env::var_os("WORDGIT_GIT").filter(|v| !v.is_empty()) {
             let path = PathBuf::from(explicit);
             if !path.is_absolute() || !path.is_file() {
-                return Err(Error::invalid("WORDGIT_GIT 必须指向有效的 git 可执行文件绝对路径。"));
+                return Err(Error::invalid(t!("git.badExplicit")));
             }
             let version = version_text(version_of(&path));
             return Ok(GitLocation { path, version, source: GitSource::Explicit });
@@ -179,11 +179,11 @@ impl Git {
             return Ok(GitLocation { path, version: version_text(Some(version)), source: GitSource::System });
         }
         Err(Error::invalid(if cfg!(windows) {
-            "找不到 Git。请在 WordGit 中点击「安装 Git」自动下载（约 50 MB），或运行 wordgit.exe git install；也可以安装 Git for Windows，或用 WORDGIT_GIT 指定 git.exe。"
+            t!("git.missingWindows")
         } else if cfg!(target_os = "macos") {
-            "找不到 git。请先安装 Xcode 命令行工具（xcode-select --install）或通过 Homebrew 安装 Git，或用 WORDGIT_GIT 指定 git 的路径。"
+            t!("git.missingMac")
         } else {
-            "找不到 git。请先安装 Git（例如 sudo apt install git），或用 WORDGIT_GIT 指定 git 的路径。"
+            t!("git.missingLinux")
         }))
     }
 
@@ -201,11 +201,15 @@ impl Git {
             .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
             .env("GIT_TERMINAL_PROMPT", "0");
         if let Some(identity) = identity {
+            // `Name <email>` carries the user's configured signature; a bare name gets the
+            // placeholder address WordGit has always used.
+            let (name, email) = crate::history::split_identity(identity);
+            let email = email.filter(|email| !email.is_empty()).unwrap_or("wordgit@local.invalid");
             command
-                .env("GIT_AUTHOR_NAME", identity)
-                .env("GIT_COMMITTER_NAME", identity)
-                .env("GIT_AUTHOR_EMAIL", "wordgit@local.invalid")
-                .env("GIT_COMMITTER_EMAIL", "wordgit@local.invalid");
+                .env("GIT_AUTHOR_NAME", name)
+                .env("GIT_COMMITTER_NAME", name)
+                .env("GIT_AUTHOR_EMAIL", email)
+                .env("GIT_COMMITTER_EMAIL", email);
         }
         command
     }
@@ -279,11 +283,11 @@ impl Git {
                 if deadline.is_some_and(|d| Instant::now() > d) {
                     tree.kill();
                     let _ = reading.join();
-                    return Err(Error::Timeout("Git 操作超时。".into()));
+                    return Err(Error::Timeout(t!("git.timeout")));
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
-            let read_result = reading.join().unwrap_or_else(|_| Err(Error::data("读取 Git 输出时出错。")));
+            let read_result = reading.join().unwrap_or_else(|_| Err(Error::data(t!("git.readFailed"))));
             if let Err(error) = read_result {
                 tree.kill();
                 return Err(error);
@@ -294,7 +298,7 @@ impl Git {
             };
             let stderr = errors.join().unwrap_or_default();
             if !status.success() {
-                return Err(Error::invalid(format!("Git 操作失败：{}", stderr.trim())));
+                return Err(Error::invalid(t!("git.failed", detail = stderr.trim())));
             }
             if let Some(writer) = writer {
                 writer.join().unwrap_or(Ok(()))?;
@@ -350,7 +354,7 @@ impl Git {
                         LoginState::Waiting => last_activity.store(now, Ordering::SeqCst),
                         LoginState::TooLong => {
                             tree.kill();
-                            return Err(Error::Timeout(LOGIN_TIMEOUT_MESSAGE.into()));
+                            return Err(Error::Timeout(login_timeout_message()));
                         }
                         LoginState::None => {}
                     }
@@ -358,9 +362,7 @@ impl Git {
                 let idle = now.saturating_sub(last_activity.load(Ordering::SeqCst));
                 if idle > idle_timeout.as_millis() as u64 {
                     tree.kill();
-                    return Err(Error::Timeout(
-                        "远程 Git 操作长时间没有进展，已停止。请检查网络，或完成 Git 登录后重试。".into(),
-                    ));
+                    return Err(Error::Timeout(t!("git.remoteStalled")));
                 }
                 std::thread::sleep(Duration::from_millis(250));
             };
@@ -374,7 +376,7 @@ impl Git {
                 if message.chars().count() > 1600 {
                     message = message.chars().rev().take(1600).collect::<Vec<_>>().into_iter().rev().collect();
                 }
-                return Err(Error::invalid(format!("{REMOTE_FAILED_PREFIX}\n{message}")));
+                return Err(Error::invalid(format!("{}\n{message}", t!("git.remoteFailed"))));
             }
             Ok(())
         })
@@ -429,7 +431,7 @@ fn wait_until(tree: &mut ProcessTree, deadline: Option<Instant>) -> Result<ExitS
         }
         if deadline.is_some_and(|d| Instant::now() > d) {
             tree.kill();
-            return Err(Error::Timeout("Git 操作超时。".into()));
+            return Err(Error::Timeout(t!("git.timeout")));
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -497,11 +499,25 @@ pub fn is_progress_line(line: &str) -> bool {
     })
 }
 
-/// The timeout message when the user did not finish signing in; clients classify it by equality.
-pub const LOGIN_TIMEOUT_MESSAGE: &str = "等待 Git 登录超过 15 分钟，已停止。请重新操作，并在弹出的窗口或浏览器中完成登录。";
+/// The timeout message when the user did not finish signing in; clients recognise it with
+/// [`is_login_timeout`].
+pub fn login_timeout_message() -> String {
+    t!("git.loginTimeout")
+}
 
-/// First line of every failed network operation; Git's own explanation follows on the next lines.
-pub const REMOTE_FAILED_PREFIX: &str = "远程 Git 操作未完成。推送被拒绝时请先获取并拉取；认证失败时请完成 Git 登录或凭据配置。";
+/// Whether `text` is [`login_timeout_message`] in any language.
+pub fn is_login_timeout(text: &str) -> bool {
+    crate::i18n::LANGUAGES.iter().any(|language| crate::i18n::text_in(language, "git.loginTimeout") == Some(text))
+}
+
+/// Git's own explanation in a failed network operation's message: what follows the first line
+/// (`git.remoteFailed` in any language); `None` for other messages.
+pub fn remote_failure_detail(text: &str) -> Option<&str> {
+    crate::i18n::LANGUAGES
+        .iter()
+        .filter_map(|language| crate::i18n::text_in(language, "git.remoteFailed"))
+        .find_map(|prefix| text.strip_prefix(prefix))
+}
 
 /// Milliseconds of silence after which a network operation checks for a sign-in window.
 const LOGIN_PROBE_AFTER_MS: u64 = 2_000;
@@ -571,7 +587,7 @@ impl ProcessTree {
         }
         let child = command.spawn().map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
-                Error::invalid("无法启动 git，请确认已安装 Git。")
+                Error::invalid(t!("git.cannotStart"))
             } else {
                 Error::Io(error)
             }
@@ -691,6 +707,18 @@ impl Drop for ProcessTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_messages_are_recognised_in_every_language() {
+        for language in crate::i18n::LANGUAGES {
+            let timeout = crate::i18n::text_in(language, "git.loginTimeout").unwrap();
+            assert!(is_login_timeout(timeout));
+            let prefix = crate::i18n::text_in(language, "git.remoteFailed").unwrap();
+            assert_eq!(remote_failure_detail(&format!("{prefix}\nfatal: x")), Some("\nfatal: x"));
+        }
+        assert!(!is_login_timeout("Git"));
+        assert_eq!(remote_failure_detail("fatal: x"), None);
+    }
 
     #[test]
     fn progress_lines_are_recognised() {

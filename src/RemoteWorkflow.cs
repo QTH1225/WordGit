@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -27,7 +29,7 @@ namespace WordGit
             var document = Word.Current();
             var path = WordDocuments.LocalPath(document);
             var status = Kernel.Status(path);
-            if (status.Review != null) throw new InvalidOperationException("请在原稿中关联远程仓库。");
+            if (status.Review != null) throw new InvalidOperationException(UiText.RemoteLinkInOriginal);
             var historyPath = AddInContext.HistoryPath(path, null);
             context.EnsureIdle(historyPath);
             var state = status.Remote;
@@ -42,7 +44,7 @@ namespace WordGit
             var operation = AddInContext.NewOperation();
             context.RunInBackground(historyPath, UiText.RemoteLinkProgress, async token => {
                 AddInContext.OnCancel(token, operation);
-                return await Task.Run(() => Kernel.LinkRemote(path, options.Url, options.Branch, operation)) ?? "仓库已关联。";
+                return await Task.Run(() => Kernel.LinkRemote(path, options.Url, options.Branch, operation)) ?? UiText.RemoteLinked;
             }, true, () => context.RefreshPane(historyPath));
         }
 
@@ -57,16 +59,16 @@ namespace WordGit
             UiThread.EnsureContext();
             WordDocuments.EnsureReplaceable(Path.Combine(options.Folder, "新文档.docx"));
             var operation = AddInContext.NewOperation();
-            context.RunInBackground(options.Folder, "克隆远程仓库", async token => {
+            context.RunInBackground(options.Folder, UiText.RemoteCloneProgress, async token => {
                 AddInContext.OnCancel(token, operation);
                 var result = await Task.Run(() => Kernel.CloneProject(options.Url, options.Branch, options.Folder, operation));
-                var message = result.Message ?? "远程历史已下载。";
+                var message = result.Message ?? UiText.RemoteDownloaded;
                 var documents = result.Documents ?? new string[0];
                 if (documents.Length == 0) return message;
                 OpenDocumentInHost(documents[0]);
                 try { if (context.Panes != null) context.ShowPane((object)context.App.ActiveWindow); }
-                catch (Exception error) { return message + Environment.NewLine + "侧栏未能打开：" + error.Message + Environment.NewLine + "可点击「提交图」重试。"; }
-                return documents.Length > 1 ? message + Environment.NewLine + "已打开第一份稿件，其余稿件可在「项目概览」中打开。" : message;
+                catch (Exception error) { return message + Environment.NewLine + UiText.Format(UiText.RemotePaneFailed, error.Message) + Environment.NewLine + UiText.RemotePaneRetry; }
+                return documents.Length > 1 ? message + Environment.NewLine + UiText.RemoteClonedMore : message;
             }, true);
         }
 
@@ -75,13 +77,13 @@ namespace WordGit
             var document = Word.Current();
             var path = WordDocuments.LocalPath(document);
             var status = Kernel.Status(path);
-            if (status.Review != null) throw new InvalidOperationException("请在原稿中获取、拉取或推送；先完成或关闭当前合并审阅稿。");
+            if (status.Review != null) throw new InvalidOperationException(UiText.RemoteSyncInOriginal);
             var historyPath = AddInContext.HistoryPath(path, null);
             context.EnsureIdle(historyPath);
             if (status.Remote == null || status.Remote.Url == null) throw new InvalidOperationException(UiText.RemoteLinkFirst);
             var head = status.Head;
-            if (operation != RemoteSync.Fetch && head == null) throw new InvalidOperationException("请先提交当前稿，或使用「克隆仓库」。");
-            var title = operation == RemoteSync.Push ? "推送当前分支" : operation == RemoteSync.Pull ? "拉取远程版本" : "获取远程历史";
+            if (operation != RemoteSync.Fetch && head == null) throw new InvalidOperationException(UiText.RemoteCommitOrClone);
+            var title = operation == RemoteSync.Push ? UiText.RemotePushTitle : operation == RemoteSync.Pull ? UiText.RemotePullTitle : UiText.RemoteFetchTitle;
             var id = AddInContext.NewOperation();
             var client = Kernel;
             context.RunInBackground(historyPath, title, async token => {
@@ -89,13 +91,13 @@ namespace WordGit
                 var result = await Task.Run(() => client.SyncRemote(operation, path, id));
                 context.RefreshPane(path);
                 if (operation == RemoteSync.Push || operation == RemoteSync.Fetch)
-                    return result.Message ?? "已获取远程历史。";
+                    return result.Message ?? UiText.RemoteFetched;
                 var action = result.Action ?? "none";
-                if (action == "none") return result.Message ?? "当前没有需要拉取的新版本。";
-                if (action == "commitFirst") return result.Message ?? "请先提交当前稿，再点击「拉取」。";
+                if (action == "none") return result.Message ?? UiText.RemoteNothingToPull;
+                if (action == "commitFirst") return result.Message ?? UiText.RemoteCommitBeforePull;
                 if (action == "merge")
                     return await merges.GenerateBranchMerge(document, path, result.Source, null);
-                if (result.Plan == null) return result.Message ?? "远程历史已获取。";
+                if (result.Plan == null) return result.Message ?? UiText.RemoteHistoryFetched;
                 return Word.ApplyReplacement(result.Document ?? path, result.Plan, true);
             }, true);
         }
@@ -121,7 +123,7 @@ namespace WordGit
             var document = Word.Current();
             var path = WordDocuments.LocalPath(document);
             var status = Kernel.Status(path);
-            if (status.Session && status.Review == null) throw new InvalidOperationException("这是 WordGit 生成的临时预览或比较稿，不属于任何项目。");
+            if (status.Session && status.Review == null) throw new InvalidOperationException(UiText.ProjectSessionFile);
             var historyPath = AddInContext.HistoryPath(path, status.Review);
             if (status.Project == null)
             {
@@ -152,8 +154,8 @@ namespace WordGit
             }
             context.EnsureIdle(operationKey);
             context.RunInBackground(operationKey, UiText.ProjectCreate, token => Task.Run(() =>
-                Kernel.ProjectCreate(folder) ?? "已设为项目。"),
-                false, () => context.RefreshPane(context.VisiblePanePath()), "正在创建项目并并入已有历史……");
+                Kernel.ProjectCreate(folder) ?? UiText.ProjectCreated),
+                false, () => context.RefreshPane(context.VisiblePanePath()), UiText.ProjectCreatingProgress);
         }
 
         private void HandleProjectOverview(ProjectOverview overview)
@@ -162,6 +164,8 @@ namespace WordGit
             string selected;
             string fileId;
             string relinkTarget;
+            string[] commitPaths;
+            string commitMessage;
             using (var dialog = ProjectDialog.ForProject(overview))
             {
                 if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner)) != DialogResult.OK) return;
@@ -169,6 +173,13 @@ namespace WordGit
                 selected = dialog.SelectedDocument;
                 fileId = dialog.SelectedFileId;
                 relinkTarget = dialog.RelinkTarget;
+                commitPaths = dialog.CommitPaths;
+                commitMessage = dialog.CommitMessage;
+            }
+            if (action == ProjectAction.Commit)
+            {
+                CommitProjectDocuments(overview, commitPaths, commitMessage);
+                return;
             }
             if (action == ProjectAction.Open)
             {
@@ -180,16 +191,45 @@ namespace WordGit
                 context.EnsureIdle(overview.Root);
                 var message = Kernel.ProjectRelink(overview.Root, fileId, relinkTarget);
                 context.RefreshPane(context.VisiblePanePath());
-                context.Notice(message ?? "已关联新路径。");
+                context.Notice(message ?? UiText.ProjectRelinked);
                 return;
             }
-            var title = action == ProjectAction.Fetch ? "获取整个项目" : action == ProjectAction.Push ? "推送整个项目" : UiText.ProjectReceive;
+            var title = action == ProjectAction.Fetch ? UiText.ProjectFetchTitle : action == ProjectAction.Push ? UiText.ProjectPushTitle : UiText.ProjectReceive;
             context.EnsureIdle(overview.Root);
             var operation = AddInContext.NewOperation();
             context.RunInBackground(overview.Root, title, async token => {
                 AddInContext.OnCancel(token, operation);
-                return await Task.Run(() => Kernel.ProjectSync(action, overview.Root, operation)) ?? "完成。";
+                return await Task.Run(() => Kernel.ProjectSync(action, overview.Root, operation)) ?? UiText.CommonDone;
             }, action != ProjectAction.Receive, () => context.RefreshPane(context.VisiblePanePath()));
+        }
+
+        // Batch commit from the project overview: documents open in Word with unsaved edits are
+        // saved first (after telling the user which), then the kernel commits each one.
+        private void CommitProjectDocuments(ProjectOverview overview, string[] paths, string message)
+        {
+            if (paths == null || paths.Length == 0 || String.IsNullOrWhiteSpace(message)) return;
+            var wanted = new HashSet<string>(paths.Select(path => Path.GetFullPath(overview.Absolute(path))), StringComparer.OrdinalIgnoreCase);
+            var unsaved = new List<object>();
+            foreach (var document in context.App.Documents)
+            {
+                dynamic doc = document;
+                string full;
+                try { full = Path.GetFullPath((string)doc.FullName); }
+                catch (Exception) { continue; }
+                if (wanted.Contains(full) && !(bool)doc.Saved) unsaved.Add(document);
+            }
+            if (unsaved.Count > 0)
+            {
+                var names = String.Join(Environment.NewLine, unsaved.Select(document => "· " + (string)((dynamic)document).Name));
+                if (ThemedMessageBox.Show(Word.Owner, UiText.Format(UiText.ProjectCommitAllUnsaved, names), "WordGit",
+                        MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+                foreach (var document in unsaved) WordDocuments.SaveDocument(document);
+            }
+            context.EnsureIdle(overview.Root);
+            var author = context.Author;
+            context.RunInBackground(overview.Root, UiText.ProjectCommitAllTitle, token => Task.Run(() =>
+                Kernel.ProjectCommit(overview.Root, paths, message, author).Message),
+                false, () => context.RefreshPane(context.VisiblePanePath()), UiText.ProjectCommitAllProgress);
         }
     }
 }

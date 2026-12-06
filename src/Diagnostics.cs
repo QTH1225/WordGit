@@ -31,17 +31,17 @@ namespace WordGit
         // The kernel classifies every error (crates/wordgit/src/hints.rs): its own errors arrive as a
         // ServiceException with code and hint, errors raised here are sent to ui/hint. The only rule
         // kept here is "the kernel is unreachable", which the kernel cannot answer.
-        internal const string KernelUnreachableHint = "请关闭并重新打开 Word；若仍无法连接，请在「关于 WordGit」中复制诊断信息以排查原因。";
+        internal static string KernelUnreachableHint { get { return UiText.ErrorKernelUnreachableHint; } }
 
         // Asks the kernel to classify a client-side message; replaceable by tests.
         internal static Func<string, ErrorHint> HintSource = ServiceClient.TryHint;
 
         internal static string FormatUserError(Exception error)
         {
-            if (error == null) return "发生未知错误。";
+            if (error == null) return UiText.ErrorUnknownOccurred;
             var message = String.IsNullOrWhiteSpace(error.Message) ? error.GetType().Name : error.Message.Trim();
             var hint = Hint(error, message);
-            return String.IsNullOrEmpty(hint) ? message : message + Environment.NewLine + Environment.NewLine + "排查建议：" + hint;
+            return String.IsNullOrEmpty(hint) ? message : message + Environment.NewLine + Environment.NewLine + UiText.Format(UiText.ErrorHint, hint);
         }
 
         private static string Hint(Exception error, string message)
@@ -51,15 +51,26 @@ namespace WordGit
                 var service = current as ServiceException;
                 if (service != null && service.Code != null) return service.Hint;
             }
-            var text = message + (error.InnerException == null ? "" : " " + error.InnerException.Message);
-            if (IsKernelUnreachable(text)) return KernelUnreachableHint;
+            if (IsKernelUnreachable(error)) return KernelUnreachableHint;
             var hint = HintSource == null ? null : HintSource(ClientErrorText(error, message));
             return hint == null ? null : hint.Hint;
         }
 
-        internal static bool IsKernelUnreachable(string text)
+        // ServiceClient marks the errors it raises when the kernel cannot be reached (no connection,
+        // not running, timed out), so the hint does not depend on the message's language.
+        private const string KernelUnreachableMark = "WordGit.KernelUnreachable";
+
+        internal static T MarkKernelUnreachable<T>(T error) where T : Exception
         {
-            return ContainsAny(text, "无法连接 WordGit 内核", "内核没有运行", "内核响应超时");
+            error.Data[KernelUnreachableMark] = true;
+            return error;
+        }
+
+        internal static bool IsKernelUnreachable(Exception error)
+        {
+            for (var current = error; current != null; current = current.InnerException)
+                if (current.Data.Contains(KernelUnreachableMark)) return true;
+            return false;
         }
 
         // What ui/hint classifies: type and message of the error and its causes. A Windows sharing or
@@ -77,48 +88,51 @@ namespace WordGit
         internal static string BuildReport(ServiceInfo serviceInfo = null, string serviceError = null, string hostLabel = null)
         {
             var report = new StringBuilder();
-            report.AppendLine("=== WordGit 诊断信息 ===");
-            report.AppendLine("时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz"));
-            report.AppendLine("插件版本：" + AppInfo.DisplayVersion + " (" + AppInfo.Version + ")");
-            report.AppendLine("系统：" + Environment.OSVersion + (Environment.Is64BitOperatingSystem ? " (x64)" : " (x86)"));
-            report.AppendLine("进程位数：" + (Environment.Is64BitProcess ? "64-bit" : "32-bit"));
-            report.AppendLine(".NET 运行时：" + Environment.Version);
+            report.AppendLine(UiText.DiagnosticsReportTitle);
+            report.AppendLine(UiText.Format(UiText.DiagnosticsReportTime, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz")));
+            report.AppendLine(UiText.Format(UiText.DiagnosticsReportVersion, AppInfo.DisplayVersion, AppInfo.Version));
+            report.AppendLine(UiText.Format(UiText.DiagnosticsReportSystem, Environment.OSVersion + (Environment.Is64BitOperatingSystem ? " (x64)" : " (x86)")));
+            report.AppendLine(UiText.Format(UiText.DiagnosticsReportProcess, Environment.Is64BitProcess ? "64-bit" : "32-bit"));
+            report.AppendLine(UiText.Format(UiText.DiagnosticsReportRuntime, Environment.Version));
             if (!String.IsNullOrWhiteSpace(hostLabel))
-                report.AppendLine("宿主：" + hostLabel);
-            report.AppendLine("主题模式：" + (PaneTheme.Current().IsDark ? "深色" : "浅色"));
+                report.AppendLine(UiText.Format(UiText.DiagnosticsReportHost, hostLabel));
+            report.AppendLine(UiText.Format(UiText.DiagnosticsReportTheme, PaneTheme.Current().IsDark ? UiText.DiagnosticsThemeDark : UiText.DiagnosticsThemeLight));
 
             if (serviceInfo != null)
             {
-                report.AppendLine("本地内核：已连接 v" + serviceInfo.Version + " (" + serviceInfo.Os + "/" + serviceInfo.Arch + ")");
-                report.AppendLine("数据目录：" + ScrubSecrets(serviceInfo.DataDirectory ?? serviceInfo.Home));
+                report.AppendLine(UiText.Format(UiText.DiagnosticsReportKernel, serviceInfo.Version, serviceInfo.Os, serviceInfo.Arch));
+                report.AppendLine(UiText.Format(UiText.DiagnosticsReportDataDirectory, ScrubSecrets(serviceInfo.DataDirectory ?? serviceInfo.Home)));
                 var git = serviceInfo.Git;
-                if (git == null) report.AppendLine("Git：内核未报告（旧版内核）");
+                if (git == null) report.AppendLine(UiText.DiagnosticsReportGitUnknown);
                 else
                 {
-                    report.AppendLine("Git：" + git.Describe);
-                    if (git.Found) report.AppendLine("Git 路径：" + ScrubSecrets(git.Path));
-                    else if (!String.IsNullOrWhiteSpace(git.Error)) report.AppendLine("Git 查找结果：" + ScrubSecrets(git.Error));
+                    report.AppendLine(UiText.Format(UiText.DiagnosticsReportGit, git.Describe));
+                    if (git.Found) report.AppendLine(UiText.Format(UiText.DiagnosticsReportGitPath, ScrubSecrets(git.Path)));
+                    else if (!String.IsNullOrWhiteSpace(git.Error)) report.AppendLine(UiText.Format(UiText.DiagnosticsReportGitError, ScrubSecrets(git.Error)));
                     if (git.Downloadable)
-                        report.AppendLine("MinGit " + git.PinnedVersion + "：" + (git.PinnedInstalled ? "已下载" : "未下载"));
+                        report.AppendLine(UiText.Format(UiText.DiagnosticsReportMinGit, git.PinnedVersion,
+                            git.PinnedInstalled ? UiText.DiagnosticsMinGitDownloaded : UiText.DiagnosticsMinGitMissing));
                 }
             }
             else if (!String.IsNullOrWhiteSpace(serviceError))
             {
-                report.AppendLine("本地内核：未连接（" + ScrubSecrets(serviceError) + "）");
+                report.AppendLine(UiText.Format(UiText.DiagnosticsReportKernelError, ScrubSecrets(serviceError)));
             }
             else
             {
-                report.AppendLine("本地内核：未探测");
+                report.AppendLine(UiText.DiagnosticsReportKernelUnknown);
             }
 
             var ai = AiCommitSettings.Load();
-            report.AppendLine("AI 摘要：" + (ai.IsConfigured ? "已配置（模型：" + ai.Model + "，本地接口：" + (ai.IsLocalEndpoint ? "是" : "否") + "）" : "未配置（使用本地规则摘要）"));
-            report.AppendLine("日志文件：" + ScrubSecrets(AppPaths.LogFile));
+            report.AppendLine(ai.IsConfigured
+                ? UiText.Format(UiText.DiagnosticsReportAiConfigured, ai.Model, ai.IsLocalEndpoint ? UiText.DialogYes : UiText.DialogNo)
+                : UiText.DiagnosticsReportAiOff);
+            report.AppendLine(UiText.Format(UiText.DiagnosticsReportLogFile, ScrubSecrets(AppPaths.LogFile)));
 
             var tail = ReadLogTail(AppPaths.LogFile, 30);
             report.AppendLine();
-            report.AppendLine("--- 最近日志（已脱敏） ---");
-            report.AppendLine(String.IsNullOrEmpty(tail) ? "（暂无错误日志）" : tail);
+            report.AppendLine(UiText.DiagnosticsReportLogTail);
+            report.AppendLine(String.IsNullOrEmpty(tail) ? UiText.DiagnosticsReportNoLog : tail);
             return report.ToString().TrimEnd();
         }
 
@@ -140,8 +154,8 @@ namespace WordGit
                 }
                 return String.Join(Environment.NewLine, lines.ToArray());
             }
-            catch (IOException) { return "（日志读取失败）"; }
-            catch (UnauthorizedAccessException) { return "（无权限读取日志）"; }
+            catch (IOException) { return UiText.DiagnosticsLogReadFailed; }
+            catch (UnauthorizedAccessException) { return UiText.DiagnosticsLogDenied; }
         }
 
         // The running kernel reports where it logs (info.logDirectory); the add-in's own log sits in
@@ -163,17 +177,9 @@ namespace WordGit
             }
             catch (Exception error)
             {
-                ThemedMessageBox.Show(owner, "无法打开日志目录：" + Environment.NewLine + folder + Environment.NewLine + error.Message,
+                ThemedMessageBox.Show(owner, UiText.DiagnosticsOpenLogsFailed + Environment.NewLine + folder + Environment.NewLine + error.Message,
                     "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-        }
-
-        private static bool ContainsAny(string text, params string[] needles)
-        {
-            if (String.IsNullOrEmpty(text)) return false;
-            foreach (var needle in needles)
-                if (text.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            return false;
         }
     }
 }

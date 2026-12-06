@@ -29,7 +29,7 @@ namespace WordGit
         internal static Dictionary<string, object> Parse(string text)
         {
             var value = Serializer.DeserializeObject(text) as Dictionary<string, object>;
-            if (value == null) throw new InvalidOperationException("WordGit 服务返回的数据无法识别。");
+            if (value == null) throw new InvalidOperationException(UiText.ServiceBadResponse);
             return value;
         }
 
@@ -115,10 +115,13 @@ namespace WordGit
     {
         internal string State;
         internal ViewLine Saved, Unsaved;
+        // "N since the last commit · consider committing" when the draft has stayed uncommitted
+        // longer than the configured interval (settings.reminder); null otherwise.
+        internal ViewLine Reminder;
 
         internal ViewLine For(bool saved) { return saved ? Saved : Unsaved; }
 
-        // Reads workingState and workingView of a status response (full or workingOnly).
+        // Reads workingState, workingView and reminder of a status response (full or workingOnly).
         internal static WorkingView From(Dictionary<string, object> response)
         {
             var view = Json.Object(response, "workingView");
@@ -128,6 +131,7 @@ namespace WordGit
                 State = Json.String(response, "workingState"),
                 Saved = ViewLine.From(Json.Object(view, "saved")),
                 Unsaved = ViewLine.From(Json.Object(view, "unsaved")),
+                Reminder = ViewLine.From(Json.Object(response, "reminder")),
             };
         }
     }
@@ -344,7 +348,7 @@ namespace WordGit
 
         internal static ReplacementPlan From(Dictionary<string, object> value)
         {
-            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回替换计划。");
+            if (value == null) throw new InvalidOperationException(UiText.ServiceNoPlan);
             return new ReplacementPlan
             {
                 Id = Json.String(value, "plan"),
@@ -475,7 +479,7 @@ namespace WordGit
 
         internal static ProjectOverview From(Dictionary<string, object> value)
         {
-            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回项目信息。");
+            if (value == null) throw new InvalidOperationException(UiText.ServiceNoProject);
             var overview = new ProjectOverview { Root = Json.String(value, "root"), Url = Json.String(value, "url"), Untracked = Json.Strings(value, "untracked") };
             var view = Json.Object(value, "view");
             if (view != null)
@@ -537,7 +541,7 @@ namespace WordGit
 
         public static MergePlan From(Dictionary<string, object> value)
         {
-            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回合并计划。");
+            if (value == null) throw new InvalidOperationException(UiText.ServiceNoMergePlan);
             var plan = new MergePlan
             {
                 Draft = Json.String(value, "draft"),
@@ -573,7 +577,7 @@ namespace WordGit
 
         public static ComparePlan From(Dictionary<string, object> value)
         {
-            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回对比文件。");
+            if (value == null) throw new InvalidOperationException(UiText.ServiceNoCompareFiles);
             return new ComparePlan
             {
                 Session = Json.String(value, "session"),
@@ -783,7 +787,7 @@ namespace WordGit
 
         internal static DiffSummary From(Dictionary<string, object> value)
         {
-            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回变更摘要。");
+            if (value == null) throw new InvalidOperationException(UiText.ServiceNoSummary);
             var view = Json.Object(value, "view") ?? new Dictionary<string, object>();
             return new DiffSummary
             {
@@ -869,7 +873,7 @@ namespace WordGit
 
         internal static CollaborationPlan From(Dictionary<string, object> value)
         {
-            if (value == null) throw new InvalidOperationException("WordGit 服务没有返回协作合并计划。");
+            if (value == null) throw new InvalidOperationException(UiText.ServiceNoCollaborationPlan);
             var conflicts = Json.Array(value, "conflicts");
             var decisions = Json.Array(value, "decisions");
             var plan = new CollaborationPlan
@@ -901,7 +905,7 @@ namespace WordGit
                 break;
             }
             if (conflict == null) return null;
-            return "返稿分支「" + name + "」与已有分支「" + conflict + "」冲突。请换一个名称，例如 review-老师审阅。";
+            return UiText.Format(UiText.ImportBranchConflict, name, conflict);
         }
     }
 }

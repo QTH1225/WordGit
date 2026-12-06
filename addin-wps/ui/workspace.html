@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>WordGit 项目管理</title>
+<title>WordGit</title>
 <link rel="stylesheet" href="style.css">
 <style>
 body { margin: 0; height: 100vh; overflow: hidden; background: #f5f7fa; color: #172333; }
@@ -114,6 +114,7 @@ header button { margin: 0; padding: 4px 7px; }
     "use strict";
     var WG = window.WordGit;
     WG.applyText();
+    document.title = "WordGit " + WG.T("workspace.title");
     var MAX_HISTORY = 20;
     var root = "";
     var currentProject = null;
@@ -227,9 +228,9 @@ header button { margin: 0; padding: 4px 7px; }
         if (isHistory) {
             var badge = document.createElement("span");
             badge.className = "history";
-            badge.title = "历史文件 · 点击重新打开";
+            badge.title = WG.T("workspace.historyTip");
             badge.setAttribute("aria-hidden", "true");
-            row.setAttribute("aria-label", name + "，历史文件，点击重新打开");
+            row.setAttribute("aria-label", WG.T("workspace.historyAria", name));
             row.appendChild(badge);
         }
         row.addEventListener("click", async function () { if (await open(path)) refreshExternal(); });
@@ -301,7 +302,7 @@ header button { margin: 0; padding: 4px 7px; }
             remove.type = "button";
             remove.className = "tab-close";
             remove.textContent = "×";
-            remove.title = "从历史移除 " + name;
+            remove.title = WG.T("workspace.removeHistory", name);
             remove.setAttribute("aria-label", remove.title);
             remove.addEventListener("click", function () {
                 if (removeFrom(history, file.path)) saveHistory();
@@ -405,7 +406,7 @@ header button { margin: 0; padding: 4px 7px; }
                 caret.type = "button";
                 caret.className = "folder-caret";
                 caret.textContent = "▸";
-                caret.title = "展开或收起";
+                caret.title = WG.T("workspace.toggle");
                 caret.setAttribute("aria-expanded", "false");
                 var row = document.createElement("button");
                 row.type = "button";
@@ -553,7 +554,7 @@ header button { margin: 0; padding: 4px 7px; }
         var target = at("external");
         var scroll = target.scrollTop;
         shown = signature;
-        target.textContent = (openTabs.length || historyTabs.length) ? "" : "暂无打开的文档";
+        target.textContent = (openTabs.length || historyTabs.length) ? "" : WG.T("workspace.noOpen");
         var hints = folderHints(openTabs.concat(historyTabs).map(function (file) { return file.path; }));
         openTabs.forEach(function (file) { target.appendChild(workspaceTab(file, hints)); });
         if (historyTabs.length) {
@@ -564,8 +565,8 @@ header button { margin: 0; padding: 4px 7px; }
             var clear = document.createElement("button");
             clear.type = "button";
             clear.className = "tab-clear";
-            clear.textContent = "清空";
-            clear.title = "清空最近关闭历史";
+            clear.textContent = WG.T("workspace.clear");
+            clear.title = WG.T("workspace.clearTip");
             clear.addEventListener("click", function () {
                 history = [];
                 saveHistory();
@@ -580,7 +581,7 @@ header button { margin: 0; padding: 4px 7px; }
         target.scrollTop = scroll;
     }
     at("choose").addEventListener("click", function () {
-        var path = WG.pickFolder("选择项目文件夹", root);
+        var path = WG.pickFolder(WG.T("workspace.pickFolder"), root);
         if (path) { note(""); setFolder(path); }
     });
     at("copy-path").addEventListener("click", async function () {

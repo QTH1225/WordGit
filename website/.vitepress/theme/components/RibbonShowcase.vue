@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { withBase } from 'vitepress'
+import { useLocale } from '../i18n'
 
 interface RibbonBtn {
   id: string
@@ -19,7 +19,7 @@ interface RibbonGroup {
   buttons: RibbonBtn[]
 }
 
-const groups: RibbonGroup[] = [
+const groupsZh: RibbonGroup[] = [
   {
     id: 'versions',
     label: '提交与审阅',
@@ -239,24 +239,197 @@ const groups: RibbonGroup[] = [
         icon: 'about',
         label: 'WordGit\n0.14.0',
         size: 'large',
-        tip: '查看版本、检查正式/Beta 更新、一键复制脱敏诊断报告、安装/修复 Git。',
-        scenario: '打开关于与维护中心：在线检查版本更新、开启 Beta 提醒、一键复制自动脱敏的诊断信息、打开日志目录或离线安装修复 Git。',
+        tip: '查看版本、检查正式/Beta 更新、导出脱敏诊断包、安装/修复 Git。',
+        scenario: '打开关于与维护中心：在线检查版本更新、一键导出自动脱敏的诊断包或复制诊断信息、打开日志目录或离线安装修复 Git。',
         docLink: '/reference/troubleshooting',
         docLabel: '诊断与版本更新',
       },
       {
-        id: 'storage',
-        icon: 'storage',
-        label: '数据\n目录',
+        id: 'settings',
+        icon: 'settings',
+        label: '设置',
         size: 'large',
-        tip: '查看或将全部提交历史仓库安全迁移到其他磁盘目录。',
-        scenario: 'C 盘空间紧张时，一键校验并将全部历史仓库（repositories）整体迁移到 D 盘等大容量本地分区，Word 与 WPS 自动共用。',
-        docLink: '/reference/storage-and-backup',
-        docLabel: '迁移历史数据目录',
+        tip: '界面语言、提交署名、AI 摘要、数据目录、更新渠道与诊断包，Word 与 WPS 共用一份设置。',
+        scenario: '首次使用时设置界面语言与提交署名；配置 AI 摘要（API Key 由内核加密保存）；C 盘空间紧张时在「存储与迁移」中把历史仓库迁到大容量分区；在「更新与诊断」中开启 Beta 提醒或导出诊断包。',
+        docLink: '/reference/ribbon',
+        docLabel: '设置窗口说明',
       },
     ],
   },
 ]
+
+type ButtonText = Pick<RibbonBtn, 'label' | 'tip' | 'scenario' | 'docLabel'>
+
+// English copy, keyed by group / button id. Structure, icons and links come from groupsZh.
+const groupLabelsEn: Record<string, string> = {
+  versions: 'Commit & Review',
+  branches: 'Branches',
+  retrieve: 'Past Versions',
+  workspace: 'Project',
+  remote: 'Collaboration',
+  info: 'Settings & About',
+}
+
+const buttonsEn: Record<string, ButtonText> = {
+  commit: {
+    label: 'Commit',
+    tip: 'Save the current document and create a local commit (shortcut Ctrl/⌘ + Enter).',
+    scenario:
+      'After finishing a section, reworking figures or before sending a draft to your advisor, save a milestone snapshot with a message. Supports offline semantic summaries and AI-written messages.',
+    docLabel: 'Commits & History',
+  },
+  graph: {
+    label: 'Commit\nGraph',
+    tip: 'View comments, tracked changes, branches and commits on the right; preview or compare older versions.',
+    scenario:
+      'Opens the "Comments, Revisions & Commits" pane: the top half lets you jump through and accept or reject every tracked change, the bottom half visualizes the commit tree and remote sync status.',
+    docLabel: 'Commit graph pane guide',
+  },
+  review: {
+    label: 'Merge\nReturned',
+    tip: 'Pick the version you sent for review and the returned file to build a merged draft with tracked changes; optionally keep the returned file as its own branch.',
+    scenario:
+      'You kept editing locally after sending a draft, and now your advisor or reviewer sends back a marked-up copy: merge both sides in one step, using the version you sent as the common base.',
+    docLabel: 'Merging advisor feedback',
+  },
+  compare: {
+    label: 'Compare\nVersions',
+    tip: 'Compare one version with the current draft, or hold Ctrl/⌘ to pick two versions.',
+    scenario:
+      'Uses the native Word / WPS compare engine to highlight text, table and formatting differences between any older version and the current draft, or between any two versions.',
+    docLabel: 'Comparing two versions',
+  },
+  'branch-new': {
+    label: 'New\nBranch',
+    tip: 'Pick any starting version from history and enter a new branch name.',
+    scenario:
+      'Try a major restructuring, a shorter journal edition or a defense version on its own branch without touching the main draft.',
+    docLabel: 'Creating branches',
+  },
+  'branch-switch': {
+    label: 'Switch Branch',
+    tip: 'Safely switch the current document to the version on another local branch.',
+    scenario:
+      'Atomically swaps the document between writing routes (you are reminded to commit pending changes first, and a journal restores state after a crash).',
+    docLabel: 'Switching branches',
+  },
+  merge: {
+    label: 'Merge Branch',
+    tip: 'Merge the selected branch into the current one, reviewing a tracked-changes draft first.',
+    scenario:
+      'When an alternate draft is ready, WordGit finds the common ancestor, builds a tracked-changes review draft and, once you have confirmed each change, records a proper two-parent merge commit.',
+    docLabel: 'Branch merge workflow',
+  },
+  'branch-delete': {
+    label: 'Delete Branch',
+    tip: 'Delete other local branches that are already merged into the current branch.',
+    scenario:
+      'Clean up finished temporary branches; branches with work not yet merged into the current branch are protected from accidental deletion.',
+    docLabel: 'Cleaning up branches safely',
+  },
+  preview: {
+    label: 'Preview Version',
+    tip: 'Pick an older version and open it read-only from a session folder.',
+    scenario:
+      'Check how an earlier draft read, or copy back a paragraph or formula you deleted, without touching the document you are editing.',
+    docLabel: 'Read-only preview',
+  },
+  export: {
+    label: 'Save Old Version As',
+    tip: 'Verify the selected version in full and save it as a new DOCX file.',
+    scenario:
+      'Export a milestone version on its own to send or archive. Output is streamed and verified, so a half-written, corrupted file is never left behind.',
+    docLabel: 'Exporting an old version',
+  },
+  restore: {
+    label: 'Restore Old Version',
+    tip: 'Archive the current draft first, then restore the selected version into the original file and record a new commit.',
+    scenario:
+      'Start over from an earlier version: your current progress is saved first, then the rollback is applied atomically as a new commit, so no history is lost.',
+    docLabel: 'Restoring safely',
+  },
+  workspace: {
+    label: 'Project\nSidebar',
+    tip: 'Browse the project folder, Git status badges and open-document tabs on the left of the editor.',
+    scenario:
+      'A folder tree and document tabs on the left show the change and sync state of every .docx in real time; click to expand a folder, double-click to switch drafts.',
+    docLabel: 'Project sidebar',
+  },
+  project: {
+    label: 'Project\nOverview',
+    tip: 'Turn a folder into a multi-document project, or see every document’s status and fetch / push them all at once.',
+    scenario:
+      'Make a whole thesis or proposal folder a project: all documents share one deduplicated repository and one remote, with a single-screen overview of each chapter and batch sync.',
+    docLabel: 'Multi-document project overview',
+  },
+  pull: {
+    label: 'Pull',
+    tip: 'Fetch remote updates and merge them into the current draft; divergent edits produce a merged tracked-changes draft automatically.',
+    scenario:
+      'The everyday collaboration entry point: fast-forwards when the remote is ahead, and opens a visual tracked-changes merge when both sides edited the same document.',
+    docLabel: 'Pulling & resolving divergence',
+  },
+  push: {
+    label: 'Push',
+    tip: 'Push committed versions on the current branch to the remote (never forced).',
+    scenario:
+      'Upload committed milestones to GitHub, Gitee or an intranet GitLab / Gitea for off-site backup or for collaborators to pull.',
+    docLabel: 'Pushing safely',
+  },
+  fetch: {
+    label: 'Fetch',
+    tip: 'Download only the latest remote commits and branch status, without changing the document text.',
+    scenario:
+      'See whether collaborators pushed new versions and how many commits you are ahead or behind, without touching the document you are writing.',
+    docLabel: 'Fetching remote status',
+  },
+  link: {
+    label: 'Link Repository',
+    tip: 'Link the current document, or its whole project, to a GitHub, Gitee or self-hosted Git repository.',
+    scenario:
+      'Supports HTTPS, SSH (including custom ports) and multi-level subgroup URLs on self-hosted servers; authentication reuses the system Git credential manager or your SSH keys.',
+    docLabel: 'Linking a remote repository',
+  },
+  clone: {
+    label: 'Clone Repository',
+    tip: 'Clone a remote WordGit project or single document into a local folder.',
+    scenario:
+      'On a new computer, or when a group member joins, enter the repository URL to bring back the full folder structure and every version in one step.',
+    docLabel: 'Cloning a shared repository',
+  },
+  about: {
+    label: 'WordGit\n0.14.0',
+    tip: 'See the version, check stable / Beta updates, export a redacted diagnostics package and install or repair Git.',
+    scenario:
+      'Opens the about & maintenance center: check for updates online, export an automatically redacted diagnostics package or copy diagnostics, open the log folder or install / repair Git offline.',
+    docLabel: 'Diagnostics & updates',
+  },
+  settings: {
+    label: 'Settings',
+    tip: 'Interface language, commit author, AI summary, data folder, update channel and diagnostics — one set of settings shared by Word and WPS.',
+    scenario:
+      'Pick the interface language and commit author on first use; set up the AI summary (the API key is encrypted by the kernel); move the history to a larger drive under Storage when drive C runs low; turn on Beta notices or export diagnostics under Updates & Diagnostics.',
+    docLabel: 'The Settings window',
+  },
+}
+
+const { isEn, link } = useLocale()
+
+const groups = computed<RibbonGroup[]>(() =>
+  isEn.value
+    ? groupsZh.map((g) => ({
+        ...g,
+        label: groupLabelsEn[g.id] ?? g.label,
+        buttons: g.buttons.map((b) => ({ ...b, ...(buttonsEn[b.id] ?? {}) })),
+      }))
+    : groupsZh
+)
+
+const ui = computed(() =>
+  isEn.value
+    ? { aria: 'Interactive tour of the WordGit ribbon', large: 'Primary button', normal: 'Compact button' }
+    : { aria: 'WordGit 顶部功能区交互导览', large: '高频主按钮', normal: '紧凑行按钮' }
+)
 
 const props = withDefaults(
   defineProps<{
@@ -269,7 +442,7 @@ const props = withDefaults(
 
 const selectedId = ref('commit')
 
-const allButtons = computed(() => groups.flatMap((g) => g.buttons.map((b) => ({ ...b, groupLabel: g.label }))))
+const allButtons = computed(() => groups.value.flatMap((g) => g.buttons.map((b) => ({ ...b, groupLabel: g.label }))))
 const activeButton = computed(() => allButtons.value.find((b) => b.id === selectedId.value) ?? allButtons.value[0])
 
 function layoutColumns(buttons: RibbonBtn[]) {
@@ -295,7 +468,7 @@ function layoutColumns(buttons: RibbonBtn[]) {
 <template>
   <div class="wg-rb-wrap">
     <!-- Simulated Office Ribbon Strip -->
-    <div class="wg-rb-strip" role="Region" aria-label="WordGit 顶部功能区交互导览">
+    <div class="wg-rb-strip" role="region" :aria-label="ui.aria">
       <div class="wg-rb-scroll">
         <div v-for="group in groups" :key="group.id" class="wg-rb-group">
           <div class="wg-rb-cols">
@@ -319,7 +492,7 @@ function layoutColumns(buttons: RibbonBtn[]) {
                   <svg v-else-if="col.items[0].icon === 'pull'" viewBox="0 0 32 32"><g fill="none" stroke="#3b82f6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4v18M9 15l7 7 7-7M6 28h20"/></g></svg>
                   <svg v-else-if="col.items[0].icon === 'push'" viewBox="0 0 32 32"><g fill="none" stroke="#3b82f6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 28V10M9 17l7-7 7 7M6 4h20"/></g></svg>
                   <svg v-else-if="col.items[0].icon === 'about'" viewBox="0 0 32 32"><rect x="8" y="3" width="22" height="26" rx="4.5" fill="#1f63ba"/><path d="M12.5 3h13A4.5 4.5 0 0 1 30 7.5V10H8V7.5A4.5 4.5 0 0 1 12.5 3z" fill="#5cb8f6"/><path d="M8 9.5h22v6.7H8z" fill="#2f84dc"/><path d="M8 22.5h22v2A4.5 4.5 0 0 1 25.5 29h-13A4.5 4.5 0 0 1 8 24.5z" fill="#164790"/><g fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round"><path d="M19 8.5v15"/><path d="M19 19c0-3 6-2 6-5.8"/></g><circle cx="19" cy="8.5" r="2.7" fill="#fff"/><circle cx="19" cy="8.5" r="1.15" fill="#5cb8f6"/><circle cx="19" cy="23.5" r="2.7" fill="#fff"/><circle cx="19" cy="23.5" r="1.15" fill="#164790"/><circle cx="25" cy="12.5" r="2.5" fill="#fff"/><circle cx="25" cy="12.5" r="1.05" fill="#2f84dc"/><rect x="2" y="9.5" width="12.5" height="13" rx="2.5" fill="#2573c9" stroke="#62b2f5" stroke-width="0.6"/><path d="M4.5 12.8l1.55 6.4h1.3l0.9-4 0.9 4h1.3l1.55-6.4H10.7l-0.9 4.2-0.9-4.2H7.6l-0.9 4.2-0.9-4.2z" fill="#fff"/></svg>
-                  <svg v-else-if="col.items[0].icon === 'storage'" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="16" cy="8" rx="10" ry="4"/><path d="M6 8v16c0 2.2 4.5 4 10 4s10-1.8 10-4V8"/><path d="M6 16c0 2.2 4.5 4 10 4s10-1.8 10-4"/></g></svg>
+                  <svg v-else-if="col.items[0].icon === 'settings'" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.6 4h4.8l.8 3.4 2.6 1.5 3.3-1 2.4 4.2-2.5 2.4v3l2.5 2.4-2.4 4.2-3.3-1-2.6 1.5-.8 3.4h-4.8l-.8-3.4-2.6-1.5-3.3 1-2.4-4.2 2.5-2.4v-3L4.5 12.1l2.4-4.2 3.3 1 2.6-1.5z"/><circle cx="16" cy="16" r="4"/></g></svg>
                 </span>
                 <span class="wg-rb-caption">{{ col.items[0].label }}</span>
               </button>
@@ -359,13 +532,13 @@ function layoutColumns(buttons: RibbonBtn[]) {
     <div class="wg-rb-inspector">
       <div class="wg-rb-info-head">
         <div class="wg-rb-info-title">
-          <strong>{{ activeButton.label.replace('\n', '') }}</strong>
+          <strong>{{ activeButton.label.replace('\n', isEn ? ' ' : '') }}</strong>
           <span class="wg-rb-pill">{{ activeButton.groupLabel }}</span>
           <span class="wg-rb-pill muted">
-            {{ activeButton.size === 'large' ? '高频主按钮' : '紧凑行按钮' }}
+            {{ activeButton.size === 'large' ? ui.large : ui.normal }}
           </span>
         </div>
-        <a class="wg-rb-jump" :href="withBase(activeButton.docLink)">
+        <a class="wg-rb-jump" :href="link(activeButton.docLink)">
           {{ activeButton.docLabel }} →
         </a>
       </div>

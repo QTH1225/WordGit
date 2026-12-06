@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="../js/strings.js"></script>
+    <script src="../js/core.js"></script>
+    <style>
+        #documents { min-height: 120px; }
+        .list label.item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: center; cursor: pointer; }
+        .item .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .item .state { color: var(--muted); font-size: 12px; grid-column: 2; }
+        #messageLabel { display: block; margin: 10px 0 4px; }
+    </style>
+</head>
+<body class="dialog">
+    <p class="hint" data-text="project.commitAllIntro"></p>
+    <div id="documents" class="list grow" data-text-aria="project.documents"></div>
+    <label id="messageLabel" class="hint" for="message" data-text="project.commitAllMessage"></label>
+    <input type="text" id="message">
+    <div class="buttons">
+        <button id="cancel" data-text="common.cancel"></button>
+        <button id="ok" class="primary" data-text="project.commitAllOk"></button>
+    </div>
+    <script>
+        WordGit.applyText();
+        // data.items: [{ path, state, unsaved }] from flows.js (commitCandidates); resolves to
+        // { paths, message } or null.
+        var data = WordGit.dialogData();
+        var $ = function (id) { return document.getElementById(id); };
+        var items = data.items || [], list = $("documents"), message = $("message"), ok = $("ok");
+        var boxes = [];
+        var finished = false;
+        function finish(result) {
+            finished = true;
+            WordGit.finishDialog(result);
+        }
+        items.forEach(function (item) {
+            var row = document.createElement("label");
+            row.className = "item";
+            row.title = item.path;
+            var box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = true;
+            box.value = item.path;
+            var path = document.createElement("span");
+            path.className = "path";
+            path.textContent = item.path;
+            var state = document.createElement("span");
+            state.className = "state";
+            state.textContent = item.state || "";
+            row.appendChild(box);
+            row.appendChild(path);
+            row.appendChild(state);
+            list.appendChild(row);
+            boxes.push(box);
+        });
+        function picked() {
+            return boxes.filter(function (box) { return box.checked; }).map(function (box) { return box.value; });
+        }
+        // The default message follows the number of picked documents until the user edits it.
+        var defaultMessage = "";
+        function update() {
+            var count = picked().length;
+            if (message.value === defaultMessage) {
+                defaultMessage = WordGit.T("project.commitAllDefault", count);
+                message.value = defaultMessage;
+            }
+            ok.disabled = !count || !message.value.trim();
+        }
+        list.onchange = update;
+        message.oninput = update;
+        update();
+        function submit() {
+            var paths = picked(), text = message.value.trim();
+            if (!paths.length || !text) return;
+            finish({ paths: paths, message: text });
+        }
+        ok.onclick = submit;
+        $("cancel").onclick = function () { finish(null); };
+        window.addEventListener("pagehide", function () { if (!finished) WordGit.finishDialog(null); });
+        document.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" && e.target === message) { e.preventDefault(); submit(); }
+            if (e.key === "Escape") finish(null);
+        });
+        message.focus();
+        message.select();
+    </script>
+</body>
+</html>

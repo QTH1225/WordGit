@@ -20,6 +20,9 @@ namespace WordGit
         public StatusView View;
         public WorkingView Working;
         public Func<WorkingView> WorkingState;
+        // The working lines asked with "Word has unsaved edits" (rate-limited by WorkingCopy), so
+        // the uncommitted-work reminder also appears while editing; null skips it.
+        public Func<WorkingView> UnsavedState;
         public Func<bool> IsSaved;
         public Func<List<DocumentReviewItem>> LoadReviewItems;
         public Func<int> DocumentRevisionCount;
@@ -51,6 +54,10 @@ namespace WordGit
         private readonly Label branch = new Label { Name = "paneBranch", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly Label filename = new Label { Name = "paneDocument", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly Label working = new Label { Name = "paneWorkingState", AutoSize = true, TextAlign = ContentAlignment.MiddleRight };
+        // "N since the last commit · consider committing" (kernel reminder line); hidden otherwise.
+        private readonly Label reminder = new Label { Name = "paneReminder", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft, Visible = false, Margin = new Padding(0, 2, 0, 0) };
+        private string reminderTone = "warning";
         private readonly Label status = new Label { Name = "paneStatus", AutoSize = true, Margin = new Padding(0, 5, 0, 0), Visible = false };
         private readonly Label commitsHeading = new Label { Text = UiText.PaneCommits, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly ThemedComboBox filter = new ThemedComboBox { Name = "branchFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 126, AccessibleName = UiText.PaneBranchFilter };
@@ -61,7 +68,7 @@ namespace WordGit
         private int reloadPendingGeneration;
         private readonly Button commit = new Button { Name = "commit", Text = UiText.PaneCommit };
         private readonly Button importReview = new Button { Name = "importReview", Text = UiText.ActionImportReview };
-        private readonly Label remoteStatus = new Label { Name = "remoteStatus", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, AccessibleName = "远程同步状态" };
+        private readonly Label remoteStatus = new Label { Name = "remoteStatus", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, AccessibleName = UiText.PaneRemoteStatusName };
         private readonly Button linkRemote = new Button { Name = "linkRemote", Text = UiText.PaneLink };
         private readonly Button fetchRemote = new Button { Name = "fetchRemote", Text = UiText.PaneFetch };
         private readonly Button pullRemote = new Button { Name = "pullRemote", Text = UiText.PanePull };
@@ -199,6 +206,9 @@ namespace WordGit
             working.Margin = new Padding(8, 0, 0, 0);
             metaRow.Controls.Add(filename, 0, 0);
             metaRow.Controls.Add(working, 1, 0);
+            reminder.Height = Font.Height + 4;
+            metaRow.Controls.Add(reminder, 0, 1);
+            metaRow.SetColumnSpan(reminder, 2);
             topPanel.Controls.Add(metaRow, 0, 1);
 
             var primaryActions = new TableLayoutPanel
@@ -507,6 +517,7 @@ namespace WordGit
             branch.ForeColor = theme.Ink;
             filename.ForeColor = theme.MutedInk;
             working.ForeColor = theme.ToneInk(workingTone);
+            reminder.ForeColor = theme.ToneInk(reminderTone);
             remoteCard.BackColor = theme.CardBg;
             remoteHeaderRow.BackColor = theme.CardBg;
             remoteSyncRow.BackColor = theme.CardBg;
@@ -1227,7 +1238,7 @@ namespace WordGit
             {
                 if (!data.ResolveReviewItem(selected, accept))
                 {
-                    reviewStatus.Text = "未处理，请刷新后重试。";
+                    reviewStatus.Text = UiText.PaneNotHandled;
                     return;
                 }
                 if (!ReloadComments())
@@ -1248,7 +1259,7 @@ namespace WordGit
                 updating = true;
                 try { comments.SelectedIndex = next == null ? -1 : commentItems.IndexOf(next); }
                 finally { updating = false; }
-                reviewStatus.Text = next == null ? (remainingRevisions == 0 ? UiText.PaneAllResolved : "请在 Word 的「审阅」中处理剩余修订。")
+                reviewStatus.Text = next == null ? (remainingRevisions == 0 ? UiText.PaneAllResolved : UiText.PaneFinishInWord)
                     : accept ? UiText.PaneAccepted : UiText.PaneRejected;
                 hints.SetToolTip(reviewStatus, reviewStatus.Text);
                 UpdateReviewExpansion();
@@ -1295,6 +1306,22 @@ namespace WordGit
             hints.SetToolTip(working, tooltip ?? text);
         }
 
+        // The kernel's uncommitted-work reminder under the document name; null hides it.
+        private void ShowReminder(ViewLine line)
+        {
+            var visible = line != null && !String.IsNullOrEmpty(line.Label);
+            if (!visible)
+            {
+                if (reminder.Visible) reminder.Visible = false;
+                return;
+            }
+            reminderTone = line.Tone ?? "warning";
+            if (reminder.Text != line.Label) reminder.Text = line.Label;
+            reminder.ForeColor = theme.ToneInk(reminderTone);
+            hints.SetToolTip(reminder, line.Tooltip ?? line.Label);
+            if (!reminder.Visible) reminder.Visible = true;
+        }
+
         // Shows a kernel line on a label and returns its tone; an absent line clears the label.
         private string ShowLine(Label label, ViewLine line, string fallbackTone)
         {
@@ -1325,6 +1352,7 @@ namespace WordGit
             var text = "";
             var tone = "muted";
             string tooltip = null;
+            ViewLine reminderLine = null;
             workingQuery = true;
             try
             {
@@ -1334,10 +1362,13 @@ namespace WordGit
                     var saved = request.IsSaved == null || request.IsSaved();
                     if ((saved || view == null) && request.WorkingState != null)
                         view = request.IsSaved == null ? request.WorkingState() : await Task.Run(request.WorkingState);
+                    else if (!saved && request.UnsavedState != null)
+                        view = await Task.Run(request.UnsavedState) ?? view;
                     if (!CurrentLoad(generation) || data != request) return;
                     if (view != null)
                     {
                         request.Working = view;
+                        reminderLine = view.Reminder;
                         // Editing may continue while the saved file is being checked.
                         var line = view.For(request.IsSaved == null || request.IsSaved());
                         if (line != null)
@@ -1351,18 +1382,19 @@ namespace WordGit
             }
             catch (COMException) { return; }
             catch (InvalidComObjectException) { return; }
-            catch (IOException) { text = "暂无法读取修改状态"; tone = "error"; }
-            catch (UnauthorizedAccessException) { text = "暂无法读取修改状态"; tone = "error"; }
-            catch (InvalidOperationException) { text = "暂无法读取修改状态"; tone = "error"; }
+            catch (IOException) { text = UiText.PaneWorkingStateFailed; tone = "error"; }
+            catch (UnauthorizedAccessException) { text = UiText.PaneWorkingStateFailed; tone = "error"; }
+            catch (InvalidOperationException) { text = UiText.PaneWorkingStateFailed; tone = "error"; }
             catch (Exception error)
             {
                 // async void: anything that escapes would surface in Word's message loop.
                 AppPaths.LogError("working state: " + error);
-                text = "暂无法读取修改状态";
+                text = UiText.PaneWorkingStateFailed;
                 tone = "error";
             }
             finally { workingQuery = false; }
             if (!CurrentLoad(generation) || data != request) return;
+            ShowReminder(reminderLine);
             if (working.Text == text && workingTone == tone) return;
             SetWorkingState(text, tone, tooltip);
         }
@@ -1551,7 +1583,7 @@ namespace WordGit
             if (graphError != null) UpdateStatusText(graphError, true);
             else if (loading || graphLoading) UpdateStatusText(UiText.PaneLoadingCommits, false);
             else if (revisions.Count == 0) UpdateStatusText("", false);
-            else if (count > 2) UpdateStatusText("对比时请选择一条或两条提交。", false);
+            else if (count > 2) UpdateStatusText(UiText.PaneCompareOneOrTwo, false);
             else UpdateStatusText(UiText.Format(UiText.PaneCount, revisions.Count), false);
             graph.Invalidate();
         }

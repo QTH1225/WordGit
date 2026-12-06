@@ -9,7 +9,7 @@
 <body class="dialog">
     <div class="grow">
         <div class="field"><label data-text="import.file"></label>
-            <div class="row"><input id="file" type="text" placeholder="收到的 .docx 返稿路径"><button id="browse" data-text="import.browse"></button></div></div>
+            <div class="row"><input id="file" type="text" data-text-placeholder="import.filePlaceholder"><button id="browse" data-text="import.browse"></button></div></div>
         <div class="field"><label data-text="import.basis"></label><select id="basis"></select></div>
         <div class="field"><label data-text="import.target"></label><input id="target" type="text" readonly></div>
         <label class="row" style="margin:10px 0 4px"><input id="keep" type="checkbox" checked> <span data-text="import.keep"></span></label>
@@ -64,7 +64,7 @@
             $(id).addEventListener("change", validate);
         });
         $("browse").onclick = function () {
-            var path = WordGit.pickFile("选择收到的返稿", false);
+            var path = WordGit.pickFile(WordGit.T("import.pickFile"), false);
             if (path) { $("file").value = path; validate(); }
         };
         function complete(createMergeDraft) {

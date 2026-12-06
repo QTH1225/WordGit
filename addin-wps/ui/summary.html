@@ -37,7 +37,7 @@
             } catch (e) {
                 $("text").focus();
                 $("text").select();
-                $("subtitle").textContent = "未能写入剪贴板，已选中全文，请按 " + WordGit.modKey + "+C 复制。";
+                $("subtitle").textContent = WordGit.T("summary.copyFailed", WordGit.modKey);
             }
         };
         $("close").onclick = function () { WordGit.finishDialog(null); };

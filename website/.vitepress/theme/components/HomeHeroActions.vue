@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { withBase } from 'vitepress'
+import { useLocale } from '../i18n'
 import {
   type DetectedOs,
   type ReleaseEntry,
@@ -12,6 +12,42 @@ import {
   osDisplayLabel,
   resolveAsset,
 } from '../releases'
+
+const { link, pick } = useLocale()
+
+const T = {
+  zh: {
+    download: '下载与安装',
+    quickStart: '5 分钟快速上手',
+    scenarios: '实战场景指南',
+    detectedDownload: (os: string, file: string, size: string) =>
+      `已识别 ${os} · 点击自动下载 ${file}${size ? `（${size}）` : ''}`,
+    detectedGuide: (os: string) => `已识别 ${os} · 点击前往下载与安装指南`,
+    started: (file: string) => `已开始下载 ${file}`,
+    verifyLink: '查看安装步骤与 SHA-256 校验 →',
+    otherSystems: '安装说明与其他系统',
+    trustAria: '核心特性与开源声明',
+    gpl: 'GPL-3.0 开源',
+    rust: 'Rust 原生内核',
+    local: '历史 100% 存本机',
+  },
+  en: {
+    download: 'Download & Install',
+    quickStart: '5-Minute Quick Start',
+    scenarios: 'Real-World Scenarios',
+    detectedDownload: (os: string, file: string, size: string) =>
+      `Detected ${os} · Click to download ${file}${size ? ` (${size})` : ''}`,
+    detectedGuide: (os: string) => `Detected ${os} · Click to open the download & install guide`,
+    started: (file: string) => `Downloading ${file}`,
+    verifyLink: 'Installation steps & SHA-256 check →',
+    otherSystems: 'Install guide & other systems',
+    trustAria: 'Key features and license',
+    gpl: 'GPL-3.0 open source',
+    rust: 'Native Rust core',
+    local: 'History stays 100% local',
+  },
+}
+const t = computed(() => pick(T))
 
 const os = ref<DetectedOs>('windows')
 const releases = ref<ReleaseEntry[]>([fallbackRelease()])
@@ -35,16 +71,16 @@ const targetPackage = computed(() => {
 })
 
 const primaryHref = computed(() =>
-  targetPackage.value.available ? targetPackage.value.url : withBase('/guide/installation')
+  targetPackage.value.available ? targetPackage.value.url : link('/guide/installation')
 )
 
 const osHint = computed(() => {
   const pkg = targetPackage.value
   const label = osDisplayLabel(os.value)
   if (pkg.available) {
-    return `已识别 ${label} · 点击自动下载 ${pkg.fileName}${pkg.sizeText ? `（${pkg.sizeText}）` : ''}`
+    return t.value.detectedDownload(label, pkg.fileName, pkg.sizeText)
   }
-  return `已识别 ${label} · 点击前往下载与安装指南`
+  return t.value.detectedGuide(label)
 })
 
 function onPrimaryClick() {
@@ -72,41 +108,41 @@ onMounted(async () => {
           :title="osHint"
           @click="onPrimaryClick"
         >
-          下载与安装
+          {{ t.download }}
         </a>
       </div>
       <div class="action">
-        <a class="VPButton medium alt" :href="withBase('/guide/quick-start')">
-          5 分钟快速上手
+        <a class="VPButton medium alt" :href="link('/guide/quick-start')">
+          {{ t.quickStart }}
         </a>
       </div>
       <div class="action">
-        <a class="VPButton medium alt" :href="withBase('/guide/best-practices')">
-          实战场景指南
+        <a class="VPButton medium alt" :href="link('/guide/best-practices')">
+          {{ t.scenarios }}
         </a>
       </div>
     </div>
 
     <div class="wg-hero-os-caption">
       <template v-if="downloadTriggered && targetPackage.available">
-        <span class="wg-hero-os-started">已开始下载 {{ targetPackage.fileName }}</span>
+        <span class="wg-hero-os-started">{{ t.started(targetPackage.fileName) }}</span>
         <span class="wg-hero-os-sep">·</span>
-        <a :href="withBase('/guide/installation')">查看安装步骤与 SHA-256 校验 →</a>
+        <a :href="link('/guide/installation')">{{ t.verifyLink }}</a>
       </template>
       <template v-else>
         <span>{{ osHint }}</span>
         <span class="wg-hero-os-sep">·</span>
-        <a :href="withBase('/guide/installation')">安装说明与其他系统</a>
+        <a :href="link('/guide/installation')">{{ t.otherSystems }}</a>
       </template>
     </div>
 
-    <div class="wg-hero-trust" aria-label="核心特性与开源声明">
+    <div class="wg-hero-trust" :aria-label="t.trustAria">
       <span class="wg-hero-trust-item">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M8 2.2l4.8 1.9v3.6c0 3-2 5.1-4.8 6.1-2.8-1-4.8-3.1-4.8-6.1V4.1L8 2.2z" />
           <path d="M6.1 8.1l1.3 1.3 2.7-2.8" />
         </svg>
-        GPL-3.0 开源
+        {{ t.gpl }}
       </span>
       <span class="wg-hero-trust-item">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -119,14 +155,14 @@ onMounted(async () => {
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M8.8 2L3.5 9h4.2l-.5 5 5.3-7H8.3l.5-5z" />
         </svg>
-        Rust 原生内核
+        {{ t.rust }}
       </span>
       <span class="wg-hero-trust-item">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3.5" y="7.2" width="9" height="6.2" rx="1.4" />
           <path d="M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9" />
         </svg>
-        历史 100% 存本机
+        {{ t.local }}
       </span>
     </div>
   </div>

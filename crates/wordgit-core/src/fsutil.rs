@@ -29,7 +29,7 @@ pub fn checksum(path: &Path) -> Result<Option<String>> {
 
 /// Checksum of a file that must exist.
 pub fn file_checksum(path: &Path) -> Result<String> {
-    checksum(path)?.ok_or_else(|| Error::invalid(format!("找不到文件：{}", path.display())))
+    checksum(path)?.ok_or_else(|| Error::invalid(t!("fsutil.notFound", path = path.display())))
 }
 
 /// Opens for reading while letting the editor keep writing, renaming or deleting the file.

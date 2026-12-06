@@ -144,9 +144,23 @@ function parseReleases(raw: unknown): ReleaseEntry[] {
   return parsed
 }
 
-let inflight: Promise<{ items: ReleaseEntry[]; note: string }> | null = null
+let inflight: Promise<{ items: ReleaseEntry[]; note: ReleaseNoteKey }> | null = null
 
-export async function fetchGitHubReleases(): Promise<{ items: ReleaseEntry[]; note: string }> {
+/** Keys for the fallback notices returned by fetchGitHubReleases (localized in the components). */
+export type ReleaseNoteKey = '' | 'api-error' | 'network-error'
+
+export const RELEASE_NOTES: Record<'zh' | 'en', Record<Exclude<ReleaseNoteKey, ''>, string>> = {
+  zh: {
+    'api-error': '当前使用默认版本直链；你也可以前往 GitHub Releases 查看全部历史版本。',
+    'network-error': '未能实时同步版本列表，已启用 GitHub Release 直链兜底。',
+  },
+  en: {
+    'api-error': 'Showing direct links for the default version; see GitHub Releases for every past release.',
+    'network-error': 'Could not load the live release list, so direct GitHub Release links are used as a fallback.',
+  },
+}
+
+export async function fetchGitHubReleases(): Promise<{ items: ReleaseEntry[]; note: ReleaseNoteKey }> {
   if (typeof window === 'undefined') {
     return { items: [fallbackRelease()], note: '' }
   }
@@ -163,7 +177,7 @@ export async function fetchGitHubReleases(): Promise<{ items: ReleaseEntry[]; no
   }
 
   if (!inflight) {
-    inflight = (async () => {
+    inflight = (async (): Promise<{ items: ReleaseEntry[]; note: ReleaseNoteKey }> => {
       try {
         const response = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
           headers: { Accept: 'application/vnd.github+json' },
@@ -171,7 +185,7 @@ export async function fetchGitHubReleases(): Promise<{ items: ReleaseEntry[]; no
         if (!response.ok) {
           return {
             items: [fallbackRelease()],
-            note: '当前使用默认版本直链；你也可以前往 GitHub Releases 查看全部历史版本。',
+            note: 'api-error',
           }
         }
         const data: unknown = await response.json()
@@ -188,7 +202,7 @@ export async function fetchGitHubReleases(): Promise<{ items: ReleaseEntry[]; no
       } catch {
         return {
           items: [fallbackRelease()],
-          note: '未能实时同步版本列表，已启用 GitHub Release 直链兜底。',
+          note: 'network-error',
         }
       } finally {
         inflight = null

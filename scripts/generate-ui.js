@@ -1,11 +1,18 @@
 #!/usr/bin/env node
-// Generates the add-ins' shared UI files from ui/ribbon.json and ui/strings.zh.json:
+// Generates the add-ins' shared UI files from ui/ribbon.json and the i18n resource files, and
+// checks the kernel's resource files:
 //
-//   ui/ribbon.json      -> src/RibbonMarkup.g.cs           (Word ribbon XML + icon table, used by RibbonDefinition / RibbonIcons)
-//                       -> addin-wps/ribbon.xml            (WPS ribbon XML)
-//                       -> addin-wps/js/ribbon-buttons.js  (WPS button id -> WordGit function and icon)
-//   ui/strings.zh.json  -> src/UiText.g.cs                 (UiText.CommonCancel …, UiText.Format)
-//                       -> addin-wps/js/strings.js         (WordGit.T("common.cancel"), data-text attributes)
+//   ui/ribbon.json + i18n/*/ui.json -> src/RibbonMarkup.g.cs           (Word ribbon XML per language + icon table)
+//                                   -> addin-wps/ribbon.xml            (WPS ribbon XML, base language)
+//                                   -> addin-wps/ribbon.<lang>.xml     (WPS ribbon XML per language; the kernel copies
+//                                                                       the chosen one over the installed ribbon.xml)
+//                                   -> addin-wps/js/ribbon-buttons.js  (WPS button id -> WordGit function and icon)
+//   i18n/*/ui.json                  -> src/UiText.g.cs                 (UiText.CommonCancel …, UiText.Format, UiLanguage codes)
+//                                   -> addin-wps/js/strings.js         (WordGit.T("common.cancel"), data-text attributes)
+//   i18n/*/kernel.json              (checked only: the kernel embeds them; keys used as t!("…") in crates/)
+//
+// i18n/zh-CN is the base language: every other language folder must have exactly the same keys
+// and placeholders. Adding a language means adding a folder with ui.json and kernel.json.
 //
 //   node scripts/generate-ui.js          write the generated files
 //   node scripts/generate-ui.js --check  fail if a generated file is stale or a string key is unknown or unused
@@ -26,6 +33,7 @@ const PARAGRAPH_SEPARATOR = String.fromCharCode(0x2029);
 const SHORT_CJK = /^[一-鿿]{2,3}$/;
 const NORMAL_CJK = /^[一-鿿]{2,4}$/;
 const FOUR_CJK = /^[一-鿿]{4}$/;
+const BASE = "zh-CN";
 
 function read(relative) {
     const text = fs.readFileSync(path.join(root, relative), "utf8");
@@ -37,15 +45,69 @@ function readJson(relative) {
     catch (error) { throw new Error(relative + ": " + error.message); }
 }
 
-const ribbon = readJson("ui/ribbon.json");
-const strings = readJson("ui/strings.zh.json");
 const errors = [];
+const unused = [];
+const ribbon = readJson("ui/ribbon.json");
+// Base language first, then the others in name order; the index is UiLanguage.Index in C#.
+const languages = [BASE].concat(fs.readdirSync(path.join(root, "i18n"), { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name !== BASE).map(entry => entry.name).sort());
+for (const language of languages) if (!/^[a-z]{2}(-[A-Z]{2})?$/.test(language)) errors.push("i18n: invalid language folder " + language);
+const tables = {};
+const kernelTables = {};
+for (const language of languages) {
+    tables[language] = readJson("i18n/" + language + "/ui.json");
+    kernelTables[language] = readJson("i18n/" + language + "/kernel.json");
+}
+const strings = tables[BASE];
+
+// {0}, {1} … in the add-ins (C# String.Format, WordGit.T); {name} in the kernel (t! macro).
+function placeholders(text, named) {
+    return (String(text).match(named ? /\{[a-z][A-Za-z0-9]*\}/g : /\{\d\}/g) || []).sort().join(",");
+}
+
+function checkTable(file, table, base, named, keyPattern, problems) {
+    const baseKeys = Object.keys(base).filter(key => key.charAt(0) !== "$");
+    for (const key of Object.keys(table)) {
+        if (key.charAt(0) === "$") continue;
+        if (!keyPattern.test(key)) problems.push(file + ": key must look like group.name: " + key);
+        const value = table[key];
+        if (typeof value !== "string" || !value) { problems.push(file + ": " + key + " must be a non-empty string"); continue; }
+        const allowed = named ? /\{[a-z][A-Za-z0-9]*\}/g : (key.indexOf("ribbon.") === 0 ? /\{(\d|version)\}/g : /\{\d\}/g);
+        if (/[{}]/.test(value.replace(allowed, ""))) problems.push(file + ": " + key + " has a brace that is not a placeholder");
+        if (table !== base) {
+            if (!(key in base)) problems.push(file + ": " + key + " is not in the " + BASE + " file");
+            else if (placeholders(value, named) !== placeholders(base[key], named))
+                problems.push(file + ": " + key + " placeholders differ from " + BASE);
+        }
+    }
+    if (table !== base) for (const key of baseKeys) if (!(key in table)) problems.push(file + ": missing " + key);
+}
+
+// Problems of the kernel's files fail --check but do not block writing the add-in files.
+const kernelProblems = [];
+const UI_KEY = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/;
+const KERNEL_KEY = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/;
+for (const language of languages) {
+    checkTable("i18n/" + language + "/ui.json", tables[language], strings, false, UI_KEY, errors);
+    checkTable("i18n/" + language + "/kernel.json", kernelTables[language], kernelTables[BASE], true, KERNEL_KEY, kernelProblems);
+}
 
 // ---- validation ---------------------------------------------------------------------------------
 
 const buttons = [];
 const ids = new Set();
 const icons = new Set();
+const ribbonKeys = new Set();
+function shortName(id) {
+    const name = id.replace(/^WordGit/, "");
+    return name.charAt(0).toLowerCase() + name.slice(1);
+}
+function text(language, key) {
+    ribbonKeys.add(key);
+    const value = tables[language][key];
+    if (value === undefined && language === BASE) errors.push("ribbon: missing text " + key + " in i18n/" + BASE + "/ui.json");
+    return value || "";
+}
 function uniqueId(id, where) {
     if (!/^[A-Za-z][A-Za-z0-9]*$/.test(id || "")) errors.push(where + ": invalid id " + JSON.stringify(id));
     else if (ids.has(id)) errors.push(where + ": duplicate id " + id);
@@ -54,16 +116,23 @@ function uniqueId(id, where) {
 uniqueId(ribbon.tab.id, "tab");
 for (const group of ribbon.groups) {
     uniqueId(group.id, "group");
+    group.key = "ribbonGroup." + (group.labelKey || shortName(group.id));
+    text(BASE, group.key);
     for (const button of group.buttons) {
         uniqueId(button.id, "button");
-        for (const field of ["label", "supertip"]) if (!button[field]) errors.push(button.id + ": missing " + field);
+        button.labelKey = "ribbon." + shortName(button.id);
+        button.tipKey = "ribbonTip." + shortName(button.id);
         const size = button.size || "large";
         if (size !== "large" && size !== "normal") errors.push(button.id + ": size must be large or normal");
-        if (size === "normal" && String(button.label || "").indexOf("\n") >= 0)
-            errors.push(button.id + ": normal button label must stay on one line");
-        const plain = String(button.label || "").replace(/\n/g, "");
-        if (size === "large" && FOUR_CJK.test(plain) && button.label !== plain.slice(0, 2) + "\n" + plain.slice(2))
-            errors.push(button.id + ": large 4-CJK-character label must wrap after the 2nd character");
+        for (const language of languages) {
+            const label = text(language, button.labelKey);
+            text(language, button.tipKey);
+            if (size === "normal" && label.indexOf("\n") >= 0)
+                errors.push(button.id + ": normal button label must stay on one line (" + language + ")");
+            const plain = label.replace(/\n/g, "");
+            if (size === "large" && FOUR_CJK.test(plain) && label !== plain.slice(0, 2) + "\n" + plain.slice(2))
+                errors.push(button.id + ": large 4-CJK-character label must wrap after the 2nd character (" + language + ")");
+        }
         if (!/^[a-z-]+$/.test(button.icon || ""))
             errors.push(button.id + ": missing valid icon name");
         else if (icons.has(button.icon))
@@ -85,14 +154,12 @@ function csName(key) {
     return key.split(".").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join("");
 }
 
-const keys = Object.keys(strings).filter(key => key.charAt(0) !== "$");
+// Ribbon text is used by the markup generated here, not by name in the add-ins' code.
+const keys = Object.keys(strings).filter(key => key.charAt(0) !== "$" && !/^ribbon(Group|Tip)?\./.test(key));
+for (const key of Object.keys(strings))
+    if (/^ribbon(Group|Tip)?\./.test(key) && !ribbonKeys.has(key)) errors.push("strings: " + key + " is not used by ui/ribbon.json");
 const csNames = new Map();
 for (const key of keys) {
-    if (!/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/.test(key)) errors.push("strings: key must look like group.name: " + key);
-    const value = strings[key];
-    if (typeof value !== "string" || !value) errors.push("strings: " + key + " must be a non-empty string");
-    // C# String.Format and WordGit.T only understand {0}, {1}, ...; any other brace is a typo.
-    else if (/[{}]/.test(value.replace(/\{\d\}/g, ""))) errors.push("strings: " + key + " has a brace that is not {n}");
     const name = csName(key);
     if (csNames.has(name)) errors.push("strings: " + key + " and " + csNames.get(name) + " both map to UiText." + name);
     csNames.set(name, key);
@@ -134,18 +201,18 @@ function lf(lines) {
 const HEADER = "Generated by scripts/generate-ui.js from ";
 const outputs = {};
 
-function wordMarkup() {
+function wordMarkup(language) {
     const lines = [];
     lines.push('<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui">');
     lines.push('<ribbon><tabs><tab id="' + ribbon.tab.id + '" label="' + xml(ribbon.tab.label) + '">');
     for (const group of ribbon.groups) {
-        lines.push('  <group id="' + group.id + '" label="' + xml(group.label) + '">');
+        lines.push('  <group id="' + group.id + '" label="' + xml(text(language, group.key)) + '">');
         for (const button of group.buttons) {
             const size = button.size || "large";
-            let attributes = 'id="' + button.id + '" label="' + wordLabel(button.label, size) + '" size="' + size +
+            let attributes = 'id="' + button.id + '" label="' + wordLabel(text(language, button.labelKey), size) + '" size="' + size +
                 '" getImage="GetImage" onAction="' + button.word.onAction + '"';
             if (button.word.getEnabled) attributes += ' getEnabled="' + button.word.getEnabled + '"';
-            lines.push("    <button " + attributes + ' supertip="' + xml(button.supertip) + '" />');
+            lines.push("    <button " + attributes + ' supertip="' + xml(text(language, button.tipKey)) + '" />');
         }
         lines.push("  </group>");
     }
@@ -153,18 +220,23 @@ function wordMarkup() {
     return lines;
 }
 
-const word = wordMarkup();
+function csConcat(lines, indent) {
+    return lines.map((line, index) => indent + csString(index < lines.length - 1 ? line + "\n" : line)).join(" +\n");
+}
+
 outputs["src/RibbonMarkup.g.cs"] = crlf([
-    "// <auto-generated>" + HEADER + "ui/ribbon.json. Do not edit.</auto-generated>",
+    "// <auto-generated>" + HEADER + "ui/ribbon.json and i18n/*/ui.json. Do not edit.</auto-generated>",
     "namespace WordGit",
     "{",
-    "    // The Word ribbon XML and button icon metadata; RibbonDefinition.Markup() fills in {WordGitVersion}.",
+    "    // The Word ribbon XML (one per UiLanguage) and button icon metadata; RibbonDefinition.Markup() fills in {WordGitVersion}.",
     "    internal static class RibbonMarkup",
     "    {",
-    "        internal const string Xml =",
-    word.map((line, index) => index < word.length - 1
-        ? "            " + csString(line + "\n") + " +"
-        : "            " + csString(line) + ";").join("\n"),
+    "        internal static string Xml { get { return Markups[UiLanguage.Index]; } }",
+    "",
+    "        private static readonly string[] Markups = new[]",
+    "        {",
+    languages.map(language => "            // " + language + "\n" + csConcat(wordMarkup(language), "            ")).join(",\n"),
+    "        };",
     "",
     "        internal static readonly string[] ButtonIds = new[]",
     "        {",
@@ -187,7 +259,7 @@ outputs["src/RibbonMarkup.g.cs"] = crlf([
     ""
 ]);
 
-function wpsMarkup() {
+function wpsMarkup(language) {
     const lines = [];
     // No header comment: WPS reads this file as the add-in's ribbon and is kept to plain markup.
     lines.push('<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">');
@@ -195,12 +267,13 @@ function wpsMarkup() {
     lines.push("        <tabs>");
     lines.push('            <tab id="' + ribbon.tab.id + '" label="' + xml(ribbon.tab.label) + '">');
     for (const group of ribbon.groups) {
-        lines.push('                <group id="' + group.id + '" label="' + xml(group.label) + '">');
+        lines.push('                <group id="' + group.id + '" label="' + xml(text(language, group.key)) + '">');
         for (const button of group.buttons) {
             // WPS has no {WordGitVersion} replacement; the version label comes from GetLabel.
-            const label = button.label.indexOf("{version}") >= 0 ? 'getLabel="GetLabel"' : 'label="' + xml(button.label) + '"';
+            const caption = text(language, button.labelKey);
+            const label = caption.indexOf("{version}") >= 0 ? 'getLabel="GetLabel"' : 'label="' + xml(caption) + '"';
             lines.push('                    <button id="' + button.id + '" ' + label + ' size="' + (button.size || "large") +
-                '" getImage="GetImage" onAction="OnAction" supertip="' + xml(button.supertip) + '"/>');
+                '" getImage="GetImage" onAction="OnAction" supertip="' + xml(text(language, button.tipKey)) + '"/>');
         }
         lines.push("                </group>");
     }
@@ -212,7 +285,8 @@ function wpsMarkup() {
     return lf(lines);
 }
 
-outputs["addin-wps/ribbon.xml"] = wpsMarkup();
+outputs["addin-wps/ribbon.xml"] = wpsMarkup(BASE);
+for (const language of languages) outputs["addin-wps/ribbon." + language + ".xml"] = wpsMarkup(language);
 
 outputs["addin-wps/js/ribbon-buttons.js"] = lf([
     "// " + HEADER + "ui/ribbon.json. Do not edit.",
@@ -229,14 +303,25 @@ outputs["addin-wps/js/ribbon-buttons.js"] = lf([
 ]);
 
 outputs["src/UiText.g.cs"] = crlf([
-    "// <auto-generated>" + HEADER + "ui/strings.zh.json. Do not edit.</auto-generated>",
+    "// <auto-generated>" + HEADER + "i18n/*/ui.json. Do not edit.</auto-generated>",
     "namespace WordGit",
     "{",
-    "    // Interface text shared with the WPS add-in (addin-wps/js/strings.js). Edit ui/strings.zh.json,",
-    "    // then run node scripts/generate-ui.js.",
+    "    // Interface text shared with the WPS add-in (addin-wps/js/strings.js), one table per language.",
+    "    // Edit i18n/<language>/ui.json, then run node scripts/generate-ui.js.",
     "    internal static class UiText",
     "    {",
-    keys.map(key => "        internal const string " + csName(key) + " = " + csString(strings[key]) + ";").join("\n"),
+    keys.map((key, index) => "        internal static string " + csName(key) + " { get { return Text(" + index + "); } }").join("\n"),
+    "",
+    "        private static string Text(int index)",
+    "        {",
+    "            return Tables[UiLanguage.Index][index];",
+    "        }",
+    "",
+    "        private static readonly string[][] Tables = new[]",
+    "        {",
+    languages.map(language => "            // " + language + "\n            new[]\n            {\n" +
+        keys.map(key => "                " + csString(tables[language][key]) + ",").join("\n") + "\n            }").join(",\n"),
+    "        };",
     "",
     "        // Fills {0}, {1}, ... of a template.",
     "        internal static string Format(string template, params object[] values)",
@@ -244,24 +329,71 @@ outputs["src/UiText.g.cs"] = crlf([
     "            return System.String.Format(template, values);",
     "        }",
     "    }",
+    "",
+    "    internal static partial class UiLanguage",
+    "    {",
+    "        // Language folders under i18n/; the base language comes first.",
+    "        internal static readonly string[] Codes = new[] { " + languages.map(csString).join(", ") + " };",
+    "    }",
     "}",
     ""
 ]);
 
 outputs["addin-wps/js/strings.js"] = lf([
-    "// " + HEADER + "ui/strings.zh.json. Do not edit.",
-    "// Interface text shared with the Word add-in (src/UiText.g.cs). Edit ui/strings.zh.json, then run",
-    "// node scripts/generate-ui.js. Load before core.js; pages fill static text with WordGit.applyText().",
+    "// " + HEADER + "i18n/*/ui.json. Do not edit.",
+    "// Interface text shared with the Word add-in (src/UiText.g.cs), one table per language. Edit",
+    "// i18n/<language>/ui.json, then run node scripts/generate-ui.js. Load before core.js; pages fill",
+    "// static text with WordGit.applyText().",
     "(function (global) {",
     '    "use strict";',
     "    var WG = global.WordGit = global.WordGit || {};",
-    "    var TEXT = {",
-    keys.map((key, index) => "        " + jsString(key) + ": " + jsString(strings[key]) + (index < keys.length - 1 ? "," : "")).join("\n"),
+    "    var LANGUAGES = [" + languages.map(jsString).join(", ") + "];",
+    "    var TABLES = {",
+    languages.map((language, languageIndex) => "        " + jsString(language) + ": {\n" +
+        keys.map((key, index) => "            " + jsString(key) + ": " + jsString(tables[language][key]) + (index < keys.length - 1 ? "," : "")).join("\n") +
+        "\n        }" + (languageIndex < languages.length - 1 ? "," : "")).join("\n"),
     "    };",
+    "    var LANGUAGE_KEY = \"wordgit.language\";",
+    "    var current = null;",
+    "",
+    "    function storage() {",
+    "        var app = global.Application || (global.wps && global.wps.WpsApplication && global.wps.WpsApplication());",
+    "        return app && app.PluginStorage;",
+    "    }",
+    "",
+    "    // A language code from the kernel's settings (or \"auto\") -> one of LANGUAGES. \"auto\" follows",
+    "    // the browser language; other languages fall back to English, then to the base language.",
+    "    WG.resolveLanguage = function (setting) {",
+    "        var wanted = setting && setting !== \"auto\" ? String(setting) : String((global.navigator && global.navigator.language) || \"\");",
+    "        if (TABLES[wanted]) return wanted;",
+    "        var prefix = wanted.toLowerCase().split(\"-\")[0];",
+    "        for (var i = 0; i < LANGUAGES.length; i++) if (LANGUAGES[i].toLowerCase().split(\"-\")[0] === prefix) return LANGUAGES[i];",
+    "        return TABLES.en ? \"en\" : LANGUAGES[0];",
+    "    };",
+    "",
+    "    // The language in use. The add-in stores the kernel's effective language in PluginStorage",
+    "    // (WordGit.setLanguage), so every page of this WPS session uses the same one.",
+    "    WG.language = function () {",
+    "        if (current) return current;",
+    "        var stored = null;",
+    "        try { stored = storage() && storage().getItem(LANGUAGE_KEY); } catch (e) { stored = null; }",
+    "        current = WG.resolveLanguage(stored || \"auto\");",
+    "        return current;",
+    "    };",
+    "",
+    "    WG.setLanguage = function (code) {",
+    "        var resolved = WG.resolveLanguage(code);",
+    "        try { if (storage()) storage().setItem(LANGUAGE_KEY, resolved); } catch (e) { /* this page still switches */ }",
+    "        var changed = resolved !== WG.language();",
+    "        current = resolved;",
+    "        return changed;",
+    "    };",
+    "",
+    "    WG.languages = LANGUAGES.slice();",
     "",
     "    // WordGit.T(\"key\", a, b) returns the text with {0}, {1} filled in.",
     "    WG.T = function (key) {",
-    "        var text = TEXT[key], values = arguments;",
+    "        var text = TABLES[WG.language()][key], values = arguments;",
     "        if (text === undefined) throw new Error(\"WordGit: unknown text \" + key);",
     "        return text.replace(/\\{(\\d)\\}/g, function (match, index) {",
     "            var value = values[+index + 1];",
@@ -273,6 +405,7 @@ outputs["addin-wps/js/strings.js"] = lf([
     "    var ATTRIBUTES = { \"data-text-title\": \"title\", \"data-text-placeholder\": \"placeholder\", \"data-text-aria\": \"aria-label\" };",
     "    WG.applyText = function (root) {",
     "        root = root || global.document;",
+    "        if (root === global.document && root.documentElement) root.documentElement.lang = WG.language();",
     "        Array.prototype.forEach.call(root.querySelectorAll(\"[data-text]\"), function (node) {",
     "            node.textContent = WG.T(node.getAttribute(\"data-text\"));",
     "        });",
@@ -312,10 +445,34 @@ const dynamic = new Set(strings.$dynamic || []);
 for (const key of keys) {
     const inCs = new RegExp("\\bUiText\\." + csName(key) + "\\b").test(csText);
     const inJs = jsText.indexOf('"' + key + '"') >= 0 || dynamic.has(key);
-    if (!inCs && !inJs) errors.push("strings: " + key + " is not used; remove it from ui/strings.zh.json");
+    if (!inCs && !inJs) unused.push("strings: " + key + " is not used; remove it from i18n/*/ui.json");
+}
+
+// Kernel text: t!("group.name" …) in crates/ must exist, and every key must be used (or listed in
+// `$dynamic` of i18n/zh-CN/kernel.json).
+// Doc and line comments (examples in i18n.rs) do not count as uses.
+const rustText = sources("crates", [".rs"]).map(read).join("\n").split("\n").filter(line => !/^\s*\/\//.test(line)).join("\n");
+const kernelBase = kernelTables[BASE];
+const kernelUsed = new Set();
+rustText.replace(/\bt!\(\s*"([^"]+)"/g, (match, key) => kernelUsed.add(key));
+for (const key of kernelUsed) if (!(key in kernelBase)) kernelProblems.push("kernel: crates use unknown key " + key + " (i18n/" + BASE + "/kernel.json)");
+const kernelDynamic = new Set(kernelBase.$dynamic || []);
+for (const key of Object.keys(kernelBase)) {
+    if (key.charAt(0) === "$" || kernelUsed.has(key) || kernelDynamic.has(key)) continue;
+    if (!kernelDynamicPrefix(key, kernelDynamic)) unused.push("kernel: " + key + " is not used; remove it from i18n/*/kernel.json");
+}
+// `$dynamic` may list prefixes ending in "." for keys built at run time (e.g. "hint.").
+function kernelDynamicPrefix(key, entries) {
+    for (const entry of entries) if (entry.endsWith(".") && key.indexOf(entry) === 0) return true;
+    return false;
 }
 
 // ---- write or check ---------------------------------------------------------------------------------
+
+// Unused keys fail --check; while writing they are only reported, so text can be added before the
+// code that uses it.
+if (check) errors.push(...unused, ...kernelProblems);
+else for (const warning of unused.concat(kernelProblems)) console.warn("generate-ui: warning: " + warning);
 
 if (errors.length) {
     for (const error of errors) console.error("generate-ui: " + error);

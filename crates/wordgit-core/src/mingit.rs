@@ -103,7 +103,7 @@ fn install_lock(root: &Path) -> Result<fsutil::FileLock> {
     let tools = tools_root(root);
     fs::create_dir_all(&tools)?;
     fsutil::try_lock(&tools.join("install.lock"))?
-        .ok_or_else(|| Error::invalid("另一个 WordGit 窗口正在安装 Git，请等它完成后重试。"))
+        .ok_or_else(|| Error::invalid(t!("mingit.busy")))
 }
 
 /// Installs the pinned MinGit from a local ZIP (offline import, or a finished download).
@@ -112,10 +112,10 @@ pub fn install_archive(root: &Path, archive: &Path) -> Result<PathBuf> {
     let _lock = install_lock(root)?;
     let actual = sha256_file(archive)?;
     if !actual.eq_ignore_ascii_case(&pin.sha256) {
-        return Err(Error::invalid(format!(
-            "所选文件不是 WordGit 需要的 {}（SHA-256 不一致）。请下载这个文件后重试：\n{}",
-            pin.file,
-            pin.urls().last().cloned().unwrap_or_default()
+        return Err(Error::invalid(t!(
+            "mingit.wrongArchive",
+            file = pin.file,
+            url = pin.urls().last().cloned().unwrap_or_default()
         )));
     }
     install_verified(root, archive, &pin.version)
@@ -132,7 +132,7 @@ fn install_verified(root: &Path, archive: &Path, version: &str) -> Result<PathBu
     let outcome = (|| -> Result<PathBuf> {
         extract_zip(archive, &staging)?;
         if !executable_in(&staging).is_file() {
-            return Err(Error::data("压缩包里没有 cmd\\git.exe，不是 MinGit。"));
+            return Err(Error::data(t!("mingit.notMinGit")));
         }
         fsutil::write_durable(&staging.join(MARKER), version.as_bytes())?;
         if target.exists() {
@@ -182,16 +182,16 @@ fn safe_relative(name: &str) -> Option<PathBuf> {
 
 /// Extracts every member of `archive` under `dest`, checking CRC-32 and sizes.
 pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
-    let bad = |what: &str| Error::data(format!("Git 压缩包已损坏：{what}"));
+    let bad = |what: &str| Error::data(t!("mingit.badArchive", what));
     let mut file = File::open(archive)?;
-    let entries = read_central_directory(&mut file).map_err(|_| bad("无法读取目录"))?;
+    let entries = read_central_directory(&mut file).map_err(|_| bad(&t!("mingit.badDirectory")))?;
     if entries.len() > MAX_ENTRIES {
-        return Err(bad("文件数量异常"));
+        return Err(bad(&t!("mingit.tooManyFiles")));
     }
     fs::create_dir_all(dest)?;
     let mut total = 0u64;
     for entry in &entries {
-        let relative = safe_relative(&entry.name).ok_or_else(|| bad(&format!("不安全的路径 {}", entry.name)))?;
+        let relative = safe_relative(&entry.name).ok_or_else(|| bad(&t!("mingit.unsafePath", path = entry.name)))?;
         let target = dest.join(&relative);
         if entry.name.ends_with('/') || entry.name.ends_with('\\') {
             fs::create_dir_all(&target)?;
@@ -199,7 +199,7 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
         }
         total = total.saturating_add(entry.uncompressed_size);
         if total > MAX_UNPACKED_BYTES {
-            return Err(bad("解压后过大"));
+            return Err(bad(&t!("mingit.tooLarge")));
         }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
@@ -209,7 +209,7 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
         let mut reader: Box<dyn Read> = match entry.method {
             0 => Box::new(raw),
             8 => Box::new(DeflateDecoder::new(raw)),
-            _ => return Err(bad(&format!("不支持的压缩方式（{}）", entry.name))),
+            _ => return Err(bad(&t!("mingit.unsupportedMethod", path = entry.name))),
         };
         let mut output = BufWriter::new(File::create(&target)?);
         let mut crc = crc32fast::Hasher::new();
@@ -304,7 +304,7 @@ pub fn download(root: &Path, cancel: &AtomicBool, progress: Progress<'_>) -> Res
             file.sync_all()?;
             drop(file);
             if !actual.eq_ignore_ascii_case(&pin.sha256) {
-                return Err(Error::data("文件校验不一致"));
+                return Err(Error::data(t!("mingit.checksumMismatch")));
             }
             Ok(())
         })();
@@ -316,15 +316,15 @@ pub fn download(root: &Path, cancel: &AtomicBool, progress: Progress<'_>) -> Res
             }
             Err(error) => {
                 let _ = fs::remove_file(&target);
-                failures.push(format!("{host}：{error}"));
+                failures.push(t!("mingit.hostFailed", host, error));
             }
         }
     }
-    Err(Error::invalid(format!(
-        "下载 Git 失败。\n{}\n\n可以用浏览器下载 {} 后，选择「从本地文件安装」：\n{}",
-        failures.join("\n"),
-        pin.file,
-        pin.urls().join("\n")
+    Err(Error::invalid(t!(
+        "mingit.downloadFailed",
+        failures = failures.join("\n"),
+        file = pin.file,
+        urls = pin.urls().join("\n")
     )))
 }
 
@@ -353,18 +353,20 @@ mod http {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    fn failure(step: &str) -> Error {
+    /// `step` names what failed; it runs after the thread's last OS error has been read.
+    fn failure(step: impl FnOnce() -> String) -> Error {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        let step = step();
         let reason = match code {
-            12002 => "连接超时".to_string(),
-            12007 => "无法解析服务器地址".to_string(),
-            12029 => "无法连接服务器".to_string(),
-            12030 => "连接被中断".to_string(),
-            12175 | 12044 | 12045 | 12057 | 12038 | 12037 => "安全证书校验失败（可能被代理或安全软件拦截）".to_string(),
-            12180 => "代理自动配置脚本出错".to_string(),
-            _ => format!("错误码 {code}"),
+            12002 => t!("mingit.netTimeout"),
+            12007 => t!("mingit.netResolve"),
+            12029 => t!("mingit.netConnect"),
+            12030 => t!("mingit.netReset"),
+            12175 | 12044 | 12045 | 12057 | 12038 | 12037 => t!("mingit.netCertificate"),
+            12180 => t!("mingit.netProxyScript"),
+            _ => t!("mingit.netCode", code),
         };
-        Error::invalid(format!("{step}失败：{reason}"))
+        Error::invalid(t!("mingit.stepFailed", step, reason))
     }
 
     fn query_number(request: &Handle, info: u32) -> Option<u64> {
@@ -385,7 +387,7 @@ mod http {
     }
 
     pub fn get(url: &str, out: &mut dyn Write, limit: u64, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
-        let rest = url.strip_prefix("https://").ok_or_else(|| Error::invalid("只支持 HTTPS 下载地址。"))?;
+        let rest = url.strip_prefix("https://").ok_or_else(|| Error::invalid(t!("mingit.httpsOnly")))?;
         let (host, path) = match rest.find('/') {
             Some(at) => (&rest[..at], &rest[at..]),
             None => (rest, "/"),
@@ -396,7 +398,7 @@ mod http {
             WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, std::ptr::null(), std::ptr::null(), 0)
         });
         if session.0.is_null() {
-            return Err(failure("初始化网络"));
+            return Err(failure(|| t!("mingit.stepInit")));
         }
         // Resolve/connect in 8 s, send/each read wait in 15 s so dead mirrors fail over promptly.
         unsafe { WinHttpSetTimeouts(session.0, 8_000, 8_000, 15_000, 15_000) };
@@ -406,7 +408,7 @@ mod http {
         let host_w = wide(host);
         let connect = Handle(unsafe { WinHttpConnect(session.0, host_w.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0) });
         if connect.0.is_null() {
-            return Err(failure("连接"));
+            return Err(failure(|| t!("mingit.stepConnect")));
         }
         let verb = wide("GET");
         let path_w = wide(path);
@@ -414,7 +416,7 @@ mod http {
             WinHttpOpenRequest(connect.0, verb.as_ptr(), path_w.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), WINHTTP_FLAG_SECURE)
         });
         if request.0.is_null() {
-            return Err(failure("创建请求"));
+            return Err(failure(|| t!("mingit.stepRequest")));
         }
         let redirect_policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
         unsafe {
@@ -432,7 +434,7 @@ mod http {
             if cancel.load(Ordering::SeqCst) {
                 return Err(Error::Cancelled);
             }
-            return Err(failure("发送请求"));
+            return Err(failure(|| t!("mingit.stepSend")));
         }
         if cancel.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
@@ -441,11 +443,11 @@ mod http {
             if cancel.load(Ordering::SeqCst) {
                 return Err(Error::Cancelled);
             }
-            return Err(failure("接收响应"));
+            return Err(failure(|| t!("mingit.stepReceive")));
         }
-        let status = query_number(&request, WINHTTP_QUERY_STATUS_CODE).ok_or_else(|| failure("读取响应状态"))?;
+        let status = query_number(&request, WINHTTP_QUERY_STATUS_CODE).ok_or_else(|| failure(|| t!("mingit.stepStatus")))?;
         if status != 200 {
-            return Err(Error::invalid(format!("服务器返回 HTTP {status}")));
+            return Err(Error::invalid(t!("mingit.httpStatus", status)));
         }
         let total = query_number(&request, WINHTTP_QUERY_CONTENT_LENGTH).unwrap_or(0);
         let mut done = 0u64;
@@ -457,20 +459,20 @@ mod http {
             }
             let mut read = 0u32;
             if unsafe { WinHttpReadData(request.0, buffer.as_mut_ptr() as *mut c_void, buffer.len() as u32, &mut read) } == 0 {
-                return Err(failure("下载"));
+                return Err(failure(|| t!("mingit.stepDownload")));
             }
             if read == 0 {
                 break;
             }
             done += read as u64;
             if done > limit {
-                return Err(Error::data("下载的文件大小异常"));
+                return Err(Error::data(t!("mingit.badSize")));
             }
             out.write_all(&buffer[..read as usize])?;
             progress(done, total);
         }
         if total != 0 && done != total {
-            return Err(Error::invalid("下载未完成，连接提前结束"));
+            return Err(Error::invalid(t!("mingit.truncated")));
         }
         Ok(())
     }
@@ -483,7 +485,7 @@ mod http {
     use std::sync::atomic::AtomicBool;
 
     pub fn get(_url: &str, _out: &mut dyn Write, _limit: u64, _cancel: &AtomicBool, _progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
-        Err(Error::invalid("只有 Windows 需要下载 MinGit；请用系统包管理器安装 Git。"))
+        Err(Error::invalid(t!("mingit.windowsOnly")))
     }
 }
 
