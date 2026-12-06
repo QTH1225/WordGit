@@ -38,7 +38,7 @@ WPS 文字通过 JS 加载项连接 WordGit 的 Rust 本地服务，完整支持
 
 ```sh
 cargo build --release -p wordgit
-./target/release/wordgit install --addin addin-wps
+./target/release/wordgit install --addin addins/wps
 ```
 
 安装脚本会自动完成：

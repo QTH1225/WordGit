@@ -62,7 +62,7 @@ Thank you to everyone who contributes code, cross-platform testing, translations
       <p class="wg-contributor-bio">macOS WPS service lifecycle, sandbox add-in adaptation and universal packaging.</p>
     </div>
   </a>
-  <a class="wg-contributor-card wg-contributor-join" href="https://github.com/QTH1225/WordGit/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">
+  <a class="wg-contributor-card wg-contributor-join" href="https://github.com/QTH1225/WordGit/blob/main/.github/CONTRIBUTING.md" target="_blank" rel="noopener">
     <span class="wg-contributor-avatar wg-contributor-avatar--join" aria-hidden="true">+</span>
     <div class="wg-contributor-body">
       <div class="wg-contributor-head">
@@ -89,5 +89,5 @@ WordGit is completely free and open-source. If it saves you time while revising 
 
 ## Contributing & License
 
-- **Contributing**: See [CONTRIBUTING.md](https://github.com/QTH1225/WordGit/blob/main/CONTRIBUTING.md) for the workflow, conventions and test checklist.
+- **Contributing**: See [CONTRIBUTING.md](https://github.com/QTH1225/WordGit/blob/main/.github/CONTRIBUTING.md) for the workflow, conventions and test checklist.
 - **License**: Released under `GPL-3.0-only` — see [LICENSE](https://github.com/QTH1225/WordGit/blob/main/LICENSE) and [Disclaimer & License](/en/reference/disclaimer).

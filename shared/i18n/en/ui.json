@@ -1,5 +1,5 @@
 {
-  "$comment": "English interface text for the Word and WPS add-ins. Keys and {n} placeholders must match i18n/zh-CN/ui.json. Run node scripts/generate-ui.js after editing.",
+  "$comment": "English interface text for the Word and WPS add-ins. Keys and {n} placeholders must match shared/i18n/zh-CN/ui.json. Run node scripts/generate-ui.js after editing.",
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.refresh": "Refresh",

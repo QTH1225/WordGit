@@ -1,5 +1,5 @@
 {
-  "$comment": "Kernel text (crates/) in English. Keys and {name} placeholders must match i18n/zh-CN/kernel.json.",
+  "$comment": "Kernel text (crates/) in English. Keys and {name} placeholders must match shared/i18n/zh-CN/kernel.json.",
 
   "secret.unreadable": "The saved secret could not be read. Enter the API key again in Settings.",
   "secret.protectFailed": "The secret could not be encrypted with Windows data protection.",

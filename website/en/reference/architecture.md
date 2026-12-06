@@ -5,26 +5,25 @@ WordGit uses a layered **"unified Rust core + lightweight editor clients"** arch
 ## Layers at a Glance
 
 ```text
-┌──────────────────────────────┐     ┌──────────────────────────────┐
-│  Microsoft Word (Windows)    │     │  WPS Writer (Win/Linux/macOS)│
-│  .NET 4.8 COM Add-in (src/)  │     │  WPS JS Add-in (addin-wps/)  │
-└──────────────┬───────────────┘     └──────────────┬───────────────┘
-               │   HTTP 127.0.0.1 + x-wordgit-token │
-               └──────────────────┬─────────────────┘
-                                  ▼
-               ┌────────────────────────────────────┐
-               │  wordgit local service             │
-               │  (crates/wordgit)                  │
-               │  HTTP API · Setup · CLI commands   │
-               └──────────────────┬─────────────────┘
-                                  ▼
-               ┌────────────────────────────────────┐
-               │  wordgit-core (crates/wordgit-core)│
-               │  Chunked snapshots · Semantic diff │
-               │  Branches / returned drafts        │
-               │  Remote sync · Auto compaction     │
-               │  Crash recovery                    │
-               └────────────────────────────────────┘
+┌────────────────────────────────────┐     ┌────────────────────────────────────┐
+│  Microsoft Word (Windows)          │     │  WPS Writer (Win / Linux / macOS)  │
+│  .NET 4.8 COM Add-in (addins/word) │     │  WPS JS Add-in (addins/wps)        │
+└─────────────────┬──────────────────┘     └─────────────────┬──────────────────┘
+                  │     HTTP 127.0.0.1 + x-wordgit-token     │
+                  └────────────────────┬─────────────────────┘
+                                       ▼
+                  ┌──────────────────────────────────────────┐
+                  │  wordgit local service (crates/wordgit)  │
+                  │  HTTP API · Setup · CLI commands         │
+                  └────────────────────┬─────────────────────┘
+                                       ▼
+                  ┌──────────────────────────────────────────┐
+                  │  wordgit-core (crates/wordgit-core)      │
+                  │  Chunked snapshots · Semantic diff       │
+                  │  Branches / returned drafts              │
+                  │  Remote sync · Auto compaction           │
+                  │  Crash recovery                          │
+                  └──────────────────────────────────────────┘
 ```
 
 ## Source Tree Overview
@@ -33,10 +32,10 @@ WordGit uses a layered **"unified Rust core + lightweight editor clients"** arch
 | --- | --- |
 | `crates/wordgit-core/` | Pure-Rust version history core: content-chunked snapshots, `.docx` semantic diff summaries, Git invocation wrapper, branches and returned-draft merges, remote sync, background compaction and crash recovery |
 | `crates/wordgit/` | The resident local HTTP service `wordgit` (also provides the installer and CLI subcommands) |
-| `src/` | The Microsoft Word COM add-in for Windows (no VSTO dependency): ribbon, left and right task panes, Settings window, light/dark theme support, the AI commit assistant and adaptation to Word's native merge |
-| `addin-wps/` | The cross-platform WPS Writer JS add-in (ribbon, panes, settings and dialogs, cross-platform update tests) |
-| `ui/`, `i18n/` | The single definition of the ribbon structure, plus the Word, WPS and kernel interface text per language (`zh-CN`, `en`); the generator `scripts/generate-ui.js` builds both add-ins' ribbons and text tables from them |
-| `packaging/` | The standalone self-extracting Windows setup / maintenance program (`Setup.exe`) and UI verification tools |
+| `addins/word/` | The Microsoft Word COM add-in for Windows (no VSTO dependency): ribbon, left and right task panes, Settings window, light/dark theme support, the AI commit assistant and adaptation to Word's native merge |
+| `addins/wps/` | The cross-platform WPS Writer JS add-in (ribbon, panes, settings and dialogs, cross-platform update tests) |
+| `addins/installer/` | The standalone self-extracting Windows setup / maintenance program (`Setup.exe`) and UI verification tools |
+| `shared/` | The single definition of the ribbon structure (`ribbon.json`) plus the Word, WPS and kernel interface text per language (`i18n/zh-CN`, `i18n/en`); the generator `scripts/generate-ui.js` builds both add-ins' ribbons and text tables from them |
 | `tests/` | Automated tests for core integration, UI layout, sidebar first frame and the installer |
 | `website/` | This official website and online manual (VitePress) |
 

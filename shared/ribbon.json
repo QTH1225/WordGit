@@ -1,5 +1,5 @@
 {
-  "$comment": "WordGit 功能区的唯一来源（结构）。文字在 i18n/<语言>/ui.json：分组标签为 ribbonGroup.<名称>，按钮标签与提示为 ribbon.<名称> / ribbonTip.<名称>，<名称> 由 id 去掉 WordGit 前缀并首字母小写得到（WordGitCommit → ribbon.commit）。改动后运行 node scripts/generate-ui.js，生成 src/RibbonMarkup.g.cs（Word）、addin-wps/ribbon.xml、addin-wps/ribbon.<语言>.xml 与 addin-wps/js/ribbon-buttons.js（WPS）。size 省略时为 large（大图标，中文四字标签用 \\n 断行），normal 为紧凑小按钮（单行标签）。word.onAction 是 Connect 的 COM 回调名，wps.action 是 WordGit（WG）上的函数名，icon 对应 addin-wps/images/<icon>.svg 与 Word 的 RibbonIcons 绘制名称。",
+  "$comment": "WordGit 功能区的唯一来源（结构）。文字在 shared/i18n/<语言>/ui.json：分组标签为 ribbonGroup.<名称>，按钮标签与提示为 ribbon.<名称> / ribbonTip.<名称>，<名称> 由 id 去掉 WordGit 前缀并首字母小写得到（WordGitCommit → ribbon.commit）。改动后运行 node scripts/generate-ui.js，生成 addins/word/RibbonMarkup.g.cs（Word）、addins/wps/ribbon.xml、addins/wps/ribbon.<语言>.xml 与 addins/wps/js/ribbon-buttons.js（WPS）。size 省略时为 large（大图标，中文四字标签用 \\n 断行），normal 为紧凑小按钮（单行标签）。word.onAction 是 Connect 的 COM 回调名，wps.action 是 WordGit（WG）上的函数名，icon 对应 addins/wps/images/<icon>.svg 与 Word 的 RibbonIcons 绘制名称。",
   "tab": { "id": "WordGitTab", "label": "WordGit" },
   "groups": [
     {

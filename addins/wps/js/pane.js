@@ -431,7 +431,7 @@ window.onerror = function (message, source, line) {
                 observedSave = active.saved;
                 showStatus(active);
                 updateButtons(active);
-                // What the pane shows, for the end-to-end test (addin-wps/test/e2e.js).
+                // What the pane shows, for the end-to-end test (addins/wps/test/e2e.js).
                 if (status && !status.session) app.PluginStorage.setItem("wordgit.pane.rendered", JSON.stringify({
                     commits: (status.history || []).length, branch: status.branch, at: Date.now(),
                     branchLine: $("branch").textContent, state: $("state").textContent,

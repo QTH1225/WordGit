@@ -2,8 +2,8 @@
 
 在 Docker 中运行 Linux 版 WPS 个人版，用于两类测试：
 
-- **端到端测试**（`PROBE_MODE=e2e`）：真实的 `wordgit` 服务与 `addin-wps` 加载项，在 WPS 中跑完整的用户流程。
-- **能力探测**（`PROBE_MODE=offline` / `online`）：`poc/` 下的探测加载项，检查 WPS JS 接口的行为，见 `docs/RUST_PLAN.md` 中的 P0。
+- **端到端测试**（`PROBE_MODE=e2e`）：真实的 `wordgit` 服务与 `addins/wps` 加载项，在 WPS 中跑完整的用户流程。
+- **能力探测**（`PROBE_MODE=offline` / `online`）：`docker/wps-linux/poc/` 下的探测加载项，检查 WPS JS 接口的行为，见 `docs/RUST_PLAN.md` 中的 P0。
 
 ## 端到端测试
 
@@ -20,7 +20,7 @@ docker compose -f docker/wps-linux/compose.yaml build
 $env:PROBE_MODE = "e2e"; docker compose -f docker/wps-linux/compose.yaml up -d
 ```
 
-容器会准备干净的数据目录和一个本地裸仓库（充当远程），启动服务，执行 `wordgit install`，再启动 WPS 并注入 `addin-wps/test/e2e.js`。结果在 `out/e2e-report.jsonl`，每步一行，`runs.log` 记录每轮的 `done` / `failed` / `crashed`。
+容器会准备干净的数据目录和一个本地裸仓库（充当远程），启动服务，执行 `wordgit install`，再启动 WPS 并注入 `addins/wps/test/e2e.js`。结果在 `out/e2e-report.jsonl`，每步一行，`runs.log` 记录每轮的 `done` / `failed` / `crashed`。
 
 在同一个容器里重复运行，并切换窗口模式：
 

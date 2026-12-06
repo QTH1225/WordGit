@@ -8,10 +8,10 @@ FROM rust:1.96.1-bookworm AS rust-build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-# The kernel embeds the pinned MinGit description and its interface text (i18n/) at compile time.
-COPY toolchains/mingit.json toolchains/mingit.json
-COPY i18n i18n
-COPY poc/probe-server poc/probe-server
+# The kernel embeds the pinned MinGit description and its interface text (shared/i18n/) at compile time.
+COPY scripts/toolchains/mingit.json scripts/toolchains/mingit.json
+COPY shared/i18n shared/i18n
+COPY docker/wps-linux/poc/probe-server docker/wps-linux/poc/probe-server
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p wordgit -p wordgit-probe \
@@ -53,8 +53,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=rust-build /out/wordgit /out/wordgit-probe /usr/local/bin/
-COPY poc/wps-addin /opt/wordgit/addin
-COPY addin-wps /opt/wordgit/addin-wps-src
+COPY docker/wps-linux/poc/wps-addin /opt/wordgit/addin
+COPY addins/wps /opt/wordgit/addin-wps-src
 RUN cp -r /opt/wordgit/addin-wps-src /opt/wordgit/addin-wps \
  && rm -rf /opt/wordgit/addin-wps/test \
  && mkdir -p /opt/wordgit/addin-wps-test \

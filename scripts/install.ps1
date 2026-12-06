@@ -13,7 +13,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
-# Must match the [Guid]/[ProgId] attributes in src/AddIn.cs and src/HistoryPane.cs;
+# Must match the [Guid]/[ProgId] attributes in addins/word/AddIn.cs and addins/word/HistoryPane.cs;
 # tests/Installer.Tests.ps1 compares them with the built assembly.
 $WordGitConnectClsid = '{C5707F76-F46F-4A11-800B-18E7D98377D3}'
 $WordGitPaneClsid = '{F55EC3C1-B725-4ED8-9CA6-ED51D07C3361}'
@@ -303,6 +303,9 @@ function Install-WordGitFiles([string]$InstallDirectory, [string]$SourceDirector
     }
     # The WPS Writer add-in ships next to the kernel so `wordgit install` can register it.
     $addinSource = Join-Path $SourceDirectory 'addin-wps'
+    if (-not (Test-Path -LiteralPath (Join-Path $addinSource 'ribbon.xml') -PathType Leaf)) {
+        $addinSource = Join-Path $SourceDirectory 'addins\wps'
+    }
     $addinTarget = Join-Path $destination 'addin'
     if (Test-Path -LiteralPath (Join-Path $addinSource 'ribbon.xml') -PathType Leaf) {
         if (Test-Path -LiteralPath $addinTarget) { Remove-Item -LiteralPath $addinTarget -Recurse -Force }

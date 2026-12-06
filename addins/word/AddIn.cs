@@ -45,7 +45,7 @@ namespace WordGit
         [DispId(2)] void InvalidateControl([MarshalAs(UnmanagedType.BStr)] string controlId);
     }
 
-    // Ribbon callbacks (ui/ribbon.json names them). DispIds stay fixed and are never reused: 7
+    // Ribbon callbacks (shared/ribbon.json names them). DispIds stay fixed and are never reused: 7
     // (OnMergeReview) and 14 (OnCheckUpdates) belonged to callbacks without a button and were removed;
     // 21 (OnDataDirectory) was replaced by the Settings button (26), which includes the data directory.
     [ComVisible(true), Guid("C899209F-FEEC-43D3-A795-8CBA4C979E96"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]

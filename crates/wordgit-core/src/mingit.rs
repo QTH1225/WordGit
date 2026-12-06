@@ -1,6 +1,6 @@
 //! MinGit for Windows, downloaded on demand instead of shipped inside the add-in.
 //!
-//! The version, file name and SHA-256 are pinned in `toolchains/mingit.json`. Every source (domestic
+//! The version, file name and SHA-256 are pinned in `scripts/toolchains/mingit.json`. Every source (domestic
 //! mirrors first, GitHub last) must produce exactly that archive, so a mirror cannot substitute
 //! anything. Archives are unpacked into `<root>/git/.staging-*`, checked, marked complete and only
 //! then renamed to `<root>/git/<version>`, so an interrupted install never leaves a half Git that
@@ -41,7 +41,7 @@ impl Pin {
 pub fn pin() -> &'static Pin {
     static PIN: OnceLock<Pin> = OnceLock::new();
     PIN.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../toolchains/mingit.json")).expect("toolchains/mingit.json is valid")
+        serde_json::from_str(include_str!("../../../scripts/toolchains/mingit.json")).expect("scripts/toolchains/mingit.json is valid")
     })
 }
 

@@ -24,9 +24,9 @@
 2. **保持改动聚焦、提交说明清晰**：
    - 单次 PR 尽量只解决一个明确问题或功能点，关联 Issue 时在 PR 描述中注明 `Closes #<编号>`。
 3. **遵循项目约定**：
-   - **唯一来源生成**：功能区布局定义在 `ui/ribbon.json`，界面与内核多语言文案定义在 `i18n/zh-CN/ui.json` 与 `i18n/en/ui.json`。修改后必须运行 `node scripts/generate-ui.js` 重新生成同步文件，切勿手改 `.g.cs` 或 `addin-wps/js/strings.js` / `ribbon*.xml`。
+   - **唯一来源生成**：功能区布局定义在 `shared/ribbon.json`，界面与内核多语言文案定义在 `shared/i18n/zh-CN/ui.json` 与 `shared/i18n/en/ui.json`。修改后必须运行 `node scripts/generate-ui.js` 重新生成同步文件，切勿手改 `.g.cs` 或 `addins/wps/js/strings.js` / `ribbon*.xml`。
    - **中英双语同步**：新增界面文案或文档页面时，请同步补齐简体中文与英文版本。
-   - **C# 5 兼容性**：`src/`、`packaging/` 与 `tests/` 下的 C# 代码使用 .NET Framework 4.8 `csc.exe /langversion:5` 编译，请避免使用 C# 6+ 语法（如 `$""` 字符串插值、`?.` 空条件运算符、`nameof` 等）。
+   - **C# 5 兼容性**：`addins/word/`、`addins/installer/` 与 `tests/` 下的 C# 代码使用 .NET Framework 4.8 `csc.exe /langversion:5` 编译，请避免使用 C# 6+ 语法（如 `$""` 字符串插值、`?.` 空条件运算符、`nameof` 等）。
    - **PowerShell 脚本编码**：包含中文字符的 `.ps1` 脚本必须保存为 **带 BOM 的 UTF-8**（Windows PowerShell 5.1 要求）。
    - **文档安全红线**：涉及原稿替换（切换分支、恢复旧版、拉取、完成合并）或仓库存储格式的改动，必须保持两段式原子替换与崩溃恢复日志兼容，并在 PR 中明确说明对既有历史仓库的兼容性。
 4. **提交 Pull Request**：
@@ -41,7 +41,7 @@
 ```powershell
 # 1. 界面生成文件一致性与 WPS 加载项脚本测试
 node scripts/generate-ui.js --check
-node addin-wps/test/updates.js
+node addins/wps/test/updates.js
 
 # 2. Rust 内核代码检查与测试
 cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -72,8 +72,8 @@ Contributions of all kinds — bug reports, feature proposals, translations, doc
 - **Bug reports**: Open an [Issue](https://github.com/QTH1225/WordGit/issues/new/choose) and attach the redacted archive from **WordGit → Settings → Updates & Diagnostics → Export Diagnostics** (never upload private documents or raw credentials).
 - **Pull Requests**: Fork the repo, branch off `dev`, keep PRs focused, and open your PR targeting `dev`.
 - **Key conventions**:
-  - Edit `ui/ribbon.json` and `i18n/*/ui.json` (never generated files directly), then run `node scripts/generate-ui.js`.
-  - Keep `src/`, `packaging/`, and `tests/` strictly **C# 5** compatible (`.NET Framework 4.8 csc.exe /langversion:5`).
+  - Edit `shared/ribbon.json` and `shared/i18n/*/ui.json` (never generated files directly), then run `node scripts/generate-ui.js`.
+  - Keep `addins/word/`, `addins/installer/`, and `tests/` strictly **C# 5** compatible (`.NET Framework 4.8 csc.exe /langversion:5`).
   - Keep Chinese and English UI strings and website docs in sync.
   - Run the checks listed above (`generate-ui.js --check`, `cargo clippy`, `cargo test`, `scripts/build.ps1 -Test -UiTest -PaneTest`, `npm --prefix website run docs:build`) before submitting.
 - **License**: All contributions are licensed under `GPL-3.0-only` (see [LICENSE](LICENSE)). Full contributor list: [GitHub Contributors](https://github.com/QTH1225/WordGit/graphs/contributors).

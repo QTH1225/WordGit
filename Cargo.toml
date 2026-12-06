@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/wordgit-core", "crates/wordgit", "poc/probe-server"]
+members = ["crates/wordgit-core", "crates/wordgit", "docker/wps-linux/poc/probe-server"]
 
 [workspace.package]
 version = "0.15.0"

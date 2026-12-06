@@ -1242,11 +1242,11 @@ namespace WordGit
                 Environment.SetEnvironmentVariable("WORDGIT_LANGUAGE", savedEnvLang);
             }
 
-            // Both ribbons are generated from ui/ribbon.json: same tab, groups, sizes, tooltips and buttons in the same order.
+            // Both ribbons are generated from shared/ribbon.json: same tab, groups, sizes, tooltips and buttons in the same order.
             var word = new System.Xml.XmlDocument();
             word.LoadXml(RibbonView.Markup());
             var wps = new System.Xml.XmlDocument();
-            wps.Load(Path.Combine(repoRoot, "addin-wps", "ribbon.xml"));
+            wps.Load(Path.Combine(repoRoot, "addins", "wps", "ribbon.xml"));
             Func<System.Xml.XmlDocument, bool, string[]> ids = (document, dynamicText) => document.SelectNodes("//*[@id]").Cast<System.Xml.XmlElement>()
                 .Select(node =>
                 {

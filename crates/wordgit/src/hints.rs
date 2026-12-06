@@ -87,8 +87,8 @@ const RULES: &[(&str, &[&str])] = &[
 
 /// Kernel and add-in text of every language, in the order of [`i18n::LANGUAGES`].
 const CATALOGUES: &[[&str; 2]] = &[
-    [include_str!("../../../i18n/zh-CN/kernel.json"), include_str!("../../../i18n/zh-CN/ui.json")],
-    [include_str!("../../../i18n/en/kernel.json"), include_str!("../../../i18n/en/ui.json")],
+    [include_str!("../../../shared/i18n/zh-CN/kernel.json"), include_str!("../../../shared/i18n/zh-CN/ui.json")],
+    [include_str!("../../../shared/i18n/en/kernel.json"), include_str!("../../../shared/i18n/en/ui.json")],
 ];
 
 /// Shorter translated parts are too generic to identify a message.

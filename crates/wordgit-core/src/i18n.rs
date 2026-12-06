@@ -1,7 +1,7 @@
 //! Kernel text in several languages.
 //!
-//! Every user-facing string of the kernel lives in `i18n/<language>/kernel.json` at the repository
-//! root, embedded at build time; `i18n/zh-CN` is the base language and every other folder has the
+//! Every user-facing string of the kernel lives in `shared/i18n/<language>/kernel.json` in the repository,
+//! embedded at build time; `shared/i18n/zh-CN` is the base language and every other folder has the
 //! same keys and `{name}` placeholders (`node scripts/generate-ui.js --check` and the tests below
 //! verify this). Code refers to text by key with [`t!`](crate::t):
 //!
@@ -19,10 +19,10 @@ use std::fmt::{Display, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-/// Language folders, base language first. Keep in step with the `i18n/` folders.
+/// Language folders, base language first. Keep in step with the `shared/i18n/` folders.
 pub const LANGUAGES: &[&str] = &["zh-CN", "en"];
 
-const SOURCES: &[&str] = &[include_str!("../../../i18n/zh-CN/kernel.json"), include_str!("../../../i18n/en/kernel.json")];
+const SOURCES: &[&str] = &[include_str!("../../../shared/i18n/zh-CN/kernel.json"), include_str!("../../../shared/i18n/en/kernel.json")];
 
 static CURRENT: AtomicUsize = AtomicUsize::new(usize::MAX);
 

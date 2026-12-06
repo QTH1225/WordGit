@@ -15,7 +15,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 payload="$scratch/$name"
 mkdir -p -- "$payload/docs" "$output"
 install -m 755 -- "$kernel" "$payload/wordgit"
-cp -R -- "$root/addin-wps" "$payload/addin-wps"
+cp -R -- "$root/addins/wps" "$payload/addin-wps"
 cp -- "$root/LICENSE" "$root/README.md" "$root/README.en.md" "$payload/"
 cp -- "$root/docs/"{WPS,USAGE,DEVELOPMENT,RELEASING,INSTALL-DISCLAIMER,INSTALL-DISCLAIMER.en}.md "$payload/docs/"
 cp -R -- "$root/docs/assets" "$payload/docs/"

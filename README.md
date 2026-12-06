@@ -204,36 +204,36 @@ WordGit/
 ├─ crates/
 │  ├─ wordgit-core/     版本历史内核：分块快照、分支、返稿合并、远程同步与崩溃恢复
 │  └─ wordgit/          本地服务 wordgit.exe：HTTP 接口、安装与命令行
-├─ src/                 Word 界面插件、侧栏，以及 Word 原生对比与修订合并
-├─ addin-wps/           WPS 文字 JS 加载项
-├─ ui/                  功能区结构的唯一定义（Word 与 WPS 共用）
-├─ i18n/                按语言管理的界面与内核文字（zh-CN、en）
-├─ packaging/           独立安装程序及其界面验证
+├─ addins/
+│  ├─ word/             Word .NET COM 插件、侧栏，以及原生对比与修订合并
+│  ├─ wps/              WPS 文字 JS 加载项（Win / Linux / macOS）
+│  └─ installer/        Windows 独立安装程序及其界面验证
+├─ shared/              功能区唯一定义（ribbon.json）与多语言资源（i18n/zh-CN、en）
 ├─ tests/               内核联调、界面、侧栏首帧和安装测试
 ├─ docs/
 │  ├─ assets/           README 图片资源
 │  ├─ USAGE.md          完整使用流程
 │  ├─ DEVELOPMENT.md    构建、测试和开发说明
 │  ├─ WPS.md            WPS 文字加载项说明
+│  ├─ MACOS.md          macOS 安装与使用说明
 │  └─ RELEASING.md      打包、发布与验证记录
 ├─ website/             官方网站与在线使用手册（VitePress，自动部署至 GitHub Pages）
-├─ .github/             CI、CodeQL、Pages 自动部署、PR 与 Issue 模板
+├─ docker/              Linux 开发容器与 WPS 端到端测试环境
+├─ .github/             CI、CodeQL、Pages 自动部署、CONTRIBUTING 与 PR/Issue 模板
 ├─ scripts/
-│  ├─ build.ps1          编译内核与界面插件并运行测试
-│  ├─ package.ps1        打包 Windows EXE 和 ZIP
-│  ├─ install.ps1        安装、升级和卸载
-│  ├─ Install.cmd、Check.cmd、Uninstall.cmd
-│  └─ Linux 打包、发布说明生成和 GitHub 发布脚本
-├─ bin/                 编译与测试输出（生成）
-├─ dist/                发布包（生成）
-├─ Cargo.toml、Cargo.lock
-├─ README.md
+│  ├─ build.ps1         编译内核与界面插件并运行测试
+│  ├─ package.ps1       打包 Windows EXE 和 ZIP
+│  ├─ install.ps1       安装、升级和卸载
+│  ├─ toolchains/       固定 Node / Python / MinGit 版本配置
+│  └─ Linux / macOS 打包、发布说明生成和 GitHub 发布脚本
+├─ Cargo.toml、Cargo.lock、rust-toolchain.toml
+├─ README.md、README.en.md、CHANGELOG.md
 └─ LICENSE
 ```
 
 `crates/wordgit-core` 负责与 Git 仓库打交道的一切：分块快照、提交、分支、返稿合并、远程同步、存储整理和崩溃恢复；`crates/wordgit` 把它包装成本地 HTTP 服务（只监听 `127.0.0.1`，口令写在 `%LOCALAPPDATA%\WordGit\service.json`）。Word 与 WPS 的加载项都只是这个服务的客户端。
 
-`src/` 中的主要模块：
+`addins/word/` 中的主要模块：
 
 <details>
 <summary>查看 Word 加载项的源码模块</summary>
@@ -308,7 +308,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1 -T
 ## 贡献与反馈
 
 - **报告问题**时请附上 WordGit 版本、操作系统、Word 或 WPS 版本，以及复现步骤和报错。最方便的是在 **设置 → 更新与诊断** 中点击 **导出诊断包**，把生成的脱敏 `.zip` 一起附上（已去除用户目录、令牌、API Key 和远程地址中的登录信息，不含稿件内容）。与特定文档有关时，可附一份可共享的测试稿。 [提交 Issue](https://github.com/QTH1225/WordGit/issues/new/choose)
-- **提交改进**时可以补充功能、修复问题或改进文档。Pull Request 流程与开发约定请见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [开发说明](docs/DEVELOPMENT.md)。
+- **提交改进**时可以补充功能、修复问题或改进文档。Pull Request 流程与开发约定请见 [CONTRIBUTING.md](.github/CONTRIBUTING.md) 与 [开发说明](docs/DEVELOPMENT.md)。
 
 ## 许可证
 

@@ -17,8 +17,8 @@ def verify(tag: str, root: Path) -> tuple[str, str]:
         return (root / path).read_text(encoding="utf-8-sig")
 
     cargo_version = tomllib.loads(read("Cargo.toml"))["workspace"]["package"]["version"]
-    addin = read("src/AddIn.cs")
-    wps = re.search(r'WORDGIT_VERSION\s*=\s*"([^"]+)"', read("addin-wps/js/version.js"))
+    addin = read("addins/word/AddIn.cs")
+    wps = re.search(r'WORDGIT_VERSION\s*=\s*"([^"]+)"', read("addins/wps/js/version.js"))
     assembly = re.search(r'AssemblyInformationalVersion\("([^"]+)"\)', addin)
     if cargo_version != version or not wps or wps[1] != version or not assembly or assembly[1] != version:
         raise ValueError("Cargo, Word informational version, WPS and tag versions must match.")

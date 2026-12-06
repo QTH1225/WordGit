@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 namespace WordGit
 {
     // Renders the 20 unified WordGit Ribbon icons for Word's getImage callback as 32-bit
-    // premultiplied-alpha DIB IPictureDisp objects, matching addin-wps/images/*.svg while
+    // premultiplied-alpha DIB IPictureDisp objects, matching addins/wps/images/*.svg while
     // scaling crisply to the active monitor DPI and adapting to Office light/dark themes.
     internal static class RibbonIcons
     {

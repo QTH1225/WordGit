@@ -28,9 +28,9 @@ case "${1:-}" in
         step 'Generated ribbons and interface text are up to date'
         node scripts/generate-ui.js --check
         step 'WPS add-in scripts parse'
-        for f in addin-wps/js/*.js addin-wps/test/*.js; do node --check "$f"; done
+        for f in addins/wps/js/*.js addins/wps/test/*.js; do node --check "$f"; done
         step 'WPS update tests'
-        node addin-wps/test/updates.js
+        node addins/wps/test/updates.js
         step 'Clippy'
         cargo clippy --locked --workspace --all-targets -- -D warnings
         step 'Tests'

@@ -32,7 +32,7 @@ pub fn jsaddons_dir() -> PathBuf {
 pub fn bundled_addin() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let folder = exe.parent()?;
-    [folder.join("addin"), folder.join("addin-wps"), folder.join("../share/wordgit/addin"), folder.join("../../addin-wps")]
+    [folder.join("addin"), folder.join("addin-wps"), folder.join("../share/wordgit/addin"), folder.join("../../addins/wps"), folder.join("../../addin-wps")]
         .into_iter()
         .find(|candidate| candidate.join("ribbon.xml").is_file())
 }

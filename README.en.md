@@ -155,17 +155,19 @@ WordGit/
 ├─ crates/
 │  ├─ wordgit-core/     Version history core: chunked snapshots, branches, merge, remote sync & crash recovery
 │  └─ wordgit/          Local HTTP service wordgit.exe (127.0.0.1 only), installer & CLI
-├─ src/                 Microsoft Word .NET COM add-in, task panes, native compare & merge
-├─ addin-wps/           WPS Writer JS add-in (Windows / Linux / macOS)
-├─ ui/                  Single source of truth for Ribbon layout (shared by Word & WPS)
-├─ i18n/                Localized UI & kernel strings (zh-CN, en)
-├─ packaging/           Standalone Windows installer & smoke tests
+├─ addins/
+│  ├─ word/             Microsoft Word .NET COM add-in, task panes, native compare & merge
+│  ├─ wps/              WPS Writer JS add-in (Windows / Linux / macOS)
+│  └─ installer/        Standalone Windows installer & smoke tests
+├─ shared/              Single source of truth for Ribbon (`ribbon.json`) & i18n strings (`i18n/zh-CN`, `en`)
 ├─ tests/               Kernel, UI layout, task-pane first-frame & installer tests
 ├─ docs/                Assets, usage, WPS, macOS, development & release documentation
 ├─ website/             Official website & bilingual documentation (VitePress)
-├─ scripts/             Build, packaging, installation & UI generation scripts
-├─ Cargo.toml, Cargo.lock
-├─ README.md, README.en.md
+├─ docker/              Linux dev container & WPS end-to-end test harness
+├─ scripts/             Build, packaging, installation, UI generation & toolchain pins (`toolchains/`)
+├─ .github/             CI, CodeQL, Pages deployment, CONTRIBUTING.md & issue/PR templates
+├─ Cargo.toml, Cargo.lock, rust-toolchain.toml
+├─ README.md, README.en.md, CHANGELOG.md
 └─ LICENSE
 ```
 
@@ -200,7 +202,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1 -T
 ## Contributing & Feedback
 
 - **Bug reports**: Please include your WordGit version, OS, Word/WPS version, steps to reproduce, and the redacted `.zip` exported via **Settings → Updates & Diagnostics → Export Diagnostics** (contains no document content, tokens, or API keys). [Open an Issue](https://github.com/QTH1225/WordGit/issues/new/choose)
-- **Pull requests**: Contributions to features, fixes, translations, and docs are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+- **Pull requests**: Contributions to features, fixes, translations, and docs are welcome. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## License
 

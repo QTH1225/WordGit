@@ -62,7 +62,7 @@ import { withBase } from 'vitepress'
       <p class="wg-contributor-bio">macOS WPS 服务生命周期、沙盒加载项适配与通用打包发布流程</p>
     </div>
   </a>
-  <a class="wg-contributor-card wg-contributor-join" href="https://github.com/QTH1225/WordGit/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">
+  <a class="wg-contributor-card wg-contributor-join" href="https://github.com/QTH1225/WordGit/blob/main/.github/CONTRIBUTING.md" target="_blank" rel="noopener">
     <span class="wg-contributor-avatar wg-contributor-avatar--join" aria-hidden="true">+</span>
     <div class="wg-contributor-body">
       <div class="wg-contributor-head">
@@ -89,5 +89,5 @@ WordGit 是完全免费且开源的项目。如果它帮你节省了改稿、回
 
 ## 贡献指南与开源许可
 
-- **参与贡献**：具体开发规范、提交流程与测试清单请见仓库中的 [CONTRIBUTING.md](https://github.com/QTH1225/WordGit/blob/main/CONTRIBUTING.md)。
+- **参与贡献**：具体开发规范、提交流程与测试清单请见仓库中的 [CONTRIBUTING.md](https://github.com/QTH1225/WordGit/blob/main/.github/CONTRIBUTING.md)。
 - **开源许可**：WordGit 采用 `GPL-3.0-only` 协议开源，完整条款见仓库根目录 [LICENSE](https://github.com/QTH1225/WordGit/blob/main/LICENSE) 与 [免责声明与开源许可](/reference/disclaimer)。

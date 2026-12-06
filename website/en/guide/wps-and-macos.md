@@ -38,7 +38,7 @@ To use a custom history repository folder on first install:
 
 ```sh
 cargo build --release -p wordgit
-./target/release/wordgit install --addin addin-wps
+./target/release/wordgit install --addin addins/wps
 ```
 
 The install script automatically:

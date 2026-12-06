@@ -51,7 +51,7 @@
 cargo build --locked --release -p wordgit
 
 # 2. 直接安装到本机 WPS
-./target/release/wordgit install --addin addin-wps
+./target/release/wordgit install --addin addins/wps
 
 # 或生成可分发的 macOS 发布包（输出到 dist/）
 bash scripts/package-macos.sh target/release/wordgit dist

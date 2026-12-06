@@ -1,5 +1,5 @@
 {
-  "$comment": "Word（src/UiText.g.cs）与 WPS（addin-wps/js/strings.js）的界面文字（含功能区 ribbon.*），以本文件（zh-CN）为基准，其他语言目录（如 i18n/en/ui.json）必须有相同的键与占位符。键为 分组.名称；{0}、{1} 为占位符。改动后运行 node scripts/generate-ui.js。内核文字在 i18n/<语言>/kernel.json。",
+  "$comment": "Word（addins/word/UiText.g.cs）与 WPS（addins/wps/js/strings.js）的界面文字（含功能区 ribbon.*），以本文件（zh-CN）为基准，其他语言目录（如 shared/i18n/en/ui.json）必须有相同的键与占位符。键为 分组.名称；{0}、{1} 为占位符。改动后运行 node scripts/generate-ui.js。内核文字在 shared/i18n/<语言>/kernel.json。",
   "$dynamic": ["revision.added", "revision.deleted", "revision.format", "revision.field", "revision.conflict", "revision.replaced",
     "revision.movedFrom", "revision.movedTo", "revision.cellAdded", "revision.cellDeleted", "revision.cellChanged"],
   "common.cancel": "取消",
