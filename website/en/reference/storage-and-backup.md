@@ -8,7 +8,7 @@ WordGit stores version history separately from your working documents. Your docu
 | --- | --- |
 | `%LOCALAPPDATA%\WordGit\app` | The UI add-ins, the Rust core engine `wordgit.exe` and the setup / maintenance program |
 | `%LOCALAPPDATA%\WordGit\service.json` | The port the core engine is currently listening on and its access token; the add-ins use it to connect (deleted on exit) |
-| `%LOCALAPPDATA%\WordGit\settings.json` | Settings shared by Word and WPS: interface language, commit author, uncommitted-work reminder, AI summary (API key stored encrypted) and beta update notifications |
+| `%LOCALAPPDATA%\WordGit\settings.json` | Settings shared by Word and WPS: interface language, light/dark theme, startup side panes, commit author, uncommitted-work reminder, AI summary (API key stored encrypted) and update options |
 | `<data folder>\repositories` | The Git history repositories of all documents and projects. By default the data folder is the same as the runtime folder |
 | `%LOCALAPPDATA%\WordGit\sessions` | Temporary files for previews, comparisons and merge reviews; leftovers older than one day are cleaned up automatically |
 | `%LOCALAPPDATA%\WordGit\logs` | The error log `wordgit.log` (rotated automatically above 1 MB; the user home folder is automatically redacted to `%USERPROFILE%`) |
@@ -19,9 +19,12 @@ WordGit stores version history separately from your working documents. Your docu
 - **macOS**: `~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit`
 :::
 
-### Changing the History Data Folder
+### Changing the History Data Folder & Clearing Cache
 
-In Word or WPS, click **WordGit → Settings → Storage** to see the current location or move it to another drive (for example a roomier `D:\WordGitData`). WordGit copies and verifies the whole history before switching to the new location; Word and WPS automatically share the new setting. Review drafts currently open in `sessions` and `settings.json` stay in the original runtime folder.
+In Word or WPS, click **WordGit → Settings → Storage & Maintenance** to:
+
+- Inspect the current data folder, open it directly in File Explorer (**Open Folder**), or move it to another drive (for example a roomier `D:\WordGitData`). WordGit copies and verifies the whole history before switching to the new location; Word and WPS automatically share the new setting. Review drafts currently open in `sessions` and `settings.json` stay in the original runtime folder;
+- View **live disk usage** across repositories, sessions and logs, and click **Clear Cache** to safely remove temporary preview and comparison files without ever touching version history or active merge drafts.
 
 ## How Paths Are Associated
 

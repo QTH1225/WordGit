@@ -18,7 +18,7 @@ hero:
 <section class="wg-home-section">
   <div class="wg-section-head">
     <h2>Interactive ribbon tour</h2>
-    <p>Click any button to see what each of the 20 features in 6 groups is for and when to use it.</p>
+    <p>Click any button to see what each of the 19 features in 6 groups is for and when to use it.</p>
   </div>
   <RibbonShowcase compact />
 </section>

@@ -13,6 +13,7 @@ namespace WordGit
         internal string AuthorName = "", AuthorEmail = "";
         internal string AiBaseUrl = "", AiModel = "", AiStyle = "detailed", AiLanguage = "auto", AiExtraPrompt = "";
         internal bool HasApiKey, BetaUpdates, AutoCheckUpdates = true, ReminderEnabled = true;
+        internal bool AutoOpenWorkspace, AutoOpenHistory;
         internal int ReminderMinutes = 60, MinReminderMinutes = 5, MaxReminderMinutes = 1440;
         // "dpapi" on Windows: the kernel encrypts the key for the current Windows user.
         internal string SecretProtection = "dpapi";
@@ -24,6 +25,7 @@ namespace WordGit
             var ai = Json.Object(value, "ai");
             var updates = Json.Object(value, "updates");
             var reminder = Json.Object(value, "reminder");
+            var panes = Json.Object(value, "panes");
             var autoCheck = updates == null || !updates.ContainsKey("autoCheck") || Json.Bool(updates, "autoCheck");
             return new AppSettings
             {
@@ -42,6 +44,8 @@ namespace WordGit
                 BetaUpdates = Json.Bool(updates, "beta"),
                 AutoCheckUpdates = autoCheck,
                 ReminderEnabled = Json.Bool(reminder, "enabled"),
+                AutoOpenWorkspace = Json.Bool(panes, "autoOpenWorkspace"),
+                AutoOpenHistory = Json.Bool(panes, "autoOpenHistory"),
                 ReminderMinutes = Json.Int(reminder, "minutes"),
                 MinReminderMinutes = Math.Max(1, Json.Int(reminder, "minMinutes")),
                 MaxReminderMinutes = Math.Max(1, Json.Int(reminder, "maxMinutes")),
@@ -179,13 +183,47 @@ namespace WordGit
         {
             try
             {
-                var file = System.IO.Path.Combine(ServiceClient.Root, "settings.json");
-                if (!System.IO.File.Exists(file)) return;
-                var value = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(System.IO.File.ReadAllText(file)) as Dictionary<string, object>;
+                var value = ReadSettingsJson(System.IO.Path.Combine(ServiceClient.Root, "settings.json"));
                 var theme = Json.String(value, "theme");
                 if (!String.IsNullOrEmpty(theme)) PaneTheme.Preference = theme;
             }
             catch (Exception) { }
+        }
+
+        // Reads startup auto-open pane preferences from cached settings or directly from settings.json.
+        internal static void ReadStartupPanes(out bool workspace, out bool history)
+        {
+            AppSettings snapshot;
+            lock (Gate) snapshot = cached;
+            if (snapshot != null)
+            {
+                workspace = snapshot.AutoOpenWorkspace;
+                history = snapshot.AutoOpenHistory;
+                return;
+            }
+            ReadStartupPanesFromFile(System.IO.Path.Combine(ServiceClient.Root, "settings.json"), out workspace, out history);
+        }
+
+        internal static void ReadStartupPanesFromFile(string file, out bool workspace, out bool history)
+        {
+            workspace = false;
+            history = false;
+            try
+            {
+                var value = ReadSettingsJson(file);
+                var panes = Json.Object(value, "panes");
+                if (panes == null) return;
+                workspace = Json.Bool(panes, "autoOpenWorkspace");
+                history = Json.Bool(panes, "autoOpenHistory");
+            }
+            catch (Exception) { }
+        }
+
+        private static Dictionary<string, object> ReadSettingsJson(string file)
+        {
+            if (String.IsNullOrEmpty(file) || !System.IO.File.Exists(file)) return null;
+            return new System.Web.Script.Serialization.JavaScriptSerializer()
+                .DeserializeObject(System.IO.File.ReadAllText(file)) as Dictionary<string, object>;
         }
 
         private static AppSettings Remember(AppSettings settings)

@@ -30,7 +30,7 @@ When you've finished a rewrite on one branch (such as `journal-v2`) and want to 
 1. Switch back to the target branch (such as `main`) first and make sure your current changes are committed.
 2. Click **Merge Branch** and choose the source branch to merge in.
 3. The add-in finds the common ancestor of the two branches and uses the native compare-and-merge engine of Word / WPS to produce a separate **review draft with tracked changes**.
-4. Go through the changes one by one in the right-hand **Commits & Review** pane, clicking **Accept** or **Reject**.
+4. Go through the changes one by one in the right-hand **Commit Graph** pane, clicking **Accept** or **Reject**.
 5. Once everything is confirmed, click **Finish Merge** to write the final result back to the working document and create a standard Git merge commit with two parents.
 
 ::: tip Safeguards

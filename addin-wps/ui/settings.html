@@ -216,6 +216,11 @@
                         </select>
                     </div>
 
+                    <h4 data-text="settings.startupPanesHeading"></h4>
+                    <label class="check"><input type="checkbox" id="autoOpenWorkspace"> <span data-text="settings.autoOpenWorkspace"></span></label>
+                    <label class="check"><input type="checkbox" id="autoOpenHistory"> <span data-text="settings.autoOpenHistory"></span></label>
+                    <p class="hint" data-text="settings.startupPanesNote"></p>
+
                     <h4 data-text="settings.authorHeading"></h4>
                     <div class="field">
                         <label for="authorName" data-text="settings.authorName"></label>
@@ -536,6 +541,9 @@
             if (language.selectedIndex < 0) language.value = "auto";
             themeSelect.value = current.theme || "auto";
             if (themeSelect.selectedIndex < 0) themeSelect.value = "auto";
+            var panes = current.panes || {};
+            $("autoOpenWorkspace").checked = !!panes.autoOpenWorkspace;
+            $("autoOpenHistory").checked = !!panes.autoOpenHistory;
             var author = current.author || {};
             $("authorName").value = author.name || "";
             $("authorEmail").value = author.email || "";
@@ -575,6 +583,10 @@
             var patch = {
                 language: language.value,
                 theme: themeSelect.value,
+                panes: {
+                    autoOpenWorkspace: $("autoOpenWorkspace").checked,
+                    autoOpenHistory: $("autoOpenHistory").checked
+                },
                 author: { name: $("authorName").value.trim(), email: email },
                 reminder: { enabled: $("reminderEnabled").checked, minutes: isFinite(minutes) ? minutes : 0 },
                 ai: ai,

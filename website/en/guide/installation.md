@@ -46,18 +46,19 @@ Every release includes `SHA256SUMS.txt` (Linux and macOS packages also come with
 
 ### Option 1: The graphical installer `Setup.exe` (recommended)
 
-The setup wizard itself is currently in Chinese, so its buttons are given below with their Chinese labels; the add-in interface in Word and WPS is available in English.
+The setup wizard supports both **English and Simplified Chinese** (auto-detecting your Windows display language by default, with a live language switcher in the top-right corner).
 
 1. **Save your documents and fully exit the editors**: save every open document and close all Microsoft Word and WPS Writer windows (the installer checks for a background `WINWORD.EXE` and visible `wps` windows to avoid file-lock conflicts from hot replacement).
 2. **Launch the setup & maintenance wizard**: double-click the downloaded `WordGit-<version>-Setup.exe`.
+   - Use the **language selector** in the top-right corner (**Follow System / 简体中文 / English**) at any time to switch the installer and disclaimer language live; your selection is also saved as WordGit's initial add-in language;
    - On startup it runs a SHA-256 integrity self-check on all embedded components and scans for your Word bitness, Git and .NET;
-   - If you have just installed a missing dependency, click **Check Environment** (检查环境) in the window to rescan immediately.
+   - If you have just installed a missing dependency, click **Check Environment** in the window to rescan immediately.
 3. **Choose a history data folder if needed (optional)**:
    - The default path is `%LOCALAPPDATA%\WordGit`, which holds the Git history repositories (`repositories`) for all your documents and projects;
-   - If space on drive C is limited, click **Browse…** (浏览…) and pick a roomier local drive such as `D:\WordGitData` (never choose a cloud-sync folder). If you change the path during an upgrade, the installer copies, verifies and seamlessly migrates all existing history.
+   - If space on drive C is limited, click **Browse…** and pick a roomier local drive such as `D:\WordGitData` (never choose a cloud-sync folder). If you change the path during an upgrade, the installer copies, verifies and seamlessly migrates all existing history.
 4. **Accept the disclaimer and install**:
-   - Click **Install / Update** (安装 / 更新), read the [add-in disclaimer](/en/reference/disclaimer) that pops up, tick **I agree** (我同意) and click **Continue Installation** (继续安装);
-   - When the progress log shows **"Installation complete"** (安装完成), close the installer window.
+   - Click **Install / Update**, read the [add-in disclaimer](/en/reference/disclaimer) that pops up, tick **I agree** and click **Continue Installation**;
+   - When the progress log shows **"Installation complete"**, close the installer window.
 5. **Open your editor**: start Microsoft Word or WPS Writer. When the **WordGit** tab appears at the top, the add-in is loaded and ready.
 
 ### Option 2: The `windows.zip` archive
@@ -97,7 +98,7 @@ WordGit follows a minimal-footprint principle: it writes nothing to system folde
 | Registry key path | Purpose |
 | --- | --- |
 | `Software\Classes\CLSID\{C5707F76-F46F-4A11-800B-18E7D98377D3}` and `WordGit.Connect` | Main Word add-in entry point and ribbon callback binding |
-| `Software\Classes\CLSID\{F55EC3C1-B725-4ED8-9CA6-ED51D07C3361}` and `WordGit.HistoryPane` | The right-hand "Commits & Review" task pane control |
+| `Software\Classes\CLSID\{F55EC3C1-B725-4ED8-9CA6-ED51D07C3361}` and `WordGit.HistoryPane` | The right-hand "Commit Graph" task pane control |
 | `Software\Classes\CLSID\{0A5CA3F1-133A-4E74-9498-50CD373364BE}` and `WordGit.WorkspacePane` | The left-hand "Project" file-tree task pane control |
 | `Software\Microsoft\Office\Word\Addins\WordGit.Connect` | Registers the add-in to load automatically when Word starts (`LoadBehavior = 3`) |
 | `Software\Microsoft\Windows\CurrentVersion\Uninstall\WordGit` | Standard uninstall entry under Windows "Settings → Installed apps" |
@@ -146,10 +147,10 @@ For more cross-platform details and CLI usage, see [WPS Writer (Windows / Linux 
 
 After installation, open any local `.docx` document and check the following:
 
-1. **Ribbon tab**: a **WordGit** tab appears in the menu bar with 6 groups (Commit & Review, Branches, Past Versions, Project, Collaboration, Settings & About) and 20 icon buttons in total;
-2. **Core engine connectivity**: click the **WordGit 0.14.0** (About) version button at the far right to open the About window, then click **Copy Diagnostics** or look at the Git status; it should show the current core engine and Git versions.
+1. **Ribbon tab**: a **WordGit** tab appears in the menu bar with 6 groups (Commit & Review, Branches, Past Versions, Project, Collaboration, WordGit) and 19 icon buttons in total;
+2. **Core engine connectivity**: click **Settings → Updates & Diagnostics** at the far right; it should show the current core engine and Git versions, along with **Copy Diagnostics** and **Export Diagnostics**.
 
-The interface language follows the system by default (Chinese on a Chinese system, English otherwise). You can switch to English or 简体中文 under **Settings → General & Author**; the ribbon fully changes after you restart the editor.
+The interface language follows the system by default (Chinese on a Chinese system, English otherwise). You can switch to English or 简体中文 under **Settings → General & Appearance** — in Word, the ribbon, side panes and dialogs switch **immediately** upon saving (in WPS, the top ribbon updates after restarting WPS). You can also pick your light/dark theme and choose whether to auto-open Project Panel or Commit Graph on startup on the same page.
 
 ::: warning Don't see the WordGit tab?
 **Do not** click "Add" in Word's "COM Add-ins" dialog to pick the `.dll` file manually (.NET COM components rely on registry entries rather than loading the DLL directly). If the tab is hidden, has been disabled automatically by Word's crash protection, or is blocked by an enterprise signing policy, follow [Diagnostics, Error Codes & FAQ — Don't see the WordGit tab](/en/reference/troubleshooting#no-wordgit-tab) step by step to restore it.
@@ -164,7 +165,7 @@ The interface language follows the system by default (Chinese on a Chinese syste
 WordGit has a built-in, non-blocking GitHub Release update checker:
 
 - **Automatic reminders**: after you start the editor and open the WordGit ribbon, it quietly queries the latest stable release in the background; when a new version is found, it shows the changelog with a button that takes you straight to the download, or you can choose **Remind Me Later** or **Skip This Version**;
-- **Manual checks and the Beta channel**: turn on **Notify me about beta releases** under **Settings → Updates & Diagnostics** to try `-beta.*` previews as soon as they are out; click the **WordGit version** button on the right of the ribbon to open "About WordGit" and click **Check for Updates** to fetch the latest release package right away.
+- **Manual checks and the Beta channel**: under **Settings → Updates & Diagnostics**, toggle **Check for updates automatically at startup**, turn on **Notify me about beta releases** to try `-beta.*` previews, or click **Check for Updates** at any time to fetch the latest release package right away.
 
 ### Upgrading, disabling and uninstalling at a glance
 

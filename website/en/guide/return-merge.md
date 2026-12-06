@@ -25,7 +25,7 @@ Version sent for review A ─── your local edits B ─── merge confirmed
    - If you don't want to merge yet, click **Save as Branch Only** to archive the original returned draft in the history repository for now.
 5. **Generate and review the merged draft with tracked changes**:
    - Click **Create Merged Draft**. WordGit generates a merged draft with tracked changes and full context in the background (saved in the `sessions` folder);
-   - Go through the items in order in the right-hand **Commits & Review** pane, clicking **Accept** or **Reject**;
+   - Go through the items in order in the right-hand **Commit Graph** pane, clicking **Accept** or **Reject**;
    - If there's a lot to review, you can shut down your computer or restart Word and simply reopen the review draft to continue.
 6. **Finish the merge**:
    - Once all tracked changes and comments are handled, click **Finish Merge** to atomically write the final draft back to the original file and record the merge commit.

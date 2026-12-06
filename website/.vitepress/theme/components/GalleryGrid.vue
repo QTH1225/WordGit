@@ -16,7 +16,7 @@ const shotsZh: Shot[] = [
     id: 'word-overview',
     title: '完整 Word 编辑器全景',
     tag: '功能区 · 双侧栏 · 正文同框',
-    caption: '顶部 20 按钮 WordGit 功能区、左侧项目目录树、中间带批注修订的论文正文与右侧提交图无缝同框。',
+    caption: '顶部 19 按钮 WordGit 功能区、左侧项目目录树、中间带批注修订的论文正文与右侧提交图无缝同框。',
     file: 'word-overview.png',
   },
   {
@@ -68,6 +68,13 @@ const shotsZh: Shot[] = [
     caption: '填写仓库地址与分支，快速连接 GitHub、Gitee 或自建 Gitea / GitLab 进行协作。',
     file: 'link-repository-dialog.png',
   },
+  {
+    id: 'settings-dialog',
+    title: '统一设置中心',
+    tag: '外观主题 · 启动侧栏 · 诊断维护',
+    caption: '5 页统一设置中心（Word 与 WPS 共用）：实时切换中英文与深浅色主题、独立设置启动默认展开项目侧栏或提交图，集中管理 AI 摘要、缓存清理、更新与诊断。',
+    file: 'settings-dialog.png',
+  },
 ]
 
 const shotsEn: Record<string, Pick<Shot, 'title' | 'tag' | 'caption'>> = {
@@ -75,7 +82,7 @@ const shotsEn: Record<string, Pick<Shot, 'title' | 'tag' | 'caption'>> = {
     title: 'The full Word editor',
     tag: 'Ribbon · two side panes · document',
     caption:
-      'The 20-button WordGit ribbon, the project folder tree on the left, a thesis with comments and tracked changes in the middle and the commit graph on the right, all in one window.',
+      'The 19-button WordGit ribbon, the project folder tree on the left, a thesis with comments and tracked changes in the middle and the commit graph on the right, all in one window.',
   },
   'commit-graph': {
     title: 'Commit graph & remote sync',
@@ -118,6 +125,12 @@ const shotsEn: Record<string, Pick<Shot, 'title' | 'tag' | 'caption'>> = {
     tag: 'GitHub / Gitee / self-hosted',
     caption:
       'Enter a repository URL and branch to connect to GitHub, Gitee or a self-hosted Gitea / GitLab for collaboration.',
+  },
+  'settings-dialog': {
+    title: 'Unified Settings Center',
+    tag: 'Theme · startup panes · diagnostics',
+    caption:
+      '5-page settings center shared by Word and WPS: live language & light/dark theme switching, independent startup auto-open options for Project Panel and Commit Graph, plus AI summary, cache cleanup, updates and diagnostics.',
   },
 }
 
@@ -336,7 +349,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   background: var(--wg-card-bg);
   overflow: hidden;
   min-width: 0;
-  height: 536px;
+  height: 576px;
 }
 
 .wg-stage-bar {

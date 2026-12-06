@@ -92,13 +92,13 @@ The installer automatically deploys the add-in and core engine into WPS's App Sa
 | Linux | `~/.local/share/WordGit` |
 | macOS | `~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit` (inside the WPS sandbox container, so WPS has permission to open previews and merged drafts) |
 
-On every platform you can view or relocate the `repositories` history repositories under **WordGit → Settings → Storage**; `sessions`, `logs`, `service.json` and `settings.json` (the shared settings) stay in the runtime folder. You can also set the runtime folder with the environment variable `WORDGIT_HOME` and the Git path with `WORDGIT_GIT`.
+On every platform you can inspect disk usage, clear temporary cache, or relocate the `repositories` history repositories under **WordGit → Settings → Storage & Maintenance**; `sessions`, `logs`, `service.json` and `settings.json` (the shared settings) stay in the runtime folder. You can also set the runtime folder with the environment variable `WORDGIT_HOME` and the Git path with `WORDGIT_GIT`.
 
 ## Settings shared with the Word version
 
-The WPS **Settings** window has the same pages as in Word (General & Author, AI Summary, Storage, Updates & Diagnostics). Settings are stored by the WordGit kernel, so Word and WPS on the same computer share them. The AI Summary API key is encrypted by the kernel (DPAPI bound to the current user on Windows; a settings file readable only by the current user on Linux / macOS), and the WPS add-in no longer stores the key in plain text. AI settings and the beta option saved by older WPS versions are migrated automatically.
+The WPS **Settings** window mirrors Word's 5-page Settings Center (**General & Appearance**, **AI Summary**, **Storage & Maintenance**, **Updates & Diagnostics**, **About WordGit**), including live light/dark theme sync and startup auto-open side pane checkboxes. Settings are stored by the WordGit kernel, so Word and WPS on the same computer share them. The AI Summary API key is encrypted by the kernel (DPAPI bound to the current user on Windows; a settings file readable only by the current user on Linux / macOS), and the WPS add-in no longer stores the key in plain text. AI settings and the beta option saved by older WPS versions are migrated automatically.
 
-**Export Diagnostics** is available on the Updates & Diagnostics page of Settings and in the "About WordGit" window; if WPS cannot open the folder directly, it copies the package's path to the clipboard.
+**Export Diagnostics**, **Copy Diagnostics** and **Open Log Folder** all live under **Settings → Updates & Diagnostics**; if WPS cannot open the folder directly, it copies the package's path to the clipboard.
 
 ## Differences from the Word version
 

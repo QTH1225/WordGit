@@ -40,7 +40,7 @@ const groupsZh: RibbonGroup[] = [
         label: '提交图',
         size: 'large',
         tip: '在右侧查看批注、修订、分支和提交记录，预览或对比历史版本。',
-        scenario: '展开右侧「批注、修订与提交」主窗格：上半区集中跳转并接受/拒绝全篇修订，下半区可视化浏览提交树与远程同步状态。',
+        scenario: '展开右侧「提交图」主窗格：上半区集中跳转并接受/拒绝全篇批注与修订，下半区可视化浏览提交树、搜索或按里程碑筛选记录，并查看远程同步状态。',
         docLink: '/guide/commits-and-history#review-pane',
         docLabel: '右侧提交图窗格指南',
       },
@@ -232,27 +232,17 @@ const groupsZh: RibbonGroup[] = [
   },
   {
     id: 'info',
-    label: '设置与关于',
+    label: 'WordGit',
     buttons: [
-      {
-        id: 'about',
-        icon: 'about',
-        label: 'WordGit\n0.14.0',
-        size: 'large',
-        tip: '查看版本、检查正式/Beta 更新、导出脱敏诊断包、安装/修复 Git。',
-        scenario: '打开关于与维护中心：在线检查版本更新、一键导出自动脱敏的诊断包或复制诊断信息、打开日志目录或离线安装修复 Git。',
-        docLink: '/reference/troubleshooting',
-        docLabel: '诊断与版本更新',
-      },
       {
         id: 'settings',
         icon: 'settings',
         label: '设置',
         size: 'large',
-        tip: '界面语言、提交署名、AI 摘要、数据目录、更新渠道与诊断包，Word 与 WPS 共用一份设置。',
-        scenario: '首次使用时设置界面语言与提交署名；配置 AI 摘要（API Key 由内核加密保存）；C 盘空间紧张时在「存储与迁移」中把历史仓库迁到大容量分区；在「更新与诊断」中开启 Beta 提醒或导出诊断包。',
+        tip: '统一设置中心：界面语言与深浅色主题、启动默认侧栏、提交署名、AI 摘要、存储清理、检查更新、诊断包与关于信息。',
+        scenario: '集成 5 大设置页，Word 与 WPS 共用：在「常规与外观」即时切换语言/主题并分别设置是否启动默认展开项目侧栏与提交图；在「AI 摘要」配置模型、语言、附加提示词并测试连通；在「存储与维护」查看空间占用、清理缓存或迁移目录；在「更新与诊断」检查更新、修复 Git 与导出脱敏诊断包；在「关于 WordGit」查看版本与恢复默认设置。',
         docLink: '/reference/ribbon',
-        docLabel: '设置窗口说明',
+        docLabel: '设置中心与功能区说明',
       },
     ],
   },
@@ -267,7 +257,7 @@ const groupLabelsEn: Record<string, string> = {
   retrieve: 'Past Versions',
   workspace: 'Project',
   remote: 'Collaboration',
-  info: 'Settings & About',
+  info: 'WordGit',
 }
 
 const buttonsEn: Record<string, ButtonText> = {
@@ -282,7 +272,7 @@ const buttonsEn: Record<string, ButtonText> = {
     label: 'Commit\nGraph',
     tip: 'View comments, tracked changes, branches and commits on the right; preview or compare older versions.',
     scenario:
-      'Opens the "Comments, Revisions & Commits" pane: the top half lets you jump through and accept or reject every tracked change, the bottom half visualizes the commit tree and remote sync status.',
+      'Opens the "Commit Graph" pane on the right: the top section lets you jump through and accept or reject every comment and tracked change, while the bottom visualizes the commit tree with search, milestone filters and remote sync status.',
     docLabel: 'Commit graph pane guide',
   },
   review: {
@@ -397,19 +387,12 @@ const buttonsEn: Record<string, ButtonText> = {
       'On a new computer, or when a group member joins, enter the repository URL to bring back the full folder structure and every version in one step.',
     docLabel: 'Cloning a shared repository',
   },
-  about: {
-    label: 'WordGit\n0.14.0',
-    tip: 'See the version, check stable / Beta updates, export a redacted diagnostics package and install or repair Git.',
-    scenario:
-      'Opens the about & maintenance center: check for updates online, export an automatically redacted diagnostics package or copy diagnostics, open the log folder or install / repair Git offline.',
-    docLabel: 'Diagnostics & updates',
-  },
   settings: {
     label: 'Settings',
-    tip: 'Interface language, commit author, AI summary, data folder, update channel and diagnostics — one set of settings shared by Word and WPS.',
+    tip: 'Unified settings center: language & theme, startup side panes, commit author, AI summary, storage & cache cleanup, updates, diagnostics and about.',
     scenario:
-      'Pick the interface language and commit author on first use; set up the AI summary (the API key is encrypted by the kernel); move the history to a larger drive under Storage when drive C runs low; turn on Beta notices or export diagnostics under Updates & Diagnostics.',
-    docLabel: 'The Settings window',
+      'Brings 5 pages together for both Word and WPS: switch language & light/dark theme live and independently choose whether to auto-open Project Panel or Commit Graph on startup under General & Appearance; configure model, output language, extra prompt and connection test under AI Summary; check disk usage, clear cache or move storage under Storage & Maintenance; check updates, repair Git or export diagnostics under Updates & Diagnostics; view version info or reset defaults under About WordGit.',
+    docLabel: 'Settings Center & Ribbon',
   },
 }
 

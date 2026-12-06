@@ -43,7 +43,7 @@ wordgit version
 | `wordgit serve [--port N]` | Starts the local HTTP service in the foreground (listens on `127.0.0.1` only, default port `47821`, and writes a random auth token to `service.json`) |
 | `wordgit install [--addin <dir>] [--no-autostart]` | Deploys the WPS Writer JS add-in, registers autostart at login for the current user and starts the local service (with `--no-autostart`, the login autostart registration is skipped) |
 | `wordgit uninstall` | Stops the service and removes the WPS add-in and autostart configuration; **all history repositories and review drafts are kept** |
-| `wordgit data-directory [absolute-path]` | Without an argument, prints the current history data folder; with a new absolute path while the service is stopped, verifies and moves `repositories` (while the service is running, move it under **Settings → Storage** on the ribbon instead) |
+| `wordgit data-directory [absolute-path]` | Without an argument, prints the current history data folder; with a new absolute path while the service is stopped, verifies and moves `repositories` (while the service is running, move it under **Settings → Storage & Maintenance** on the ribbon instead) |
 | `wordgit git status` | Prints the Git path, version and source currently in use (system Git / bundled MinGit / `WORDGIT_GIT`), plus the status of the pinned bundled MinGit version |
 | `wordgit git install [--archive <file>] [--force]` | **Windows only**: if no Git 2.46+ is installed, automatically downloads a slim MinGit from a mirror in mainland China, verifies it and installs it; in offline environments use `--archive MinGit.zip` to install from a local archive; `--force` forces a reinstall of the bundled MinGit |
 

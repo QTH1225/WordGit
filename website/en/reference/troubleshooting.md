@@ -6,9 +6,9 @@ If you hit an error, the tab does not appear, or syncing misbehaves, work throug
 
 There are two ways to collect diagnostic information for an issue report; both are redacted automatically:
 
-- **Export Diagnostics** (recommended): click **Export Diagnostics** under **Settings → Updates & Diagnostics** on the ribbon, or in the "About WordGit" window, to create a `.zip` with versions, OS and Git environment, a settings summary and recent logs (kernel and add-in logs). User folders, user names, the service token, API keys, access tokens and sign-in details in remote URLs are removed, and **no document content is included**. Word then shows the file in File Explorer; if WPS cannot open the folder directly, it copies the path to the clipboard. Attach the `.zip` to a [GitHub Issue](https://github.com/QTH1225/WordGit/issues/new/choose). Packages are saved in the `diagnostics` folder of the runtime folder by default.
+- **Export Diagnostics** (recommended): click **Export Diagnostics** under **Settings → Updates & Diagnostics** to create a `.zip` with versions, OS and Git environment, a settings summary and recent logs (kernel and add-in logs). User folders, user names, the service token, API keys, access tokens and sign-in details in remote URLs are removed, and **no document content is included**. Word then shows the file in File Explorer; if WPS cannot open the folder directly, it copies the path to the clipboard. Attach the `.zip` to a [GitHub Issue](https://github.com/QTH1225/WordGit/issues/new/choose). Packages are saved in the `diagnostics` folder of the runtime folder by default.
 
-Click **WordGit 0.14.0** at the far right of the ribbon to open the "About WordGit" window, where you can also:
+On the same **Settings → Updates & Diagnostics** page, you can also:
 
 - **Copy Diagnostics**: automatically collects the add-in version, OS and process bitness, .NET version, host information, light/dark theme, Rust core engine connection status, data folder, AI summary configuration status and the last 30 lines of the error log. User names in paths, API keys (`sk-*`), `Bearer` tokens, `x-wordgit-token` and credentials in URLs are all **redacted automatically**, so you can paste the result straight into a GitHub Issue.
 - **Open Log Folder**: opens the `logs` folder so you can view `wordgit.log`.
@@ -19,7 +19,7 @@ Click **WordGit 0.14.0** at the far right of the ribbon to open the "About WordG
 | --- | --- |
 | **The add-in has been unchecked** | In Word, open **File → Options → Add-ins**, choose **COM Add-ins → Go** in the "Manage" box at the bottom, then check **WordGit → OK** |
 | **Disabled automatically by Word** (Word previously crashed or timed out while starting) | On the same page, choose **Disabled Items → Go** in the "Manage" box, select WordGit and click **Enable**, restart Word, then re-check it as described in the row above |
-| **Incomplete runtime environment** | Double-click `Check.cmd` in the ZIP package, or click **Check Environment** (检查环境) in the installer (which is in Chinese), to confirm that desktop Word and .NET Framework 4.8 are installed; install anything missing and rerun the installer. If downloading Git failed, use **About WordGit → Install / Repair Git** to download it again or pick a local MinGit archive |
+| **Incomplete runtime environment** | Double-click `Check.cmd` in the ZIP package, or click **Check Environment** in the installer, to confirm that desktop Word and .NET Framework 4.8 are installed; install anything missing and rerun the installer. If downloading Git failed, use **Settings → Updates & Diagnostics → Install / Repair Git** to download it again or pick a local MinGit archive |
 | **Your organization's computer enforces "Require Application Add-ins to be signed"** | The current open-source installer is not commercially code-signed. If a mandatory signing policy is enabled under **File → Options → Trust Center → Trust Center Settings → Add-ins**, ask your IT administrator to allow it |
 | **Word is running in Safe Mode** | If Word was started with `winword /safe`, Safe Mode skips all add-ins; start Word normally |
 | **Word was not fully closed during an upgrade** | Check Task Manager to make sure no `WINWORD.EXE` process is left, then run **Install / Update** (安装 / 更新) in the installer again |
@@ -44,7 +44,7 @@ WPS Writer users should check WordGit's status under **Tools → WPS Add-ins**; 
 
 1. Save your documents, fully close all Word / WPS windows and reopen the editor (the Word version tries to start the core engine automatically).
 2. Check whether local security software or a firewall is blocking `wordgit.exe` from listening on `127.0.0.1`.
-3. If it still fails, click **Export Diagnostics** (or **Copy Diagnostics**) in "About WordGit" and attach the result to a report in [GitHub Issues](https://github.com/QTH1225/WordGit/issues/new/choose).
+3. If it still fails, click **Export Diagnostics** (or **Copy Diagnostics**) under **Settings → Updates & Diagnostics** and attach the result to a report in [GitHub Issues](https://github.com/QTH1225/WordGit/issues/new/choose).
 
 ## Encrypted Documents Cannot Be Committed
 
@@ -58,9 +58,11 @@ A `.docx` protected with "Encrypt with Password" cannot be parsed or committed. 
 
 ## Interface Language and Settings
 
-- **The ribbon is still in the old language**: after you change the interface language under **Settings → General & Author**, dialogs opened afterwards use the new language right away, but the ribbon changes only after you restart Word / WPS.
-- **Wrong commit author**: the commit author is set under **Settings → General & Author** and applies only to new commits; existing commits keep their author. If the name is empty, the editor's user name is used.
-- **Don't want the uncommitted-work reminder**: turn it off under **Settings → General & Author**, or increase the number of minutes.
+- **The WPS top ribbon is still in the old language**: after changing the interface language under **Settings → General & Appearance**, Word updates its ribbon, side panes and dialogs **immediately**; in WPS, side panes and dialogs switch right away while the top ribbon updates after restarting WPS.
+- **Wrong commit author**: the commit author is set under **Settings → General & Appearance** and applies only to new commits; existing commits keep their author. If the name is empty, the editor's user name is used.
+- **Don't want the uncommitted-work reminder**: turn it off under **Settings → General & Appearance**, or increase the number of minutes.
+- **Auto-open side panes when launching Word / WPS**: enable **Project Panel** and/or **Commit Graph** independently under **Settings → General & Appearance → Startup side panes**.
+- **Reset preferences to defaults**: open **Settings → About WordGit** and click **Reset to Defaults** (documents and version history are never deleted).
 - **Do I need to re-enter my AI settings after upgrading?** No. AI settings and the beta option from older versions are migrated automatically. If you see "Could not read the WordGit settings", make sure the core engine is running first (see "Cannot Connect to the Local WordGit Core Engine" above).
 
 ---
@@ -73,7 +75,7 @@ The local WordGit core engine classifies every operational error semantically an
 | --- | --- | --- |
 | **File in use** (`file_locked`) | The File Explorer preview pane, an antivirus scan or another window has locked the `.docx` | Close the File Explorer preview pane and any other process holding the file, wait 2 seconds and retry |
 | **Cloud document or synced path** (`cloud_document`) | The document was opened from an `https://` cloud link, or an in-place replacement was attempted inside a live-synced OneDrive folder | Save the document to a purely local folder that is not cloud-synced; if you only need to look at an old version, use **Preview** or **Save Old Version** instead |
-| **Git engine missing** (`git_missing`) | No Git 2.46+ on this computer and the bundled MinGit has not been downloaded yet | Click **Download Automatically** in the prompt (Windows, via a mirror in mainland China), or import an offline `MinGit` archive under **About WordGit → Install / Repair Git**; on Linux / macOS install `git` with your system package manager |
+| **Git engine missing** (`git_missing`) | No Git 2.46+ on this computer and the bundled MinGit has not been downloaded yet | Click **Download Automatically** in the prompt (Windows, via a mirror in mainland China), or import an offline `MinGit` archive under **Settings → Updates & Diagnostics → Install / Repair Git**; on Linux / macOS install `git` with your system package manager |
 | **Remote authentication failed** (`auth_failed`) | The GitHub / Gitee token has expired, you lack write access to the repository, or no SSH public key is configured | For HTTPS, sign in again in the Git Credential Manager window that pops up; for SSH, run `ssh -T git@<host>` to check your key permissions |
 | **Sign-in wait timed out** (`login_timeout`) | A browser or credential sign-in window was opened but not confirmed within 15 minutes | Start the remote operation again and complete the authorization promptly in the browser or credential window that appears |
 | **Push rejected by the remote** (`push_rejected`) | A collaborator has already pushed new commits to the same branch | Click **Pull** first to bring in the remote updates (fast-forward or review merge), then click **Push** again |

@@ -296,4 +296,136 @@ namespace WordGit
         [DllImport("user32.dll")]
         private static extern bool IsWindow(IntPtr handle);
     }
+
+    // Opens the left Workspace pane and/or right Commit Graph pane once on Word startup when
+    // enabled in settings. Waits for the first visible non-session document window so both
+    // direct .docx launch and launch via Word's Start Screen work smoothly.
+    internal sealed class StartupPaneOpener : IDisposable
+    {
+        private readonly dynamic application;
+        private readonly Func<TaskPanes> panesProvider;
+        private readonly Func<WorkspaceController> workspaceProvider;
+        private readonly Action<object> showHistory;
+        private System.Windows.Forms.Timer timer;
+        private bool done;
+        private int seenWindowHandle;
+
+        internal StartupPaneOpener(object application, Func<TaskPanes> panesProvider,
+            Func<WorkspaceController> workspaceProvider, Action<object> showHistory)
+        {
+            this.application = application;
+            this.panesProvider = panesProvider;
+            this.workspaceProvider = workspaceProvider;
+            this.showHistory = showHistory;
+        }
+
+        internal void Begin()
+        {
+            if (done || application == null) return;
+            bool autoWorkspace, autoHistory;
+            SharedSettings.ReadStartupPanes(out autoWorkspace, out autoHistory);
+            if (!autoWorkspace && !autoHistory)
+            {
+                done = true;
+                return;
+            }
+            if (timer != null) return;
+            UiThread.EnsureContext();
+            timer = new System.Windows.Forms.Timer { Interval = 350 };
+            timer.Tick += OnTick;
+            timer.Start();
+        }
+
+        private void OnTick(object sender, EventArgs args)
+        {
+            if (done || application == null) { Stop(); return; }
+            var panes = panesProvider();
+            if (panes == null) return;
+
+            object activeWindow = null;
+            object activeDocument = null;
+            try
+            {
+                if ((int)application.Windows.Count == 0)
+                {
+                    if (timer != null && timer.Interval < 500) timer.Interval = 500;
+                    return;
+                }
+                activeWindow = (object)application.ActiveWindow;
+                if (activeWindow == null || !(bool)((dynamic)activeWindow).Visible) return;
+                var hwnd = (int)((dynamic)activeWindow).Hwnd;
+                if (hwnd == 0) return;
+                activeDocument = (object)((dynamic)activeWindow).Document;
+                if (activeDocument == null) return;
+                var path = (string)((dynamic)activeDocument).FullName;
+                if (String.IsNullOrEmpty(path) || AppPaths.IsSessionFile(path)) return;
+
+                // Wait one short UI cycle so a freshly opened window finishes painting before docking CTPs.
+                if (seenWindowHandle != hwnd)
+                {
+                    seenWindowHandle = hwnd;
+                    if (timer != null) timer.Interval = 250;
+                    return;
+                }
+
+                done = true;
+                Stop();
+                OpenConfiguredPanes(activeWindow, panes, hwnd);
+            }
+            catch (COMException)
+            {
+                // Word may be busy or showing a modal prompt (password/recovery/Start Screen); retry next tick.
+            }
+            catch (InvalidComObjectException)
+            {
+                done = true;
+                Stop();
+            }
+            catch (Exception error)
+            {
+                done = true;
+                Stop();
+                AppPaths.LogError("startup auto-open panes: " + error);
+            }
+            finally
+            {
+                WordDocuments.Release(activeDocument);
+                WordDocuments.Release(activeWindow);
+            }
+        }
+
+        private void OpenConfiguredPanes(object activeWindow, TaskPanes panes, int hwnd)
+        {
+            bool wantWorkspace, wantHistory;
+            SharedSettings.ReadStartupPanes(out wantWorkspace, out wantHistory);
+            var workspace = workspaceProvider();
+            if (wantWorkspace && workspace != null && !workspace.IsVisible)
+            {
+                try { workspace.ShowDefault(); }
+                catch (Exception error) { AppPaths.LogError("startup open workspace: " + error); }
+            }
+            if (wantHistory && showHistory != null && !panes.VisibleHistoryWidth(hwnd).HasValue)
+            {
+                try
+                {
+                    showHistory(activeWindow);
+                    if (workspace != null && workspace.IsVisible) workspace.CaptureHistoryWidth();
+                }
+                catch (Exception error) { AppPaths.LogError("startup open history: " + error); }
+            }
+        }
+
+        internal void Stop()
+        {
+            if (timer != null)
+            {
+                timer.Stop();
+                timer.Tick -= OnTick;
+                timer.Dispose();
+                timer = null;
+            }
+        }
+
+        public void Dispose() { Stop(); }
+    }
 }

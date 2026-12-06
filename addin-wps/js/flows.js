@@ -795,6 +795,9 @@
         if (settings) {
             WG.setLanguage(settings.effectiveLanguage || settings.language);
             WG.applyTheme(settings.theme);
+            var panes = settings.panes || {};
+            try { if (panes.autoOpenWorkspace) WG.showWorkspacePane(); } catch (e) { /* host not ready */ }
+            try { if (panes.autoOpenHistory) WG.showPane(); } catch (e) { /* host not ready */ }
         }
         await WG.settle(2500);
         await WG.showNotices();

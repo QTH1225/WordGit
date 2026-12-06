@@ -74,7 +74,7 @@ D:\Grant2027\
 ```
 
 1. The lead creates the project, uses **Link Repository** to connect it to the team's private Gitee / GitHub / intranet GitLab repository, and does the first **Push**;
-2. Members click **Clone Repository** to pull the whole folder structure to their computers in one step, and fill in their own name (and email) under **Settings → General & Author** so the commit graph shows who wrote each version;
+2. Members click **Clone Repository** to pull the whole folder structure to their computers in one step, and fill in their own name (and email) under **Settings → General & Appearance** so the commit graph shows who wrote each version;
 3. In daily writing, everyone commits independently on the `.docx` they're responsible for (if you changed several at once, use **Commit Several…** in **Project Overview** to commit them together), and opens **Project Overview** and clicks **Fetch All / Push All** to sync the whole team's latest progress; if a member adds a new attachment `.docx`, the others click **Get New Documents** in Project Overview to have it saved to disk automatically.
 
 ### 2. Merging divergent edits when several people edit the same document

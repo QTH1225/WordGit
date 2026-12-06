@@ -30,7 +30,9 @@ namespace WordGit
             if (context.Workspace != null) context.Workspace.CaptureHistoryWidth();
         }
 
-        internal void Show(object window, int? width = null)
+        internal void Show(object window, int? width = null) { Show(window, width, false); }
+
+        internal void Show(object window, int? width, bool allowUnsaved)
         {
             var handle = (int)((dynamic)window).Hwnd;
             object paneDocument = ((dynamic)window).Document;
@@ -40,7 +42,7 @@ namespace WordGit
                 try { panePath = WordDocuments.LocalPath(paneDocument); }
                 catch (InvalidOperationException)
                 {
-                    if (!width.HasValue) throw;
+                    if (!width.HasValue && !allowUnsaved) throw;
                     // Keep the shared pane open and let it explain why this document has no history.
                     panePath = (string)((dynamic)paneDocument).FullName;
                 }

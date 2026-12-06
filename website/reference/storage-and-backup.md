@@ -8,7 +8,7 @@ WordGit 将版本历史与你的原稿分开存放，既保证普通文档随时
 | --- | --- |
 | `%LOCALAPPDATA%\WordGit\app` | 界面加载项、Rust 内核 `wordgit.exe` 与安装维护程序 |
 | `%LOCALAPPDATA%\WordGit\service.json` | 内核当前监听端口与访问口令；加载项据此连接（退出时删除） |
-| `%LOCALAPPDATA%\WordGit\settings.json` | Word 与 WPS 共用的设置：界面语言、提交署名、防丢提醒、AI 摘要（API Key 加密保存）与 Beta 更新提醒 |
+| `%LOCALAPPDATA%\WordGit\settings.json` | Word 与 WPS 共用的设置：界面语言、外观主题、启动默认侧栏、提交署名、防丢提醒、AI 摘要（API Key 加密保存）与更新提醒选项 |
 | `<数据目录>\repositories` | 所有稿件与项目的 Git 历史仓库。默认数据目录与运行目录一致 |
 | `%LOCALAPPDATA%\WordGit\sessions` | 预览、对比与合并审阅临时文件；超过一天的残留会自动清理 |
 | `%LOCALAPPDATA%\WordGit\logs` | 错误日志 `wordgit.log`（超过 1 MB 自动轮转，用户主目录自动脱敏为 `%USERPROFILE%`） |
@@ -19,9 +19,12 @@ WordGit 将版本历史与你的原稿分开存放，既保证普通文档随时
 - **macOS**：`~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit`
 :::
 
-### 更改历史数据目录
+### 更改历史数据目录与清理缓存
 
-在 Word 或 WPS 中点击 **WordGit → 设置 → 存储与迁移**，即可查看当前位置或将其迁移到其他磁盘分区（例如空间更大的 `D:\WordGitData`）。WordGit 会复制并校验全部历史，完成后才切换到新位置，Word 与 WPS 自动共用新设置；当前打开的 `sessions` 审阅稿和 `settings.json` 保持在原运行目录中。
+在 Word 或 WPS 中点击 **WordGit → 设置 → 存储与维护**，可以：
+
+- 查看当前数据目录、点击 **打开目录** 在资源管理器中直达，或将历史仓库迁移到其他磁盘分区（例如空间更大的 `D:\WordGitData`）。WordGit 会复制并校验全部历史，完成后才切换到新位置，Word 与 WPS 自动共用新设置；当前打开的 `sessions` 审阅稿和 `settings.json` 保持在原运行目录中；
+- 查看历史仓库、临时会话与日志的**实时磁盘占用**，并一键点击 **清理临时缓存** 释放预览和对比产生的临时文件（不会影响任何版本历史或进行中的合并审阅稿）。
 
 ## 路径关联规则
 

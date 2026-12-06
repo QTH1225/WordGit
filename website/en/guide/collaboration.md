@@ -5,7 +5,7 @@ WordGit supports cross-device backup and asynchronous multi-person collaboration
 ## First author: link a remote repository and push
 
 ::: tip Set your commit author before collaborating
-By default the commit author is the editor's user name, and everyone can see it once you push. Ask every member to fill in a name and (optionally) an email under **Settings → General & Author → Commit author** first; every later commit uses it, so the commit graph clearly shows who wrote which version.
+By default the commit author is the editor's user name, and everyone can see it once you push. Ask every member to fill in a name and (optionally) an email under **Settings → General & Appearance → Commit author** first; every later commit uses it, so the commit graph clearly shows who wrote which version.
 :::
 
 1. Open the document and **Commit** the current version first.
@@ -58,7 +58,7 @@ When several people write in parallel, we recommend syncing like this:
 3. **Pull**:
    - **Only the other side has new commits (fast-forward)**: after checking that the working copy has no uncommitted changes, the add-in safely updates you to the latest version;
    - **Both sides have independent commits (divergence)**: the add-in finds the common ancestor and generates a native Word / WPS merged draft with tracked changes; the working document and both sides' commits stay unchanged until the review is finished.
-4. **Review and finish the merge**: in the right-hand **Commits & Review** pane, confirm both sides' changes one by one, then click **Finish Merge** to create a merge commit with two parents.
+4. **Review and finish the merge**: in the right-hand **Commit Graph** pane, confirm both sides' changes one by one, then click **Finish Merge** to create a merge commit with two parents.
 5. **Push**: go back to the working document and click **Push** to share the merged result with your collaborators.
 
 ::: info Safe sync policy

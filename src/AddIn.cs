@@ -95,6 +95,7 @@ namespace WordGit
         private readonly VersionWorkflow versions;
         private readonly RemoteWorkflow remotes;
         private readonly HistoryPaneHost historyPanes;
+        private StartupPaneOpener startupPanes;
 
         public Connect()
         {
@@ -125,12 +126,15 @@ namespace WordGit
             context.Workspace = new WorkspaceController(app, context.Word, () => context.Panes, context.Operations,
                 action => context.Guard(action), historyPanes.Show, remotes.ShowProjectForFolder);
             context.Workspace.Attach();
+            startupPanes = new StartupPaneOpener(app, () => context.Panes, () => context.Workspace,
+                window => historyPanes.Show(window, null, true));
         }
 
         public void CTPFactoryAvailable(ICTPFactory factory) { context.Panes = new TaskPanes(factory); }
 
         public void OnDisconnection(int mode, ref Array custom)
         {
+            if (startupPanes != null) { startupPanes.Dispose(); startupPanes = null; }
             if (context.Updates != null) { context.Updates.Dispose(); context.Updates = null; }
             if (context.Workspace != null) { context.Workspace.Detach(); context.Workspace = null; }
             if (context.Panes != null) context.Panes.Dispose();
@@ -140,13 +144,18 @@ namespace WordGit
             context.Word = null;
         }
         public void OnAddInsUpdate(ref Array custom) { }
-        public void OnStartupComplete(ref Array custom) { context.ShowStartupNotices(); }
+        public void OnStartupComplete(ref Array custom)
+        {
+            context.ShowStartupNotices();
+            if (startupPanes != null) startupPanes.Begin();
+        }
 
         // Word cannot be stopped from quitting here, but it waits while this call pumps messages,
         // so a commit or push that the user left running in the background is not cut off.
         public void OnBeginShutdown(ref Array custom)
         {
             UiThread.EnsureContext();
+            if (startupPanes != null) startupPanes.Stop();
             if (context.Updates != null) context.Updates.Stop();
             if (context.Workspace != null) context.Workspace.Stop();
             try { context.Operations.WaitForCompletion(); }

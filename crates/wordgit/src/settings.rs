@@ -26,6 +26,14 @@ pub struct Settings {
     pub ai: Ai,
     pub updates: Updates,
     pub reminder: Reminder,
+    pub panes: Panes,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Panes {
+    pub auto_open_workspace: bool,
+    pub auto_open_history: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -84,6 +92,7 @@ impl Default for Settings {
             ai: Ai::default(),
             updates: Updates::default(),
             reminder: Reminder::default(),
+            panes: Panes::default(),
         }
     }
 }
@@ -119,6 +128,14 @@ pub struct SettingsPatch {
     pub ai: Option<AiPatch>,
     pub updates: Option<UpdatesPatch>,
     pub reminder: Option<ReminderPatch>,
+    pub panes: Option<PanesPatch>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PanesPatch {
+    pub auto_open_workspace: Option<bool>,
+    pub auto_open_history: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -282,6 +299,14 @@ impl SettingsStore {
                 next.reminder.minutes = minutes;
             }
         }
+        if let Some(panes) = &patch.panes {
+            if let Some(auto_open_workspace) = panes.auto_open_workspace {
+                next.panes.auto_open_workspace = auto_open_workspace;
+            }
+            if let Some(auto_open_history) = panes.auto_open_history {
+                next.panes.auto_open_history = auto_open_history;
+            }
+        }
         write_private(&self.path, &serde_json::to_vec_pretty(&next).unwrap_or_default())?;
         if next.language != guard.language {
             let language = i18n::set_language(&next.language);
@@ -345,6 +370,10 @@ fn view(settings: &Settings) -> Value {
             "minutes": settings.reminder.minutes,
             "minMinutes": MIN_REMINDER_MINUTES,
             "maxMinutes": MAX_REMINDER_MINUTES,
+        },
+        "panes": {
+            "autoOpenWorkspace": settings.panes.auto_open_workspace,
+            "autoOpenHistory": settings.panes.auto_open_history,
         },
         "secretProtection": secret::scheme(),
     })
@@ -425,6 +454,7 @@ mod tests {
             "theme": "dark",
             "ai": { "apiKey": "", "language": "en", "extraPrompt": "Mention section numbers." },
             "updates": { "autoCheck": false },
+            "panes": { "autoOpenWorkspace": true, "autoOpenHistory": true },
             "author": { "name": "" }
         }))).unwrap();
         assert_eq!(store.view()["theme"], "dark");
@@ -433,7 +463,14 @@ mod tests {
         assert_eq!(store.view()["ai"]["language"], "en");
         assert_eq!(store.view()["ai"]["extraPrompt"], "Mention section numbers.");
         assert_eq!(store.view()["updates"]["autoCheck"], false);
+        assert_eq!(store.view()["panes"]["autoOpenWorkspace"], true);
+        assert_eq!(store.view()["panes"]["autoOpenHistory"], true);
         assert_eq!(store.identity("Word User"), "Word User <zhang@example.com>");
+
+        // Updating one startup pane option keeps the other.
+        store.update(&patch(json!({ "panes": { "autoOpenHistory": false } }))).unwrap();
+        assert_eq!(store.view()["panes"]["autoOpenWorkspace"], true);
+        assert_eq!(store.view()["panes"]["autoOpenHistory"], false);
 
         // Reset restores defaults cleanly.
         let reset = store.update(&patch(json!({ "reset": true }))).unwrap();
@@ -442,6 +479,8 @@ mod tests {
         assert_eq!(reset["updates"]["beta"], false);
         assert_eq!(reset["ai"]["language"], "auto");
         assert_eq!(reset["ai"]["extraPrompt"], "");
+        assert_eq!(reset["panes"]["autoOpenWorkspace"], false);
+        assert_eq!(reset["panes"]["autoOpenHistory"], false);
         let _ = std::fs::remove_dir_all(root);
     }
 

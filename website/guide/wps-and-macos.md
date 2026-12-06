@@ -92,13 +92,13 @@ sudo apt install libnss3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libasound2
 | Linux | `~/.local/share/WordGit` |
 | macOS | `~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit`（位于 WPS 沙盒容器内，确保 WPS 有权限打开预览和合并稿） |
 
-所有平台均可在 **WordGit → 设置 → 存储与迁移** 中查看或迁移 `repositories` 历史仓库位置；`sessions`、`logs`、`service.json` 与 `settings.json`（共用设置）保留在运行目录。也可通过环境变量 `WORDGIT_HOME` 指定运行目录、`WORDGIT_GIT` 指定 Git 路径。
+所有平台均可在 **WordGit → 设置 → 存储与维护** 中查看空间占用、清理临时缓存或迁移 `repositories` 历史仓库位置；`sessions`、`logs`、`service.json` 与 `settings.json`（共用设置）保留在运行目录。也可通过环境变量 `WORDGIT_HOME` 指定运行目录、`WORDGIT_GIT` 指定 Git 路径。
 
 ## 设置与 Word 版共用
 
-WPS 的 **设置** 窗口与 Word 版内容一致（常规与署名、AI 摘要、存储与迁移、更新与诊断），设置由 WordGit 内核统一保存，同一台电脑上的 Word 与 WPS 共用。AI 摘要的 API Key 由内核加密保存（Windows 使用 DPAPI 绑定当前用户；Linux / macOS 保存在只有当前用户可读的设置文件中），WPS 加载项不再明文存放密钥。旧版 WPS 中保存的 AI 配置与 Beta 选项会自动迁移。
+WPS 的 **设置** 窗口与 Word 版保持一致，提供 5 大页面（常规与外观、AI 摘要、存储与维护、更新与诊断、关于 WordGit），包括深浅色主题实时同步与启动默认展开侧栏选项。设置由 WordGit 内核统一保存，同一台电脑上的 Word 与 WPS 共用。AI 摘要的 API Key 由内核加密保存（Windows 使用 DPAPI 绑定当前用户；Linux / macOS 保存在只有当前用户可读的设置文件中），WPS 加载项不再明文存放密钥。旧版 WPS 中保存的 AI 配置与 Beta 选项会自动迁移。
 
-**导出诊断包** 在设置的「更新与诊断」页和「关于 WordGit」窗口中都可使用；WPS 无法直接打开文件夹时，会把诊断包所在路径复制到剪贴板。
+**导出诊断包**、**复制诊断信息** 与 **打开日志目录** 集中在 **设置 → 更新与诊断** 页面；WPS 无法直接打开文件夹时，会把诊断包所在路径复制到剪贴板。
 
 ## 与 Word 版的功能差异
 

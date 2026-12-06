@@ -37,12 +37,16 @@ When a document is committed with WordGit for the first time (it has no history 
 - The **commit title** is always **`Initial version`** with the English interface (`文档初始化` with the Chinese interface);
 - The **details** automatically summarize the existing document's topic and key content (2–4 points) based on its outline and body excerpts, so you can easily recognize the initial baseline in the commit graph later.
 
-## Output style options
+## Output style, language & connection test
 
-In **Settings → AI Summary** you can switch between two generation styles (except for the first commit):
+In **Settings → AI Summary** you can fine-tune the generated message and verify connectivity right away:
 
-- **Title + short bullet points** (default, recommended): a single concise commit title (at most 60 characters in English, 30 characters in Chinese), followed by a blank line and 2–4 key changes, each starting with `- `;
-- **Concise title only**: just a single concise, accurate commit title; well suited to frequent small edits.
+- **Generation style** (except for the first commit):
+  - **Title + short bullet points** (default, recommended): a single concise commit title (at most 60 characters in English, 30 characters in Chinese), followed by a blank line and 2–4 key changes, each starting with `- `;
+  - **Concise title only**: just a single concise, accurate commit title; well suited to frequent small edits.
+- **Summary language**: choose **Follow interface language**, **简体中文**, or **English** (for example, write English commit messages even when using the Chinese UI);
+- **Extra prompt (optional)**: appended to the end of the system prompt (up to 500 characters), e.g., *"Mention section numbers and experiment metrics"*;
+- **Test Connection**: verify your endpoint URL, model name and API key immediately inside Settings before committing.
 
 ## How API keys are stored securely
 

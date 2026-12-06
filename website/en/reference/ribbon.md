@@ -1,6 +1,10 @@
-# Ribbon Reference: All 20 Buttons
+---
+pageClass: wg-ribbon-page
+---
 
-WordGit registers its own **WordGit** tab at the top of Microsoft Word and WPS Writer. Following the modern Office layout that separates frequent from occasional actions, the tab is organized into **6 groups with 20 dedicated vector-icon buttons**. The interface is available in English and Simplified Chinese and follows the system language by default; this page uses the English labels, with the Chinese label in parentheses. Click any button in the interactive tour below to see what it does and when to use it:
+# Ribbon Reference: All 19 Buttons
+
+WordGit registers its own **WordGit** tab at the top of Microsoft Word and WPS Writer. Following the modern Office layout that separates frequent from occasional actions, the tab is organized into **6 groups with 19 dedicated vector-icon buttons**. The interface is available in English and Simplified Chinese and follows the system language by default; this page uses the English labels, with the Chinese label in parentheses. Click any button in the interactive tour below to see what it does and when to use it:
 
 <RibbonShowcase />
 
@@ -11,7 +15,7 @@ WordGit registers its own **WordGit** tab at the top of Microsoft Word and WPS W
 | Button | Size | What it does |
 | --- | --- | --- |
 | **Commit** (提交版本) | Large | Saves the current document and creates a local Git commit. The dialog supports offline and AI-generated summaries; shortcut `Ctrl + Enter` (`⌘ + Enter` on macOS) |
-| **Commit Graph** (提交图) | Large | Opens or focuses the **Commits & Review** pane on the right of the editor, where you can browse history, branches, comments and tracked changes |
+| **Commit Graph** (提交图) | Large | Opens or focuses the **Commit Graph** pane on the right of the editor, where you can browse history, branches, search/milestone filters, comments and tracked changes |
 | **Returned Draft** (返稿合并) | Large | Select the `.docx` returned by your advisor or co-author together with the version you originally sent for review, and generate a native merged draft with tracked changes; the original returned draft can optionally be kept as a separate branch |
 | **Compare** (对比版本) | Large | Compare one selected version with the current draft, or hold `Ctrl` (`⌘` on macOS) to pick any two versions and generate a comparison document |
 
@@ -49,20 +53,24 @@ WordGit registers its own **WordGit** tab at the top of Microsoft Word and WPS W
 | **Link Repository** (关联仓库) | Compact | Links the current document (or its whole project) to a GitHub, Gitee or self-hosted Git repository and performs the first fetch of its history |
 | **Clone Repository** (克隆仓库) | Compact | Restores a remote WordGit repository into a local folder (a project restores its full folder structure; a single document restores as a single `.docx`) |
 
-## 6. Settings & About (设置与关于)
+## 6. WordGit
 
 | Button | Size | What it does |
 | --- | --- | --- |
-| **WordGit 0.14.0** (About) | Large | Opens the "About WordGit" window: version number, license and project links, **Check for Updates**, **Copy Diagnostics** or **Export Diagnostics**, **Open Log Folder**, and **Install / Repair Git** |
-| **Settings** (设置) | Large | One settings window shared by Word and WPS: **General & Author** (interface language, commit author, uncommitted-work reminder), **AI Summary**, **Storage** (view or move the data folder) and **Updates & Diagnostics** (beta update notifications, Export Diagnostics). It replaces the former **Data Folder** (数据目录) button |
+| **Settings** (设置) | Large | Unified 5-page Settings Center shared by Word and WPS (merging the former **About WordGit** and **Data Folder** buttons): **General & Appearance**, **AI Summary**, **Storage & Maintenance**, **Updates & Diagnostics**, and **About WordGit** |
 
-::: tip The four pages of the Settings window
-- **General & Author**: the interface language can be **Follow system**, **简体中文** or **English** and takes full effect after restarting the editor; the commit author's name and optional email are written into every later commit (if the name is empty, the editor's user name is used); the uncommitted-work reminder can be turned on or off and its interval set in minutes (5–1440, default 60).
-- **AI Summary**: service preset, base URL, model, API key and style, plus **Clear Settings**. The **AI Settings…** button in Word's commit dialog opens this page.
-- **Storage**: shows the current data folder; type or choose a new folder and click **Move History**. WordGit switches only after the whole history has been copied and verified.
-- **Updates & Diagnostics**: turn **Notify me about beta releases** on or off; **Export Diagnostics** creates a redacted `.zip` for issue reports.
+<ThemedShot file="settings-dialog.png" alt="WordGit Unified Settings Center (light and dark themes)" />
 
-Existing AI settings and the beta option are migrated into the new settings automatically after upgrading.
+::: tip The five pages of the Settings Center
+- **General & Appearance**:
+  - **Interface language**: choose **Follow system**, **简体中文** or **English**. In Word, the ribbon, side panes and dialogs switch **immediately** upon saving; in WPS, side panes and dialogs switch immediately and the top ribbon follows after restarting WPS;
+  - **Appearance**: choose **Follow Office / System**, **Light**, or **Dark**, with live preview across dialogs and side panes;
+  - **Startup side panes**: independently toggle **Open Project Panel automatically when starting Word / WPS** and **Open Commit Graph automatically when starting Word / WPS** so your preferred side panes open automatically as soon as the editor starts with a document;
+  - **Commit author & reminder**: set your commit name and optional email (blank falls back to the editor user name), and configure the uncommitted-work reminder interval (5–1440 minutes, default 60).
+- **AI Summary**: service preset, base URL, model, encrypted API key, output style, **Summary language**, **Extra prompt**, plus one-click **Test Connection** and **Clear Settings**. Clicking **AI Settings…** in Word's commit dialog opens this page directly.
+- **Storage & Maintenance**: inspect, open in Explorer, or move the data folder (copied and verified before switching); view disk usage across repositories, review sessions and logs, and **Clear Cache** safely without touching version history or active merge drafts.
+- **Updates & Diagnostics**: toggle **Check for updates automatically at startup** and **Notify me about beta releases**, run a manual **Check for Updates**, inspect kernel & Git status with **Install / Repair Git**, **Export Diagnostics** (redacted `.zip`), **Copy Diagnostics**, or **Open Log Folder**.
+- **About WordGit**: version info, online documentation, repository, releases, issue tracker and GPL-3.0 license links, plus **Reset to Defaults** (never deletes documents or version history).
 :::
 
 ---
@@ -71,14 +79,15 @@ Existing AI settings and the beta option are migrated into the new settings auto
 
 Besides the ribbon at the top, the task panes on both sides also provide quick, context-aware entry points to frequent actions:
 
-### Right: the "Commits & Review" pane
+### Right: the "Commit Graph" pane
 - **Comments & Changes (top)**: filter by **All / Comment / Change** → click any item to jump to its page and paragraph in the document → select a tracked change and click **Accept** or **Reject**, and the next unhandled change is located automatically;
-- **Uncommitted-work reminder**: when the current draft has uncommitted changes and the last commit is older than the configured interval, a gentle warning line appears in the document status (under the document name in Word, under the working-state line in WPS), such as "2 h 5 min since the last commit · consider committing". Change or turn it off in **Settings → General & Author**;
+- **Uncommitted-work reminder**: when the current draft has uncommitted changes and the last commit is older than the configured interval, a gentle warning line appears in the document status (under the document name in Word, under the working-state line in WPS), such as "2 h 5 min since the last commit · consider committing". Change or turn it off in **Settings → General & Appearance**;
 - **Quick action bar (middle)**: **Commit** (which turns into **Finish Merge** once a merged draft has been reviewed), **Compare with Latest**, **Merge Returned Draft**, plus **Fetch / Pull / Push** when a remote repository is linked;
 - **Commit graph interactions**:
+  - **Search & milestone filters**: filter commits live by title, author or milestone tag, and switch between **All / Milestones only / Merges only**;
   - **Double-click any past commit**: opens it directly as a read-only preview;
   - **Hold `Ctrl` (`⌘` on macOS) and click two commits**: the bottom button changes to **Compare Selected**;
-  - **Right-click any past commit**: the context menu offers **Preview This Version**, **View Change Summary** (with one-click **Copy Summary**), **Save as Old Version…**, **Restore This Version…** and **New Branch from Here…**.
+  - **Right-click any past commit**: the context menu offers **Preview This Version**, **View Change Summary** (with one-click **Copy Summary**), **Save as Old Version…**, **Restore This Version…**, **New Branch from Here…**, and **Set Milestone Tag…**.
 
 ### Left: the "Project" pane
 - **Folder tree**: click a subfolder to expand / collapse it, double-click a subfolder to enter that level, and double-click **.. (parent folder)** to go back up. Each `.docx` shows live status badges on its right, such as `●` (uncommitted changes), `↑n` (ahead of remote), `↓n` (behind remote) and **Uncommitted**;

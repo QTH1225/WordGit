@@ -43,7 +43,7 @@ wordgit version
 | `wordgit serve [--port N]` | 前台启动本地 HTTP 服务（仅监听 `127.0.0.1`，默认端口 `47821`，并将随机鉴权令牌写入 `service.json`） |
 | `wordgit install [--addin 目录] [--no-autostart]` | 部署 WPS 文字 JS 加载项、注册当前用户登录自启并启动本地服务（追加 `--no-autostart` 时跳过登录自启登记） |
 | `wordgit uninstall` | 停止服务，移除 WPS 加载项与自启配置；**全部历史仓库与审阅稿保留** |
-| `wordgit data-directory [绝对路径]` | 不带参数时输出当前历史仓库数据目录；在服务已停止状态下传入新绝对路径可校验并迁移 `repositories`（服务运行中请在功能区 **设置 → 存储与迁移** 中迁移） |
+| `wordgit data-directory [绝对路径]` | 不带参数时输出当前历史仓库数据目录；在服务已停止状态下传入新绝对路径可校验并迁移 `repositories`（服务运行中请在功能区 **设置 → 存储与维护** 中迁移） |
 | `wordgit git status` | 输出当前正在使用的 Git 路径、版本号与来源（系统 Git / 内置 MinGit / `WORDGIT_GIT`）以及内置锁定的 MinGit 版本状态 |
 | `wordgit git install [--archive 文件] [--force]` | **仅限 Windows**：本机无 Git 2.46+ 时自动从国内镜像下载并校验安装精简版 MinGit；离线环境用 `--archive MinGit.zip` 从本地压缩包安装；`--force` 强制重新安装内置 MinGit |
 

@@ -29,7 +29,7 @@ WordGit first saves the current document, then the Rust core engine works out th
 
 ## Step 3: Open the Commit Graph to view history
 
-1. Click **Commit Graph** on the ribbon to open the **Commits & Review** pane on the right.
+1. Click **Commit Graph** on the ribbon to open the **Commit Graph** pane on the right.
 2. The upper part lists all **comments and tracked changes** in the current document by position; the lower part shows **the current branch, the modification status and the commit graph** (drag the divider in the middle to adjust the split).
 3. After selecting any past version, you can:
    - **View Change Summary**: preview the details of what changed in that commit;
@@ -54,7 +54,7 @@ While you write, the pane on the right tells you in real time how the current do
 | **Matches the latest commit** | The document on disk is identical to the latest commit on the current branch; all your changes are safely recorded |
 | **Merge draft** | You have a review draft open that was produced by a branch merge, a returned-draft merge or a collaborative pull; once you've processed the tracked changes, click "Finish Merge" to write it back to the working document |
 
-When there are uncommitted changes and the last commit is older than the configured interval (60 minutes by default), an **uncommitted-work reminder** appears below the status, for example "2 h 5 min since the last commit · consider committing". You can change or turn it off in **Settings → General & Author**.
+When there are uncommitted changes and the last commit is older than the configured interval (60 minutes by default), an **uncommitted-work reminder** appears below the status, for example "2 h 5 min since the last commit · consider committing". You can change or turn it off in **Settings → General & Appearance**.
 
 Where to go next:
 

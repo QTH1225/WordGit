@@ -278,7 +278,7 @@ namespace WordGit
             {
                 Languages = new[] { "zh-CN", "en" }, Theme = "auto", AuthorName = "张三", AuthorEmail = "zhang@example.com",
                 AiBaseUrl = "https://api.deepseek.com/v1", AiModel = "deepseek-chat", AiLanguage = "en", AiExtraPrompt = "提及章节编号",
-                HasApiKey = true, AutoCheckUpdates = true, ReminderMinutes = 60
+                HasApiKey = true, AutoCheckUpdates = true, AutoOpenWorkspace = true, AutoOpenHistory = false, ReminderMinutes = 60
             };
         }
 
@@ -321,9 +321,11 @@ namespace WordGit
                     throw new InvalidOperationException("Settings dialog did not accept valid input");
                 var sentAi = (Dictionary<string, object>)sent["ai"];
                 var sentUpdates = (Dictionary<string, object>)sent["updates"];
+                var sentPanes = (Dictionary<string, object>)sent["panes"];
                 if (sentAi.ContainsKey("apiKey") || (string)sentAi["language"] != "en" || (string)sentAi["extraPrompt"] != "提及章节编号" ||
                     (string)((Dictionary<string, object>)sent["author"])["email"] != "zhang@example.com" ||
-                    (string)sent["language"] != "auto" || (string)sent["theme"] != "auto" || !(bool)sentUpdates["autoCheck"])
+                    (string)sent["language"] != "auto" || (string)sent["theme"] != "auto" || !(bool)sentUpdates["autoCheck"] ||
+                    !(bool)sentPanes["autoOpenWorkspace"] || (bool)sentPanes["autoOpenHistory"])
                     throw new InvalidOperationException("Settings dialog did not build the expected patch");
             }
             using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
@@ -345,6 +347,16 @@ namespace WordGit
                 if (Named<ComboBox>(dialog, "settingsTheme").Items.Count != 3 ||
                     !Named<Label>(dialog, "settingsNavVersion").Text.Contains(AppInfo.DisplayVersion))
                     throw new InvalidOperationException("Theme selector or sidebar version footer is missing");
+                var autoWs = Named<CheckBox>(dialog, "autoOpenWorkspace");
+                var autoHist = Named<CheckBox>(dialog, "autoOpenHistory");
+                if (!autoWs.Checked || autoHist.Checked)
+                    throw new InvalidOperationException("Startup pane checkboxes did not reflect initial settings independently");
+                autoWs.Checked = false;
+                autoHist.Checked = true;
+                var toggledPatch = dialog.BuildPatch();
+                var toggledPanes = toggledPatch == null ? null : (Dictionary<string, object>)toggledPatch["panes"];
+                if (toggledPanes == null || (bool)toggledPanes["autoOpenWorkspace"] || !(bool)toggledPanes["autoOpenHistory"])
+                    throw new InvalidOperationException("Startup pane checkboxes did not update the patch independently");
                 Named<TextBox>(dialog, "authorEmail").Text = "not an email";
                 string warned = null;
                 dialog.Warning = message => warned = message;
@@ -364,9 +376,21 @@ namespace WordGit
                 dialog.ConfirmReset = () => true;
                 dialog.SaveSettings = patch => { resetPatch = patch; return new AppSettings { Languages = new[] { "zh-CN", "en" } }; };
                 if (!dialog.ResetToDefaults() || resetPatch == null || !(bool)resetPatch["reset"] ||
-                    Named<TextBox>(dialog, "authorEmail").Text.Length != 0)
+                    Named<TextBox>(dialog, "authorEmail").Text.Length != 0 ||
+                    Named<CheckBox>(dialog, "autoOpenWorkspace").Checked ||
+                    Named<CheckBox>(dialog, "autoOpenHistory").Checked)
                     throw new InvalidOperationException("Reset to defaults did not send reset patch or clear form fields");
             }
+            var tempSettings = Path.Combine(output, "startup-panes-check.json");
+            try
+            {
+                File.WriteAllText(tempSettings, "{\"panes\":{\"autoOpenWorkspace\":false,\"autoOpenHistory\":true}}");
+                bool readWs, readHist;
+                SharedSettings.ReadStartupPanesFromFile(tempSettings, out readWs, out readHist);
+                if (readWs || !readHist)
+                    throw new InvalidOperationException("SharedSettings.ReadStartupPanesFromFile did not parse independent pane flags");
+            }
+            finally { if (File.Exists(tempSettings)) File.Delete(tempSettings); }
             var summary = new DiffSummary
             {
                 HasHead = true,
@@ -1200,13 +1224,16 @@ namespace WordGit
             var savedCode = UiLanguage.Code;
             try
             {
+                if (UiText.PaneTitle != "提交图")
+                    throw new InvalidOperationException("Chinese history pane title must be 提交图");
                 Environment.SetEnvironmentVariable("WORDGIT_LANGUAGE", null);
                 UiLanguage.Apply("en");
-                if (connect.GetLabel(new RibbonTestControl { Id = "WordGitVersions" }) != "Commit & Review" ||
+                if (UiText.PaneTitle != "Commit Graph" ||
+                    connect.GetLabel(new RibbonTestControl { Id = "WordGitVersions" }) != "Commit & Review" ||
                     connect.GetLabel(new RibbonTestControl { Id = "WordGitInformation" }) != "WordGit" ||
                     connect.GetLabel(new RibbonTestControl { Id = "WordGitSettings" }) != "Settings" ||
                     !connect.GetSupertip(new RibbonTestControl { Id = "WordGitSettings" }).Contains("settings"))
-                    throw new InvalidOperationException("Ribbon GetLabel/GetSupertip did not switch to English live");
+                    throw new InvalidOperationException("Ribbon GetLabel/GetSupertip or pane title did not switch to English live");
             }
             finally
             {

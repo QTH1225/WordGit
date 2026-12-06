@@ -83,6 +83,8 @@ namespace WordGit
         // Page 0: General & Appearance
         private readonly ComboBox languagePicker = new ThemedComboBox { Name = "settingsLanguage", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly ComboBox themePicker = new ThemedComboBox { Name = "settingsTheme", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly CheckBox autoOpenWorkspace = new CheckBox { Name = "autoOpenWorkspace", AutoSize = true, Margin = new Padding(0, 4, 0, 2) };
+        private readonly CheckBox autoOpenHistory = new CheckBox { Name = "autoOpenHistory", AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
         private readonly TextBox authorName = new TextBox { Name = "authorName", Dock = DockStyle.Top, MaxLength = 120 };
         private readonly TextBox authorEmail = new TextBox { Name = "authorEmail", Dock = DockStyle.Top, MaxLength = 200 };
         private readonly CheckBox reminderEnabled = new CheckBox { Name = "reminderEnabled", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
@@ -634,6 +636,15 @@ namespace WordGit
                 ApplyThemePreview(picked.Value);
             };
             Add(layout, themePicker);
+
+            Add(layout, Heading(UiText.SettingsStartupPanesHeading));
+            autoOpenWorkspace.Text = UiText.SettingsAutoOpenWorkspace;
+            autoOpenWorkspace.Checked = current.AutoOpenWorkspace;
+            Add(layout, autoOpenWorkspace);
+            autoOpenHistory.Text = UiText.SettingsAutoOpenHistory;
+            autoOpenHistory.Checked = current.AutoOpenHistory;
+            Add(layout, autoOpenHistory);
+            Add(layout, Note(UiText.SettingsStartupPanesNote));
 
             Add(layout, Heading(UiText.SettingsAuthorHeading));
             Add(layout, Field(UiText.SettingsAuthorName));
@@ -1219,6 +1230,8 @@ namespace WordGit
             applyingThemeSelection = true;
             try { themePicker.SelectedIndex = Math.Max(0, IndexOf(themePicker, current.Theme)); }
             finally { applyingThemeSelection = false; }
+            autoOpenWorkspace.Checked = current.AutoOpenWorkspace;
+            autoOpenHistory.Checked = current.AutoOpenHistory;
             authorName.Text = current.AuthorName ?? "";
             authorEmail.Text = current.AuthorEmail ?? "";
             reminderEnabled.Checked = current.ReminderEnabled;
@@ -1319,6 +1332,7 @@ namespace WordGit
             return ServiceClient.Args(
                 "language", language == null ? "auto" : language.Value,
                 "theme", themeChoice == null ? "auto" : themeChoice.Value,
+                "panes", ServiceClient.Args("autoOpenWorkspace", autoOpenWorkspace.Checked, "autoOpenHistory", autoOpenHistory.Checked),
                 "author", ServiceClient.Args("name", authorName.Text.Trim(), "email", email),
                 "reminder", reminder,
                 "updates", ServiceClient.Args("beta", betaUpdates.Checked, "autoCheck", autoCheckUpdates.Checked),

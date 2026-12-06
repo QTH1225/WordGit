@@ -18,7 +18,7 @@ hero:
 <section class="wg-home-section">
   <div class="wg-section-head">
     <h2>顶部功能区交互导览</h2>
-    <p>点击任意按钮，查看 6 组 20 项功能的设计定位与使用时机。</p>
+    <p>点击任意按钮，查看 6 组 19 项功能的设计定位与使用时机。</p>
   </div>
   <RibbonShowcase compact />
 </section>

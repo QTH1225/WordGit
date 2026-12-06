@@ -1,6 +1,6 @@
 # Commits & History
 
-Everyday work in WordGit centers on the **Commit** button and the **Commits & Review** pane on the right.
+Everyday work in WordGit centers on the **Commit** button and the **Commit Graph** pane on the right.
 
 ## Commit a new version
 
@@ -12,7 +12,7 @@ Click **Commit** on the ribbon (or the button of the same name in the right-hand
 
 Press `Ctrl + Enter` (`⌘ + Enter` on macOS) or click **Commit**. The editor saves the document first, then the background core engine creates the commit.
 
-By default the commit author is the editor's user name. To sign commits consistently (for example with your real name and email when collaborating), fill in **Settings → General & Author → Commit author**; every later commit uses it. When several documents in a project need committing, use **Commit Several…** in **Project Overview** to do it in one go (see [Everyday collaboration within a project](/en/guide/workspace-and-projects#project-collaboration)).
+By default the commit author is the editor's user name. To sign commits consistently (for example with your real name and email when collaborating), fill in **Settings → General & Appearance → Commit author**; every later commit uses it. When several documents in a project need committing, use **Commit Several…** in **Project Overview** to do it in one go (see [Everyday collaboration within a project](/en/guide/workspace-and-projects#project-collaboration)).
 
 ::: tip Safe with multiple documents at once
 Background tasks such as commit, import, and push are isolated per document: while one document is being written to history, you can keep editing or committing other documents. If you close Word before a background operation finishes, WordGit waits briefly until the write has completed safely before exiting.
@@ -38,7 +38,7 @@ When the pane opens, it draws its fixed layout immediately and loads history and
 ### Bottom section: branch filter & commit graph
 
 - Shows the current branch, whether there are uncommitted changes, the ahead/behind count relative to the remote repository, and the full commit graph;
-- **Uncommitted-work reminder**: when the current draft has uncommitted changes and the last commit is older than the configured interval (60 minutes by default), an extra gentle warning line appears in the status, such as "2 h 5 min since the last commit · consider committing". It is only a reminder and never commits for you; change the interval or turn it off in **Settings → General & Author**;
+- **Uncommitted-work reminder**: when the current draft has uncommitted changes and the last commit is older than the configured interval (60 minutes by default), an extra gentle warning line appears in the status, such as "2 h 5 min since the last commit · consider committing". It is only a reminder and never commits for you; change the interval or turn it off in **Settings → General & Appearance**;
 - Lets you filter commits by branch; when you reopen the pane for the same document, your previous filter and selection are kept;
 - Select any past commit to view its commit message and change summary, or to preview, compare, save as, or restore it.
 
