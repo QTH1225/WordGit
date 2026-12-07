@@ -21,9 +21,9 @@
 ::: tip 校验下载文件完整性（推荐）
 每次发布都会随附 `SHA256SUMS.txt`（Linux / macOS 另附独立 `.sha256` 文件），所有哈希均由发布流水线自动生成校验：
 
-- **Windows（PowerShell）**：`Get-FileHash .\WordGit-0.15.0-Setup.exe -Algorithm SHA256`
-- **Linux**：`sha256sum -c WordGit-0.15.0-linux-x86_64.tar.gz.sha256`
-- **macOS**：`shasum -a 256 -c WordGit-0.15.0-macos-universal.tar.gz.sha256`
+- **Windows（PowerShell）**：`Get-FileHash .\WordGit-0.15.1-Setup.exe -Algorithm SHA256`
+- **Linux**：`sha256sum -c WordGit-0.15.1-linux-x86_64.tar.gz.sha256`
+- **macOS**：`shasum -a 256 -c WordGit-0.15.1-macos-universal.tar.gz.sha256`
 :::
 
 ---
@@ -111,8 +111,8 @@ WordGit 坚持最小侵入原则，不写系统目录、不申请管理员提权
 确保系统已安装 `git` 与 WPS 文字个人版 12.1+，关闭 WPS 后在下载目录运行：
 
 ```sh
-tar -xzf WordGit-0.15.0-linux-x86_64.tar.gz
-cd WordGit-0.15.0-linux-x86_64
+tar -xzf WordGit-0.15.1-linux-x86_64.tar.gz
+cd WordGit-0.15.1-linux-x86_64
 ./install.sh
 ```
 
@@ -148,7 +148,7 @@ cd WordGit-0.15.0-linux-x86_64
 1. **顶部选项卡**：菜单栏出现 **WordGit** 选项卡，包含「提交与审阅、分支、历史旧版、项目管理、远程协作、WordGit」6 个分组共 19 个图标按钮；
 2. **内核连通性**：点击最右侧 **设置 → 更新与诊断**，应正常显示当前内核与 Git 版本，也可一键 **复制诊断信息** 或 **导出诊断包**。
 
-界面语言默认跟随系统（中文系统显示中文，其他语言显示英文），可在功能区 **设置 → 常规与外观** 中改为简体中文或 English——Word 中功能区、侧栏与弹窗将**立即切换生效**（WPS 中功能区重启后生效），同时也可在该页设置外观主题与启动时默认展开的侧栏。
+界面语言默认跟随系统（中文系统显示中文，其他语言显示英文），可在功能区 **设置 → 常规与外观** 中改为简体中文或 English——Word 与 WPS 的顶部功能区按钮、侧栏与弹窗均将**立即切换生效**，同时也可在该页设置外观主题、启动时默认展开的侧栏与项目侧栏最近关闭文档显示数目。
 
 ::: warning 没有看到 WordGit 选项卡？
 **切勿**在 Word 的「COM 加载项」窗口里点击「添加」去手动选择 `.dll` 文件（.NET COM 组件依赖注册表项而非直接挂载 DLL）。若选项卡被隐藏、被 Word 崩溃保护自动禁用或受企业签名策略限制，请按 [一键诊断与常见问题 —— 没有看到 WordGit 选项卡](/reference/troubleshooting#没有看到-wordgit-选项卡) 逐项恢复。

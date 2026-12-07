@@ -194,10 +194,11 @@ namespace WordGit
             StartPosition = FormStartPosition.CenterParent;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(940, 575);
-            MinimumSize = new Size(790, 470);
+            ClientSize = new Size(DialogLayout.ScaleWidth(940, Font), DialogLayout.ScaleWidth(575, Font));
+            MinimumSize = new Size(DialogLayout.ScaleWidth(790, Font), DialogLayout.ScaleWidth(470, Font));
             MinimizeBox = false;
             var layout = DialogLayout.Stack(7);
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -213,6 +214,7 @@ namespace WordGit
             header.Font = new Font(Font, FontStyle.Bold);
             layout.Controls.Add(header, 0, 0);
             var branchBar = DialogLayout.Buttons(false);
+            branchBar.WrapContents = true;
             branchBar.Margin = new Padding(0, 2, 0, 0);
             branchBar.Controls.Add(DialogLayout.Label(UiText.HistoryBranchView));
             branchBar.Controls.Add(branchFilter);
@@ -243,6 +245,7 @@ namespace WordGit
             layout.Controls.Add(DialogLayout.Label(UiText.HistoryDetails), 0, 4);
             layout.Controls.Add(details, 0, 5);
             var actions = DialogLayout.Buttons(false);
+            actions.WrapContents = true;
             layout.Controls.Add(actions, 0, 6);
             AddVersionAction(actions, UiText.HistoryOpenPreview, HistoryAction.Preview, command);
             AddVersionAction(actions, UiText.ActionCompare, HistoryAction.Compare, command);
@@ -265,7 +268,21 @@ namespace WordGit
                 row.Selected = true;
             }
             ShowSelection();
+            Action syncHistoryWrap = () =>
+            {
+                var wrapW = Math.Max(240, ClientSize.Width - layout.Padding.Horizontal - 4);
+                header.MaximumSize = new Size(wrapW, 0);
+                hintLabel.MaximumSize = new Size(wrapW, 0);
+            };
+            ClientSizeChanged += (sender, args) => syncHistoryWrap();
+            FontChanged += (sender, args) =>
+            {
+                header.Font = new Font(Font, FontStyle.Bold);
+                MinimumSize = new Size(DialogLayout.ScaleWidth(790, Font), DialogLayout.ScaleWidth(470, Font));
+                syncHistoryWrap();
+            };
             DialogLayout.UseCrispText(this);
+            syncHistoryWrap();
         }
 
         private void AddVersionAction(FlowLayoutPanel panel, string label, HistoryAction action, HistoryAction? command)

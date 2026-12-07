@@ -519,7 +519,7 @@
             requireOriginal(ctx.status, WG.T("remote.linkProgress"));
             var remote = ctx.status.remote || {};
             var project = ctx.status.project;
-            var options = await WG.dialog("remote", WG.T(project ? "remote.linkProjectTitle" : "remote.linkTitle"), 580, 440, {
+            var options = await WG.dialog("remote", WG.T(project ? "remote.linkProjectTitle" : "remote.linkTitle"), 610, 440, {
                 clone: false, url: remote.url || "", branch: remote.remote_branch || "main", project: project ? project.name : null
             });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
@@ -532,7 +532,7 @@
 
     WG.cloneRemote = function () {
         return WG.run(WG.T("action.cloneRemote"), async function () {
-            var options = await WG.dialog("remote", WG.T("remote.cloneTitle"), 580, 500, { clone: true, branch: "main" });
+            var options = await WG.dialog("remote", WG.T("remote.cloneTitle"), 610, 500, { clone: true, branch: "main" });
             if (!options || !await acceptInsecureRemote(options.url)) return null;
             var result = await WG.withProgress(WG.T("action.cloneRemote"), WG.T("remote.downloading"), function (operation) {
                 return WG.call("project/clone", { url: options.url, branch: options.branch, folder: options.folder, operation: operation });
@@ -614,7 +614,7 @@
     async function handleProjectOverview(overview) {
         var action;
         for (;;) {
-            action = await WG.dialog("project", overview.view.title, 700, 480, { mode: "overview", project: overview });
+            action = await WG.dialog("project", overview.view.title, 760, 480, { mode: "overview", project: overview });
             if (!action) return null;
             if (action.action !== "commitAll") break;
             // Back to the overview afterwards, refreshed with the project the kernel returned.
@@ -753,11 +753,21 @@
             var info = null, error = null, git = null;
             try { info = await WG.call("info", {}); } catch (e) { error = WG.errorText(e); }
             if (info) try { git = await WG.call("git/status", {}); } catch (e) { git = null; }
-            var result = await WG.dialog("settings", WG.T("settings.title"), 760, 540, {
+            var result = await WG.dialog("settings", WG.T("settings.title"), 780, 540, {
                 settings: settings, info: info, error: error, git: git, userName: WG.userName(), tab: tab || "general"
             });
-            // Pages opened from now on use the new language and theme; the ribbon follows after a restart.
-            if (result && result.effectiveLanguage) WG.setLanguage(result.effectiveLanguage);
+            // Side panes, dialogs and Ribbon button captions switch immediately via GetLabel + Invalidate().
+            if (result && result.effectiveLanguage) {
+                WG.setLanguage(result.effectiveLanguage);
+                if (typeof WG.invalidateRibbon === "function") WG.invalidateRibbon();
+                try {
+                    var app = WG.app();
+                    var wid = app && app.PluginStorage && app.PluginStorage.getItem("wordgit.workspace");
+                    if (wid) app.GetTaskPane(wid).Title = WG.T("workspace.title");
+                    var pid = app && app.PluginStorage && app.PluginStorage.getItem("wordgit.pane");
+                    if (pid) app.GetTaskPane(pid).Title = WG.T("pane.title");
+                } catch (e) { /* host keeps initial pane title */ }
+            }
             if (result && result.theme) WG.applyTheme(result.theme);
             WG.touch();
             if (result && result.action === "updates") return WG.showUpdates();
@@ -794,6 +804,7 @@
         }
         if (settings) {
             WG.setLanguage(settings.effectiveLanguage || settings.language);
+            if (typeof WG.invalidateRibbon === "function") WG.invalidateRibbon();
             WG.applyTheme(settings.theme);
             var panes = settings.panes || {};
             try { if (panes.autoOpenWorkspace) WG.showWorkspacePane(); } catch (e) { /* host not ready */ }

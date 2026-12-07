@@ -515,6 +515,8 @@ namespace WordGit
                 catch (InvalidOperationException) { parsed = null; }
                 if (!response.IsSuccessStatusCode)
                 {
+                    if (response.StatusCode == HttpStatusCode.NotFound && parsed == null && HasServiceVersionMismatch())
+                        throw new ServiceException(UiText.ServiceVersionMismatch, "version");
                     if (parsed == null)
                         throw new ServiceException(UiText.Format(UiText.ServiceStatusError, (int)response.StatusCode), null,
                             response.StatusCode == HttpStatusCode.Unauthorized);
@@ -552,6 +554,21 @@ namespace WordGit
             var started = WaitForStartup();
             if (started != null) return started;
             throw Diagnostics.MarkKernelUnreachable(new InvalidOperationException(UiText.ServiceNotRunning));
+        }
+
+        private static bool HasServiceVersionMismatch()
+        {
+            try
+            {
+                if (!File.Exists(ServiceFile)) return false;
+                var info = Json.Parse(File.ReadAllText(ServiceFile));
+                var running = Json.String(info, "version");
+                var assembly = typeof(ServiceClient).Assembly.GetName().Version;
+                if (String.IsNullOrEmpty(running) || assembly == null) return false;
+                var expected = String.Format(CultureInfo.InvariantCulture, "{0}.{1}.{2}", assembly.Major, assembly.Minor, assembly.Build);
+                return !String.Equals(running.Trim(), expected, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
         }
 
         private static ServiceClient FromServiceFile()

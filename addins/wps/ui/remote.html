@@ -11,6 +11,7 @@
         <p id="hint" class="hint"></p>
         <div class="field"><label data-text="remote.url"></label><input id="url" type="text" data-text-placeholder="remote.urlPlaceholder"></div>
         <div class="field"><label id="branchLabel" data-text="remote.branch"></label><input id="branch" type="text" value="main"></div>
+        <p id="branchNote" class="hint" style="margin:-2px 0 8px 96px; font-size:12px" hidden></p>
         <div id="folderField" class="field" style="display:none"><label data-text="remote.folder"></label>
             <div class="row"><input id="folder" type="text"><button id="browse" data-text="common.choose"></button></div></div>
         <div id="error" class="error"></div>
@@ -27,7 +28,8 @@
         $("branch").value = data.branch || "main";
         if (data.clone) {
             $("hint").textContent = WordGit.T("remote.cloneNote") + WordGit.T("remote.cloneLogin");
-            $("branchLabel").textContent = WordGit.T("remote.branchClone");
+            $("branchNote").hidden = false;
+            $("branchNote").textContent = WordGit.T("remote.branchClone");
             $("folderField").style.display = "grid";
             var home = WordGit.homePath();
             $("folder").value = home ? home.replace(/[\\/]$/, "") + (home.indexOf("\\") >= 0 ? "\\" : "/") + WordGit.T("remote.defaultFolder") : "";

@@ -175,11 +175,21 @@ fn configure_directory(args: &[String]) -> Result<(), String> {
 
 fn serve(args: &[String]) -> Result<(), String> {
     let port: u16 = option(args, "--port").map(|p| p.parse().map_err(|_| t!("cli.badPort"))).transpose()?.unwrap_or(service::DEFAULT_PORT);
-    if service::service_running(port) {
-        println!("{}", t!("cli.alreadyRunning", port));
-        return Ok(());
-    }
     let base = AppPaths::from_environment();
+    if let Some(running_version) = service::running_service_version(port) {
+        if service::version_older(&running_version, env!("CARGO_PKG_VERSION")) {
+            #[cfg(windows)]
+            install::stop_windows_service(&base, port);
+            #[cfg(target_os = "linux")]
+            let _ = install::linux::stop_service(&base);
+            #[cfg(target_os = "macos")]
+            let _ = install::macos::stop_service(&base);
+        }
+        if service::service_running(port) {
+            println!("{}", t!("cli.alreadyRunning", port));
+            return Ok(());
+        }
+    }
     let _service = service_lock(&base)?;
     let ctx = context(base)?;
     ctx.startup();
@@ -231,6 +241,10 @@ fn install(args: &[String]) -> Result<(), String> {
         }
         lock
     };
+    #[cfg(windows)]
+    if autostart {
+        install::stop_windows_service(&paths, service::DEFAULT_PORT);
+    }
     if let Some(directory) = option(args, "--data-directory") {
         configure_directory(&[directory])?;
     }

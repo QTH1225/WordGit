@@ -266,6 +266,93 @@ pub fn disable_autostart() -> Result<()> {
     Ok(())
 }
 
+/// Stops an older or previous `wordgit.exe` service on Windows so a newly installed or newer
+/// kernel can bind `port` instead of leaving a stale build serving missing endpoints.
+#[cfg(windows)]
+pub fn stop_windows_service(paths: &AppPaths, port: u16) {
+    use std::os::windows::process::CommandExt;
+    use std::time::{Duration, Instant};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn is_wordgit_pid(pid: u32) -> bool {
+        if pid <= 4 {
+            return false;
+        }
+        let Ok(out) = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return false;
+        };
+        let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+        text.contains("\"wordgit.exe\"")
+    }
+
+    fn kill_wordgit_pid(pid: u32) -> bool {
+        if !is_wordgit_pid(pid) {
+            return false;
+        }
+        std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    let mut killed = false;
+    let service_file = paths.root.join("service.json");
+    if let Some(pid) = std::fs::read(&service_file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|info| info["pid"].as_u64())
+        .and_then(|id| u32::try_from(id).ok())
+    {
+        if kill_wordgit_pid(pid) {
+            killed = true;
+        }
+    }
+
+    // Also catch a stale binary started from another directory (e.g. ~/.cargo/bin) on the default
+    // port when not running inside an isolated WORDGIT_HOME test fixture.
+    if port == crate::service::DEFAULT_PORT && std::env::var_os("WORDGIT_HOME").is_none_or(|v| v.is_empty()) {
+        let needle = format!("127.0.0.1:{port}");
+        if let Ok(out) = std::process::Command::new("netstat")
+            .args(["-ano", "-p", "TCP"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                if cols.len() >= 5 && cols[1] == needle && cols[3].eq_ignore_ascii_case("LISTENING") {
+                    if let Ok(pid) = cols[4].parse::<u32>() {
+                        if kill_wordgit_pid(pid) {
+                            killed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if killed {
+        let lock_path = paths.root.join("service.lock");
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < deadline {
+            let lock_free = wordgit_core::fsutil::try_lock(&lock_path).ok().flatten().is_some();
+            let port_free = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_err();
+            if lock_free && port_free {
+                wordgit_core::fsutil::try_remove(&service_file);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

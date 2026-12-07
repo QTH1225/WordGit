@@ -17,13 +17,16 @@ namespace WordGit
         private readonly Func<string[]> loadHistory;
         private readonly Action<IEnumerable<string>> saveHistory;
         private readonly int maxHistory;
+        private readonly Func<int> displayLimit;
         private bool loaded;
 
-        internal WorkspaceTabTracker(Func<string[]> loadHistory, Action<IEnumerable<string>> saveHistory, int maxHistory = WorkspacePreferences.MaxHistory)
+        internal WorkspaceTabTracker(Func<string[]> loadHistory, Action<IEnumerable<string>> saveHistory,
+            int maxHistory = WorkspacePreferences.MaxHistory, Func<int> displayLimit = null)
         {
             this.loadHistory = loadHistory;
             this.saveHistory = saveHistory;
             this.maxHistory = maxHistory;
+            this.displayLimit = displayLimit;
         }
 
         internal static bool IsWorkspaceDocument(string path)
@@ -142,7 +145,10 @@ namespace WordGit
             var tabs = new List<WorkspaceTab>();
             foreach (var path in openOrder)
                 tabs.Add(new WorkspaceTab(path, true));
-            var closed = history.Where(path => CanReopen(path) && !open.Contains(path)).ToList();
+            var limit = displayLimit == null ? maxHistory : Math.Max(0, Math.Min(maxHistory, displayLimit()));
+            var closed = limit == 0
+                ? new List<string>()
+                : history.Where(path => CanReopen(path) && !open.Contains(path)).Take(limit).ToList();
             if (closed.Count > 0)
             {
                 tabs.Add(WorkspaceTab.Section(UiText.WorkspaceRecent));
@@ -171,7 +177,9 @@ namespace WordGit
         private readonly Action<object, int?> showHistory;
         private readonly Action<string, bool> showProjectForFolder;
         private readonly WorkspaceWindows windows = new WorkspaceWindows();
-        private readonly WorkspaceTabTracker tabTracker = new WorkspaceTabTracker(WorkspacePreferences.LoadHistory, WorkspacePreferences.SaveHistory);
+        private readonly WorkspaceTabTracker tabTracker = new WorkspaceTabTracker(
+            WorkspacePreferences.LoadHistory, WorkspacePreferences.SaveHistory,
+            WorkspacePreferences.MaxHistory, SharedSettings.ReadRecentClosedLimit);
 
         private string workspaceFolder;
         private int workspaceWindow;
@@ -278,6 +286,13 @@ namespace WordGit
             var panes = Panes;
             if (panes != null && WorkspaceWindows.IsAlive(workspaceWindow))
                 panes.RefreshWorkspaceTree(workspaceWindow);
+        }
+
+        internal void RefreshTabsInPlace()
+        {
+            var panes = Panes;
+            if (panes != null && WorkspaceWindows.IsAlive(workspaceWindow))
+                panes.RefreshWorkspaceTabs(workspaceWindow);
         }
 
         internal void OpenDocumentInHost(string path)

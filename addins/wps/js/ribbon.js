@@ -31,7 +31,18 @@
         return "images/" + (button ? button.icon : "about") + ".svg";
     };
 
-    global.GetLabel = function () {
-        return "";
+    WG.invalidateRibbon = function () {
+        try {
+            var app = WG.app();
+            if (app && app.ribbonUI && typeof app.ribbonUI.Invalidate === "function") app.ribbonUI.Invalidate();
+        } catch (e) { /* host ribbon not ready yet */ }
+    };
+
+    global.GetLabel = function (control) {
+        var id = control && control.Id;
+        var labels = WG.ribbonLabels && (WG.ribbonLabels[WG.language()] || WG.ribbonLabels["zh-CN"]);
+        var text = (labels && id && labels[id]) || "";
+        if (text.indexOf("{version}") >= 0) text = text.replace("{version}", WG.version || "");
+        return text;
     };
 })(window);

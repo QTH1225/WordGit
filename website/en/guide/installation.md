@@ -21,9 +21,9 @@ If you're not sure which file to download, find your situation in the table belo
 ::: tip Verify the integrity of downloaded files (recommended)
 Every release includes `SHA256SUMS.txt` (Linux and macOS packages also come with separate `.sha256` files). All hashes are generated and verified automatically by the release pipeline:
 
-- **Windows (PowerShell)**: `Get-FileHash .\WordGit-0.15.0-Setup.exe -Algorithm SHA256`
-- **Linux**: `sha256sum -c WordGit-0.15.0-linux-x86_64.tar.gz.sha256`
-- **macOS**: `shasum -a 256 -c WordGit-0.15.0-macos-universal.tar.gz.sha256`
+- **Windows (PowerShell)**: `Get-FileHash .\WordGit-0.15.1-Setup.exe -Algorithm SHA256`
+- **Linux**: `sha256sum -c WordGit-0.15.1-linux-x86_64.tar.gz.sha256`
+- **macOS**: `shasum -a 256 -c WordGit-0.15.1-macos-universal.tar.gz.sha256`
 :::
 
 ---
@@ -113,8 +113,8 @@ WordGit follows a minimal-footprint principle: it writes nothing to system folde
 Make sure `git` and WPS Writer Personal Edition 12.1+ are installed, close WPS, and run the following in your download folder:
 
 ```sh
-tar -xzf WordGit-0.15.0-linux-x86_64.tar.gz
-cd WordGit-0.15.0-linux-x86_64
+tar -xzf WordGit-0.15.1-linux-x86_64.tar.gz
+cd WordGit-0.15.1-linux-x86_64
 ./install.sh
 ```
 
@@ -150,7 +150,7 @@ After installation, open any local `.docx` document and check the following:
 1. **Ribbon tab**: a **WordGit** tab appears in the menu bar with 6 groups (Commit & Review, Branches, Past Versions, Project, Collaboration, WordGit) and 19 icon buttons in total;
 2. **Core engine connectivity**: click **Settings → Updates & Diagnostics** at the far right; it should show the current core engine and Git versions, along with **Copy Diagnostics** and **Export Diagnostics**.
 
-The interface language follows the system by default (Chinese on a Chinese system, English otherwise). You can switch to English or 简体中文 under **Settings → General & Appearance** — in Word, the ribbon, side panes and dialogs switch **immediately** upon saving (in WPS, the top ribbon updates after restarting WPS). You can also pick your light/dark theme and choose whether to auto-open Project Panel or Commit Graph on startup on the same page.
+The interface language follows the system by default (Chinese on a Chinese system, English otherwise). You can switch to English or 简体中文 under **Settings → General & Appearance** — in both Word and WPS, the ribbon buttons, side panes and dialogs switch **immediately** upon saving. On the same page you can also pick your light/dark theme, choose whether to auto-open Project Panel or Commit Graph on startup, and set how many recently closed documents to show.
 
 ::: warning Don't see the WordGit tab?
 **Do not** click "Add" in Word's "COM Add-ins" dialog to pick the `.dll` file manually (.NET COM components rely on registry entries rather than loading the DLL directly). If the tab is hidden, has been disabled automatically by Word's crash protection, or is blocked by an enterprise signing policy, follow [Diagnostics, Error Codes & FAQ — Don't see the WordGit tab](/en/reference/troubleshooting#no-wordgit-tab) step by step to restore it.

@@ -190,11 +190,37 @@ function Remove-WordGitRegistration($Base) {
 }
 
 function Stop-WordGitKernel([string]$InstallDirectory) {
-    $root = [IO.Path]::GetFullPath((Assert-WordGitAppDirectory $InstallDirectory)) + [IO.Path]::DirectorySeparatorChar
+    $destination = Assert-WordGitAppDirectory $InstallDirectory
+    $root = [IO.Path]::GetFullPath($destination) + [IO.Path]::DirectorySeparatorChar
+    $dataHome = Split-Path -Parent $destination
+    $targetIds = New-Object 'System.Collections.Generic.HashSet[int]'
+
+    $serviceFile = Join-Path $dataHome 'service.json'
+    if (Test-Path -LiteralPath $serviceFile -PathType Leaf) {
+        try {
+            $record = Get-Content -LiteralPath $serviceFile -Encoding UTF8 -Raw | ConvertFrom-Json
+            if ($record -and $record.pid -is [int] -and $record.pid -gt 0) { [void]$targetIds.Add([int]$record.pid) }
+        } catch { }
+    }
+
+    if (-not $env:WORDGIT_HOME) {
+        try {
+            foreach ($conn in @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort 47821 -State Listen -ErrorAction SilentlyContinue)) {
+                if ($conn.OwningProcess -gt 0) { [void]$targetIds.Add([int]$conn.OwningProcess) }
+            }
+        } catch { }
+    }
+
     foreach ($running in @(Get-Process -Name 'wordgit' -ErrorAction SilentlyContinue)) {
-        $path = $null
-        try { $path = $running.Path } catch [System.ComponentModel.Win32Exception] { continue } catch [System.InvalidOperationException] { continue }
-        if ($path -and [IO.Path]::GetFullPath($path).StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+        $shouldStop = $targetIds.Contains($running.Id)
+        if (-not $shouldStop) {
+            $path = $null
+            try { $path = $running.Path } catch [System.ComponentModel.Win32Exception] { } catch [System.InvalidOperationException] { }
+            if ($path -and [IO.Path]::GetFullPath($path).StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+                $shouldStop = $true
+            }
+        }
+        if ($shouldStop) {
             try { Stop-Process -Id $running.Id -Force -ErrorAction Stop } catch { }
             try { [void]$running.WaitForExit(5000) } catch { }
         }
@@ -385,13 +411,7 @@ if ($Uninstall) {
         $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)
         try { Remove-WordGitRegistration $base } finally { $base.Dispose() }
     }
-    foreach ($running in @(Get-Process -Name 'wordgit' -ErrorAction SilentlyContinue)) {
-        $path = $null
-        try { $path = $running.Path } catch [System.ComponentModel.Win32Exception] { continue } catch [System.InvalidOperationException] { continue }
-        if ($path -and [IO.Path]::GetFullPath($path).StartsWith([IO.Path]::GetFullPath($installDir) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-            try { Stop-Process -Id $running.Id -Force -ErrorAction Stop } catch { }
-        }
-    }
+    Stop-WordGitKernel $installDir
     $kernel = Join-Path $installDir 'wordgit.exe'
     if (Test-Path -LiteralPath $kernel -PathType Leaf) { try { & $kernel uninstall | Out-Null } catch { } }
     Remove-WordGitFiles $installDir

@@ -70,6 +70,7 @@ namespace WordGit
             DialogTheme.MarkMuted(note);
             layout.Controls.Add(note, 0, 2);
             var actions = DialogLayout.Buttons(true);
+            actions.WrapContents = true;
             var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
             var accept = DialogLayout.Button(UiText.ProjectCreate);
@@ -103,9 +104,12 @@ namespace WordGit
         internal static ProjectDialog ForProject(ProjectOverview project)
         {
             var view = project.View;
-            var dialog = new ProjectDialog(view.Title) { ClientSize = new Size(760, 440), MinimumSize = new Size(680, 400) };
+            var dialog = new ProjectDialog(view.Title);
+            dialog.ClientSize = new Size(DialogLayout.ScaleWidth(780, dialog.Font), DialogLayout.ScaleWidth(450, dialog.Font));
+            dialog.MinimumSize = new Size(DialogLayout.ScaleWidth(680, dialog.Font), DialogLayout.ScaleWidth(400, dialog.Font));
             var linked = !String.IsNullOrEmpty(project.Url);
             var layout = DialogLayout.Stack(5);
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             for (var row = 0; row < 5; row++) layout.RowStyles.Add(new RowStyle(row == 2 ? SizeType.Percent : SizeType.AutoSize, row == 2 ? 100 : 0));
             dialog.Controls.Add(layout);
             var folder = DialogLayout.Label(view.Folder);
@@ -118,15 +122,21 @@ namespace WordGit
             var documents = dialog.Documents;
             documents.Name = "projectDocuments";
             var pathColumn = documents.Columns.Add(UiText.ProjectColumnDocument, 260);
-            var branchColumn = documents.Columns.Add(UiText.ProjectColumnBranch, 100);
+            var branchColumn = documents.Columns.Add(UiText.ProjectColumnBranch, 112);
             var localColumn = documents.Columns.Add(UiText.ProjectColumnLocal, 130);
             var remoteColumn = documents.Columns.Add(UiText.ProjectColumnRemote, 150);
             Action fitColumns = () =>
             {
+                branchColumn.Width = Math.Max(DialogLayout.ScaleWidth(112, dialog.Font),
+                    TextRenderer.MeasureText(UiText.ProjectColumnBranch, dialog.Font).Width + 18);
+                localColumn.Width = Math.Max(DialogLayout.ScaleWidth(130, dialog.Font),
+                    TextRenderer.MeasureText(UiText.ProjectColumnLocal, dialog.Font).Width + 18);
+                remoteColumn.Width = Math.Max(DialogLayout.ScaleWidth(150, dialog.Font),
+                    TextRenderer.MeasureText(UiText.ProjectColumnRemote, dialog.Font).Width + 18);
                 var available = documents.ClientSize.Width;
                 if (available <= 0) return;
                 var fixedWidth = branchColumn.Width + localColumn.Width + remoteColumn.Width;
-                var target = Math.Max(200, available - fixedWidth);
+                var target = Math.Max(180, available - fixedWidth);
                 if (pathColumn.Width != target) pathColumn.Width = target;
             };
             documents.SizeChanged += (sender, args) => fitColumns();
@@ -153,6 +163,7 @@ namespace WordGit
             layout.Controls.Add(overviewNote, 0, 3);
 
             var actions = DialogLayout.Buttons(true);
+            actions.WrapContents = true;
             var close = DialogLayout.Button(UiText.CommonClose);
             close.DialogResult = DialogResult.Cancel;
             var relink = DialogLayout.Button(UiText.ProjectRelink);
@@ -217,7 +228,24 @@ namespace WordGit
             actions.Controls.Add(fetch);
             layout.Controls.Add(actions, 0, 4);
             dialog.CancelButton = close;
+            Action syncWrap = () =>
+            {
+                var wrapW = Math.Max(200, dialog.ClientSize.Width - layout.Padding.Horizontal - 4);
+                folder.MaximumSize = new Size(wrapW, 0);
+                remote.MaximumSize = new Size(wrapW, 0);
+                overviewNote.MaximumSize = new Size(wrapW, 0);
+                fitColumns();
+            };
+            dialog.ClientSizeChanged += (sender, args) => syncWrap();
+            dialog.FontChanged += (sender, args) =>
+            {
+                var minW = DialogLayout.ScaleWidth(680, dialog.Font);
+                var minH = DialogLayout.ScaleWidth(400, dialog.Font);
+                dialog.MinimumSize = new Size(minW, minH);
+                syncWrap();
+            };
             DialogLayout.UseCrispText(dialog);
+            syncWrap();
             return dialog;
         }
 

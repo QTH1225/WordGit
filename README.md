@@ -99,11 +99,11 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 
 从 [在线下载中心（支持切换版本直装）](https://qth1225.github.io/WordGit/guide/installation) 或 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 直接下载对应系统的安装包：
 
-| 平&#8288;台 | 直&#8288;连&#8288;下&#8288;载&#8288;安&#8288;装&#8288;包&#8288;（v0.15.0） | 安&#8288;装&#8288;入&#8288;口 |
+| 平&#8288;台 | 直&#8288;连&#8288;下&#8288;载&#8288;安&#8288;装&#8288;包&#8288;（v0.15.1） | 安&#8288;装&#8288;入&#8288;口 |
 | --- | --- | --- |
-| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.15.0-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-Setup.exe) 或 [`WordGit-0.15.0-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-windows.zip) | 双击图形安装程序，或查看 [WPS 独立安装](docs/WPS.md#安装windows) |
-| Linux&nbsp;x86_64 | [`WordGit-0.15.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-linux-x86_64.tar.gz) | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
-| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.15.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.0/WordGit-0.15.0-macos-universal.tar.gz) | 解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装](docs/MACOS.md) |
+| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.15.1-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.15.1/WordGit-0.15.1-Setup.exe) 或 [`WordGit-0.15.1-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.15.1/WordGit-0.15.1-windows.zip) | 双击图形安装程序，或查看 [WPS 独立安装](docs/WPS.md#安装windows) |
+| Linux&nbsp;x86_64 | [`WordGit-0.15.1-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.1/WordGit-0.15.1-linux-x86_64.tar.gz) | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
+| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.15.1-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.1/WordGit-0.15.1-macos-universal.tar.gz) | 解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装](docs/MACOS.md) |
 
 ### Windows 安装要求
 
@@ -122,7 +122,7 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 4. 阅读 [插件使用免责声明](docs/INSTALL-DISCLAIMER.md)。同意后勾选 **我同意**，点击 **继续安装**。
 5. 重新打开 Word，进入顶部 **WordGit** 选项卡。选项卡缺失时可按文档排查。 [加载项排查](#没有看到-wordgit-选项卡时)
 
-ZIP 包的用法相同。完整解压 `WordGit-0.15.0-windows.zip`，运行其中的 `WordGit.Setup.exe`。也可以双击 `Install.cmd` 安装或用 `Check.cmd` 检查环境。
+ZIP 包的用法相同。完整解压 `WordGit-0.15.1-windows.zip`，运行其中的 `WordGit.Setup.exe`。也可以双击 `Install.cmd` 安装或用 `Check.cmd` 检查环境。
 
 安装作用于当前 Windows 用户。升级时直接运行新版安装程序，已有提交、分支和审阅稿继续保留。卸载可从 Windows“已安装的应用”或安装程序进入，历史数据也会保留。
 
@@ -250,7 +250,7 @@ WordGit/
 | `RemoteDialog.cs`、`ImportReviewDialog.cs` | 远程连接、返稿导入与合并选项。 |
 | `Dialogs.cs`、`DialogPlacement.cs` | 提交标题和详细内容、分支和历史操作对话框、居中显示的进度窗口。 |
 | `AppInfo.cs`、`AboutDialog.cs`、`UpdateChecker.cs` | 版本信息、作者链接、更新检查与导出诊断包。 |
-| `SettingsDialog.cs` | 5 页统一设置中心：常规与外观（语言/主题/启动默认侧栏/署名/防丢提醒）、AI 摘要、存储与维护、更新与诊断、关于与恢复默认，经内核读写共用设置。 |
+| `SettingsDialog.cs` | 5 页统一设置中心：常规与外观（语言/主题/启动默认侧栏/最近关闭文档数/署名/防丢提醒）、AI 摘要、存储与维护、更新与诊断、关于与恢复默认，经内核读写共用设置。 |
 
 </details>
 

@@ -278,7 +278,7 @@ namespace WordGit
             {
                 Languages = new[] { "zh-CN", "en" }, Theme = "auto", AuthorName = "张三", AuthorEmail = "zhang@example.com",
                 AiBaseUrl = "https://api.deepseek.com/v1", AiModel = "deepseek-chat", AiLanguage = "en", AiExtraPrompt = "提及章节编号",
-                HasApiKey = true, AutoCheckUpdates = true, AutoOpenWorkspace = true, AutoOpenHistory = false, ReminderMinutes = 60
+                HasApiKey = true, AutoCheckUpdates = true, AutoOpenWorkspace = true, AutoOpenHistory = false, RecentClosedLimit = 5, ReminderMinutes = 60
             };
         }
 
@@ -325,7 +325,7 @@ namespace WordGit
                 if (sentAi.ContainsKey("apiKey") || (string)sentAi["language"] != "en" || (string)sentAi["extraPrompt"] != "提及章节编号" ||
                     (string)((Dictionary<string, object>)sent["author"])["email"] != "zhang@example.com" ||
                     (string)sent["language"] != "auto" || (string)sent["theme"] != "auto" || !(bool)sentUpdates["autoCheck"] ||
-                    !(bool)sentPanes["autoOpenWorkspace"] || (bool)sentPanes["autoOpenHistory"])
+                    !(bool)sentPanes["autoOpenWorkspace"] || (bool)sentPanes["autoOpenHistory"] || (int)sentPanes["recentClosedLimit"] != 5)
                     throw new InvalidOperationException("Settings dialog did not build the expected patch");
             }
             using (var dialog = new SettingsDialog(DemoSettings(), SettingsPage.Ai))
@@ -349,14 +349,16 @@ namespace WordGit
                     throw new InvalidOperationException("Theme selector or sidebar version footer is missing");
                 var autoWs = Named<CheckBox>(dialog, "autoOpenWorkspace");
                 var autoHist = Named<CheckBox>(dialog, "autoOpenHistory");
-                if (!autoWs.Checked || autoHist.Checked)
-                    throw new InvalidOperationException("Startup pane checkboxes did not reflect initial settings independently");
+                var recentCombo = Named<ComboBox>(dialog, "recentClosedLimit");
+                if (!autoWs.Checked || autoHist.Checked || recentCombo.Text != "5")
+                    throw new InvalidOperationException("Startup pane checkboxes or recent closed limit did not reflect initial settings");
                 autoWs.Checked = false;
                 autoHist.Checked = true;
+                recentCombo.SelectedIndex = 0; // 0 = Hide
                 var toggledPatch = dialog.BuildPatch();
                 var toggledPanes = toggledPatch == null ? null : (Dictionary<string, object>)toggledPatch["panes"];
-                if (toggledPanes == null || (bool)toggledPanes["autoOpenWorkspace"] || !(bool)toggledPanes["autoOpenHistory"])
-                    throw new InvalidOperationException("Startup pane checkboxes did not update the patch independently");
+                if (toggledPanes == null || (bool)toggledPanes["autoOpenWorkspace"] || !(bool)toggledPanes["autoOpenHistory"] || (int)toggledPanes["recentClosedLimit"] != 0)
+                    throw new InvalidOperationException("Pane settings did not update the patch independently");
                 Named<TextBox>(dialog, "authorEmail").Text = "not an email";
                 string warned = null;
                 dialog.Warning = message => warned = message;
@@ -378,17 +380,23 @@ namespace WordGit
                 if (!dialog.ResetToDefaults() || resetPatch == null || !(bool)resetPatch["reset"] ||
                     Named<TextBox>(dialog, "authorEmail").Text.Length != 0 ||
                     Named<CheckBox>(dialog, "autoOpenWorkspace").Checked ||
-                    Named<CheckBox>(dialog, "autoOpenHistory").Checked)
+                    Named<CheckBox>(dialog, "autoOpenHistory").Checked ||
+                    Named<ComboBox>(dialog, "recentClosedLimit").Text != "10")
                     throw new InvalidOperationException("Reset to defaults did not send reset patch or clear form fields");
             }
             var tempSettings = Path.Combine(output, "startup-panes-check.json");
             try
             {
-                File.WriteAllText(tempSettings, "{\"panes\":{\"autoOpenWorkspace\":false,\"autoOpenHistory\":true}}");
+                File.WriteAllText(tempSettings, "{\"panes\":{\"autoOpenWorkspace\":false,\"autoOpenHistory\":true,\"recentClosedLimit\":0}}");
                 bool readWs, readHist;
                 SharedSettings.ReadStartupPanesFromFile(tempSettings, out readWs, out readHist);
                 if (readWs || !readHist)
                     throw new InvalidOperationException("SharedSettings.ReadStartupPanesFromFile did not parse independent pane flags");
+                if (SharedSettings.ReadRecentClosedLimitFromFile(tempSettings) != 0)
+                    throw new InvalidOperationException("SharedSettings.ReadRecentClosedLimitFromFile did not preserve 0");
+                File.WriteAllText(tempSettings, "{\"panes\":{\"autoOpenWorkspace\":false}}");
+                if (SharedSettings.ReadRecentClosedLimitFromFile(tempSettings) != 10)
+                    throw new InvalidOperationException("SharedSettings.ReadRecentClosedLimitFromFile did not default to 10 when absent");
             }
             finally { if (File.Exists(tempSettings)) File.Delete(tempSettings); }
             var summary = new DiffSummary
@@ -1248,6 +1256,7 @@ namespace WordGit
             var wps = new System.Xml.XmlDocument();
             wps.Load(Path.Combine(repoRoot, "addins", "wps", "ribbon.xml"));
             Func<System.Xml.XmlDocument, bool, string[]> ids = (document, dynamicText) => document.SelectNodes("//*[@id]").Cast<System.Xml.XmlElement>()
+                .Where(node => node.LocalName != "box")
                 .Select(node =>
                 {
                     var id = node.GetAttribute("id");
@@ -1256,6 +1265,9 @@ namespace WordGit
                 }).ToArray();
             if (!ids(word, true).SequenceEqual(ids(wps, false)) || ids(word, true).Length != 26)
                 throw new InvalidOperationException("Word and WPS ribbons differ in ids, sizes, order or tooltips");
+            var wpsBoxes = wps.GetElementsByTagName("box").Cast<System.Xml.XmlElement>().ToArray();
+            if (wpsBoxes.Length != 3 || wpsBoxes.Any(b => b.GetAttribute("boxStyle") != "vertical"))
+                throw new InvalidOperationException("WPS ribbon must wrap each 3-button normal stack in <box boxStyle=\"vertical\">");
 
             // Every button must have a unique icon, return a valid IPictureDisp, and render with transparent corners in light & dark themes.
             var seenIcons = new HashSet<string>(StringComparer.Ordinal);
@@ -1762,6 +1774,21 @@ namespace WordGit
             tracker.RecordClosed(d);
             if (!persisted.SequenceEqual(new[] { d, c, a }))
                 throw new InvalidOperationException("Workspace history cap did not evict oldest items");
+
+            // Display limit slices what Sync returns without deleting stored history; 0 hides the section cleanly.
+            var visibleLimit = 2;
+            var limited = new WorkspaceTabTracker(() => persisted.ToArray(), items => { }, 10, () => visibleLimit);
+            var shown2 = limited.Sync(new[] { b }, b);
+            if (shown2.Length != 4 || !shown2[1].IsSection || shown2[2].Path != d || shown2[3].Path != c)
+                throw new InvalidOperationException("Workspace display limit did not cap visible recent closed tabs");
+            visibleLimit = 0;
+            var shown0 = limited.Sync(new[] { b }, b);
+            if (shown0.Length != 1 || shown0[0].Path != b)
+                throw new InvalidOperationException("Workspace display limit 0 did not hide the recently closed section");
+            visibleLimit = 3;
+            var shown3 = limited.Sync(new[] { b }, b);
+            if (shown3.Length != 5 || shown3[4].Path != a)
+                throw new InvalidOperationException("Raising workspace display limit did not restore stored recent closed tabs");
 
             // Remove single history item and clear all.
             tracker.RemoveHistory(c);

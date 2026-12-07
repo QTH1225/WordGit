@@ -17,10 +17,11 @@
         #summary { overflow-wrap: anywhere; }
         #relink-panel { display: flex; flex-direction: column; gap: 8px; }
         #relink-list { min-height: 120px; }
+        .buttons button { padding: 5px 11px; }
     </style>
 </head>
 <body class="dialog">
-    <div id="create" hidden>
+    <div id="create" class="grow" hidden>
         <p class="hint" data-text="project.createIntro"></p>
         <div class="folder-row">
             <input type="text" id="folder" data-text-aria="project.folder">

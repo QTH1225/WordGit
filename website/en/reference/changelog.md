@@ -2,6 +2,15 @@
 
 This page summarizes the release highlights of WordGit. To download any stable or Beta preview installer, go to [Download & Install](/en/guide/installation) and select the version from the drop-down.
 
+## v0.15.1
+
+- Automatically replace older background core processes on upgrade
+- Live English / Chinese switching and 3-row flush-left layout on the WPS ribbon
+- Polished sidebars, filters, and dialogs across platforms and high-DPI displays
+- Added a Project Panel recently closed documents limit under Settings
+
+---
+
 ## v0.15.0
 
 - English & Chinese UI, live language switching in Word, and bilingual Windows installer

@@ -4,9 +4,9 @@ WPS Writer connects to WordGit's local Rust service through a JS add-in and full
 
 ## Installation (Windows)
 
-- **Both Microsoft Word and WPS Writer installed**: just run the Windows graphical installer `WordGit-0.15.0-Setup.exe`; it deploys both the Word and WPS add-ins in one go.
+- **Both Microsoft Word and WPS Writer installed**: just run the Windows graphical installer `WordGit-0.15.1-Setup.exe`; it deploys both the Word and WPS add-ins in one go.
 - **WPS Writer only**:
-  1. Download `WordGit-0.15.0-windows.zip` and extract it to a folder you will keep;
+  1. Download `WordGit-0.15.1-windows.zip` and extract it to a folder you will keep;
   2. Open PowerShell in the extracted folder and run the commands below (the first one downloads the lightweight MinGit automatically if Git 2.46+ is missing; when offline, add `--archive <MinGit archive>`):
 
 ```powershell
@@ -22,7 +22,7 @@ Requires **WPS Writer Personal Edition 12.1+** and system **Git**.
 
 ### Using the release package (recommended)
 
-Download `WordGit-0.15.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/QTH1225/WordGit/releases), extract it and run:
+Download `WordGit-0.15.1-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/QTH1225/WordGit/releases), extract it and run:
 
 ```sh
 ./install.sh
@@ -65,7 +65,7 @@ Requires **macOS 12+** (Apple Silicon and Intel are both supported), **WPS Offic
 
 ### Using the universal release package (recommended)
 
-1. Download and extract `WordGit-0.15.0-macos-universal.tar.gz` from [GitHub Releases](https://github.com/QTH1225/WordGit/releases);
+1. Download and extract `WordGit-0.15.1-macos-universal.tar.gz` from [GitHub Releases](https://github.com/QTH1225/WordGit/releases);
 2. Save your documents and quit WPS Office completely (`⌘ + Q`);
 3. Double-click **`Install.command`** in the extracted folder, or run in a terminal:
 
@@ -96,7 +96,7 @@ On every platform you can inspect disk usage, clear temporary cache, or relocate
 
 ## Settings shared with the Word version
 
-The WPS **Settings** window mirrors Word's 5-page Settings Center (**General & Appearance**, **AI Summary**, **Storage & Maintenance**, **Updates & Diagnostics**, **About WordGit**), including live light/dark theme sync and startup auto-open side pane checkboxes. Settings are stored by the WordGit kernel, so Word and WPS on the same computer share them. The AI Summary API key is encrypted by the kernel (DPAPI bound to the current user on Windows; a settings file readable only by the current user on Linux / macOS), and the WPS add-in no longer stores the key in plain text. AI settings and the beta option saved by older WPS versions are migrated automatically.
+The WPS **Settings** window mirrors Word's 5-page Settings Center (**General & Appearance**, **AI Summary**, **Storage & Maintenance**, **Updates & Diagnostics**, **About WordGit**), including live English / Chinese switching across all 19 ribbon buttons, side panes and dialogs without restarting WPS, live light/dark theme sync, startup auto-open side pane checkboxes, and the Project Panel recently closed documents limit. Settings are stored by the WordGit kernel, so Word and WPS on the same computer share them. The AI Summary API key is encrypted by the kernel (DPAPI bound to the current user on Windows; a settings file readable only by the current user on Linux / macOS), and the WPS add-in no longer stores the key in plain text. AI settings and the beta option saved by older WPS versions are migrated automatically.
 
 **Export Diagnostics**, **Copy Diagnostics** and **Open Log Folder** all live under **Settings → Updates & Diagnostics**; if WPS cannot open the folder directly, it copies the package's path to the clipboard.
 

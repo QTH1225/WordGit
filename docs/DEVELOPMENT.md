@@ -294,8 +294,8 @@ Word 与 WPS 共用一份设置，由内核保存在 `<数据根目录>/settings
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
-| `settings/get` | — | `{ language, theme, effectiveLanguage, languages, author: { name, email }, ai: { baseUrl, model, style, language, extraPrompt, hasApiKey }, updates: { beta, autoCheck }, reminder: { enabled, minutes, minMinutes, maxMinutes }, panes: { autoOpenWorkspace, autoOpenHistory }, secretProtection }` |
-| `settings/set` | 任意子集：`{ reset?, language?, theme?, author?: { name?, email? }, ai?: { baseUrl?, model?, style?, language?, extraPrompt?, apiKey?, clear? }, updates?: { beta?, autoCheck? }, reminder?: { enabled?, minutes? }, panes?: { autoOpenWorkspace?, autoOpenHistory? } }`；`reset: true` 恢复全部默认值；`ai.apiKey` 为空串时删除密钥，省略则保留；`ai.clear` 先清空整个 AI 部分 | 同 `settings/get` |
+| `settings/get` | — | `{ language, theme, effectiveLanguage, languages, author: { name, email }, ai: { baseUrl, model, style, language, extraPrompt, hasApiKey }, updates: { beta, autoCheck }, reminder: { enabled, minutes, minMinutes, maxMinutes }, panes: { autoOpenWorkspace, autoOpenHistory, recentClosedLimit, minRecentClosedLimit, maxRecentClosedLimit }, secretProtection }` |
+| `settings/set` | 任意子集：`{ reset?, language?, theme?, author?: { name?, email? }, ai?: { baseUrl?, model?, style?, language?, extraPrompt?, apiKey?, clear? }, updates?: { beta?, autoCheck? }, reminder?: { enabled?, minutes? }, panes?: { autoOpenWorkspace?, autoOpenHistory?, recentClosedLimit? } }`；`reset: true` 恢复全部默认值；`ai.apiKey` 为空串时删除密钥，省略则保留；`ai.clear` 先清空整个 AI 部分 | 同 `settings/get` |
 | `settings/secret` | — | `{ apiKey }`，解密后的密钥，只在发 AI 请求前调用 |
 | `storage/stats` | — | `{ dataDirectory, repositoriesBytes, repositoriesCount, sessionsBytes, sessionsCount, logsBytes, logsCount, totalBytes, summary }` |
 | `storage/clean-cache` | — | `{ removedCount, message, stats }`（仅清理非进行中合并的会话临时目录） |
@@ -307,7 +307,7 @@ Word 与 WPS 共用一份设置，由内核保存在 `<数据根目录>/settings
 - **防丢提醒**：`status`（完整与 `workingOnly`）接受 `unsaved: true`（编辑器有未保存修改），返回 `reminder`：当前稿有修改（或编辑器未保存）且距最近一次提交超过 `reminder.minutes` 时为一行 `{ label, tone: "warning", tooltip }`（如“距上次提交已 2 小时 5 分钟 · 建议提交”），否则为 `null`。Word 侧栏在文档名下显示（`HistoryPane.ShowReminder`，`WorkingCopy` 最多每 5 分钟重新询问一次，未保存时带 `unsaved`）；WPS 侧栏在工作状态行下显示（`pane.js` 的 `refreshWorking`）。
 - **批量提交**：项目概览的「批量提交…」列出有修改、尚无提交的登记稿件和未纳入项目的 `.docx`，勾选并填写一条提交说明；加载项先保存其中在编辑器里有未保存修改的稿件，再调用 `project/commit`。内核对每份稿件执行与 `commit` 相同的检查（待完成的合并稿等会单独失败），一份失败不影响其他稿件。
 - **诊断包**：`crates/wordgit/src/diagnostics.rs` 写出 zip（默认 `<数据根目录>/diagnostics/WordGit-diagnostics-<UTC 时间>.zip`）：`README.txt`、加载项报告 `report.txt`、`kernel.json`（版本、系统、Git、语言与设置摘要，不含密钥和署名内容）、`logs/`（内核日志末尾 512 KB 与轮转日志、加载项日志）。全部内容经 `diagnostics::scrub`：用户目录替换为 `~`、用户名替换为 `<user>`、服务口令与已保存的 API Key、`Bearer`/`x-wordgit-token` 值、`sk-`/`ghp_`/`glpat-` 等令牌、URL 中的用户信息都替换为 `[REDACTED]`。Word 在「设置 · 更新与诊断」和「关于」中导出并在资源管理器中定位文件；WPS 在设置页与关于页导出。
-- **设置界面**：Word 为 `addins/word/SettingsDialog.cs`（左侧导航 5 页：常规与外观 / AI 摘要 / 存储与维护 / 更新与诊断 / 关于 WordGit；功能区 `WordGit` 组「设置」按钮，DispId 26，合并了原「关于」并取代了 DispId 21 的「数据目录」；提交对话框的「AI 设置」打开同一窗口的 AI 页；Word 功能区通过 `OnRibbonLoad`/`GetLabel`/`GetSupertip` + `IRibbonUI.Invalidate()` 与侧栏重建实现实时语言切换），读写经 `SharedSettings`；启动默认展开侧栏由 `StartupPaneOpener`（`addins/word/TaskPanes.cs`）在首个文档窗口就绪时触发；WPS 为 `addins/wps/ui/settings.html`（`WG.settings()`）与 `WG.startup`。
+- **设置界面**：Word 为 `addins/word/SettingsDialog.cs`（左侧导航 5 页：常规与外观 / AI 摘要 / 存储与维护 / 更新与诊断 / 关于 WordGit；功能区 `WordGit` 组「设置」按钮，DispId 26，合并了原「关于」并取代了 DispId 21 的「数据目录」；提交对话框的「AI 设置」打开同一窗口的 AI 页；Word 功能区通过 `OnRibbonLoad`/`GetLabel`/`GetSupertip` + `IRibbonUI.Invalidate()` 与侧栏重建实现实时语言切换），读写经 `SharedSettings`；启动默认展开侧栏由 `StartupPaneOpener`（`addins/word/TaskPanes.cs`）在首个文档窗口就绪时触发；WPS 为 `addins/wps/ui/settings.html`（`WG.settings()`，通过 `GetLabel` + `app.ribbonUI.Invalidate()` 实时刷新功能区按钮与打开的侧栏标题）与 `WG.startup`。
 
 ## 官网与在线手册
 

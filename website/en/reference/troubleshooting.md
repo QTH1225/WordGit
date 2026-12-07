@@ -58,7 +58,8 @@ A `.docx` protected with "Encrypt with Password" cannot be parsed or committed. 
 
 ## Interface Language and Settings
 
-- **The WPS top ribbon is still in the old language**: after changing the interface language under **Settings → General & Appearance**, Word updates its ribbon, side panes and dialogs **immediately**; in WPS, side panes and dialogs switch right away while the top ribbon updates after restarting WPS.
+- **Ribbon labels didn't switch language**: starting in v0.15.1, changing the interface language under **Settings → General & Appearance** updates the ribbon buttons, side panes and dialogs **immediately** in both Word and WPS. If WPS still shows older static labels, upgrade to v0.15.1 or newer and restart WPS once to load the updated add-in.
+- **Adjust or hide recently closed documents in Project Panel**: set **Recently closed documents to show** (`0–50`, or `0` to hide) under **Settings → General & Appearance**.
 - **Wrong commit author**: the commit author is set under **Settings → General & Appearance** and applies only to new commits; existing commits keep their author. If the name is empty, the editor's user name is used.
 - **Don't want the uncommitted-work reminder**: turn it off under **Settings → General & Appearance**, or increase the number of minutes.
 - **Auto-open side panes when launching Word / WPS**: enable **Project Panel** and/or **Commit Graph** independently under **Settings → General & Appearance → Startup side panes**.

@@ -548,6 +548,7 @@
   "diagnostics.missingLog": "(no log)",
   "settings.badTheme": "Unsupported appearance theme: {theme}",
   "settings.badAiLanguage": "Unsupported AI summary language: {language}",
+  "settings.badRecentClosedLimit": "The recently closed documents limit must be between {min} and {max}.",
   "storage.summary": "History {repos} ({repoCount}) · Cache {sessions} · Logs {logs}",
   "storage.cleaned": "Cleared {count} temporary cache items, freeing {size}.",
   "storage.nothingToClean": "No temporary cache to clear (active merge drafts are preserved)."

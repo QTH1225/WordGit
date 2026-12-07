@@ -175,9 +175,15 @@ function csString(text) {
     return '"' + String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n").replace(/\t/g, "\\t") + '"';
 }
 
-// JSON.stringify leaves LINE / PARAGRAPH SEPARATOR raw, which older JS engines reject in literals.
+// JSON.stringify leaves LINE / PARAGRAPH SEPARATOR and invisible spacing characters raw;
+// escaping them keeps generated JS files readable in diffs and safe across older JS engines.
 function jsString(text) {
-    return JSON.stringify(String(text)).split(LINE_SEPARATOR).join("\\u2028").split(PARAGRAPH_SEPARATOR).join("\\u2029");
+    return JSON.stringify(String(text))
+        .split(LINE_SEPARATOR).join("\\u2028")
+        .split(PARAGRAPH_SEPARATOR).join("\\u2029")
+        .split("\u2800").join("\\u2800")
+        .split("\u00A0").join("\\u00A0")
+        .split("\u200A").join("\\u200A");
 }
 
 // Word wraps short ribbon captions at any CJK character; single-line captions are joined with
@@ -312,21 +318,110 @@ outputs["addins/word/RibbonMarkup.g.cs"] = crlf([
     ""
 ]);
 
+// Visual width (in Latin en-units; 1 CJK ~= 2.0, 1 U+2800 Braille blank ~= 1.28) used to
+// center 2-line large captions and left-align 3-row vertical <box> stacks in WPS's Qt Ribbon.
+function wpsVisualWidth(str) {
+    let w = 0;
+    for (let i = 0; i < str.length; i++) {
+        const ch = str.charAt(i);
+        const code = str.charCodeAt(i);
+        if (code >= 0x2E80) w += 2.0;
+        else if ("iltrfjI.,:;!|' ".indexOf(ch) >= 0) w += 0.55;
+        else if ("mwMW".indexOf(ch) >= 0) w += 1.38;
+        else if (ch >= "A" && ch <= "Z") w += 1.12;
+        else w += 0.94;
+    }
+    return w;
+}
+
+function wpsCenterLead(delta) {
+    let rem = delta / 2;
+    let pad = "";
+    while (rem >= 1.05) { pad += "\u2800"; rem -= 1.28; }
+    while (rem >= 0.42) { pad += "\u00A0"; rem -= 0.55; }
+    if (rem >= 0.16) pad += "\u200A";
+    return pad;
+}
+
+function wpsLargeCaption(caption) {
+    const plain = caption.replace(/\n/g, "");
+    if (FOUR_CJK.test(plain)) return plain;
+    if (caption.indexOf("\n") < 0) return caption;
+    const parts = caption.split("\n");
+    const widths = parts.map(wpsVisualWidth);
+    const maxW = Math.max(...widths);
+    return parts.map((line, i) => wpsCenterLead(maxW - widths[i]) + line).join(LINE_SEPARATOR);
+}
+
+function wpsGroupRuns(groupButtons) {
+    const runs = [];
+    let i = 0;
+    while (i < groupButtons.length) {
+        const size = groupButtons[i].size || "large";
+        if (size === "normal") {
+            const items = [];
+            while (i < groupButtons.length && (groupButtons[i].size || "large") === "normal") {
+                items.push(groupButtons[i]);
+                i++;
+            }
+            runs.push({ box: items.length > 1, items });
+        } else {
+            runs.push({ box: false, items: [groupButtons[i]] });
+            i++;
+        }
+    }
+    return runs;
+}
+
+function wpsLabelsForLanguage(language) {
+    const result = {};
+    for (const group of ribbon.groups) {
+        for (const run of wpsGroupRuns(group.buttons)) {
+            if (run.box) {
+                const raw = run.items.map(b => text(language, b.labelKey).replace("{version}", ""));
+                const widths = raw.map(wpsVisualWidth);
+                const maxW = Math.max(...widths);
+                run.items.forEach((b, idx) => {
+                    const diff = maxW - widths[idx];
+                    const padCount = diff < 0.95 ? 0 : Math.max(0, Math.round(diff / 1.24));
+                    result[b.id] = raw[idx] + "\u2800".repeat(padCount);
+                });
+            } else {
+                const b = run.items[0];
+                result[b.id] = wpsLargeCaption(text(language, b.labelKey));
+            }
+        }
+    }
+    return result;
+}
+
 function wpsMarkup(language) {
     const lines = [];
     // No header comment: WPS reads this file as the add-in's ribbon and is kept to plain markup.
+    // Buttons use getLabel="GetLabel" so app.ribbonUI.Invalidate() switches languages live and
+    // preserves U+2028 line breaks and <box boxStyle="vertical"> alignment across Windows/macOS/Linux.
     lines.push('<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="OnAddinLoad">');
     lines.push('    <ribbon startFromScratch="false">');
     lines.push("        <tabs>");
     lines.push('            <tab id="' + ribbon.tab.id + '" label="' + xml(ribbon.tab.label) + '">');
     for (const group of ribbon.groups) {
         lines.push('                <group id="' + group.id + '" label="' + xml(text(language, group.key)) + '">');
-        for (const button of group.buttons) {
-            // WPS has no {WordGitVersion} replacement; the version label comes from GetLabel.
-            const caption = text(language, button.labelKey);
-            const label = caption.indexOf("{version}") >= 0 ? 'getLabel="GetLabel"' : 'label="' + xml(caption) + '"';
-            lines.push('                    <button id="' + button.id + '" ' + label + ' size="' + (button.size || "large") +
-                '" getImage="GetImage" onAction="OnAction" supertip="' + xml(text(language, button.tipKey)) + '"/>');
+        let boxIndex = 0;
+        for (const run of wpsGroupRuns(group.buttons)) {
+            if (run.box) {
+                boxIndex++;
+                const boxId = group.id + (boxIndex > 1 ? "Box" + boxIndex : "Box");
+                lines.push('                    <box id="' + boxId + '" boxStyle="vertical">');
+                for (const button of run.items) {
+                    lines.push('                        <button id="' + button.id + '" getLabel="GetLabel" size="' + (button.size || "large") +
+                        '" getImage="GetImage" onAction="OnAction" supertip="' + xml(text(language, button.tipKey)) + '"/>');
+                }
+                lines.push("                    </box>");
+            } else {
+                const button = run.items[0];
+                lines.push('                    <button id="' + button.id + '" getLabel="GetLabel" size="' + (button.size || "large") +
+                    '" getImage="GetImage" onAction="OnAction" supertip="' + xml(text(language, button.tipKey)) + '"/>');
+            }
         }
         lines.push("                </group>");
     }
@@ -342,14 +437,23 @@ outputs["addins/wps/ribbon.xml"] = wpsMarkup(BASE);
 for (const language of languages) outputs["addins/wps/ribbon." + language + ".xml"] = wpsMarkup(language);
 
 outputs["addins/wps/js/ribbon-buttons.js"] = lf([
-    "// " + HEADER + "shared/ribbon.json. Do not edit.",
-    "// Ribbon button id -> the WordGit function it runs and its icon under images/.",
+    "// " + HEADER + "shared/ribbon.json and shared/i18n/*/ui.json. Do not edit.",
+    "// Ribbon button id -> the WordGit function it runs, its icon under images/, and its localized WPS labels.",
     "(function (global) {",
     '    "use strict";',
     "    var WG = global.WordGit = global.WordGit || {};",
     "    WG.ribbonButtons = {",
     buttons.map((button, index) => "        " + button.id + ": { action: " + jsString(button.wps.action) + ", icon: " +
         jsString(button.icon) + " }" + (index < buttons.length - 1 ? "," : "")).join("\n"),
+    "    };",
+    "    WG.ribbonLabels = {",
+    languages.map((language, langIdx) => {
+        const lbls = wpsLabelsForLanguage(language);
+        return "        " + jsString(language) + ": {\n" +
+            buttons.map((button, index) => "            " + button.id + ": " + jsString(lbls[button.id]) +
+                (index < buttons.length - 1 ? "," : "")).join("\n") +
+            "\n        }" + (langIdx < languages.length - 1 ? "," : "");
+    }).join("\n"),
     "    };",
     "})(window);",
     ""
