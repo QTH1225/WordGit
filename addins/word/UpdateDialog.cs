@@ -135,12 +135,13 @@ namespace WordGit
             AutoScaleMode = AutoScaleMode.Font;
             ShowInTaskbar = false;
             MinimizeBox = MaximizeBox = false;
-            ClientSize = new Size(555, 385);
-            MinimumSize = new Size(445, 315);
+            ClientSize = new Size(DialogLayout.ScaleWidth(555, Font), DialogLayout.ScaleWidth(385, Font));
+            MinimumSize = new Size(DialogLayout.ScaleWidth(465, Font), DialogLayout.ScaleWidth(315, Font));
 
             var layout = DialogLayout.Stack(7);
             layout.Dock = DockStyle.Fill;
             layout.Padding = new Padding(16, 14, 16, 10);
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -212,6 +213,27 @@ namespace WordGit
                 if (downloadCancel != null) { downloadCancel.Cancel(); downloadCancel.Dispose(); downloadCancel = null; }
             };
             DialogLayout.UseCrispText(this);
+            Action syncMinimum = () =>
+            {
+                var wrapW = Math.Max(200, ClientSize.Width - layout.Padding.Horizontal - 4);
+                versions.MaximumSize = new Size(wrapW, 0);
+                downloadStatus.MaximumSize = new Size(wrapW, 0);
+                var chromeW = Math.Max(16, Width - ClientSize.Width);
+                var buttonsW = skip.PreferredSize.Width + close.PreferredSize.Width + download.PreferredSize.Width + layout.Padding.Horizontal + 36 + chromeW;
+                var minW = Math.Max(DialogLayout.ScaleWidth(465, Font), buttonsW);
+                var minH = Math.Max(MinimumSize.Height, DialogLayout.ScaleWidth(315, Font));
+                if (MinimumSize.Width != minW || MinimumSize.Height != minH)
+                    MinimumSize = new Size(minW, minH);
+            };
+            ClientSizeChanged += (sender, args) =>
+            {
+                var wrapW = Math.Max(200, ClientSize.Width - layout.Padding.Horizontal - 4);
+                versions.MaximumSize = new Size(wrapW, 0);
+                downloadStatus.MaximumSize = new Size(wrapW, 0);
+            };
+            FontChanged += (sender, args) => syncMinimum();
+            Shown += (sender, args) => syncMinimum();
+            syncMinimum();
         }
 
         private async void OnPrimaryAction()

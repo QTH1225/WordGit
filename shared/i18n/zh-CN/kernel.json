@@ -549,6 +549,7 @@
   "diagnostics.missingLog": "（没有日志）",
   "settings.badTheme": "不支持的外观主题：{theme}",
   "settings.badAiLanguage": "不支持的 AI 摘要语言：{language}",
+  "settings.badRecentClosedLimit": "最近关闭文档显示数目应在 {min} 到 {max} 之间。",
   "storage.summary": "历史仓库 {repos}（{repoCount} 项） · 临时缓存 {sessions} · 日志 {logs}",
   "storage.cleaned": "已清理 {count} 项临时缓存，释放 {size}。",
   "storage.nothingToClean": "当前没有可清理的临时缓存（进行中的合并稿会自动保留）。"

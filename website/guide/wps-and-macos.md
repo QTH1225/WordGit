@@ -4,9 +4,9 @@ WPS 文字通过 JS 加载项连接 WordGit 的 Rust 本地服务，完整支持
 
 ## 安装（Windows）
 
-- **同时安装了 Microsoft Word 与 WPS 文字**：直接运行 Windows 图形安装程序 `WordGit-0.15.0-Setup.exe`，一次即可同时部署 Word 与 WPS 两个加载项。
+- **同时安装了 Microsoft Word 与 WPS 文字**：直接运行 Windows 图形安装程序 `WordGit-0.15.1-Setup.exe`，一次即可同时部署 Word 与 WPS 两个加载项。
 - **仅使用 WPS 文字**：
-  1. 下载 `WordGit-0.15.0-windows.zip` 并解压到长期保留的目录；
+  1. 下载 `WordGit-0.15.1-windows.zip` 并解压到长期保留的目录；
   2. 在解压目录打开 PowerShell 运行（第一条在没有 Git 2.46+ 时自动下载精简版 MinGit，离线时加 `--archive <MinGit 压缩包>`）：
 
 ```powershell
@@ -22,7 +22,7 @@ WPS 文字通过 JS 加载项连接 WordGit 的 Rust 本地服务，完整支持
 
 ### 使用发布包（推荐）
 
-从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载 `WordGit-0.15.0-linux-x86_64.tar.gz`，解压后运行：
+从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载 `WordGit-0.15.1-linux-x86_64.tar.gz`，解压后运行：
 
 ```sh
 ./install.sh
@@ -65,7 +65,7 @@ sudo apt install libnss3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libasound2
 
 ### 使用通用发布包（推荐）
 
-1. 从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载并解压 `WordGit-0.15.0-macos-universal.tar.gz`；
+1. 从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载并解压 `WordGit-0.15.1-macos-universal.tar.gz`；
 2. 保存文档并完全退出 WPS Office（`⌘ + Q`）；
 3. 双击解压目录中的 **`Install.command`**，或在终端运行：
 
@@ -96,7 +96,7 @@ sudo apt install libnss3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libasound2
 
 ## 设置与 Word 版共用
 
-WPS 的 **设置** 窗口与 Word 版保持一致，提供 5 大页面（常规与外观、AI 摘要、存储与维护、更新与诊断、关于 WordGit），包括深浅色主题实时同步与启动默认展开侧栏选项。设置由 WordGit 内核统一保存，同一台电脑上的 Word 与 WPS 共用。AI 摘要的 API Key 由内核加密保存（Windows 使用 DPAPI 绑定当前用户；Linux / macOS 保存在只有当前用户可读的设置文件中），WPS 加载项不再明文存放密钥。旧版 WPS 中保存的 AI 配置与 Beta 选项会自动迁移。
+WPS 的 **设置** 窗口与 Word 版保持一致，提供 5 大页面（常规与外观、AI 摘要、存储与维护、更新与诊断、关于 WordGit），包括中英双语实时切换（功能区 19 枚按钮、侧栏与弹窗保存后立即切换，无需重启 WPS）、深浅色主题实时同步、启动默认展开侧栏选项以及项目侧栏最近关闭文档数目设置。设置由 WordGit 内核统一保存，同一台电脑上的 Word 与 WPS 共用。AI 摘要的 API Key 由内核加密保存（Windows 使用 DPAPI 绑定当前用户；Linux / macOS 保存在只有当前用户可读的设置文件中），WPS 加载项不再明文存放密钥。旧版 WPS 中保存的 AI 配置与 Beta 选项会自动迁移。
 
 **导出诊断包**、**复制诊断信息** 与 **打开日志目录** 集中在 **设置 → 更新与诊断** 页面；WPS 无法直接打开文件夹时，会把诊断包所在路径复制到剪贴板。
 

@@ -14,6 +14,7 @@ namespace WordGit
         internal string AiBaseUrl = "", AiModel = "", AiStyle = "detailed", AiLanguage = "auto", AiExtraPrompt = "";
         internal bool HasApiKey, BetaUpdates, AutoCheckUpdates = true, ReminderEnabled = true;
         internal bool AutoOpenWorkspace, AutoOpenHistory;
+        internal int RecentClosedLimit = 10, MinRecentClosedLimit = 0, MaxRecentClosedLimit = 50;
         internal int ReminderMinutes = 60, MinReminderMinutes = 5, MaxReminderMinutes = 1440;
         // "dpapi" on Windows: the kernel encrypts the key for the current Windows user.
         internal string SecretProtection = "dpapi";
@@ -27,6 +28,11 @@ namespace WordGit
             var reminder = Json.Object(value, "reminder");
             var panes = Json.Object(value, "panes");
             var autoCheck = updates == null || !updates.ContainsKey("autoCheck") || Json.Bool(updates, "autoCheck");
+            var minRecent = panes != null && panes.ContainsKey("minRecentClosedLimit") ? Math.Max(0, Json.Int(panes, "minRecentClosedLimit")) : 0;
+            var maxRecent = panes != null && panes.ContainsKey("maxRecentClosedLimit") ? Math.Max(minRecent, Json.Int(panes, "maxRecentClosedLimit")) : 50;
+            var recentLimit = panes != null && panes.ContainsKey("recentClosedLimit")
+                ? Math.Max(minRecent, Math.Min(maxRecent, Json.Int(panes, "recentClosedLimit")))
+                : 10;
             return new AppSettings
             {
                 Language = Json.String(value, "language") ?? "auto",
@@ -46,6 +52,9 @@ namespace WordGit
                 ReminderEnabled = Json.Bool(reminder, "enabled"),
                 AutoOpenWorkspace = Json.Bool(panes, "autoOpenWorkspace"),
                 AutoOpenHistory = Json.Bool(panes, "autoOpenHistory"),
+                RecentClosedLimit = recentLimit,
+                MinRecentClosedLimit = minRecent,
+                MaxRecentClosedLimit = maxRecent,
                 ReminderMinutes = Json.Int(reminder, "minutes"),
                 MinReminderMinutes = Math.Max(1, Json.Int(reminder, "minMinutes")),
                 MaxReminderMinutes = Math.Max(1, Json.Int(reminder, "maxMinutes")),
@@ -217,6 +226,29 @@ namespace WordGit
                 history = Json.Bool(panes, "autoOpenHistory");
             }
             catch (Exception) { }
+        }
+
+        // Reads the display limit for recently closed documents in the Project Panel.
+        internal static int ReadRecentClosedLimit()
+        {
+            AppSettings snapshot;
+            lock (Gate) snapshot = cached;
+            if (snapshot != null)
+                return Math.Max(0, Math.Min(WorkspacePreferences.MaxHistory, snapshot.RecentClosedLimit));
+            return ReadRecentClosedLimitFromFile(System.IO.Path.Combine(ServiceClient.Root, "settings.json"));
+        }
+
+        internal static int ReadRecentClosedLimitFromFile(string file)
+        {
+            const int DefaultLimit = 10;
+            try
+            {
+                var value = ReadSettingsJson(file);
+                var panes = Json.Object(value, "panes");
+                if (panes == null || !panes.ContainsKey("recentClosedLimit")) return DefaultLimit;
+                return Math.Max(0, Math.Min(WorkspacePreferences.MaxHistory, Json.Int(panes, "recentClosedLimit")));
+            }
+            catch (Exception) { return DefaultLimit; }
         }
 
         private static Dictionary<string, object> ReadSettingsJson(string file)

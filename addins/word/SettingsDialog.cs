@@ -43,6 +43,7 @@ namespace WordGit
     {
         private static readonly Regex EmailPattern = new Regex(@"^[^\s@<>""]+@[^\s@<>""]+\.[^\s@<>"".]+$", RegexOptions.Compiled);
         private static readonly int[] MinuteChoices = { 15, 30, 45, 60, 90, 120, 180, 240 };
+        private static readonly int[] RecentClosedChoices = { 0, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50 };
 
         // Set by the add-in when it starts; dialogs opened before that have no storage actions.
         internal static ISettingsHost Host;
@@ -87,6 +88,7 @@ namespace WordGit
         private readonly ComboBox themePicker = new ThemedComboBox { Name = "settingsTheme", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly CheckBox autoOpenWorkspace = new CheckBox { Name = "autoOpenWorkspace", AutoSize = true, Margin = new Padding(0, 4, 0, 2) };
         private readonly CheckBox autoOpenHistory = new CheckBox { Name = "autoOpenHistory", AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
+        private readonly ComboBox recentClosedLimit = new ThemedComboBox { Name = "recentClosedLimit", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly TextBox authorName = new TextBox { Name = "authorName", Dock = DockStyle.Top, MaxLength = 120 };
         private readonly TextBox authorEmail = new TextBox { Name = "authorEmail", Dock = DockStyle.Top, MaxLength = 200 };
         private readonly CheckBox reminderEnabled = new CheckBox { Name = "reminderEnabled", AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
@@ -174,13 +176,13 @@ namespace WordGit
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimizeBox = MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(DialogLayout.ScaleWidth(760, Font), DialogLayout.ScaleWidth(520, Font));
-            MinimumSize = new Size(DialogLayout.ScaleWidth(600, Font), DialogLayout.ScaleWidth(420, Font));
+            ClientSize = new Size(DialogLayout.ScaleWidth(785, Font), DialogLayout.ScaleWidth(520, Font));
+            MinimumSize = new Size(DialogLayout.ScaleWidth(640, Font), DialogLayout.ScaleWidth(420, Font));
 
             RebuildDerivedFonts();
 
             root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0), Margin = new Padding(0) };
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, DialogLayout.ScaleWidth(182, Font)));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, DialogLayout.ScaleWidth(218, Font)));
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(root);
@@ -366,7 +368,7 @@ namespace WordGit
             foreach (var heading in headings) heading.Font = navBoldFont;
             navigation.ItemHeight = Math.Max(36, Font.Height + 18);
             aiExtraPromptBox.Height = Font.Height * 3 + 12;
-            root.ColumnStyles[0].Width = DialogLayout.ScaleWidth(182, Font);
+            root.ColumnStyles[0].Width = DialogLayout.ScaleWidth(218, Font);
             Wrap(pageHost.ClientSize.Width);
             navigation.Invalidate();
         }
@@ -399,6 +401,16 @@ namespace WordGit
         {
             var limit = Math.Max(140, width - SystemInformation.VerticalScrollBarWidth - 12);
             foreach (var label in wrapped) label.MaximumSize = new Size(limit, 0);
+            foreach (var check in new[] { autoOpenWorkspace, autoOpenHistory, reminderEnabled, autoCheckUpdates, betaUpdates })
+            {
+                if (check == null || String.IsNullOrEmpty(check.Text)) continue;
+                var boxTextW = Math.Max(80, limit - 24);
+                var boxH = Math.Max(Font.Height + 6,
+                    TextRenderer.MeasureText(check.Text, check.Font, new Size(boxTextW, int.MaxValue),
+                        TextFormatFlags.WordBreak).Height + 4);
+                check.AutoSize = false;
+                check.Size = new Size(limit, boxH);
+            }
             if (sponsorNoteLabel != null)
             {
                 var cardTextLimit = Math.Max(120, limit - 36);
@@ -664,6 +676,11 @@ namespace WordGit
             autoOpenHistory.Checked = current.AutoOpenHistory;
             Add(layout, autoOpenHistory);
             Add(layout, Note(UiText.SettingsStartupPanesNote));
+            Add(layout, Field(UiText.SettingsRecentClosedLimit));
+            recentClosedLimit.AccessibleName = UiText.SettingsRecentClosedLimit;
+            PopulateRecentClosedChoices();
+            Add(layout, recentClosedLimit);
+            Add(layout, Note(UiText.SettingsRecentClosedNote));
 
             Add(layout, Heading(UiText.SettingsAuthorHeading));
             Add(layout, Field(UiText.SettingsAuthorName));
@@ -1298,6 +1315,28 @@ namespace WordGit
             }
         }
 
+        private void PopulateRecentClosedChoices()
+        {
+            recentClosedLimit.Items.Clear();
+            var values = RecentClosedChoices
+                .Where(value => value >= current.MinRecentClosedLimit && value <= current.MaxRecentClosedLimit)
+                .ToList();
+            if (!values.Contains(current.RecentClosedLimit) &&
+                current.RecentClosedLimit >= current.MinRecentClosedLimit &&
+                current.RecentClosedLimit <= current.MaxRecentClosedLimit)
+                values.Add(current.RecentClosedLimit);
+            values.Sort();
+            foreach (var value in values)
+            {
+                var label = value == 0
+                    ? UiText.SettingsRecentClosedHidden
+                    : value.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                recentClosedLimit.Items.Add(new Choice(value.ToString(System.Globalization.CultureInfo.InvariantCulture), label));
+            }
+            recentClosedLimit.SelectedIndex = Math.Max(0, IndexOf(recentClosedLimit,
+                current.RecentClosedLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
         private void PopulateFromCurrent()
         {
             languagePicker.SelectedIndex = Math.Max(0, IndexOf(languagePicker, current.Language));
@@ -1306,6 +1345,7 @@ namespace WordGit
             finally { applyingThemeSelection = false; }
             autoOpenWorkspace.Checked = current.AutoOpenWorkspace;
             autoOpenHistory.Checked = current.AutoOpenHistory;
+            PopulateRecentClosedChoices();
             authorName.Text = current.AuthorName ?? "";
             authorEmail.Text = current.AuthorEmail ?? "";
             reminderEnabled.Checked = current.ReminderEnabled;
@@ -1393,6 +1433,7 @@ namespace WordGit
             var themeChoice = themePicker.SelectedItem as Choice;
             var aiLanguage = aiLanguagePicker.SelectedItem as Choice;
             var minutes = reminderMinutes.SelectedItem as Choice;
+            var recentClosed = recentClosedLimit.SelectedItem as Choice;
             var ai = ServiceClient.Args(
                 "baseUrl", url,
                 "model", model,
@@ -1403,10 +1444,12 @@ namespace WordGit
             if (key.Length != 0) ai["apiKey"] = key;
             var reminder = ServiceClient.Args("enabled", reminderEnabled.Checked);
             if (minutes != null) reminder["minutes"] = Int32.Parse(minutes.Value, System.Globalization.CultureInfo.InvariantCulture);
+            var panes = ServiceClient.Args("autoOpenWorkspace", autoOpenWorkspace.Checked, "autoOpenHistory", autoOpenHistory.Checked);
+            if (recentClosed != null) panes["recentClosedLimit"] = Int32.Parse(recentClosed.Value, System.Globalization.CultureInfo.InvariantCulture);
             return ServiceClient.Args(
                 "language", language == null ? "auto" : language.Value,
                 "theme", themeChoice == null ? "auto" : themeChoice.Value,
-                "panes", ServiceClient.Args("autoOpenWorkspace", autoOpenWorkspace.Checked, "autoOpenHistory", autoOpenHistory.Checked),
+                "panes", panes,
                 "author", ServiceClient.Args("name", authorName.Text.Trim(), "email", email),
                 "reminder", reminder,
                 "updates", ServiceClient.Args("beta", betaUpdates.Checked, "autoCheck", autoCheckUpdates.Checked),

@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 [assembly: ComVisible(false)]
-[assembly: System.Reflection.AssemblyVersion("0.15.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.15.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.15.0")]
+[assembly: System.Reflection.AssemblyVersion("0.15.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.15.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.15.1")]
 [assembly: System.Reflection.AssemblyProduct("WordGit")]
 [assembly: System.Reflection.AssemblyTitle("WordGit Word 版本管理插件")]
 

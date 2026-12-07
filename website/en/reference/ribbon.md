@@ -63,9 +63,9 @@ WordGit registers its own **WordGit** tab at the top of Microsoft Word and WPS W
 
 ::: tip The five pages of the Settings Center
 - **General & Appearance**:
-  - **Interface language**: choose **Follow system**, **简体中文** or **English**. In Word, the ribbon, side panes and dialogs switch **immediately** upon saving; in WPS, side panes and dialogs switch immediately and the top ribbon follows after restarting WPS;
+  - **Interface language**: choose **Follow system**, **简体中文** or **English**. In both Word and WPS, the ribbon buttons, side panes and dialogs switch **immediately** upon saving;
   - **Appearance**: choose **Follow Office / System**, **Light**, or **Dark**, with live preview across dialogs and side panes;
-  - **Startup side panes**: independently toggle **Open Project Panel automatically when starting Word / WPS** and **Open Commit Graph automatically when starting Word / WPS** so your preferred side panes open automatically as soon as the editor starts with a document;
+  - **Side panes**: independently toggle **Open Project Panel automatically when starting Word / WPS** and **Open Commit Graph automatically when starting Word / WPS**, and configure **Recently closed documents to show** (`0–50`, `0` to hide) in the Project Panel;
   - **Commit author & reminder**: set your commit name and optional email (blank falls back to the editor user name), and configure the uncommitted-work reminder interval (5–1440 minutes, default 60).
 - **AI Summary**: service preset, base URL, model, encrypted API key, output style, **Summary language**, **Extra prompt**, plus one-click **Test Connection** and **Clear Settings**. Clicking **AI Settings…** in Word's commit dialog opens this page directly.
 - **Storage & Maintenance**: inspect, open in Explorer, or move the data folder (copied and verified before switching); view disk usage across repositories, review sessions and logs, and **Clear Cache** safely without touching version history or active merge drafts.
@@ -91,7 +91,7 @@ Besides the ribbon at the top, the task panes on both sides also provide quick, 
 
 ### Left: the "Project" pane
 - **Folder tree**: click a subfolder to expand / collapse it, double-click a subfolder to enter that level, and double-click **.. (parent folder)** to go back up. Each `.docx` shows live status badges on its right, such as `●` (uncommitted changes), `↑n` (ahead of remote), `↓n` (behind remote) and **Uncommitted**;
-- **Documents and recently closed**: quickly switch between several open documents within a single window; the bottom keeps a **Recently closed** list, and the right-click menu lets you remove single entries or clear the list.
+- **Documents and recently closed**: quickly switch between several open documents within a single window; the bottom keeps a **Recently closed** list (configurable from `0–50` or hidden under **Settings → General & Appearance**), and the right-click menu lets you remove single entries or clear the list.
 
 ---
 

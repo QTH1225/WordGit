@@ -167,10 +167,31 @@
     }
 
     var THEME_KEY = "wordgit.theme";
+    var RECENT_CLOSED_KEY = "wordgit.recentClosedLimit";
+    var DEFAULT_RECENT_CLOSED_LIMIT = 10;
+    var MAX_RECENT_CLOSED_LIMIT = 50;
 
     WG.readStoredTheme = function () {
         var store = pluginStorage();
         try { return (store && store.getItem(THEME_KEY)) || "auto"; } catch (e) { return "auto"; }
+    };
+
+    WG.readStoredRecentClosedLimit = function () {
+        var store = pluginStorage();
+        try {
+            var raw = store && store.getItem(RECENT_CLOSED_KEY);
+            if (raw === null || raw === undefined || raw === "") return DEFAULT_RECENT_CLOSED_LIMIT;
+            var n = parseInt(raw, 10);
+            if (!isFinite(n)) return DEFAULT_RECENT_CLOSED_LIMIT;
+            return Math.max(0, Math.min(MAX_RECENT_CLOSED_LIMIT, n));
+        } catch (e) { return DEFAULT_RECENT_CLOSED_LIMIT; }
+    };
+
+    WG.applyRecentClosedLimit = function (limit) {
+        if (typeof limit !== "number" || !isFinite(limit)) return;
+        var value = Math.max(0, Math.min(MAX_RECENT_CLOSED_LIMIT, Math.round(limit)));
+        var store = pluginStorage();
+        try { if (store) store.setItem(RECENT_CLOSED_KEY, String(value)); } catch (e) { /* ignore */ }
     };
 
     WG.applyTheme = function (theme, persist) {
@@ -199,12 +220,14 @@
             if (migrated) settings.migrated = true;
         }
         WG.applyTheme(settings.theme);
+        if (settings && settings.panes) WG.applyRecentClosedLimit(settings.panes.recentClosedLimit);
         return settings;
     };
 
     WG.saveSettings = async function (patch) {
         var saved = await WG.call("settings/set", patch || {});
         if (saved && typeof saved.theme === "string") WG.applyTheme(saved.theme);
+        if (saved && saved.panes) WG.applyRecentClosedLimit(saved.panes.recentClosedLimit);
         return saved;
     };
 
@@ -464,17 +487,48 @@
         return files;
     }
 
+    function readAddinVersion() {
+        var config = WG.readText(addinFolder() + "/wordgit-config.json");
+        if (!config) return "";
+        try {
+            var parsed = JSON.parse(config);
+            return parsed && typeof parsed.version === "string" ? parsed.version.trim() : "";
+        } catch (e) { return ""; }
+    }
+
     function loadServiceInfo() {
         var files = serviceFiles();
+        var expected = readAddinVersion();
         for (var index = 0; index < files.length; index++) {
             var text = WG.readText(files[index]);
             if (!text) continue;
             try {
                 var info = JSON.parse(text);
-                if (info && info.token) return { base: "http://127.0.0.1:" + (info.port || DEFAULT_PORT), token: info.token };
+                if (info && info.token) {
+                    return {
+                        base: "http://127.0.0.1:" + (info.port || DEFAULT_PORT),
+                        token: info.token,
+                        version: typeof info.version === "string" ? info.version.trim() : "",
+                        addinVersion: expected
+                    };
+                }
             } catch (e) { /* try the next candidate */ }
         }
         return null;
+    }
+
+    async function isKernelVersionMismatched(current) {
+        if (!current) return false;
+        var running = current.version || "";
+        try {
+            var ping = await fetch(current.base + "/api/v1/ping");
+            if (ping && ping.ok) {
+                var body = await ping.json();
+                if (body && body.service === "wordgit" && typeof body.version === "string") running = body.version.trim();
+            }
+        } catch (e) { /* fall back to service.json version */ }
+        if (current.addinVersion && running) return running !== current.addinVersion;
+        return false;
     }
 
     WG.serviceMissing = function () {
@@ -513,6 +567,13 @@
                 if (timer) clearTimeout(timer);
             }
             if (!response.ok) {
+                if (response.status === 404 && !data.error && await isKernelVersionMismatched(service)) {
+                    var mismatch = new Error(WG.T("service.versionMismatch"));
+                    mismatch.kind = "version";
+                    mismatch.code = "version";
+                    mismatch.hint = WG.T("error.unreachableHint");
+                    throw mismatch;
+                }
                 var error = new Error(data.error || WG.T("error.serviceStatus", response.status));
                 error.kind = data.kind || null;
                 error.code = data.code || null;

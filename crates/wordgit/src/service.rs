@@ -387,23 +387,58 @@ pub fn write_service_file(path: &Path, port: u16, token: &str) -> std::io::Resul
     std::fs::rename(&temporary, path)
 }
 
-/// Whether a WordGit service already answers on `port`.
-pub fn service_running(port: u16) -> bool {
+/// Returns the version reported by a WordGit service answering on `port` (`Some("")` if a legacy
+/// response carries `"service":"wordgit"` without a `"version"` string), or `None` if nothing or
+/// another program answers.
+pub fn running_service_version(port: u16) -> Option<String> {
     use std::io::{Read, Write};
     let Ok(mut stream) = std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
         std::time::Duration::from_millis(500),
     ) else {
-        return false;
+        return None;
     };
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
     let request = format!("GET /api/v1/ping HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(request.as_bytes()).is_err() {
-        return false;
+        return None;
     }
     let mut response = String::new();
     let _ = stream.read_to_string(&mut response);
-    response.contains("\"service\":\"wordgit\"")
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .or_else(|| response.split_once("\n\n").map(|(_, b)| b))
+        .unwrap_or(&response);
+    if let Ok(parsed) = serde_json::from_str::<Value>(body.trim()) {
+        if parsed["service"].as_str() == Some("wordgit") {
+            return Some(parsed["version"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    response.contains("\"service\":\"wordgit\"").then(String::new)
+}
+
+fn parse_semver_triplet(version: &str) -> Option<(u64, u64, u64)> {
+    let core = version.trim().split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+/// True when `running` is empty or strictly older than `current` in `major.minor.patch` order.
+pub fn version_older(running: &str, current: &str) -> bool {
+    let Some(cur) = parse_semver_triplet(current) else { return false };
+    match parse_semver_triplet(running) {
+        Some(run) => run < cur,
+        None => running.trim().is_empty(),
+    }
+}
+
+/// Whether a WordGit service already answers on `port`.
+pub fn service_running(port: u16) -> bool {
+    running_service_version(port).is_some()
 }
 
 #[cfg(test)]
@@ -418,5 +453,14 @@ mod tests {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+
+    #[test]
+    fn compares_running_service_versions() {
+        assert!(version_older("0.12.0", "0.15.0"));
+        assert!(version_older("", "0.15.0"));
+        assert!(!version_older("0.15.0", "0.15.0"));
+        assert!(!version_older("0.16.0", "0.15.0"));
+        assert!(version_older("0.15.0-beta.1", "0.15.1"));
     }
 }

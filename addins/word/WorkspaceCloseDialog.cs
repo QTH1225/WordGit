@@ -42,7 +42,7 @@ namespace WordGit
 
     internal static class WorkspacePreferences
     {
-        internal const int MaxHistory = 20;
+        internal const int MaxHistory = 50;
         private const string Key = @"Software\WordGit\Workspace";
         private const string FolderValue = "LastFolder";
         private const string HistoryValue = "HistoryFiles";

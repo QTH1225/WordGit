@@ -214,16 +214,15 @@ namespace WordGit
             foreach (var button in new[] { choose, refresh, copyPath, add, projectAction })
             {
                 button.Padding = new Padding(6, 0, 6, 0);
-                button.MinimumSize = new Size(0, Font.Height + 10);
                 PaneTheme.ConfigureButton(button, false, () => theme);
             }
-            var pathHeight = Font.Height + 10;
-            pathFrame = new Panel { Dock = DockStyle.Fill, Height = pathHeight, MinimumSize = new Size(0, pathHeight), MaximumSize = new Size(0, pathHeight), Padding = new Padding(1), Margin = new Padding(0, 1, 0, 1) };
-            var insetTop = Math.Max(2, (pathHeight - 2 - pathBox.PreferredHeight) / 2);
-            var pathInset = new Panel { Dock = DockStyle.Fill, Padding = new Padding(5, insetTop, 5, 0) };
+            pathFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 1, 0, 1) };
+            var pathInset = new Panel { Dock = DockStyle.Fill };
             pathInset.Controls.Add(pathBox);
             pathFrame.Controls.Add(pathInset);
             pathFrame.Tag = pathInset;
+            ApplyFontMetrics();
+            FontChanged += (sender, args) => ApplyFontMetrics();
 
             pathBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pathBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -338,6 +337,28 @@ namespace WordGit
         {
             var next = PaneTheme.Current();
             if (!ReferenceEquals(next, theme)) ApplyTheme(next);
+        }
+
+        private void ApplyFontMetrics()
+        {
+            tree.ItemHeight = Math.Max(Font.Height + 4, icons.ImageSize.Height + 4);
+            outside.ItemHeight = Math.Max(24, Font.Height + 9);
+            foreach (var button in new[] { choose, refresh, copyPath, add, projectAction })
+                button.MinimumSize = new Size(0, Font.Height + 10);
+            status.Height = Font.Height + 6;
+            if (pathFrame != null)
+            {
+                var pathHeight = Math.Max(Font.Height + 10, pathBox.PreferredHeight + 6);
+                pathFrame.MinimumSize = new Size(0, pathHeight);
+                pathFrame.MaximumSize = new Size(0, pathHeight);
+                pathFrame.Height = pathHeight;
+                var pathInset = pathFrame.Tag as Panel;
+                if (pathInset != null)
+                {
+                    var insetTop = Math.Max(1, (pathHeight - 2 - pathBox.PreferredHeight) / 2);
+                    pathInset.Padding = new Padding(5, insetTop, 5, 0);
+                }
+            }
         }
 
         private void ApplyTheme(PaneTheme next)

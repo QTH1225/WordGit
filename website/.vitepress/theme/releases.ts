@@ -21,7 +21,7 @@ export interface ReleaseEntry {
 
 export const REPO = 'QTH1225/WordGit'
 export const RELEASES_PAGE = `https://github.com/${REPO}/releases`
-export const FALLBACK_VERSION = '0.15.0'
+export const FALLBACK_VERSION = '0.15.1'
 const CACHE_KEY = 'wordgit.gh.releases.v1'
 const CACHE_TTL_MS = 5 * 60 * 1000
 

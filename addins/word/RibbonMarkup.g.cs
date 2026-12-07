@@ -87,7 +87,7 @@ namespace WordGit
             {
                 "Commit & Review",
                 "Commit",
-                "Commit Graph",
+                "Commit\nGraph",
                 "Returned\nDraft",
                 "Compare",
                 "Branches",

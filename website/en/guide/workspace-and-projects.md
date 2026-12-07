@@ -8,7 +8,7 @@ Click the **Project Panel** button in the **Project** group on the ribbon to ope
 
 - **Browse the project folder**: view every `.docx` document in the current project folder and its subfolders as a tree, with live Git version status for each document and its ahead/behind count relative to the remote repository;
 - **Quick interactions**: click to expand/collapse a folder; double-click to open a document in Word or switch to it;
-- **Documents & Recently closed**: the list below shows documents that are currently open plus your history, so you can switch between documents quickly;
+- **Documents & Recently closed**: the list below shows documents that are currently open plus recently closed documents (adjustable from `0–50` or hidden by setting `0` under **Settings → General & Appearance**), so you can switch between documents quickly;
 - **Jump to Project Overview**: at the top of the pane you can see at a glance whether the current project is linked to a remote repository and whether collaborators have added documents you haven't pulled yet, and open **Project Overview** in one click.
 
 ## Make a folder a WordGit project

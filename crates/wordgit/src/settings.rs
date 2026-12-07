@@ -14,6 +14,9 @@ use wordgit_core::{i18n, secret, t, Error, Result};
 
 pub const MIN_REMINDER_MINUTES: u32 = 5;
 pub const MAX_REMINDER_MINUTES: u32 = 24 * 60;
+pub const DEFAULT_RECENT_CLOSED_LIMIT: u32 = 10;
+pub const MIN_RECENT_CLOSED_LIMIT: u32 = 0;
+pub const MAX_RECENT_CLOSED_LIMIT: u32 = 50;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -29,11 +32,27 @@ pub struct Settings {
     pub panes: Panes,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+fn default_recent_closed_limit() -> u32 {
+    DEFAULT_RECENT_CLOSED_LIMIT
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Panes {
     pub auto_open_workspace: bool,
     pub auto_open_history: bool,
+    #[serde(default = "default_recent_closed_limit")]
+    pub recent_closed_limit: u32,
+}
+
+impl Default for Panes {
+    fn default() -> Self {
+        Panes {
+            auto_open_workspace: false,
+            auto_open_history: false,
+            recent_closed_limit: DEFAULT_RECENT_CLOSED_LIMIT,
+        }
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -136,6 +155,7 @@ pub struct SettingsPatch {
 pub struct PanesPatch {
     pub auto_open_workspace: Option<bool>,
     pub auto_open_history: Option<bool>,
+    pub recent_closed_limit: Option<u32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -306,6 +326,16 @@ impl SettingsStore {
             if let Some(auto_open_history) = panes.auto_open_history {
                 next.panes.auto_open_history = auto_open_history;
             }
+            if let Some(limit) = panes.recent_closed_limit {
+                if !(MIN_RECENT_CLOSED_LIMIT..=MAX_RECENT_CLOSED_LIMIT).contains(&limit) {
+                    return Err(Error::invalid(t!(
+                        "settings.badRecentClosedLimit",
+                        min = MIN_RECENT_CLOSED_LIMIT,
+                        max = MAX_RECENT_CLOSED_LIMIT
+                    )));
+                }
+                next.panes.recent_closed_limit = limit;
+            }
         }
         write_private(&self.path, &serde_json::to_vec_pretty(&next).unwrap_or_default())?;
         if next.language != guard.language {
@@ -374,6 +404,9 @@ fn view(settings: &Settings) -> Value {
         "panes": {
             "autoOpenWorkspace": settings.panes.auto_open_workspace,
             "autoOpenHistory": settings.panes.auto_open_history,
+            "recentClosedLimit": settings.panes.recent_closed_limit,
+            "minRecentClosedLimit": MIN_RECENT_CLOSED_LIMIT,
+            "maxRecentClosedLimit": MAX_RECENT_CLOSED_LIMIT,
         },
         "secretProtection": secret::scheme(),
     })
@@ -454,7 +487,7 @@ mod tests {
             "theme": "dark",
             "ai": { "apiKey": "", "language": "en", "extraPrompt": "Mention section numbers." },
             "updates": { "autoCheck": false },
-            "panes": { "autoOpenWorkspace": true, "autoOpenHistory": true },
+            "panes": { "autoOpenWorkspace": true, "autoOpenHistory": true, "recentClosedLimit": 5 },
             "author": { "name": "" }
         }))).unwrap();
         assert_eq!(store.view()["theme"], "dark");
@@ -465,12 +498,16 @@ mod tests {
         assert_eq!(store.view()["updates"]["autoCheck"], false);
         assert_eq!(store.view()["panes"]["autoOpenWorkspace"], true);
         assert_eq!(store.view()["panes"]["autoOpenHistory"], true);
+        assert_eq!(store.view()["panes"]["recentClosedLimit"], 5);
         assert_eq!(store.identity("Word User"), "Word User <zhang@example.com>");
 
-        // Updating one startup pane option keeps the other.
+        // Updating one startup pane option keeps the other and recentClosedLimit; 0 hides the list.
         store.update(&patch(json!({ "panes": { "autoOpenHistory": false } }))).unwrap();
         assert_eq!(store.view()["panes"]["autoOpenWorkspace"], true);
         assert_eq!(store.view()["panes"]["autoOpenHistory"], false);
+        assert_eq!(store.view()["panes"]["recentClosedLimit"], 5);
+        store.update(&patch(json!({ "panes": { "recentClosedLimit": 0 } }))).unwrap();
+        assert_eq!(store.view()["panes"]["recentClosedLimit"], 0);
 
         // Reset restores defaults cleanly.
         let reset = store.update(&patch(json!({ "reset": true }))).unwrap();
@@ -481,6 +518,7 @@ mod tests {
         assert_eq!(reset["ai"]["extraPrompt"], "");
         assert_eq!(reset["panes"]["autoOpenWorkspace"], false);
         assert_eq!(reset["panes"]["autoOpenHistory"], false);
+        assert_eq!(reset["panes"]["recentClosedLimit"], DEFAULT_RECENT_CLOSED_LIMIT);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -493,6 +531,7 @@ mod tests {
         assert!(store.update(&patch(json!({ "theme": "neon" }))).is_err());
         assert!(store.update(&patch(json!({ "ai": { "baseUrl": "ftp://x" } }))).is_err());
         assert!(store.update(&patch(json!({ "ai": { "language": "fr" } }))).is_err());
+        assert!(store.update(&patch(json!({ "panes": { "recentClosedLimit": 51 } }))).is_err());
         let mut body = json!({ "document": "a.docx", "author": "Word User" });
         store.apply_identity(&mut body);
         assert_eq!(body["author"], "Word User");

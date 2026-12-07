@@ -352,6 +352,7 @@ namespace WordGit
                 return;
             }
             if (context.Panes != null) context.Panes.RefreshThemes();
+            if (context.Workspace != null) context.Workspace.RefreshTabsInPlace();
             // The reminder interval or theme may have changed: refresh the pane with them.
             context.RefreshPane(context.VisiblePanePath());
         }

@@ -133,7 +133,7 @@ header button { margin: 0; padding: 4px 7px; }
     var WG = window.WordGit;
     WG.applyText();
     document.title = "WordGit " + WG.T("workspace.title");
-    var MAX_HISTORY = 20;
+    var MAX_HISTORY = 50;
     var root = "";
     var currentProject = null;
     var pendingToggle = null;
@@ -559,14 +559,15 @@ header button { margin: 0; padding: 4px 7px; }
         }
         if (historyChanged) saveHistory();
 
+        var recentLimit = typeof WG.readStoredRecentClosedLimit === "function" ? WG.readStoredRecentClosedLimit() : 10;
         var openTabs = openOrder.map(function (path) {
             return { path: path, open: true, history: false, active: WG.samePath(path, current) };
         });
-        var historyTabs = history.filter(function (path) {
+        var historyTabs = recentLimit > 0 ? history.filter(function (path) {
             return canReopen(path) && !openFiles.some(function (file) { return WG.samePath(file, path); });
-        }).map(function (path) {
+        }).slice(0, recentLimit).map(function (path) {
             return { path: path, open: false, history: true, active: false };
-        });
+        }) : [];
         var signature = JSON.stringify({ open: openTabs, history: historyTabs });
         if (signature === shown) return;
         var target = at("external");
@@ -650,6 +651,9 @@ header button { margin: 0; padding: 4px 7px; }
     } catch (e) { /* no earlier tabs */ }
     try { lastTouch = app.PluginStorage.getItem("wordgit.changed") || ""; } catch (e) { /* ignore */ }
     setFolder(root);
+    if (typeof WG.loadSettings === "function") {
+        WG.loadSettings().then(function () { shown = ""; refreshExternal(); }).catch(function () { /* keep stored fallback */ });
+    }
     ["DocumentOpen", "WindowActivate", "DocumentAfterClose"].forEach(function (event) {
         try { app.ApiEvent.AddApiEventListener(event, function () {
             setTimeout(refreshExternal, 150);
@@ -663,7 +667,9 @@ header button { margin: 0; padding: 4px 7px; }
                 lastTouch = touch;
                 WG.applyTheme(WG.readStoredTheme(), false);
                 if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
+                shown = "";
                 if (root) setFolder(root);
+                else refreshExternal();
             }
         } catch (e) { /* ignore */ }
     }, 1000);

@@ -8,7 +8,7 @@
     <script src="../js/core.js"></script>
     <style>
         body.dialog { padding: 0; overflow: hidden; background: var(--canvas); }
-        .settings-shell { display: grid; grid-template-columns: 186px minmax(0, 1fr); height: 100vh; min-height: 0; }
+        .settings-shell { display: grid; grid-template-columns: 214px minmax(0, 1fr); height: 100vh; min-height: 0; }
 
         /* Modern left navigation rail matching Word SettingsDialog */
         .nav-rail {
@@ -36,7 +36,8 @@
             gap: 4px;
             flex: 1;
             min-height: 0;
-            overflow: auto;
+            overflow-x: hidden;
+            overflow-y: auto;
         }
         .nav-list button {
             position: relative;
@@ -51,6 +52,8 @@
             color: var(--fg);
             padding: 8px 10px 8px 14px;
             font-size: 13px;
+            white-space: normal;
+            line-height: 1.3;
             transition: background-color 0.12s ease;
         }
         .nav-list button svg {
@@ -245,6 +248,11 @@
                     <label class="check"><input type="checkbox" id="autoOpenWorkspace"> <span data-text="settings.autoOpenWorkspace"></span></label>
                     <label class="check"><input type="checkbox" id="autoOpenHistory"> <span data-text="settings.autoOpenHistory"></span></label>
                     <p class="hint" data-text="settings.startupPanesNote"></p>
+                    <div class="field">
+                        <label for="recentClosedLimit" data-text="settings.recentClosedLimit"></label>
+                        <div><input type="number" id="recentClosedLimit" min="0" max="50" step="1"></div>
+                    </div>
+                    <p class="hint" data-text="settings.recentClosedNote"></p>
 
                     <h4 data-text="settings.authorHeading"></h4>
                     <div class="field">
@@ -575,6 +583,10 @@
             var panes = current.panes || {};
             $("autoOpenWorkspace").checked = !!panes.autoOpenWorkspace;
             $("autoOpenHistory").checked = !!panes.autoOpenHistory;
+            var recentLimit = typeof panes.recentClosedLimit === "number" ? panes.recentClosedLimit : 10;
+            $("recentClosedLimit").value = String(recentLimit);
+            $("recentClosedLimit").min = typeof panes.minRecentClosedLimit === "number" ? panes.minRecentClosedLimit : 0;
+            $("recentClosedLimit").max = typeof panes.maxRecentClosedLimit === "number" ? panes.maxRecentClosedLimit : 50;
             var author = current.author || {};
             $("authorName").value = author.name || "";
             $("authorEmail").value = author.email || "";
@@ -602,6 +614,9 @@
                 return;
             }
             var minutes = Math.round(Number($("reminderMinutes").value));
+            var rawRecent = $("recentClosedLimit").value.trim();
+            var parsedRecent = rawRecent === "" ? NaN : Math.round(Number(rawRecent));
+            var recentClosedLimit = (isFinite(parsedRecent) && parsedRecent >= 0) ? parsedRecent : 9999;
             var ai = {
                 baseUrl: aiBaseUrl.value.trim(),
                 model: aiModel.value.trim(),
@@ -616,7 +631,8 @@
                 theme: themeSelect.value,
                 panes: {
                     autoOpenWorkspace: $("autoOpenWorkspace").checked,
-                    autoOpenHistory: $("autoOpenHistory").checked
+                    autoOpenHistory: $("autoOpenHistory").checked,
+                    recentClosedLimit: recentClosedLimit
                 },
                 author: { name: $("authorName").value.trim(), email: email },
                 reminder: { enabled: $("reminderEnabled").checked, minutes: isFinite(minutes) ? minutes : 0 },

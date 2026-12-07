@@ -76,6 +76,10 @@ namespace WordGit
         private readonly Panel oneDriveBanner;
         private readonly Label oneDriveNotice = new Label { Name = "oneDriveNotice", Text = UiText.PaneOneDriveNotice, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
         private readonly TableLayoutPanel topPanel;
+        private readonly TableLayoutPanel primaryActions;
+        private readonly TableLayoutPanel selectionActions;
+        private bool primaryStacked;
+        private bool selectionStacked;
         private readonly TableLayoutPanel remoteCard;
         private readonly TableLayoutPanel remoteHeaderRow;
         private readonly TableLayoutPanel remoteSyncRow;
@@ -201,7 +205,7 @@ namespace WordGit
             topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            topPanel.Resize += (sender, args) => FitOneDriveWidth();
+            topPanel.Resize += (sender, args) => { FitOneDriveWidth(); FitActionColumns(); };
 
             var header = new TableLayoutPanel
             {
@@ -238,21 +242,22 @@ namespace WordGit
             metaRow.SetColumnSpan(reminder, 2);
             topPanel.Controls.Add(metaRow, 0, 1);
 
-            var primaryActions = new TableLayoutPanel
+            primaryActions = new TableLayoutPanel
             {
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 7, 0, 0)
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = new Padding(0, 7, 0, 0)
             };
-            primaryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-            primaryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 41));
-            primaryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 29));
+            primaryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            primaryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            primaryActions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            primaryActions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             primaryActions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             StylePaneButton(commit, true);
             StylePaneButton(compareLatest, false);
             StylePaneButton(importReview, false);
-            commit.Margin = new Padding(0, 0, 6, 0);
-            compareLatest.Margin = new Padding(0, 0, 6, 0);
-            importReview.Margin = new Padding(0);
+            commit.Margin = new Padding(0, 0, 0, 6);
+            compareLatest.Margin = new Padding(0, 0, 3, 0);
+            importReview.Margin = new Padding(3, 0, 0, 0);
             commit.Enabled = false;
             compareLatest.Enabled = false;
             importReview.Enabled = false;
@@ -260,8 +265,9 @@ namespace WordGit
             compareLatest.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.CompareLatest, null, null);
             importReview.Click += (sender, args) => openVersion(DocumentPath, HistoryAction.ImportReview, null, null);
             primaryActions.Controls.Add(commit, 0, 0);
-            primaryActions.Controls.Add(compareLatest, 1, 0);
-            primaryActions.Controls.Add(importReview, 2, 0);
+            primaryActions.SetColumnSpan(commit, 2);
+            primaryActions.Controls.Add(compareLatest, 0, 1);
+            primaryActions.Controls.Add(importReview, 1, 1);
             topPanel.Controls.Add(primaryActions, 0, 2);
 
             // Compact conditional remote card: 1 row when unlinked, 2 rows when linked.
@@ -558,14 +564,16 @@ namespace WordGit
             emptyCard.BringToFront();
             commitLayout.Controls.Add(graphFrame, 0, 2);
 
-            var selectionActions = ButtonGrid(2, preview, compare);
+            selectionActions = ButtonGrid(2, preview, compare);
+            selectionActions.RowCount = 2;
+            selectionActions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             selectionActions.Margin = new Padding(0, 6, 0, 0);
             preview.Click += (sender, args) => OpenSelected(false);
             compare.Click += (sender, args) => OpenSelected(true);
             commitLayout.Controls.Add(selectionActions, 0, 3);
 
             status.MaximumSize = new Size(StatusWidth(), 0);
-            commitLayout.Resize += (sender, args) => FitStatusWidth();
+            commitLayout.Resize += (sender, args) => { FitStatusWidth(); FitActionColumns(); };
             commitLayout.Controls.Add(status, 0, 4);
             bodySplit.Panel2.Controls.Add(commitLayout);
 
@@ -765,9 +773,14 @@ namespace WordGit
             reviewFilter.ItemHeight = Font.Height + 4;
             filter.ItemHeight = Font.Height + 4;
             commitKindFilter.ItemHeight = Font.Height + 4;
-            reviewFilter.Width = Math.Max(72, TextRenderer.MeasureText(UiText.PaneFilterAll, Font).Width + Font.Height * 3);
-            filter.Width = Math.Max(126, TextRenderer.MeasureText(UiText.PaneAllBranches, Font).Width + Font.Height * 4);
-            commitKindFilter.Width = Math.Max(82, TextRenderer.MeasureText(UiText.PaneKindMilestone, Font).Width + Font.Height * 2 + 8);
+            var comboChrome = SystemInformation.VerticalScrollBarWidth + 16;
+            var reviewMax = Math.Max(TextRenderer.MeasureText(UiText.PaneFilterAll, Font).Width,
+                Math.Max(TextRenderer.MeasureText(UiText.ReviewComment, Font).Width, TextRenderer.MeasureText(UiText.ReviewRevision, Font).Width));
+            reviewFilter.Width = Math.Max(DialogLayout.ScaleWidth(72, Font), reviewMax + comboChrome);
+            filter.Width = Math.Max(DialogLayout.ScaleWidth(126, Font), TextRenderer.MeasureText(UiText.PaneAllBranches, Font).Width + comboChrome + Font.Height);
+            var kindMax = Math.Max(TextRenderer.MeasureText(UiText.PaneFilterAll, Font).Width,
+                Math.Max(TextRenderer.MeasureText(UiText.PaneKindMilestone, Font).Width, TextRenderer.MeasureText(UiText.PaneKindMerge, Font).Width));
+            commitKindFilter.Width = Math.Max(DialogLayout.ScaleWidth(84, Font), kindMax + comboChrome);
             commitSearchOuter.Height = compactHeight;
             commitSearchOuter.MinimumSize = new Size(80, compactHeight);
             comments.ItemHeight = 3 * Font.Height + 12;
@@ -784,6 +797,73 @@ namespace WordGit
             }
             FitOneDriveWidth();
             FitEmptyCardWidth();
+            FitActionColumns();
+        }
+
+        private void FitActionColumns()
+        {
+            if (primaryActions != null && topPanel != null && topPanel.ClientSize.Width > 0)
+            {
+                var availHalf = (topPanel.ClientSize.Width - topPanel.Padding.Horizontal - 6) / 2;
+                var needed = Math.Max(TextRenderer.MeasureText(compareLatest.Text, Font).Width,
+                    TextRenderer.MeasureText(importReview.Text, Font).Width) + 22;
+                var stack = needed > availHalf;
+                if (stack != primaryStacked)
+                {
+                    primaryStacked = stack;
+                    primaryActions.SuspendLayout();
+                    if (stack)
+                    {
+                        primaryActions.SetCellPosition(compareLatest, new TableLayoutPanelCellPosition(0, 1));
+                        primaryActions.SetColumnSpan(compareLatest, 2);
+                        compareLatest.Margin = new Padding(0, 0, 0, 5);
+                        primaryActions.SetCellPosition(importReview, new TableLayoutPanelCellPosition(0, 2));
+                        primaryActions.SetColumnSpan(importReview, 2);
+                        importReview.Margin = new Padding(0);
+                    }
+                    else
+                    {
+                        primaryActions.SetColumnSpan(compareLatest, 1);
+                        primaryActions.SetColumnSpan(importReview, 1);
+                        primaryActions.SetCellPosition(compareLatest, new TableLayoutPanelCellPosition(0, 1));
+                        primaryActions.SetCellPosition(importReview, new TableLayoutPanelCellPosition(1, 1));
+                        compareLatest.Margin = new Padding(0, 0, 3, 0);
+                        importReview.Margin = new Padding(3, 0, 0, 0);
+                    }
+                    primaryActions.ResumeLayout(true);
+                }
+            }
+            if (selectionActions != null && commitLayout != null && commitLayout.ClientSize.Width > 0)
+            {
+                var availHalf = (commitLayout.ClientSize.Width - commitLayout.Padding.Horizontal - 6) / 2;
+                var needed = Math.Max(TextRenderer.MeasureText(preview.Text, Font).Width,
+                    TextRenderer.MeasureText(compare.Text, Font).Width) + 22;
+                var stack = needed > availHalf;
+                if (stack != selectionStacked)
+                {
+                    selectionStacked = stack;
+                    selectionActions.SuspendLayout();
+                    if (stack)
+                    {
+                        selectionActions.SetCellPosition(preview, new TableLayoutPanelCellPosition(0, 0));
+                        selectionActions.SetColumnSpan(preview, 2);
+                        preview.Margin = new Padding(0, 0, 0, 5);
+                        selectionActions.SetCellPosition(compare, new TableLayoutPanelCellPosition(0, 1));
+                        selectionActions.SetColumnSpan(compare, 2);
+                        compare.Margin = new Padding(0);
+                    }
+                    else
+                    {
+                        selectionActions.SetColumnSpan(preview, 1);
+                        selectionActions.SetColumnSpan(compare, 1);
+                        selectionActions.SetCellPosition(preview, new TableLayoutPanelCellPosition(0, 0));
+                        selectionActions.SetCellPosition(compare, new TableLayoutPanelCellPosition(1, 0));
+                        preview.Margin = new Padding(0, 0, 6, 0);
+                        compare.Margin = new Padding(0);
+                    }
+                    selectionActions.ResumeLayout(true);
+                }
+            }
         }
 
         protected override CreateParams CreateParams
@@ -962,7 +1042,7 @@ namespace WordGit
             if (bodySplit.Panel1Collapsed || !bodySplit.Visible) return;
             var total = bodySplit.Height;
             var min1 = 76;
-            var min2 = 160;
+            var min2 = 140;
             if (total <= bodySplit.SplitterWidth + 40) return;
             if (total < min1 + min2 + bodySplit.SplitterWidth)
             {
