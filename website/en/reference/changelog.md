@@ -4,10 +4,10 @@ This page summarizes the release highlights of WordGit. To download any stable o
 
 ## v0.15.1
 
-- Hardened cross-version upgrades & service connectivity: the Windows installer, `wordgit install`, and `wordgit serve` now automatically detect and replace stale or older background core processes (fixing `404` errors when opening Settings after an upgrade) and show clear guidance on version mismatches
-- Live WPS Ribbon language switching & 3-row flush-left layout: all 19 WPS Ribbon buttons and open task panes now switch between English and Chinese immediately upon saving Settings without restarting WPS, fixing wrapped English button spacing and Linux WPS small-button alignment
-- Cross-platform sidebar, dialog & high-DPI (125% / 150%) layout polish: redesigned the Commit Graph action bar into a spacious two-row layout (full-width **Commit** button + two-column secondary actions with narrow-pane single-column stacking) and two-line remote status; fixed English filter drop-down, Settings nav rail (`Updates & Diagnostics`), Word Project Overview, 150% DPI path box, and WPS Clone Repository label clipping across unified Windows / macOS / Linux font stacks
-- Added a **Recently closed documents to show** (`0–50`, `0` to hide) setting under **Settings → General & Theme** for the Project Panel
+- Automatically replace older background core processes on upgrade
+- Live English / Chinese switching and 3-row flush-left layout on the WPS ribbon
+- Polished sidebars, filters, and dialogs across platforms and high-DPI displays
+- Added a Project Panel recently closed documents limit under Settings
 
 ---
 
