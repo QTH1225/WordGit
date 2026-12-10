@@ -282,7 +282,23 @@ namespace WordGitSetup
     internal sealed class Payload : IDisposable
     {
         public string Root;
+        public string TempBase;
+        public bool OwnsRoot;
+        public bool AutoCreatedTempBase;
         public PackageManifest Manifest;
+
+        internal static bool IsSystemEnglish()
+        {
+            return !CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string WordGitHome()
+        {
+            var root = Environment.GetEnvironmentVariable("WORDGIT_HOME");
+            if (String.IsNullOrEmpty(root))
+                root = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WordGit");
+            return root;
+        }
 
         public static string Hash(string path)
         {
@@ -291,45 +307,325 @@ namespace WordGitSetup
                 return BitConverter.ToString(algorithm.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
         }
 
-        public static Payload Extract()
+        internal static string ProbeWritableDirectory(string candidate, out bool createdNew)
         {
-            var result = new Payload { Root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WordGit-Setup-" + Guid.NewGuid().ToString("N")) };
-            Directory.CreateDirectory(result.Root);
+            createdNew = false;
+            if (String.IsNullOrWhiteSpace(candidate)) return null;
+            string full = null;
+            var existed = false;
             try
             {
-                var assembly = Assembly.GetExecutingAssembly();
-                string json;
-                using (var stream = assembly.GetManifestResourceStream("WordGit.Manifest"))
-                using (var reader = new StreamReader(stream, Encoding.UTF8)) json = reader.ReadToEnd();
-                result.Manifest = new JavaScriptSerializer().Deserialize<PackageManifest>(json);
-                var prefix = System.IO.Path.GetFullPath(result.Root) + System.IO.Path.DirectorySeparatorChar;
-                if (result.Manifest.Files == null || result.Manifest.Files.Count == 0) throw new InvalidDataException("安装清单为空。");
-                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var file in result.Manifest.Files)
+                full = System.IO.Path.GetFullPath(candidate.Trim().Trim('"'));
+                existed = Directory.Exists(full);
+                Directory.CreateDirectory(full);
+                var probeDir = System.IO.Path.Combine(full, "WordGit-Probe-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(probeDir);
+                try
                 {
-                    if (String.IsNullOrWhiteSpace(file.Path) || System.IO.Path.IsPathRooted(file.Path) || !names.Add(file.Path))
-                        throw new InvalidDataException("安装清单包含无效或重复路径。");
-                    var target = System.IO.Path.GetFullPath(System.IO.Path.Combine(result.Root, file.Path));
-                    if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("安装文件路径超出临时目录。");
-                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target));
-                    using (var input = assembly.GetManifestResourceStream(file.Resource))
-                    {
-                        if (input == null) throw new InvalidDataException("安装文件缺失：" + file.Path);
-                        using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write)) input.CopyTo(output);
-                    }
-                    if (!String.Equals(Hash(target), file.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("文件校验失败：" + file.Path);
+                    var probeFile = System.IO.Path.Combine(probeDir, "probe.tmp");
+                    File.WriteAllText(probeFile, "ok", Encoding.ASCII);
+                    File.Delete(probeFile);
                 }
-                if (!names.Contains(InstallDisclaimer.DocumentPath) || !names.Contains(InstallDisclaimer.EnglishDocumentPath))
-                    throw new InvalidDataException("安装免责声明缺失。");
-                File.WriteAllText(System.IO.Path.Combine(result.Root, "manifest.json"), json, new UTF8Encoding(true));
-                var identity = AssemblyName.GetAssemblyName(System.IO.Path.Combine(result.Root, "bin", "WordGit.dll"));
-                if (identity.Name != "WordGit" || identity.Version.ToString() != result.Manifest.Version) throw new InvalidDataException("安装包版本不一致。");
-                var script = File.ReadAllBytes(System.IO.Path.Combine(result.Root, "install.ps1"));
-                if (script.Length < 3 || script[0] != 239 || script[1] != 187 || script[2] != 191)
-                    throw new InvalidDataException("安装脚本编码不兼容 Windows PowerShell。");
+                finally
+                {
+                    try { if (Directory.Exists(probeDir)) Directory.Delete(probeDir, true); } catch (Exception) { }
+                }
+                createdNew = !existed;
+                return full;
+            }
+            catch (Exception)
+            {
+                if (!existed && !String.IsNullOrEmpty(full))
+                {
+                    try { if (Directory.Exists(full) && Directory.GetFileSystemEntries(full).Length == 0) Directory.Delete(full, false); }
+                    catch (Exception) { }
+                }
+                createdNew = false;
+                return null;
+            }
+        }
+
+        private static string PromptForTempDirectory(string failedPath)
+        {
+            var en = IsSystemEnglish();
+            var intro = String.IsNullOrEmpty(failedPath)
+                ? (en
+                    ? "The system temporary folder is not writable (common on corporate PCs without administrator rights).\r\n\r\nPlease select a writable folder to use as the temporary directory for installation (for example D:\\Temp)."
+                    : "当前系统临时目录无写入权限（常见于公司非管理员电脑的安全策略限制）。\r\n\r\n请在接下来的窗口中选择一个有写入权限的文件夹作为安装临时目录（例如 D:\\Temp）。")
+                : (en
+                    ? "The specified temporary folder is not writable:\r\n" + failedPath + "\r\n\r\nWould you like to choose another writable folder?"
+                    : "指定的临时目录无法写入：\r\n" + failedPath + "\r\n\r\n是否重新选择一个有写入权限的临时文件夹？");
+            var promptChoice = MessageBox.Show(intro, en ? "WordGit Setup" : "WordGit 安装",
+                MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+            if (promptChoice != DialogResult.OK)
+                throw new OperationCanceledException();
+
+            while (true)
+            {
+                using (var picker = new FolderBrowserDialog
+                {
+                    Description = en
+                        ? "Select a writable temporary folder for WordGit Setup"
+                        : "选择有写入权限的安装临时目录（如 D:\\Temp）",
+                    ShowNewFolderButton = true
+                })
+                {
+                    if (picker.ShowDialog() != DialogResult.OK)
+                        throw new OperationCanceledException();
+                    bool created;
+                    var verified = ProbeWritableDirectory(picker.SelectedPath, out created);
+                    if (verified != null) return verified;
+                    var retry = MessageBox.Show(
+                        en
+                            ? "Cannot write to the selected folder:\r\n" + picker.SelectedPath + "\r\n\r\nPlease choose a different folder."
+                            : "所选文件夹仍无写入权限：\r\n" + picker.SelectedPath + "\r\n\r\n请换一个有写入权限的文件夹（例如其他磁盘分区下的新建目录）。",
+                        en ? "WordGit Setup" : "WordGit 安装",
+                        MessageBoxButtons.RetryCancel, MessageBoxIcon.Error);
+                    if (retry != DialogResult.Retry)
+                        throw new OperationCanceledException();
+                }
+            }
+        }
+
+        internal static string ResolveTempBase(string requestedTemp, bool allowPrompt, string localSourceDir, out bool autoCreated)
+        {
+            autoCreated = false;
+            if (!String.IsNullOrWhiteSpace(requestedTemp))
+            {
+                var verified = ProbeWritableDirectory(requestedTemp, out autoCreated);
+                if (verified != null) return verified;
+                if (allowPrompt) return PromptForTempDirectory(requestedTemp);
+                throw new InvalidOperationException(IsSystemEnglish()
+                    ? "The specified temporary directory is not writable: " + requestedTemp
+                    : "指定的临时目录无法写入：" + requestedTemp);
+            }
+
+            var candidates = new List<string>();
+            foreach (var envName in new[] { "WORDGIT_TEMP" })
+            {
+                var procVal = Environment.GetEnvironmentVariable(envName);
+                if (!String.IsNullOrWhiteSpace(procVal)) candidates.Add(procVal);
+                try
+                {
+                    var userVal = Environment.GetEnvironmentVariable(envName, EnvironmentVariableTarget.User);
+                    if (!String.IsNullOrWhiteSpace(userVal)) candidates.Add(userVal);
+                }
+                catch (Exception) { }
+            }
+            try { candidates.Add(System.IO.Path.GetTempPath()); } catch (Exception) { }
+            try { candidates.Add(System.IO.Path.Combine(WordGitHome(), "temp")); } catch (Exception) { }
+            if (!String.IsNullOrEmpty(localSourceDir))
+                candidates.Add(System.IO.Path.Combine(localSourceDir, "WordGit-Temp"));
+            try
+            {
+                var exeLocation = Assembly.GetExecutingAssembly().Location;
+                var exeDir = String.IsNullOrEmpty(exeLocation) ? null : System.IO.Path.GetDirectoryName(exeLocation);
+                if (!String.IsNullOrEmpty(exeDir))
+                    candidates.Add(System.IO.Path.Combine(exeDir, "WordGit-Temp"));
+            }
+            catch (Exception) { }
+            try
+            {
+                var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!String.IsNullOrEmpty(profile))
+                    candidates.Add(System.IO.Path.Combine(profile, "WordGit-Temp"));
+            }
+            catch (Exception) { }
+
+            foreach (var candidate in candidates)
+            {
+                bool created;
+                var verified = ProbeWritableDirectory(candidate, out created);
+                if (verified != null)
+                {
+                    autoCreated = created;
+                    return verified;
+                }
+            }
+
+            if (allowPrompt)
+                return PromptForTempDirectory(null);
+
+            throw new InvalidOperationException(IsSystemEnglish()
+                ? "No writable temporary directory was found. Pass /temp <folder> or set WORDGIT_TEMP to a writable directory."
+                : "未找到可写入的临时目录。请通过命令行参数 /temp <文件夹> 或环境变量 WORDGIT_TEMP 指定有写入权限的目录。");
+        }
+
+        private static PackageManifest ReadEmbeddedManifest(out string rawJson)
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            using (var stream = assembly.GetManifestResourceStream("WordGit.Manifest"))
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+                rawJson = reader.ReadToEnd();
+            var manifest = new JavaScriptSerializer().Deserialize<PackageManifest>(rawJson);
+            if (manifest == null || manifest.Files == null || manifest.Files.Count == 0)
+                throw new InvalidDataException("安装清单为空。");
+            return manifest;
+        }
+
+        private static void VerifyExtractedFiles(string root, PackageManifest manifest)
+        {
+            var prefix = System.IO.Path.GetFullPath(root).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in manifest.Files)
+            {
+                if (String.IsNullOrWhiteSpace(file.Path) || System.IO.Path.IsPathRooted(file.Path) || !names.Add(file.Path))
+                    throw new InvalidDataException("安装清单包含无效或重复路径。");
+                var target = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, file.Path));
+                if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
+                    throw new InvalidDataException("安装文件缺失：" + file.Path);
+                if (!String.Equals(Hash(target), file.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("文件校验失败：" + file.Path);
+            }
+            if (!names.Contains(InstallDisclaimer.DocumentPath) || !names.Contains(InstallDisclaimer.EnglishDocumentPath))
+                throw new InvalidDataException("安装免责声明缺失。");
+            var identity = AssemblyName.GetAssemblyName(System.IO.Path.Combine(root, "bin", "WordGit.dll"));
+            if (identity.Name != "WordGit" || identity.Version.ToString() != manifest.Version)
+                throw new InvalidDataException("安装包版本不一致。");
+            var script = File.ReadAllBytes(System.IO.Path.Combine(root, "install.ps1"));
+            if (script.Length < 3 || script[0] != 239 || script[1] != 187 || script[2] != 191)
+                throw new InvalidDataException("安装脚本编码不兼容 Windows PowerShell。");
+        }
+
+        internal static Payload TryUseLocalFolder(string requestedTemp, bool allowPrompt)
+        {
+            try
+            {
+                var exePath = Assembly.GetExecutingAssembly().Location;
+                var folder = String.IsNullOrEmpty(exePath) ? null : System.IO.Path.GetDirectoryName(exePath);
+                if (String.IsNullOrEmpty(folder)) return null;
+                if (!File.Exists(System.IO.Path.Combine(folder, "manifest.json")) ||
+                    !File.Exists(System.IO.Path.Combine(folder, "install.ps1")) ||
+                    !File.Exists(System.IO.Path.Combine(folder, "bin", "WordGit.dll")))
+                    return null;
+                string embeddedJson;
+                var manifest = ReadEmbeddedManifest(out embeddedJson);
+                VerifyExtractedFiles(folder, manifest);
+                bool autoCreated;
+                var tempBase = ResolveTempBase(requestedTemp, allowPrompt, folder, out autoCreated);
+                return new Payload
+                {
+                    Root = System.IO.Path.GetFullPath(folder),
+                    TempBase = tempBase,
+                    AutoCreatedTempBase = autoCreated,
+                    OwnsRoot = false,
+                    Manifest = manifest
+                };
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { return null; }
+        }
+
+        private static void ExtractEmbeddedTo(string destinationRoot, PackageManifest manifest, string rawJson)
+        {
+            Directory.CreateDirectory(destinationRoot);
+            var assembly = Assembly.GetExecutingAssembly();
+            var prefix = System.IO.Path.GetFullPath(destinationRoot).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in manifest.Files)
+            {
+                if (String.IsNullOrWhiteSpace(file.Path) || System.IO.Path.IsPathRooted(file.Path) || !names.Add(file.Path))
+                    throw new InvalidDataException("安装清单包含无效或重复路径。");
+                var target = System.IO.Path.GetFullPath(System.IO.Path.Combine(destinationRoot, file.Path));
+                if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("安装文件路径超出临时目录。");
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target));
+                using (var input = assembly.GetManifestResourceStream(file.Resource))
+                {
+                    if (input == null) throw new InvalidDataException("安装文件缺失：" + file.Path);
+                    using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write)) input.CopyTo(output);
+                }
+            }
+            File.WriteAllText(System.IO.Path.Combine(destinationRoot, "manifest.json"), rawJson, new UTF8Encoding(true));
+            VerifyExtractedFiles(destinationRoot, manifest);
+        }
+
+        public static Payload Extract(string requestedTemp = null, bool allowPrompt = false, bool allowLocalFolder = false)
+        {
+            if (allowLocalFolder)
+            {
+                var local = TryUseLocalFolder(requestedTemp, allowPrompt);
+                if (local != null) return local;
+            }
+            bool autoCreated;
+            var tempBase = ResolveTempBase(requestedTemp, allowPrompt, null, out autoCreated);
+            var result = new Payload
+            {
+                TempBase = tempBase,
+                AutoCreatedTempBase = autoCreated,
+                OwnsRoot = true,
+                Root = System.IO.Path.Combine(tempBase, "WordGit-Setup-" + Guid.NewGuid().ToString("N"))
+            };
+            try
+            {
+                string json;
+                result.Manifest = ReadEmbeddedManifest(out json);
+                ExtractEmbeddedTo(result.Root, result.Manifest, json);
                 return result;
             }
             catch { result.Dispose(); throw; }
+        }
+
+        public void UseTempDirectory(string candidate, bool english)
+        {
+            if (String.IsNullOrWhiteSpace(candidate))
+                throw new InvalidOperationException(english ? "Please enter a writable temporary directory." : "请填写可写入的临时目录。");
+            var trimmed = candidate.Trim().Trim('"');
+            string requestedFull;
+            try { requestedFull = System.IO.Path.GetFullPath(trimmed); }
+            catch (Exception)
+            {
+                throw new InvalidOperationException(english
+                    ? "The temporary directory path is invalid: " + candidate
+                    : "临时目录路径格式无效：" + candidate);
+            }
+            if (!String.IsNullOrEmpty(TempBase) &&
+                String.Equals(requestedFull.TrimEnd(System.IO.Path.DirectorySeparatorChar),
+                    System.IO.Path.GetFullPath(TempBase).TrimEnd(System.IO.Path.DirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                bool probeCreated;
+                if (ProbeWritableDirectory(TempBase, out probeCreated) == null)
+                    throw new InvalidOperationException(english
+                        ? "The temporary directory is not writable: " + candidate
+                        : "所选临时目录无写入权限：" + candidate);
+                return;
+            }
+            bool createdNew;
+            var verified = ProbeWritableDirectory(requestedFull, out createdNew);
+            if (verified == null)
+                throw new InvalidOperationException(english
+                    ? "The temporary directory is not writable: " + candidate
+                    : "所选临时目录无写入权限：" + candidate);
+
+            if (!OwnsRoot)
+            {
+                CleanupOwnedPaths(null, null, TempBase, AutoCreatedTempBase);
+                TempBase = verified;
+                AutoCreatedTempBase = createdNew;
+                return;
+            }
+
+            var newRoot = System.IO.Path.Combine(verified, "WordGit-Setup-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string json;
+                var manifest = ReadEmbeddedManifest(out json);
+                ExtractEmbeddedTo(newRoot, manifest, json);
+                Manifest = manifest;
+            }
+            catch
+            {
+                CleanupOwnedPaths(newRoot, verified, verified, createdNew);
+                throw;
+            }
+            var oldRoot = Root;
+            var oldTempBase = TempBase;
+            var oldAutoCreated = AutoCreatedTempBase;
+            Root = newRoot;
+            TempBase = verified;
+            AutoCreatedTempBase = createdNew;
+            CleanupOwnedPaths(oldRoot, oldTempBase, oldTempBase, oldAutoCreated);
         }
 
         public ScriptResult Run(string mode, string dataDirectory = null, string gitArchive = null, Action<string> onLine = null, string language = null)
@@ -341,6 +637,7 @@ namespace WordGitSetup
             if (!String.IsNullOrEmpty(dataDirectory)) arguments += " -DataDirectory " + Quote(dataDirectory);
             if (!String.IsNullOrEmpty(gitArchive)) arguments += " -GitArchive " + Quote(gitArchive);
             if (!String.IsNullOrEmpty(language)) arguments += " -Language " + Quote(language);
+            if (!String.IsNullOrEmpty(TempBase)) arguments += " -TempDirectory " + Quote(TempBase);
             arguments += " -SetupExecutable " + Quote(Assembly.GetExecutingAssembly().Location);
             var start = new ProcessStartInfo(executable, arguments) {
                 UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
@@ -350,6 +647,12 @@ namespace WordGitSetup
             // Started from a PowerShell 7 terminal, Setup inherits a module path whose 7.x modules
             // Windows PowerShell 5.1 cannot load; without it, 5.1 uses its own defaults.
             start.EnvironmentVariables.Remove("PSModulePath");
+            if (!String.IsNullOrEmpty(TempBase))
+            {
+                start.EnvironmentVariables["TEMP"] = TempBase;
+                start.EnvironmentVariables["TMP"] = TempBase;
+                start.EnvironmentVariables["WORDGIT_TEMP"] = TempBase;
+            }
             using (var process = new Process { StartInfo = start })
             {
                 // Lines are reported as they arrive, so a Git download shows its progress.
@@ -390,13 +693,42 @@ namespace WordGitSetup
             return output.Append('"').ToString();
         }
 
+        private static void CleanupOwnedPaths(string ownedRoot, string rootParent, string tempBase, bool autoCreatedBase)
+        {
+            if (!String.IsNullOrEmpty(ownedRoot) && !String.IsNullOrEmpty(rootParent))
+            {
+                try
+                {
+                    var target = System.IO.Path.GetFullPath(ownedRoot);
+                    var parent = System.IO.Path.GetFullPath(rootParent).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+                    var leaf = System.IO.Path.GetFileName(target);
+                    if (target.StartsWith(parent, StringComparison.OrdinalIgnoreCase) &&
+                        leaf.StartsWith("WordGit-Setup-", StringComparison.Ordinal) &&
+                        leaf.Length == "WordGit-Setup-".Length + 32 &&
+                        Directory.Exists(target))
+                        Directory.Delete(target, true);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            if (autoCreatedBase && !String.IsNullOrEmpty(tempBase))
+            {
+                try
+                {
+                    var baseFull = System.IO.Path.GetFullPath(tempBase);
+                    if (Directory.Exists(baseFull) && Directory.GetFileSystemEntries(baseFull).Length == 0)
+                        Directory.Delete(baseFull, false);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
         public void Dispose()
         {
-            if (String.IsNullOrEmpty(Root)) return;
-            var target = System.IO.Path.GetFullPath(Root);
-            var parent = System.IO.Path.GetFullPath(System.IO.Path.GetTempPath()).TrimEnd('\\') + "\\";
-            if (target.StartsWith(parent, StringComparison.OrdinalIgnoreCase) && System.IO.Path.GetFileName(target).StartsWith("WordGit-Setup-", StringComparison.Ordinal))
-                try { Directory.Delete(target, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            CleanupOwnedPaths(OwnsRoot ? Root : null, TempBase, TempBase, AutoCreatedTempBase);
+            OwnsRoot = false;
+            AutoCreatedTempBase = false;
         }
     }
 
@@ -424,15 +756,18 @@ namespace WordGitSetup
         };
         private readonly LinkLabel offlineGit = new LinkLabel { AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
         private readonly LinkLabel dotnetLink = new LinkLabel { AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
-        private readonly Label locationLabel = new Label { AutoSize = true };
-        private readonly Label locationHint = new Label { AutoSize = true };
+        private readonly Label locationLabel = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) };
+        private readonly Label locationHint = new Label { AutoSize = true, Margin = new Padding(0, 1, 0, 4) };
+        private readonly Label tempLabel = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) };
         private readonly TextBox log = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
         private readonly Button install = new Button { Name = "installButton", AutoSize = true };
         private readonly Button uninstall = new Button { Name = "uninstallButton", AutoSize = true };
         private readonly Button check = new Button { Name = "checkButton", AutoSize = true };
         private readonly Button close = new Button { Name = "closeButton", AutoSize = true };
-        private readonly Button browse = new Button { Name = "browseButton", AutoSize = true };
-        private readonly TextBox dataDirectory = new TextBox { Name = "dataDirectory", Dock = DockStyle.Fill, AccessibleName = "数据目录" };
+        private readonly Button browse = new Button { Name = "browseButton", AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
+        private readonly Button tempBrowse = new Button { Name = "tempBrowseButton", AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
+        private readonly TextBox dataDirectory = new TextBox { Name = "dataDirectory", Dock = DockStyle.Fill, AccessibleName = "数据目录", Margin = new Padding(0, 2, 0, 2) };
+        private readonly TextBox tempDirectory = new TextBox { Name = "tempDirectory", Dock = DockStyle.Fill, AccessibleName = "临时目录", Margin = new Padding(0, 2, 0, 2) };
         private readonly ProgressBar progress = new ProgressBar { Dock = DockStyle.Fill, Height = 14, Visible = false, Style = ProgressBarStyle.Marquee };
         private bool busy, waitingForEditors, removed, logIsInitialStatus;
         private CancellationTokenSource waitCancel;
@@ -511,18 +846,29 @@ namespace WordGitSetup
 
             var current = CurrentDataDirectory();
             dataDirectory.Text = current;
+            tempDirectory.Text = payload.TempBase ?? "";
+            browse.Padding = new Padding(8, 1, 8, 1);
+            tempBrowse.Padding = new Padding(8, 1, 8, 1);
             var location = new TableLayoutPanel
             {
-                AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3,
-                Margin = new Padding(0, 0, 0, 10), Visible = !uninstallMode
+                AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 3,
+                Margin = new Padding(0, 0, 0, 8)
             };
+            location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             location.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             location.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            location.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            location.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            location.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            locationLabel.Visible = dataDirectory.Visible = browse.Visible = locationHint.Visible = !uninstallMode;
             location.Controls.Add(locationLabel, 0, 0);
-            location.Controls.Add(dataDirectory, 0, 1);
-            location.Controls.Add(browse, 1, 1);
-            location.Controls.Add(locationHint, 0, 2);
+            location.Controls.Add(dataDirectory, 1, 0);
+            location.Controls.Add(browse, 2, 0);
+            location.Controls.Add(locationHint, 1, 1);
             location.SetColumnSpan(locationHint, 2);
+            location.Controls.Add(tempLabel, 0, 2);
+            location.Controls.Add(tempDirectory, 1, 2);
+            location.Controls.Add(tempBrowse, 2, 2);
             layout.Controls.Add(location, 0, 3);
 
             logIsInitialStatus = true;
@@ -536,6 +882,20 @@ namespace WordGitSetup
             {
                 var selected = dataDirectory.Text.Trim();
                 if (!uninstallMode && selected.Length == 0) { dataDirectory.Focus(); return; }
+                var chosenTemp = tempDirectory.Text.Trim();
+                if (chosenTemp.Length == 0) { tempDirectory.Focus(); return; }
+                try
+                {
+                    payload.UseTempDirectory(chosenTemp, IsEnglish);
+                    tempDirectory.Text = payload.TempBase ?? chosenTemp;
+                }
+                catch (Exception error)
+                {
+                    logIsInitialStatus = false;
+                    log.Text = error.Message;
+                    tempDirectory.Focus();
+                    return;
+                }
                 using (var disclaimer = new InstallDisclaimer(payload.Root, IsEnglish))
                 {
                     if (disclaimer.ShowDialog(this) != DialogResult.OK)
@@ -547,6 +907,7 @@ namespace WordGitSetup
                 Run("", uninstallMode || String.Equals(CurrentDataDirectory(), selected, StringComparison.OrdinalIgnoreCase) ? null : selected);
             };
             browse.Click += (sender, args) => BrowseDataDirectory();
+            tempBrowse.Click += (sender, args) => BrowseTempDirectory();
             uninstall.Click += (sender, args) => Run("-Uninstall");
             check.Click += (sender, args) => Run("-CheckOnly");
             close.Click += (sender, args) =>
@@ -570,7 +931,7 @@ namespace WordGitSetup
             FormClosed += (sender, args) =>
             {
                 if (waitCancel != null) { waitCancel.Cancel(); waitCancel.Dispose(); waitCancel = null; }
-                if (removed) Program.ScheduleCleanup();
+                if (removed) Program.ScheduleCleanup(payload.TempBase);
             };
 
             ApplyLanguage();
@@ -623,7 +984,9 @@ namespace WordGitSetup
             dotnetLink.Text = en ? "Download .NET Framework 4.8" : "下载 .NET Framework 4.8";
             locationLabel.Text = en ? "Data directory" : "数据目录";
             locationHint.Text = en ? "Changing this location migrates existing commit history." : "更改位置会迁移已有提交历史。";
+            tempLabel.Text = en ? "Temp directory" : "临时目录";
             browse.Text = en ? "Browse…" : "浏览…";
+            tempBrowse.Text = en ? "Browse…" : "浏览…";
             install.Text = en ? "Install / Update" : "安装 / 更新";
             uninstall.Text = en ? "Uninstall" : "卸载";
             check.Text = en ? "Check" : "检查环境";
@@ -665,10 +1028,7 @@ namespace WordGitSetup
 
         private static string WordGitHome()
         {
-            var root = Environment.GetEnvironmentVariable("WORDGIT_HOME");
-            if (String.IsNullOrEmpty(root))
-                root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WordGit");
-            return root;
+            return Payload.WordGitHome();
         }
 
         private static string CurrentLanguageSetting()
@@ -717,6 +1077,17 @@ namespace WordGitSetup
                 if (picker.ShowDialog(this) == DialogResult.OK) dataDirectory.Text = picker.SelectedPath;
         }
 
+        private void BrowseTempDirectory()
+        {
+            using (var picker = new FolderBrowserDialog
+            {
+                Description = IsEnglish ? "Select a writable temporary folder for installation" : "选择有写入权限的安装临时目录",
+                SelectedPath = tempDirectory.Text,
+                ShowNewFolderButton = true
+            })
+                if (picker.ShowDialog(this) == DialogResult.OK) tempDirectory.Text = picker.SelectedPath;
+        }
+
         private void ChooseGitArchive()
         {
             var en = IsEnglish;
@@ -763,10 +1134,16 @@ namespace WordGitSetup
             var en = IsEnglish;
             var chosenLanguage = SelectedLanguageCode;
             foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = false;
-            browse.Enabled = dataDirectory.Enabled = languagePicker.Enabled = false;
+            browse.Enabled = dataDirectory.Enabled = tempBrowse.Enabled = tempDirectory.Enabled = languagePicker.Enabled = false;
             progress.Visible = true;
             try
             {
+                var chosenTemp = tempDirectory.Text.Trim();
+                if (chosenTemp.Length > 0)
+                {
+                    payload.UseTempDirectory(chosenTemp, en);
+                    tempDirectory.Text = payload.TempBase ?? chosenTemp;
+                }
                 if (mode == "" || mode == "-Uninstall")
                 {
                     var editors = RunningEditorNames(en);
@@ -836,7 +1213,7 @@ namespace WordGitSetup
                     progress.Visible = false;
                     ApplyLanguage();
                     foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = true;
-                    browse.Enabled = dataDirectory.Enabled = languagePicker.Enabled = true;
+                    browse.Enabled = dataDirectory.Enabled = tempBrowse.Enabled = tempDirectory.Enabled = languagePicker.Enabled = true;
                 }
             }
         }
@@ -844,40 +1221,97 @@ namespace WordGitSetup
 
     internal static class Program
     {
+        private static void ParseArguments(string[] args, out string command, out int cleanupPid, out string tempDirectory)
+        {
+            command = null;
+            cleanupPid = 0;
+            tempDirectory = null;
+            if (args == null || args.Length == 0) return;
+            for (var i = 0; i < args.Length; i++)
+            {
+                var arg = args[i];
+                if (String.IsNullOrEmpty(arg)) continue;
+                if (String.Equals(arg, "/cleanup", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    command = "/cleanup";
+                    cleanupPid = Int32.Parse(args[++i], CultureInfo.InvariantCulture);
+                }
+                else if (String.Equals(arg, "/temp", StringComparison.OrdinalIgnoreCase) ||
+                         String.Equals(arg, "--temp", StringComparison.OrdinalIgnoreCase) ||
+                         String.Equals(arg, "-temp", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 >= args.Length || String.IsNullOrWhiteSpace(args[i + 1]))
+                        throw new ArgumentException(Payload.IsSystemEnglish()
+                            ? "Missing folder path after " + arg + "."
+                            : "参数 " + arg + " 后缺少文件夹路径。");
+                    tempDirectory = args[++i];
+                }
+                else if (arg.StartsWith("/temp=", StringComparison.OrdinalIgnoreCase) ||
+                         arg.StartsWith("--temp=", StringComparison.OrdinalIgnoreCase) ||
+                         arg.StartsWith("-temp=", StringComparison.OrdinalIgnoreCase))
+                {
+                    tempDirectory = arg.Substring(arg.IndexOf('=') + 1);
+                }
+                else if (String.Equals(arg, "/verify", StringComparison.OrdinalIgnoreCase) ||
+                         String.Equals(arg, "/check", StringComparison.OrdinalIgnoreCase) ||
+                         String.Equals(arg, "/plan", StringComparison.OrdinalIgnoreCase) ||
+                         String.Equals(arg, "/uninstall", StringComparison.OrdinalIgnoreCase))
+                {
+                    command = arg.ToLowerInvariant();
+                }
+            }
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
-            if (args.Length == 2 && args[0] == "/cleanup") return CleanupInstalledCopy(Int32.Parse(args[1]));
+            var isCli = false;
             try
             {
-                using (var payload = Payload.Extract())
+                string command, requestedTemp;
+                int cleanupPid;
+                ParseArguments(args, out command, out cleanupPid, out requestedTemp);
+                if (command == "/cleanup") return CleanupInstalledCopy(cleanupPid);
+                isCli = command == "/verify" || command == "/check" || command == "/plan";
+                if (!isCli)
                 {
-                    if (args.Length == 1 && args[0] == "/verify") { Console.WriteLine("PASS: embedded payload, SHA-256, version and script encoding."); return 0; }
-                    if (args.Length == 1 && (args[0] == "/check" || args[0] == "/plan"))
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                }
+                using (var payload = Payload.Extract(requestedTemp, !isCli, command != "/verify"))
+                {
+                    if (command == "/verify") { Console.WriteLine("PASS: embedded payload, SHA-256, version and script encoding."); return 0; }
+                    if (command == "/check" || command == "/plan")
                     {
-                        var result = payload.Run(args[0] == "/plan" ? "-Plan" : "-CheckOnly");
+                        var result = payload.Run(command == "/plan" ? "-Plan" : "-CheckOnly");
                         Console.Write(result.Output);
                         return result.Code;
                     }
-                    Application.EnableVisualStyles();
-                    Application.SetCompatibleTextRenderingDefault(false);
-                    Application.Run(new SetupForm(payload, args.Length == 1 && args[0] == "/uninstall"));
+                    Application.Run(new SetupForm(payload, command == "/uninstall"));
                 }
                 return 0;
             }
+            catch (OperationCanceledException)
+            {
+                return 1;
+            }
             catch (Exception error)
             {
-                if (args.Length > 0) Console.Error.WriteLine(error.Message);
-                else MessageBox.Show(error.Message, "WordGit Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (isCli) Console.Error.WriteLine(error.Message);
+                else MessageBox.Show(error.Message, Payload.IsSystemEnglish() ? "WordGit Setup" : "WordGit 安装", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }
 
-        internal static void ScheduleCleanup()
+        internal static void ScheduleCleanup(string preferredTempBase = null)
         {
             try
             {
-                var folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "WordGit-Setup-" + Guid.NewGuid().ToString("N"));
+                bool autoCreated;
+                var baseDir = !String.IsNullOrEmpty(preferredTempBase) && Directory.Exists(preferredTempBase)
+                    ? preferredTempBase
+                    : Payload.ResolveTempBase(null, false, null, out autoCreated);
+                var folder = System.IO.Path.Combine(baseDir, "WordGit-Setup-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
                 var copy = System.IO.Path.Combine(folder, "cleanup.exe");
                 File.Copy(Assembly.GetExecutingAssembly().Location, copy);
@@ -885,7 +1319,7 @@ namespace WordGitSetup
                     UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
                 });
             }
-            catch (IOException) { } catch (UnauthorizedAccessException) { }
+            catch (Exception) { }
         }
 
         private static int CleanupInstalledCopy(int parentId)

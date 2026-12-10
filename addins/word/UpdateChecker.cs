@@ -304,6 +304,63 @@ namespace WordGit
                 return await DownloadInstallerAsync(downloadUrl, version, progress, client, null, cancellation).ConfigureAwait(false);
         }
 
+        private static string TryPrepareWritableFolder(string candidate)
+        {
+            if (String.IsNullOrWhiteSpace(candidate)) return null;
+            string full = null;
+            var existed = false;
+            try
+            {
+                full = Path.GetFullPath(candidate.Trim().Trim('"'));
+                existed = Directory.Exists(full);
+                Directory.CreateDirectory(full);
+                var probe = Path.Combine(full, ".probe-" + Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+                return full;
+            }
+            catch (Exception)
+            {
+                if (!existed && !String.IsNullOrEmpty(full))
+                {
+                    try { if (Directory.Exists(full) && Directory.GetFileSystemEntries(full).Length == 0) Directory.Delete(full, false); }
+                    catch (Exception) { }
+                }
+                return null;
+            }
+        }
+
+        internal static string ResolveDownloadDirectory(string destinationDirectory)
+        {
+            if (!String.IsNullOrEmpty(destinationDirectory)) return destinationDirectory;
+            var candidates = new List<string>();
+            var envTemp = Environment.GetEnvironmentVariable("WORDGIT_TEMP");
+            if (String.IsNullOrWhiteSpace(envTemp))
+            {
+                try { envTemp = Environment.GetEnvironmentVariable("WORDGIT_TEMP", EnvironmentVariableTarget.User); }
+                catch (Exception) { }
+            }
+            if (!String.IsNullOrWhiteSpace(envTemp))
+                candidates.Add(Path.Combine(envTemp.Trim().Trim('"'), "WordGit-Update"));
+            try { candidates.Add(Path.Combine(Path.GetTempPath(), "WordGit-Update")); }
+            catch (Exception) { }
+            try { candidates.Add(Path.Combine(AppPaths.Root, "updates")); }
+            catch (Exception) { }
+            try
+            {
+                var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!String.IsNullOrEmpty(profile))
+                    candidates.Add(Path.Combine(profile, "WordGit-Update"));
+            }
+            catch (Exception) { }
+            foreach (var candidate in candidates)
+            {
+                var verified = TryPrepareWritableFolder(candidate);
+                if (verified != null) return verified;
+            }
+            return Path.Combine(Path.GetTempPath(), "WordGit-Update");
+        }
+
         internal static async Task<DownloadedInstaller> DownloadInstallerAsync(
             string downloadUrl, string version, IProgress<UpdateDownloadProgress> progress,
             HttpClient client, string destinationDirectory, CancellationToken cancellation)
@@ -315,9 +372,7 @@ namespace WordGit
             if (String.IsNullOrEmpty(fileName))
                 throw new InvalidOperationException(UiText.UpdateBadFileName);
 
-            var folder = String.IsNullOrEmpty(destinationDirectory)
-                ? Path.Combine(Path.GetTempPath(), "WordGit-Update")
-                : destinationDirectory;
+            var folder = ResolveDownloadDirectory(destinationDirectory);
             Directory.CreateDirectory(folder);
             var targetPath = Path.Combine(folder, fileName);
             var partPath = targetPath + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".part";
