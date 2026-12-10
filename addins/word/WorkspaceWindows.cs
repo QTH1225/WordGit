@@ -165,6 +165,11 @@ namespace WordGit
             });
         }
 
+        internal bool IsHiddenByWorkspace(int handle)
+        {
+            return handle != 0 && hidden.Contains(handle);
+        }
+
         internal void TrackHiddenTarget(object window)
         {
             dynamic editor = window;
@@ -197,12 +202,15 @@ namespace WordGit
 
         private static bool IsDocumentWindow(object window)
         {
-            object document = ((dynamic)window).Document;
+            object document = null;
             try
             {
+                document = ((dynamic)window).Document;
+                if (document == null) return false;
                 var path = (string)((dynamic)document).FullName;
-                return !String.IsNullOrEmpty(path) && !AppPaths.IsSessionFile(path);
+                return !String.IsNullOrEmpty(path);
             }
+            catch (COMException) { return false; }
             finally { WordDocuments.Release(document); }
         }
 

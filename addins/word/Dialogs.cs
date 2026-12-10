@@ -805,10 +805,12 @@ namespace WordGit
             dialog.Shown += async (sender, args) =>
             {
                 UiThread.EnsureContext();
+                var succeeded = false;
                 if (progressTimer != null) progressTimer.Start();
                 try
                 {
                     var result = await operation(cancellation.Token);
+                    succeeded = true;
                     if (dialog.IsDisposed) return;
                     status.Text = result;
                 }
@@ -829,6 +831,8 @@ namespace WordGit
                         progress.Visible = false;
                         cancel.Enabled = false;
                         close.Enabled = true;
+                        // When the operation switches workspace tabs, Win32 hides dialogs owned by the previous window.
+                        if (succeeded && !dialog.Visible) dialog.Close();
                     }
                     if (finished != null)
                         try { finished(); }
