@@ -94,6 +94,23 @@ pub struct GitLocation {
 /// Major, minor, patch.
 pub type GitVersion = (u32, u32, u32);
 
+fn probe_working_dir() -> PathBuf {
+    let mut candidates = Vec::new();
+    if let Some(custom) = std::env::var_os("WORDGIT_TEMP").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(custom));
+    }
+    candidates.push(std::env::temp_dir());
+    candidates.push(crate::paths::AppPaths::from_environment().root);
+    candidates.push(crate::paths::home_dir());
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd);
+    }
+    candidates
+        .into_iter()
+        .find(|dir| std::fs::read_dir(dir).is_ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// `git version` of an executable, cached per path. `None` when it does not run.
 pub fn version_of(path: &Path) -> Option<GitVersion> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<GitVersion>>>> = OnceLock::new();
@@ -101,7 +118,7 @@ pub fn version_of(path: &Path) -> Option<GitVersion> {
     if let Some(known) = cache.lock().unwrap_or_else(|p| p.into_inner()).get(path) {
         return *known;
     }
-    let text = Git::new(path, std::env::temp_dir()).invoke(None, None, &["version"]).and_then(GitResult::text).ok();
+    let text = Git::new(path, probe_working_dir()).invoke(None, None, &["version"]).and_then(GitResult::text).ok();
     let version = text.as_deref().and_then(parse_version);
     cache.lock().unwrap_or_else(|p| p.into_inner()).insert(path.to_path_buf(), version);
     version

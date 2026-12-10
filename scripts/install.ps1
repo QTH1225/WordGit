@@ -9,7 +9,9 @@ param(
     # A MinGit ZIP downloaded beforehand, for machines without internet access.
     [string]$GitArchive,
     # Initial interface language saved to settings.json: auto, zh-CN, or en. Empty keeps any existing choice.
-    [string]$Language
+    [string]$Language,
+    # Optional writable temporary folder for corporate PCs where %TEMP% is restricted.
+    [string]$TempDirectory
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -120,6 +122,54 @@ function Get-WordGitInstallDirectory {
     if (-not $target.StartsWith($parent + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
         [IO.Path]::GetFileName($target) -ne 'app') { throw '安装目录校验失败。' }
     $target
+}
+
+function Test-WordGitTempWritable([string]$Candidate) {
+    if ([string]::IsNullOrWhiteSpace($Candidate)) { return $null }
+    try {
+        $full = [IO.Path]::GetFullPath($Candidate.Trim())
+        New-Item -ItemType Directory -Path $full -Force -ErrorAction Stop | Out-Null
+        $probeDir = Join-Path $full ('WordGit-Probe-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $probeDir -Force -ErrorAction Stop | Out-Null
+        try {
+            $probeFile = Join-Path $probeDir 'probe.tmp'
+            [IO.File]::WriteAllText($probeFile, 'ok', [Text.Encoding]::ASCII)
+            Remove-Item -LiteralPath $probeFile -Force -ErrorAction Stop
+        } finally {
+            Remove-Item -LiteralPath $probeDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        return $full
+    } catch {
+        return $null
+    }
+}
+
+function Resolve-WordGitTempDirectory([string]$Requested, [string]$InstallDirectory, [string]$SourceRoot) {
+    if (-not [string]::IsNullOrWhiteSpace($Requested)) {
+        $verified = Test-WordGitTempWritable $Requested
+        if (-not $verified) { throw "指定的临时目录无法写入：$Requested" }
+        return $verified
+    }
+    $candidates = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($envName in @('WORDGIT_TEMP', 'TEMP', 'TMP')) {
+        $val = [Environment]::GetEnvironmentVariable($envName)
+        if (-not $val) { $val = [Environment]::GetEnvironmentVariable($envName, 'User') }
+        if ($val) { [void]$candidates.Add($val) }
+    }
+    try { [void]$candidates.Add([IO.Path]::GetTempPath()) } catch { }
+    if ($env:WORDGIT_HOME) { [void]$candidates.Add((Join-Path $env:WORDGIT_HOME 'temp')) }
+    if ($InstallDirectory) {
+        $dataHome = Split-Path -Parent $InstallDirectory
+        if ($dataHome) { [void]$candidates.Add((Join-Path $dataHome 'temp')) }
+    }
+    if ($env:LOCALAPPDATA) { [void]$candidates.Add((Join-Path $env:LOCALAPPDATA 'WordGit\temp')) }
+    if ($SourceRoot) { [void]$candidates.Add((Join-Path $SourceRoot 'WordGit-Temp')) }
+    if ($env:USERPROFILE) { [void]$candidates.Add((Join-Path $env:USERPROFILE 'WordGit-Temp')) }
+    foreach ($candidate in $candidates) {
+        $verified = Test-WordGitTempWritable $candidate
+        if ($verified) { return $verified }
+    }
+    throw '未找到可写入的临时目录。请通过 -TempDirectory 参数或环境变量 WORDGIT_TEMP 指定有写入权限的文件夹。'
 }
 
 function Set-WordGitRegistryValue($Base, [string]$Path, [string]$Name, $Value, [Microsoft.Win32.RegistryValueKind]$Kind = 'String') {
@@ -405,6 +455,10 @@ function Register-WordGitProgram($Base, [string]$InstallDirectory, [string]$Vers
 if ($LibraryOnly) { return }
 if ($Uninstall -and ($CheckOnly -or $Plan)) { throw '卸载和检查参数不能同时使用。' }
 $installDir = Get-WordGitInstallDirectory
+$resolvedTemp = Resolve-WordGitTempDirectory $TempDirectory $installDir $PSScriptRoot
+$env:TEMP = $resolvedTemp
+$env:TMP = $resolvedTemp
+$env:WORDGIT_TEMP = $resolvedTemp
 if ($Uninstall) {
     if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) { throw '请先保存并关闭所有 Word 窗口，再卸载 WordGit。' }
     foreach ($view in (Get-WordGitRegistryViews)) {

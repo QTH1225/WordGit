@@ -11,7 +11,7 @@ $PackageRoot = [IO.Path]::GetFullPath($PackageRoot)
 function Assert-InstallTest([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
-function Invoke-SetupProbe([string]$Mode) {
+function Invoke-SetupProbe([string]$Mode, [hashtable]$ExtraEnvironment = $null) {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = Join-Path $PackageRoot 'WordGit.Setup.exe'
     $start.Arguments = $Mode
@@ -21,6 +21,12 @@ function Invoke-SetupProbe([string]$Mode) {
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    if ($ExtraEnvironment) {
+        foreach ($envKey in $ExtraEnvironment.Keys) {
+            if ($null -eq $ExtraEnvironment[$envKey]) { [void]$start.EnvironmentVariables.Remove($envKey) }
+            else { $start.EnvironmentVariables[$envKey] = [string]$ExtraEnvironment[$envKey] }
+        }
+    }
     $process = [Diagnostics.Process]::Start($start)
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
@@ -149,6 +155,24 @@ try {
     Assert-InstallTest ($installationPlan.Scope -eq 'CurrentUser' -and $installationPlan.Version -eq $identity.Version.ToString()) 'Invalid setup plan'
     Assert-InstallTest ($installationPlan.WordBits -in @(32,64) -and $installationPlan.RegistryView -eq ('Registry' + $installationPlan.WordBits) -and
         (Test-Path -LiteralPath $installationPlan.WordPath -PathType Leaf)) 'Invalid Word path or architecture in setup plan'
+
+    # Simulate a locked-down corporate PC where system TEMP/TMP cannot be written to:
+    # 1) explicit /temp <folder> succeeds for both /verify (embedded extraction) and /plan (PowerShell child process);
+    # 2) running WordGit.Setup.exe from the extracted ZIP folder falls back automatically without touching blocked TEMP.
+    $blockedSysTemp = Join-Path $workspace 'blocked-sys-temp'
+    [IO.File]::WriteAllText($blockedSysTemp, 'locked', [Text.Encoding]::ASCII)
+    $customSetupTemp = Join-Path $workspace 'custom-setup-temp'
+    $verifyCustomTemp = Invoke-SetupProbe ('/verify /temp "' + $customSetupTemp + '"') @{
+        TEMP = $blockedSysTemp; TMP = $blockedSysTemp; WORDGIT_TEMP = $null; WORDGIT_HOME = $blockedSysTemp
+    }
+    Assert-InstallTest ($verifyCustomTemp -match 'PASS') 'Setup /verify failed when TEMP was blocked and /temp was provided'
+    Assert-InstallTest (-not (Test-Path -LiteralPath $customSetupTemp) -or @(Get-ChildItem -LiteralPath $customSetupTemp -Force).Count -eq 0) 'Setup /temp left extracted payload behind'
+    $planWithBlockedTemp = Invoke-SetupProbe '/plan' @{
+        TEMP = $blockedSysTemp; TMP = $blockedSysTemp; WORDGIT_TEMP = $null; WORDGIT_HOME = $wordgitRoot
+    } | ConvertFrom-Json
+    Assert-InstallTest ($planWithBlockedTemp.Version -eq $identity.Version.ToString()) 'In-place ZIP Setup /plan failed when system TEMP was blocked'
+    $resolvedScriptTemp = Resolve-WordGitTempDirectory '' $app $PackageRoot
+    Assert-InstallTest (-not [string]::IsNullOrEmpty($resolvedScriptTemp) -and (Test-Path -LiteralPath $resolvedScriptTemp -PathType Container)) 'Resolve-WordGitTempDirectory did not return a writable directory'
     $env:WORDGIT_HOME = $wordgitRoot
     $env:APPDATA = Join-Path $workspace 'roaming'
     Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
