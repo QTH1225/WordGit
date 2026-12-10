@@ -43,6 +43,11 @@ namespace WordGit
             if (desktop == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), UiText.QuietWordDesktopFailed);
             var process = new ProcessInformation();
             dynamic application = null;
+            // The worker Word lives in another process, so every call crosses COM. While it is
+            // still starting, loading add-ins or opening documents it answers RETRYLATER, which
+            // surfaces as RPC_E_CALL_REJECTED unless this STA thread has a message filter.
+            IOleMessageFilter previousFilter;
+            CoRegisterMessageFilter(new RetryMessageFilter(), out previousFilter);
             try
             {
                 // Word requires active document windows during comparison. All those windows
@@ -71,7 +76,42 @@ namespace WordGit
                     CloseHandle(process.Thread);
                 }
                 CloseDesktop(desktop);
+                IOleMessageFilter ignored;
+                CoRegisterMessageFilter(previousFilter, out ignored);
             }
+        }
+
+        // Retries calls the busy worker Word rejects with SERVERCALL_RETRYLATER instead of failing at once.
+        private sealed class RetryMessageFilter : IOleMessageFilter
+        {
+            private const int ServerCallIsHandled = 0;
+            private const int ServerCallRetryLater = 2;
+            private const int PendingMessageWaitDefaultProcess = 2;
+            private const int RetryDelayMilliseconds = 150;
+            private const int RetryTimeoutMilliseconds = 120000;
+
+            public int HandleInComingCall(int callType, IntPtr caller, int tickCount, IntPtr interfaceInfo)
+            {
+                return ServerCallIsHandled;
+            }
+
+            public int RetryRejectedCall(IntPtr callee, int tickCount, int rejectType)
+            {
+                return rejectType == ServerCallRetryLater && tickCount < RetryTimeoutMilliseconds ? RetryDelayMilliseconds : -1;
+            }
+
+            public int MessagePending(IntPtr callee, int tickCount, int pendingType)
+            {
+                return PendingMessageWaitDefaultProcess;
+            }
+        }
+
+        [ComImport, Guid("00000016-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IOleMessageFilter
+        {
+            [PreserveSig] int HandleInComingCall(int callType, IntPtr caller, int tickCount, IntPtr interfaceInfo);
+            [PreserveSig] int RetryRejectedCall(IntPtr callee, int tickCount, int rejectType);
+            [PreserveSig] int MessagePending(IntPtr callee, int tickCount, int pendingType);
         }
 
         private static object WaitForWord(IntPtr desktop, ProcessInformation process)
@@ -155,5 +195,7 @@ namespace WordGit
         private static extern bool TerminateProcess(IntPtr process, uint exitCode);
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("ole32.dll")]
+        private static extern int CoRegisterMessageFilter(IOleMessageFilter newFilter, out IOleMessageFilter oldFilter);
     }
 }
