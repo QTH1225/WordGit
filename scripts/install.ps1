@@ -9,7 +9,12 @@ param(
     # A MinGit ZIP downloaded beforehand, for machines without internet access.
     [string]$GitArchive,
     # Initial interface language saved to settings.json: auto, zh-CN, or en. Empty keeps any existing choice.
-    [string]$Language
+    [string]$Language,
+    # Machine-wide (HKLM) copy of this account's COM classes, for computers where Word ignores the
+    # per-user ones (issue #6). Register/Remove need administrator rights; Status reports
+    # none, foreign (another account's install), current or stale.
+    [ValidateSet('Status', 'Register', 'Remove')]
+    [string]$MachineRegistration
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -144,7 +149,7 @@ function Register-WordGitClass($Base, [string]$ClassId, [string]$ProgId, [string
     }
 }
 
-function Register-WordGitPlugin($Base, [string]$Assembly, [string]$Version, [string]$CodeBase) {
+function Register-WordGitClasses($Base, [string]$Assembly, [string]$Version, [string]$CodeBase) {
     Register-WordGitClass $Base $WordGitConnectClsid $WordGitConnectProgId $Assembly $Version $CodeBase 'Both'
     Register-WordGitClass $Base $WordGitPaneClsid $WordGitPaneProgId $Assembly $Version $CodeBase 'Apartment'
     Register-WordGitClass $Base $WordGitWorkspaceClsid $WordGitWorkspaceProgId $Assembly $Version $CodeBase 'Apartment'
@@ -152,6 +157,21 @@ function Register-WordGitPlugin($Base, [string]$Assembly, [string]$Version, [str
         $control = $Base.CreateSubKey("Software\Classes\CLSID\$classId\Control")
         $control.Dispose()
     }
+}
+
+function Remove-WordGitClasses($Base) {
+    foreach ($path in @(
+        "Software\Classes\CLSID\$WordGitConnectClsid",
+        "Software\Classes\$WordGitConnectProgId",
+        "Software\Classes\CLSID\$WordGitPaneClsid",
+        "Software\Classes\$WordGitPaneProgId",
+        "Software\Classes\CLSID\$WordGitWorkspaceClsid",
+        "Software\Classes\$WordGitWorkspaceProgId"
+    )) { $Base.DeleteSubKeyTree($path, $false) }
+}
+
+function Register-WordGitPlugin($Base, [string]$Assembly, [string]$Version, [string]$CodeBase) {
+    Register-WordGitClasses $Base $Assembly $Version $CodeBase
     $addin = "Software\Microsoft\Office\Word\Addins\$WordGitConnectProgId"
     Set-WordGitRegistryValue $Base $addin 'FriendlyName' 'WordGit'
     Set-WordGitRegistryValue $Base $addin 'Description' 'Word 本地 Git 版本管理'
@@ -174,19 +194,120 @@ function Remove-WordGitRegistration($Base) {
     foreach ($path in @(
         "Software\Microsoft\Office\Word\Addins\$WordGitConnectProgId",
         "Software\Microsoft\Office\Word\AddinsData\$WordGitConnectProgId",
-        "Software\Classes\CLSID\$WordGitConnectClsid",
-        "Software\Classes\$WordGitConnectProgId",
-        "Software\Classes\CLSID\$WordGitPaneClsid",
-        "Software\Classes\$WordGitPaneProgId",
-        "Software\Classes\CLSID\$WordGitWorkspaceClsid",
-        "Software\Classes\$WordGitWorkspaceProgId",
         'Software\Microsoft\Windows\CurrentVersion\Uninstall\WordGit'
     )) { $Base.DeleteSubKeyTree($path, $false) }
+    Remove-WordGitClasses $Base
     try {
         $run = $Base.OpenSubKey($WordGitStartupKey, $true)
         if ($run) { try { $run.DeleteValue('WordGit', $false) } finally { $run.Dispose() } }
     } catch [System.Security.SecurityException] { }
     Remove-WordGitLegacyWps $Base
+}
+
+# ---- Machine-wide COM classes (issue #6) ----
+# On some computers Word ignores COM classes registered under HKCU\Software\Classes (for example
+# when Word runs elevated): it unticks the add-in and WordGit code never runs. A copy under
+# HKLM\SOFTWARE\Classes is honoured there. Only this account's own classes are mirrored, and a
+# copy is recognised as ours when its CodeBase lies in this account's WordGit\app folder.
+
+function Select-WordGitText([string]$Chinese, [string]$English) {
+    if ([Globalization.CultureInfo]::CurrentUICulture.Name.StartsWith('zh', [StringComparison]::OrdinalIgnoreCase)) { $Chinese } else { $English }
+}
+
+function Test-WordGitElevated {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try { (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+    finally { $identity.Dispose() }
+}
+
+function Get-WordGitClassCodeBase($Base) {
+    $key = $Base.OpenSubKey("Software\Classes\CLSID\$WordGitConnectClsid\InprocServer32")
+    if (-not $key) { return $null }
+    try { [string]$key.GetValue('CodeBase') } finally { $key.Dispose() }
+}
+
+function Test-WordGitOwnedCodeBase([string]$CodeBase, [string]$InstallDirectory) {
+    if (-not $CodeBase) { return $false }
+    try { $file = [IO.Path]::GetFullPath(([Uri]$CodeBase).LocalPath) } catch { return $false }
+    $root = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $file.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# none: no machine copy; foreign: another account's install; current: matches this account's
+# registration; stale: ours, but this account now registers another DLL or none at all.
+function Get-WordGitMachineState($Machine, $User, [string]$InstallDirectory) {
+    $machineCodeBase = Get-WordGitClassCodeBase $Machine
+    if (-not $machineCodeBase) { return 'none' }
+    if (-not (Test-WordGitOwnedCodeBase $machineCodeBase $InstallDirectory)) { return 'foreign' }
+    if ($machineCodeBase -eq (Get-WordGitClassCodeBase $User)) { 'current' } else { 'stale' }
+}
+
+function Get-WordGitMachineStatus([string]$InstallDirectory) {
+    $states = foreach ($view in (Get-WordGitRegistryViews)) {
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+        $user = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)
+        try { Get-WordGitMachineState $machine $user $InstallDirectory } finally { $machine.Dispose(); $user.Dispose() }
+    }
+    foreach ($state in @('stale', 'current', 'foreign')) { if ($states -contains $state) { return $state } }
+    'none'
+}
+
+function Assert-WordGitElevated {
+    if (-not (Test-WordGitElevated)) {
+        throw (Select-WordGitText '需要管理员权限。请在安装程序中点击“Word 无法加载 WordGit？修复（需管理员）”，或以管理员身份运行本脚本。' `
+            'Administrator rights are required. In Setup, click "Word can''t load WordGit? Repair (admin)", or run this script as administrator.')
+    }
+}
+
+function Register-WordGitMachineClasses([string]$InstallDirectory) {
+    Assert-WordGitElevated
+    $registered = 0
+    foreach ($view in (Get-WordGitRegistryViews)) {
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+        $user = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)
+        try {
+            $key = $user.OpenSubKey("Software\Classes\CLSID\$WordGitConnectClsid\InprocServer32")
+            if (-not $key) { continue }
+            try { $assembly = [string]$key.GetValue('Assembly'); $codeBase = [string]$key.GetValue('CodeBase') } finally { $key.Dispose() }
+            if (-not $assembly -or -not (Test-WordGitOwnedCodeBase $codeBase $InstallDirectory) -or
+                -not (Test-Path -LiteralPath ([Uri]$codeBase).LocalPath -PathType Leaf)) { continue }
+            $version = (New-Object Reflection.AssemblyName($assembly)).Version.ToString()
+            Register-WordGitClasses $machine $assembly $version $codeBase
+            # After a failed load Word lowers LoadBehavior to 2; tick the add-in again.
+            $addin = $user.OpenSubKey("Software\Microsoft\Office\Word\Addins\$WordGitConnectProgId", $true)
+            if ($addin) { try { $addin.SetValue('LoadBehavior', 3, [Microsoft.Win32.RegistryValueKind]::DWord) } finally { $addin.Dispose() } }
+            $registered++
+        } finally { $machine.Dispose(); $user.Dispose() }
+    }
+    if ($registered -eq 0) {
+        throw (Select-WordGitText '当前账户下没有找到已安装的 WordGit。请先点击“安装 / 更新”；如果授权时使用的是另一个管理员账户，请登录安装 WordGit 的账户后再修复。' `
+            'No WordGit installation was found for this account. Click "Install / Update" first; if you approved with a different administrator account, sign in to the account that installed WordGit and repair from there.')
+    }
+    Write-Output (Select-WordGitText '已为本机所有账户注册 WordGit 组件，并重新启用了 WordGit 加载项。请重新打开 Word。' `
+        'WordGit components are now registered for all accounts on this computer and the add-in is enabled again. Reopen Word.')
+}
+
+function Remove-WordGitMachineClasses([string]$InstallDirectory) {
+    Assert-WordGitElevated
+    foreach ($view in (Get-WordGitRegistryViews)) {
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+        try {
+            if (Test-WordGitOwnedCodeBase (Get-WordGitClassCodeBase $machine) $InstallDirectory) { Remove-WordGitClasses $machine }
+        } finally { $machine.Dispose() }
+    }
+    Write-Output (Select-WordGitText '已移除为本机所有账户注册的 WordGit 组件。' 'Removed the machine-wide WordGit components.')
+}
+
+# Keeps the machine copy in step with a new install. Without administrator rights an outdated copy
+# cannot be rewritten; its DLL path is returned so the cleanup keeps that file and Word can still load it.
+function Update-WordGitMachineClasses($View, [string]$InstallDirectory, [string]$Assembly, [string]$Version, [string]$CodeBase) {
+    $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $View)
+    try {
+        $existing = Get-WordGitClassCodeBase $machine
+        if ($existing -and -not (Test-WordGitOwnedCodeBase $existing $InstallDirectory)) { return }
+        if (Test-WordGitElevated) { Register-WordGitClasses $machine $Assembly $Version $CodeBase; return }
+        if ($existing -and $existing -ne $CodeBase) { [IO.Path]::GetFullPath(([Uri]$existing).LocalPath) }
+    } finally { $machine.Dispose() }
 }
 
 function Stop-WordGitKernel([string]$InstallDirectory) {
@@ -405,11 +526,24 @@ function Register-WordGitProgram($Base, [string]$InstallDirectory, [string]$Vers
 if ($LibraryOnly) { return }
 if ($Uninstall -and ($CheckOnly -or $Plan)) { throw '卸载和检查参数不能同时使用。' }
 $installDir = Get-WordGitInstallDirectory
+if ($MachineRegistration) {
+    if ($Uninstall -or $CheckOnly -or $Plan) { throw '-MachineRegistration 不能与其他操作参数同时使用。' }
+    switch ($MachineRegistration) {
+        'Status' { Get-WordGitMachineStatus $installDir }
+        'Register' { Register-WordGitMachineClasses $installDir }
+        'Remove' { Remove-WordGitMachineClasses $installDir }
+    }
+    return
+}
 if ($Uninstall) {
     if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) { throw '请先保存并关闭所有 Word 窗口，再卸载 WordGit。' }
     foreach ($view in (Get-WordGitRegistryViews)) {
         $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)
         try { Remove-WordGitRegistration $base } finally { $base.Dispose() }
+    }
+    if ((Get-WordGitMachineStatus $installDir) -eq 'stale') {
+        if (Test-WordGitElevated) { Remove-WordGitMachineClasses $installDir }
+        else { Write-Output '为本机所有账户注册的 WordGit 组件需要管理员权限才能移除，安装程序会请求授权。' }
     }
     Stop-WordGitKernel $installDir
     $kernel = Join-Path $installDir 'wordgit.exe'
@@ -488,18 +622,25 @@ if ($DataDirectory) {
     }
 }
 $installed = Install-WordGitFiles $installDir $sourceRoot $identity $SetupExecutable
+$codeBase = ([Uri]$installed).AbsoluteUri
 $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)
 try {
-    Register-WordGitPlugin $base $identity.FullName $version ([Uri]$installed).AbsoluteUri
+    Register-WordGitPlugin $base $identity.FullName $version $codeBase
     Register-WordGitProgram $base $installDir $version
     $kernel = Register-WordGitKernel $base $installDir
 } finally { $base.Dispose() }
+$machineDll = Update-WordGitMachineClasses $view $installDir $identity.FullName $version $codeBase
+if ($machineDll) {
+    Write-Output $(if ($useEnglish) { 'The WordGit components registered for all accounts on this computer still point to the previous version; updating them needs administrator rights.' }
+        else { '为本机所有账户注册的 WordGit 组件仍指向旧版本，更新需要管理员权限。' })
+}
 Install-WordGitGit $kernel $GitArchive
 Start-WordGitKernel $kernel
 Install-WordGitWpsAddin $installDir
-# Remove only obsolete versioned plugin binaries after registration succeeds.
+# Remove only obsolete versioned plugin binaries after registration succeeds; keep the one an
+# outdated machine-wide registration still loads.
 Get-ChildItem -LiteralPath $installDir -File | Where-Object {
-    $_.Name -match '^WordGit\.\d+\.\d+\.\d+\.\d+\.[A-Fa-f0-9]{12}\.dll$' -and $_.FullName -ne $installed
+    $_.Name -match '^WordGit\.\d+\.\d+\.\d+\.\d+\.[A-Fa-f0-9]{12}\.dll$' -and $_.FullName -ne $installed -and $_.FullName -ne $machineDll
 } | ForEach-Object {
     $obsolete = $_.Name
     try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { Write-Output $(if ($useEnglish) { "Kept previous component still in use: $obsolete" } else { "保留仍在使用的旧组件：$obsolete" }) }
