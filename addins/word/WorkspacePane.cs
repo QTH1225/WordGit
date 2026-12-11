@@ -69,13 +69,121 @@ namespace WordGit
         }
     }
 
+    internal enum WorkspaceDocKind
+    {
+        Normal = 0,
+        Compare = 1,
+        Preview = 2,
+        Merge = 3,
+        ProtectedView = 4
+    }
+
+    internal struct WorkspaceTabBadge
+    {
+        internal readonly string Text;
+        internal readonly string Tone;
+
+        internal WorkspaceTabBadge(string text, string tone)
+        {
+            Text = text;
+            Tone = tone;
+        }
+    }
+
+    internal sealed class WorkspaceOpenDoc
+    {
+        internal const string ProtectedPrefix = "pvw|";
+
+        internal string Key;
+        internal string DisplayName;
+        internal string FullPath;
+        internal bool IsModified;
+        internal bool IsReadOnly;
+        internal bool IsCompatibility;
+        internal bool IsProtectedView;
+        internal bool IsUnsavedNew;
+        internal bool EphemeralSession;
+        internal WorkspaceDocKind Kind;
+
+        internal static bool IsProtectedKey(string key)
+        {
+            return !String.IsNullOrEmpty(key) && key.StartsWith(ProtectedPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string UnwrapProtectedPath(string key)
+        {
+            return IsProtectedKey(key) ? key.Substring(ProtectedPrefix.Length) : key;
+        }
+
+        internal static WorkspaceOpenDoc FromPath(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return null;
+            var protectedView = IsProtectedKey(path);
+            var raw = protectedView ? UnwrapProtectedPath(path) : path;
+            var rooted = !String.IsNullOrEmpty(raw) &&
+                (raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                 System.IO.Path.IsPathRooted(raw));
+            var name = rooted ? System.IO.Path.GetFileName(raw) : raw;
+            if (String.IsNullOrEmpty(name)) name = raw;
+            var session = rooted && AppPaths.IsSessionFile(raw);
+            var ext = rooted ? System.IO.Path.GetExtension(raw) : "";
+            var compat = String.Equals(ext, ".doc", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(ext, ".rtf", StringComparison.OrdinalIgnoreCase);
+            var kind = protectedView ? WorkspaceDocKind.ProtectedView : ClassifyKind(raw, name, session, false);
+            return new WorkspaceOpenDoc
+            {
+                Key = path,
+                DisplayName = name,
+                FullPath = rooted ? raw : "",
+                IsModified = false,
+                IsReadOnly = protectedView,
+                IsCompatibility = compat,
+                IsProtectedView = protectedView,
+                IsUnsavedNew = !protectedView && !rooted,
+                EphemeralSession = session,
+                Kind = kind,
+            };
+        }
+
+        internal static WorkspaceDocKind ClassifyKind(string fullPath, string displayName, bool isSession, bool isReadOnly)
+        {
+            var baseName = String.IsNullOrEmpty(displayName) ? "" : System.IO.Path.GetFileNameWithoutExtension(displayName);
+            if (baseName.EndsWith("-版本对比", StringComparison.OrdinalIgnoreCase) ||
+                baseName.EndsWith("-comparison", StringComparison.OrdinalIgnoreCase) ||
+                baseName.EndsWith(UiText.VersionCompareFileSuffix, StringComparison.OrdinalIgnoreCase))
+                return WorkspaceDocKind.Compare;
+            if (!String.IsNullOrEmpty(fullPath) && !fullPath.Contains("://") && System.IO.Path.IsPathRooted(fullPath))
+            {
+                try { if (File.Exists(fullPath + ".wordgit")) return WorkspaceDocKind.Merge; }
+                catch (Exception) { }
+            }
+            if (baseName.IndexOf("-分支合并稿", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                baseName.IndexOf("-合并稿", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                baseName.IndexOf("-merge", StringComparison.OrdinalIgnoreCase) >= 0)
+                return WorkspaceDocKind.Merge;
+            if (isSession)
+                return isReadOnly ? WorkspaceDocKind.Preview : WorkspaceDocKind.Compare;
+            return WorkspaceDocKind.Normal;
+        }
+    }
+
     internal sealed class WorkspaceHost
     {
         internal Func<string, WorkspaceListing> ReadFolder;
         internal Func<WorkspaceTab[]> ReadTabs;
         internal Func<string> ActiveFile;
         internal Action<string, string> OpenFile;
+        internal Action NewDocument;
         internal Action<string> CloseFile;
+        internal Action<string> CloseOtherFiles;
+        internal Action CloseAllFiles;
+        internal Func<string, bool> ToggleLockTab;
+        internal Action<string> SaveFile;
+        internal Action<string> SaveFileAs;
+        internal Action<string> EnableEditing;
+        internal Action<string> RenameFile;
+        internal Action<string> RevealInExplorer;
         internal Action<string> RemoveHistory;
         internal Action ClearHistory;
         internal Action<string> SelectFolder;
@@ -86,17 +194,63 @@ namespace WordGit
 
     internal sealed class WorkspaceTab
     {
+        private static readonly WorkspaceTabBadge[] NoBadges = new WorkspaceTabBadge[0];
+
         internal readonly string Path;
+        internal readonly string DisplayName;
+        internal readonly string FullPath;
         internal readonly bool History;
         internal readonly bool CanClose;
         internal readonly bool IsSection;
         internal readonly string Label;
+        internal readonly bool IsModified;
+        internal readonly bool IsReadOnly;
+        internal readonly bool IsCompatibility;
+        internal readonly bool IsProtectedView;
+        internal readonly bool IsUnsavedNew;
+        internal readonly bool IsLocked;
+        internal readonly WorkspaceDocKind Kind;
 
         internal WorkspaceTab(string path, bool opened)
         {
-            Path = path;
+            Path = path ?? "";
             CanClose = opened;
             History = !opened;
+            if (opened)
+            {
+                var doc = WorkspaceOpenDoc.FromPath(Path);
+                if (doc != null)
+                {
+                    DisplayName = doc.DisplayName;
+                    FullPath = doc.FullPath;
+                    IsModified = doc.IsModified;
+                    IsReadOnly = doc.IsReadOnly;
+                    IsCompatibility = doc.IsCompatibility;
+                    IsProtectedView = doc.IsProtectedView;
+                    IsUnsavedNew = doc.IsUnsavedNew;
+                    Kind = doc.Kind;
+                    return;
+                }
+            }
+            FullPath = Path;
+            var name = System.IO.Path.GetFileName(Path);
+            DisplayName = String.IsNullOrEmpty(name) ? Path : name;
+        }
+
+        internal WorkspaceTab(WorkspaceOpenDoc doc, bool locked)
+        {
+            Path = doc.Key ?? "";
+            DisplayName = String.IsNullOrEmpty(doc.DisplayName) ? Path : doc.DisplayName;
+            FullPath = doc.FullPath ?? "";
+            CanClose = true;
+            History = false;
+            IsModified = doc.IsModified;
+            IsReadOnly = doc.IsReadOnly;
+            IsCompatibility = doc.IsCompatibility;
+            IsProtectedView = doc.IsProtectedView;
+            IsUnsavedNew = doc.IsUnsavedNew;
+            IsLocked = locked;
+            Kind = doc.Kind;
         }
 
         private WorkspaceTab(string sectionLabel)
@@ -104,22 +258,55 @@ namespace WordGit
             IsSection = true;
             Label = sectionLabel;
             Path = "";
+            DisplayName = sectionLabel ?? "";
+            FullPath = "";
         }
 
         internal static WorkspaceTab Section(string label) { return new WorkspaceTab(label); }
+
+        internal WorkspaceTabBadge[] Badges()
+        {
+            if (IsSection || History) return NoBadges;
+            var list = new List<WorkspaceTabBadge>(3);
+            switch (Kind)
+            {
+                case WorkspaceDocKind.ProtectedView:
+                    list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeProtected, "warning"));
+                    break;
+                case WorkspaceDocKind.Compare:
+                    list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeCompare, "accent"));
+                    break;
+                case WorkspaceDocKind.Preview:
+                    list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgePreview, "muted"));
+                    break;
+                case WorkspaceDocKind.Merge:
+                    list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeMerge, "warning"));
+                    break;
+            }
+            if (IsCompatibility)
+                list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeCompat, "muted"));
+            if (IsReadOnly && !IsProtectedView)
+                list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeReadOnly, "muted"));
+            return list.Count == 0 ? NoBadges : list.ToArray();
+        }
 
         internal bool Matches(WorkspaceTab other)
         {
             return other != null && IsSection == other.IsSection && Label == other.Label &&
                 History == other.History && CanClose == other.CanClose &&
+                IsModified == other.IsModified && IsReadOnly == other.IsReadOnly &&
+                IsCompatibility == other.IsCompatibility && IsProtectedView == other.IsProtectedView &&
+                IsUnsavedNew == other.IsUnsavedNew && IsLocked == other.IsLocked &&
+                Kind == other.Kind && DisplayName == other.DisplayName &&
                 String.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase);
         }
 
         public override string ToString()
         {
             if (IsSection) return Label ?? "";
-            var name = System.IO.Path.GetFileName(Path);
-            return History ? UiText.Format(UiText.WorkspaceHistoryTab, name) : name;
+            var name = String.IsNullOrEmpty(DisplayName) ? System.IO.Path.GetFileName(Path) : DisplayName;
+            if (History) return UiText.Format(UiText.WorkspaceHistoryTab, name);
+            return IsModified ? "* " + name : name;
         }
 
         // Documents with the same file name get the shortest trailing part of their folder that
@@ -127,21 +314,31 @@ namespace WordGit
         internal static Dictionary<string, string> FolderHints(IEnumerable<WorkspaceTab> tabs)
         {
             var hints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var groups = tabs.Where(tab => tab != null && !tab.IsSection && !String.IsNullOrEmpty(tab.Path))
-                .Select(tab => tab.Path)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .GroupBy(path => Segments(path).LastOrDefault() ?? "", StringComparer.OrdinalIgnoreCase);
+            var candidates = new List<KeyValuePair<string, string>>();
+            var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tab in tabs)
+            {
+                if (tab == null || tab.IsSection || String.IsNullOrEmpty(tab.Path)) continue;
+                var location = !String.IsNullOrEmpty(tab.FullPath) ? tab.FullPath :
+                    (WorkspaceOpenDoc.IsProtectedKey(tab.Path) ? WorkspaceOpenDoc.UnwrapProtectedPath(tab.Path) : tab.Path);
+                if (String.IsNullOrEmpty(location) || (location.IndexOf('\\') < 0 && location.IndexOf('/') < 0))
+                    continue;
+                if (AppPaths.IsSessionFile(location)) continue;
+                if (seenKeys.Add(tab.Path))
+                    candidates.Add(new KeyValuePair<string, string>(tab.Path, location));
+            }
+            var groups = candidates.GroupBy(pair => Segments(pair.Value).LastOrDefault() ?? "", StringComparer.OrdinalIgnoreCase);
             foreach (var group in groups)
             {
-                var paths = group.ToArray();
-                if (paths.Length < 2) continue;
-                var folders = paths.Select(path => { var parts = Segments(path); return parts.Take(Math.Max(0, parts.Length - 1)).ToArray(); }).ToArray();
+                var items = group.ToArray();
+                if (items.Length < 2) continue;
+                var folders = items.Select(pair => { var parts = Segments(pair.Value); return parts.Take(Math.Max(0, parts.Length - 1)).ToArray(); }).ToArray();
                 var deepest = folders.Max(folder => folder.Length);
                 var depth = 1;
-                while (depth < deepest && folders.Select(folder => Tail(folder, depth, "\\")).Distinct(StringComparer.OrdinalIgnoreCase).Count() < paths.Length)
+                while (depth < deepest && folders.Select(folder => Tail(folder, depth, "\\")).Distinct(StringComparer.OrdinalIgnoreCase).Count() < items.Length)
                     depth++;
-                for (var i = 0; i < paths.Length; i++)
-                    hints[paths[i]] = Tail(folders[i], depth, paths[i].IndexOf('\\') >= 0 ? "\\" : "/");
+                for (var i = 0; i < items.Length; i++)
+                    hints[items[i].Key] = Tail(folders[i], depth, items[i].Value.IndexOf('\\') >= 0 ? "\\" : "/");
             }
             return hints;
         }
@@ -166,6 +363,7 @@ namespace WordGit
         private readonly Button choose = new Button { Name = "chooseFolder", Text = UiText.WorkspaceChooseFolder, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly Button refresh = new Button { Name = "refreshTree", Text = UiText.CommonRefresh, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly Button copyPath = new Button { Name = "copyPath", Text = UiText.WorkspaceCopy, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
+        private readonly Button newDoc = new Button { Name = "newDocument", Text = UiText.WorkspaceNewDoc, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 4, 0) };
         private readonly Button add = new Button { Name = "openFile", Text = UiText.WorkspaceOpenFile, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly Button projectAction = new Button { Name = "projectOverview", Text = UiText.ProjectOverview, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(6, 0, 0, 0) };
         private readonly Label pathCaption = new Label { Text = UiText.WorkspaceCurrentFolder, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 5, 0) };
@@ -203,15 +401,16 @@ namespace WordGit
         private TreeNode pendingToggleNode;
         private TreeNode contextTreeNode;
         private bool suppressNativeDoubleClickToggle;
+        private Font badgeFont;
 
         public WorkspacePane()
         {
             Font = DialogLayout.UiFont;
             tree.ImageList = icons;
             tree.ItemHeight = Math.Max(Font.Height + 4, icons.ImageSize.Height + 4);
-            outside.ItemHeight = Math.Max(24, Font.Height + 9);
+            outside.ItemHeight = Math.Max(26, Font.Height + 10);
             outside.DrawItem += DrawExternal;
-            foreach (var button in new[] { choose, refresh, copyPath, add, projectAction })
+            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
             {
                 button.Padding = new Padding(6, 0, 6, 0);
                 PaneTheme.ConfigureButton(button, false, () => theme);
@@ -256,7 +455,7 @@ namespace WordGit
             split.Controls.Add(pathBar, 0, 1);
             split.Controls.Add(projectBar, 0, 2);
             split.Controls.Add(treeFrame, 0, 3);
-            split.Controls.Add(Toolbar(UiText.WorkspaceTabs, add), 0, 4);
+            split.Controls.Add(Toolbar(UiText.WorkspaceTabs, newDoc, add), 0, 4);
             split.Controls.Add(outsideFrame, 0, 5);
             split.Controls.Add(status, 0, 6);
             Controls.Add(split);
@@ -264,6 +463,8 @@ namespace WordGit
             pathBox.AccessibleName = UiText.WorkspacePathName;
             copyPath.AccessibleName = UiText.WorkspaceCopyPathName;
             tips.SetToolTip(copyPath, UiText.WorkspaceCopyFullPathTip);
+            newDoc.AccessibleName = UiText.WorkspaceNewDocTip;
+            tips.SetToolTip(newDoc, UiText.WorkspaceNewDocTip);
             tree.AccessibleName = UiText.WorkspaceTreeName;
             outside.AccessibleName = UiText.WorkspaceTabs;
             outside.AccessibleDescription = UiText.WorkspaceTabsDescription;
@@ -284,12 +485,18 @@ namespace WordGit
             tree.KeyDown += (sender, args) => { if (args.KeyCode == Keys.Enter) { Activate(tree.SelectedNode); args.Handled = true; args.SuppressKeyPress = true; } };
             outside.MouseDown += RememberContextTab;
             outside.MouseClick += ClickExternal;
+            outside.MouseUp += MiddleClickExternal;
+            outside.MouseDoubleClick += DoubleClickExternal;
             outside.MouseMove += HoverExternal;
             outside.KeyDown += (sender, args) => {
                 var selected = outside.SelectedItem as WorkspaceTab;
                 if (selected == null || selected.IsSection) return;
                 if (args.KeyCode == Keys.Enter) OpenExternal(selected);
-                else if (args.KeyCode == Keys.Delete && selected.CanClose) CloseExternal(selected);
+                else if (args.KeyCode == Keys.Delete && selected.CanClose)
+                {
+                    if (selected.IsLocked) status.Text = UiText.WorkspaceLockedTip;
+                    else CloseExternal(selected);
+                }
                 else if (args.KeyCode == Keys.Delete && selected.History && host != null && host.RemoveHistory != null)
                 {
                     host.RemoveHistory(selected.Path);
@@ -305,6 +512,7 @@ namespace WordGit
             };
             refresh.Click += (sender, args) => { if (host != null && host.RefreshTree != null) host.RefreshTree(); else ReloadTreeInPlace(); };
             copyPath.Click += (sender, args) => CopyCurrentPath();
+            newDoc.Click += (sender, args) => { if (host != null && host.NewDocument != null) host.NewDocument(); };
             add.Click += (sender, args) => { if (host != null && host.PickDocument != null) host.PickDocument(); };
             projectAction.Click += (sender, args) => {
                 if (host != null && host.OpenProject != null && currentProject != null)
@@ -342,8 +550,10 @@ namespace WordGit
         private void ApplyFontMetrics()
         {
             tree.ItemHeight = Math.Max(Font.Height + 4, icons.ImageSize.Height + 4);
-            outside.ItemHeight = Math.Max(24, Font.Height + 9);
-            foreach (var button in new[] { choose, refresh, copyPath, add, projectAction })
+            outside.ItemHeight = Math.Max(26, Font.Height + 10);
+            if (badgeFont != null) badgeFont.Dispose();
+            badgeFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.SizeInPoints - 1.2f), FontStyle.Regular, GraphicsUnit.Point);
+            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
                 button.MinimumSize = new Size(0, Font.Height + 10);
             status.Height = Font.Height + 6;
             if (pathFrame != null)
@@ -381,7 +591,7 @@ namespace WordGit
             tree.LineColor = theme.Border;
             outside.BackColor = theme.Surface;
             outside.ForeColor = theme.Ink;
-            foreach (var button in new[] { choose, refresh, copyPath, add, projectAction })
+            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
                 PaneTheme.ApplyButtonColors(button, theme, false);
             if (currentProject != null && currentProject.View != null)
                 projectStatus.ForeColor = theme.ToneInk(currentProject.View.Tone);
@@ -862,30 +1072,124 @@ namespace WordGit
             if (contextTab != null && !contextTab.IsSection) outside.SelectedIndex = index;
         }
 
+        // The right-click menu as it would open over a document tab.
+        internal ContextMenuStrip TabMenuFor(WorkspaceTab tab, System.ComponentModel.CancelEventArgs args)
+        {
+            contextTab = tab;
+            PopulateTabMenu(tabOptions, args);
+            return tabOptions;
+        }
+
         private void PopulateTabMenu(object sender, System.ComponentModel.CancelEventArgs args)
         {
             tabOptions.Items.Clear();
             var target = contextTab ?? (outside.SelectedItem as WorkspaceTab);
             if (target != null && !target.IsSection)
             {
-                var name = Path.GetFileName(target.Path);
+                var name = String.IsNullOrEmpty(target.DisplayName) ? Path.GetFileName(target.Path) : target.DisplayName;
+                var fileLocation = !String.IsNullOrEmpty(target.FullPath) ? target.FullPath :
+                    (WorkspaceOpenDoc.IsProtectedKey(target.Path) ? WorkspaceOpenDoc.UnwrapProtectedPath(target.Path) : target.Path);
+                var hasLocalPath = !String.IsNullOrEmpty(fileLocation) && !fileLocation.Contains("://") && Path.IsPathRooted(fileLocation);
+
                 if (target.CanClose)
                 {
-                    tabOptions.Items.Add(UiText.Format(UiText.WorkspaceCloseTab, name), null, (s, e) => CloseExternal(target));
+                    if (target.IsProtectedView)
+                    {
+                        var enableItem = tabOptions.Items.Add(UiText.WorkspaceEnableEditing, null, (s, e) =>
+                        {
+                            if (host != null && host.EnableEditing != null)
+                                BeginInvoke(new Action(() => { if (!IsDisposed) { host.EnableEditing(target.Path); RefreshExternal(); } }));
+                        });
+                        enableItem.Name = "enableEditing";
+                        enableItem.Enabled = host != null && host.EnableEditing != null;
+                    }
+                    else
+                    {
+                        var saveItem = tabOptions.Items.Add(UiText.WorkspaceSaveDoc, null, (s, e) =>
+                        {
+                            if (host != null && host.SaveFile != null) { host.SaveFile(target.Path); RefreshExternal(); }
+                        });
+                        saveItem.Name = "saveTab";
+                        saveItem.Enabled = host != null && host.SaveFile != null && (!target.IsReadOnly || target.IsUnsavedNew);
+
+                        var saveAsItem = tabOptions.Items.Add(UiText.WorkspaceSaveAsDoc, null, (s, e) =>
+                        {
+                            if (host != null && host.SaveFileAs != null) { host.SaveFileAs(target.Path); RefreshExternal(); }
+                        });
+                        saveAsItem.Name = "saveAsTab";
+                        saveAsItem.Enabled = host != null && host.SaveFileAs != null;
+
+                        if (hasLocalPath && !target.IsReadOnly && !AppPaths.IsSessionFile(fileLocation))
+                        {
+                            var renameItem = tabOptions.Items.Add(UiText.WorkspaceRenameDoc, null, (s, e) =>
+                            {
+                                if (host != null && host.RenameFile != null) { host.RenameFile(target.Path); RefreshExternal(); }
+                            });
+                            renameItem.Name = "renameTab";
+                            renameItem.Enabled = host != null && host.RenameFile != null;
+                        }
+                    }
+
+                    tabOptions.Items.Add(new ToolStripSeparator());
+
+                    var lockItem = tabOptions.Items.Add(target.IsLocked ? UiText.WorkspaceUnlockTab : UiText.WorkspaceLockTab, null, (s, e) =>
+                    {
+                        if (host != null && host.ToggleLockTab != null) { host.ToggleLockTab(target.Path); RefreshExternal(); }
+                    });
+                    lockItem.Name = "lockTab";
+                    lockItem.Enabled = host != null && host.ToggleLockTab != null;
+
+                    var closeItem = tabOptions.Items.Add(UiText.Format(UiText.WorkspaceCloseTab, name), null, (s, e) => CloseExternal(target));
+                    closeItem.Name = "closeTab";
+                    closeItem.Enabled = !target.IsLocked;
+
+                    var openItems = outside.Items.Cast<WorkspaceTab>().Where(tab => !tab.IsSection && tab.CanClose).ToArray();
+                    var hasUnlockedOthers = openItems.Any(tab => !tab.IsLocked && !String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
+                    var hasUnlockedAny = openItems.Any(tab => !tab.IsLocked);
+
+                    var closeOthersItem = tabOptions.Items.Add(UiText.WorkspaceCloseOthers, null, (s, e) =>
+                    {
+                        if (host != null && host.CloseOtherFiles != null)
+                            BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseOtherFiles(target.Path); RefreshExternal(); } }));
+                    });
+                    closeOthersItem.Name = "closeOtherTabs";
+                    closeOthersItem.Enabled = hasUnlockedOthers && host != null && host.CloseOtherFiles != null;
+
+                    var closeAllItem = tabOptions.Items.Add(UiText.WorkspaceCloseAllTabs, null, (s, e) =>
+                    {
+                        if (host != null && host.CloseAllFiles != null)
+                            BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseAllFiles(); RefreshExternal(); } }));
+                    });
+                    closeAllItem.Name = "closeAllTabs";
+                    closeAllItem.Enabled = hasUnlockedAny && host != null && host.CloseAllFiles != null;
                 }
                 else if (target.History)
                 {
-                    tabOptions.Items.Add(UiText.Format(UiText.WorkspaceReopen, name), null, (s, e) => OpenExternal(target));
+                    tabOptions.Items.Add(UiText.Format(UiText.WorkspaceReopen, name), null, (s, e) => OpenExternal(target)).Name = "reopenTab";
                     if (host != null && host.RemoveHistory != null)
-                        tabOptions.Items.Add(UiText.WorkspaceRemoveFromHistory, null, (s, e) => { host.RemoveHistory(target.Path); RefreshExternal(); });
+                        tabOptions.Items.Add(UiText.WorkspaceRemoveFromHistory, null, (s, e) => { host.RemoveHistory(target.Path); RefreshExternal(); }).Name = "removeHistoryTab";
                 }
-                if (host != null && host.SelectFolder != null && !target.Path.Contains("://") && Path.IsPathRooted(target.Path))
+
+                tabOptions.Items.Add(new ToolStripSeparator());
+                if (hasLocalPath)
                 {
-                    var folder = Path.GetDirectoryName(target.Path);
-                    if (!String.IsNullOrEmpty(folder) && Directory.Exists(folder) &&
-                        !String.Equals(folder, root, StringComparison.OrdinalIgnoreCase))
-                        tabOptions.Items.Add(UiText.WorkspaceLocateFolder, null, (s, e) => host.SelectFolder(folder));
+                    if (host != null && host.RevealInExplorer != null)
+                        tabOptions.Items.Add(UiText.WorkspaceRevealExplorer, null, (s, e) => host.RevealInExplorer(fileLocation)).Name = "revealExplorer";
+                    if (host != null && host.SelectFolder != null && !AppPaths.IsSessionFile(fileLocation))
+                    {
+                        var folder = Path.GetDirectoryName(fileLocation);
+                        if (!String.IsNullOrEmpty(folder) && Directory.Exists(folder) &&
+                            !String.Equals(folder, root, StringComparison.OrdinalIgnoreCase))
+                            tabOptions.Items.Add(UiText.WorkspaceLocateFolder, null, (s, e) => host.SelectFolder(folder)).Name = "locateFolder";
+                    }
+                    tabOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(fileLocation, UiText.WorkspaceFilePathCopied)).Name = "copyTabPath";
                 }
+                else if (!String.IsNullOrEmpty(fileLocation) && fileLocation.Contains("://"))
+                {
+                    tabOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(fileLocation, UiText.WorkspaceFilePathCopied)).Name = "copyTabPath";
+                }
+                if (!String.IsNullOrEmpty(name))
+                    tabOptions.Items.Add(UiText.WorkspaceCopyFileName, null, (s, e) => CopyPath(name, UiText.WorkspaceFileNameCopied)).Name = "copyFileName";
             }
             var hasHistory = outside.Items.Cast<WorkspaceTab>().Any(tab => tab.History);
             if (hasHistory && host != null && host.ClearHistory != null)
@@ -898,6 +1202,7 @@ namespace WordGit
                 if (tabOptions.Items.Count > 0) tabOptions.Items.Add(new ToolStripSeparator());
                 tabOptions.Items.Add(UiText.WorkspaceRestoreClosePrompt, null, (s, e) => WorkspaceClosePreferences.Action = WorkspaceCloseAction.Ask);
             }
+            PaneTheme.ApplyMenuTheme(tabOptions, theme);
             contextTab = null;
             args.Cancel = tabOptions.Items.Count == 0;
         }
@@ -910,8 +1215,44 @@ namespace WordGit
             var item = (WorkspaceTab)outside.Items[index];
             if (item.IsSection) return;
             if (item.CanClose && TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
-                CloseExternal(item);
+            {
+                if (item.IsLocked)
+                {
+                    if (host != null && host.ToggleLockTab != null)
+                    {
+                        host.ToggleLockTab(item.Path);
+                        RefreshExternal();
+                    }
+                }
+                else CloseExternal(item);
+            }
             else OpenExternal(item);
+        }
+
+        private void MiddleClickExternal(object sender, MouseEventArgs args)
+        {
+            if (args.Button != MouseButtons.Middle) return;
+            var index = outside.IndexFromPoint(args.Location);
+            if (index < 0) return;
+            var item = (WorkspaceTab)outside.Items[index];
+            if (item.IsSection) return;
+            if (item.CanClose)
+            {
+                if (item.IsLocked) status.Text = UiText.WorkspaceLockedTip;
+                else CloseExternal(item);
+            }
+            else if (item.History && host != null && host.RemoveHistory != null)
+            {
+                host.RemoveHistory(item.Path);
+                RefreshExternal();
+            }
+        }
+
+        private void DoubleClickExternal(object sender, MouseEventArgs args)
+        {
+            if (args.Button != MouseButtons.Left) return;
+            if (outside.IndexFromPoint(args.Location) < 0 && host != null && host.NewDocument != null)
+                host.NewDocument();
         }
 
         private void HoverExternal(object sender, MouseEventArgs args)
@@ -921,10 +1262,33 @@ namespace WordGit
             if (index >= 0)
             {
                 var item = (WorkspaceTab)outside.Items[index];
-                if (!item.IsSection && TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
+                if (!item.IsSection)
                 {
-                    if (item.CanClose) tooltip = UiText.Format(UiText.WorkspaceCloseTab, Path.GetFileName(item.Path));
-                    else if (item.History) tooltip = UiText.WorkspaceHistoryTabTip;
+                    var name = String.IsNullOrEmpty(item.DisplayName) ? Path.GetFileName(item.Path) : item.DisplayName;
+                    if (TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
+                    {
+                        if (item.CanClose)
+                            tooltip = item.IsLocked ? UiText.WorkspaceLockedTip : UiText.Format(UiText.WorkspaceCloseTab, name);
+                        else if (item.History)
+                            tooltip = UiText.WorkspaceHistoryTabTip;
+                    }
+                    else if (item.History)
+                    {
+                        tooltip = String.IsNullOrEmpty(item.FullPath)
+                            ? UiText.WorkspaceHistoryTabTip
+                            : item.FullPath + "\n" + UiText.WorkspaceHistoryTabTip;
+                    }
+                    else
+                    {
+                        var tags = new List<string>();
+                        if (item.IsModified || item.IsUnsavedNew) tags.Add(UiText.WorkspaceBadgeUnsaved);
+                        foreach (var badge in item.Badges()) tags.Add(badge.Text);
+                        var header = (item.IsModified ? "* " : "") + name +
+                            (tags.Count > 0 ? " [" + String.Join(" · ", tags) + "]" : "");
+                        tooltip = String.IsNullOrEmpty(item.FullPath)
+                            ? header + "\n" + UiText.WorkspaceTabTipHint
+                            : header + "\n" + item.FullPath + "\n" + UiText.WorkspaceTabTipHint;
+                    }
                 }
             }
             if (tips.GetToolTip(outside) != tooltip) tips.SetToolTip(outside, tooltip);
@@ -1006,9 +1370,37 @@ namespace WordGit
             const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
             var showAction = item.CanClose || item.History;
             var action = TabActionBounds(bounds);
-            var text = new Rectangle(bounds.X + 27, bounds.Y, Math.Max(0, bounds.Width - 30 - (showAction ? action.Width : 0)), bounds.Height);
+            var contentLeft = bounds.X + 27;
+            var contentRight = showAction ? action.Left - 2 : bounds.Right - 4;
+            var minNameWidth = Math.Max(68, outside.Font.Height * 4);
+            var badges = item.Badges();
+            if (badges.Length > 0 && contentRight - contentLeft > minNameWidth + 24)
+            {
+                var pillFont = badgeFont ?? outside.Font;
+                for (var b = badges.Length - 1; b >= 0; b--)
+                {
+                    var badge = badges[b];
+                    var measured = TextRenderer.MeasureText(args.Graphics, badge.Text, pillFont, new Size(200, bounds.Height),
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                    var pillWidth = measured.Width + 10;
+                    var pillHeight = Math.Min(bounds.Height - 6, Math.Max(14, measured.Height + 2));
+                    if (contentRight - pillWidth - 4 < contentLeft + minNameWidth) break;
+                    var pillRect = new Rectangle(contentRight - pillWidth, bounds.Y + (bounds.Height - pillHeight) / 2, pillWidth, pillHeight);
+                    DrawTabBadge(args.Graphics, pillRect, badge, pillFont);
+                    contentRight = pillRect.Left - 4;
+                }
+            }
+            var text = new Rectangle(contentLeft, bounds.Y, Math.Max(0, contentRight - contentLeft), bounds.Height);
             var ink = item.History ? theme.MutedInk : theme.Ink;
-            var name = Path.GetFileName(item.Path);
+            if (!item.History && item.IsModified && text.Width > 14)
+            {
+                var starWidth = TextRenderer.MeasureText(args.Graphics, "* ", outside.Font, text.Size,
+                    flags | TextFormatFlags.NoPadding).Width;
+                TextRenderer.DrawText(args.Graphics, "*", outside.Font,
+                    new Rectangle(text.X, text.Y, Math.Min(text.Width, starWidth + 2), text.Height), theme.DirtyInk, flags);
+                text = new Rectangle(text.X + starWidth, text.Y, Math.Max(0, text.Width - starWidth), text.Height);
+            }
+            var name = String.IsNullOrEmpty(item.DisplayName) ? Path.GetFileName(item.Path) : item.DisplayName;
             string hint;
             if (tabHints.TryGetValue(item.Path, out hint) && !String.IsNullOrEmpty(hint))
             {
@@ -1022,18 +1414,50 @@ namespace WordGit
             }
             else
                 TextRenderer.DrawText(args.Graphics, name, outside.Font, text, ink, flags | TextFormatFlags.EndEllipsis);
-            if (showAction) DrawTabAction(args.Graphics, action, item.History);
+            if (showAction) DrawTabAction(args.Graphics, action, item.History, item.IsLocked);
             args.DrawFocusRectangle();
         }
 
-        private void DrawTabAction(Graphics graphics, Rectangle bounds, bool history)
+        private void DrawTabBadge(Graphics graphics, Rectangle bounds, WorkspaceTabBadge badge, Font font)
+        {
+            Color bg, border, fg;
+            if (badge.Tone == "accent")
+            {
+                bg = theme.RefTagBg;
+                border = theme.RefTagBorder;
+                fg = theme.Accent;
+            }
+            else if (badge.Tone == "warning")
+            {
+                bg = theme.NoticeBg;
+                border = theme.NoticeBorder;
+                fg = theme.NoticeFg;
+            }
+            else
+            {
+                bg = theme.StripBg;
+                border = theme.Border;
+                fg = theme.MutedInk;
+            }
+            using (var fill = new SolidBrush(bg))
+                graphics.FillRectangle(fill, bounds);
+            using (var pen = new Pen(border, 1f))
+                graphics.DrawRectangle(pen, bounds.X, bounds.Y, Math.Max(0, bounds.Width - 1), Math.Max(0, bounds.Height - 1));
+            TextRenderer.DrawText(graphics, badge.Text, font, bounds, fg,
+                TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        }
+
+        private void DrawTabAction(Graphics graphics, Rectangle bounds, bool history, bool locked)
         {
             var x = bounds.X + bounds.Width / 2;
             var y = bounds.Y + bounds.Height / 2;
             var radius = Math.Max(4, bounds.Height / 5);
             var saved = graphics.Save();
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var color = history ? theme.MutedInk : (theme.IsDark ? Color.FromArgb(186, 194, 206) : Color.FromArgb(75, 94, 118));
+            var color = locked
+                ? theme.Accent
+                : (history ? theme.MutedInk : (theme.IsDark ? Color.FromArgb(186, 194, 206) : Color.FromArgb(75, 94, 118)));
             using (var pen = new Pen(color, 1.3f))
             {
                 pen.StartCap = pen.EndCap = LineCap.Round;
@@ -1041,6 +1465,16 @@ namespace WordGit
                 {
                     graphics.DrawEllipse(pen, x - radius, y - radius, radius * 2, radius * 2);
                     graphics.DrawLines(pen, new[] { new Point(x, y - radius + 2), new Point(x, y), new Point(x + radius / 2, y + radius / 3) });
+                }
+                else if (locked)
+                {
+                    var bodyW = Math.Max(7, radius * 2 - 1);
+                    var bodyH = Math.Max(5, radius + 2);
+                    var bodyX = x - bodyW / 2;
+                    var bodyY = y - 1;
+                    var shackleW = Math.Max(5, bodyW - 3);
+                    graphics.DrawArc(pen, x - shackleW / 2, bodyY - shackleW + 1, shackleW, shackleW + 2, 180, 180);
+                    graphics.DrawRectangle(pen, bodyX, bodyY, bodyW, bodyH);
                 }
                 else
                 {
@@ -1059,6 +1493,7 @@ namespace WordGit
                 watchDebounce.Dispose();
                 clickToggleTimer.Dispose();
                 if (watcher != null) { watcher.Dispose(); watcher = null; }
+                if (badgeFont != null) { badgeFont.Dispose(); badgeFont = null; }
                 timer.Dispose();
                 tips.Dispose();
                 tabOptions.Dispose();

@@ -1621,10 +1621,13 @@ namespace WordGit
                     "{ 'name': '草稿.docx', 'path': 'C:\\\\稿件\\\\毕业设计\\\\草稿.docx', 'directory': false, 'gitState': 'untracked', 'ahead': 0, 'behind': 0, " +
                     "  'view': { 'badge': '未提交', 'tone': 'muted', 'tooltip': '状态：尚未纳入版本' } } ]" +
                     (inProject ? ", " + project : "") + " }"));
+                var newDocCount = 0;
                 var tabs = new[]
                 {
-                    new WorkspaceTab(@"C:\稿件\毕业设计\论文.docx", true),
-                    new WorkspaceTab(@"C:\稿件\甲方\论文.docx", true),
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\毕业设计\论文.docx", DisplayName = "论文.docx", FullPath = @"C:\稿件\毕业设计\论文.docx", IsModified = true, Kind = WorkspaceDocKind.Normal }, false),
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\甲方\论文.docx", DisplayName = "论文.docx", FullPath = @"C:\稿件\甲方\论文.docx", IsCompatibility = true, IsReadOnly = true, Kind = WorkspaceDocKind.Normal }, true),
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = Path.Combine(AppPaths.Sessions, "demo", "论文-版本对比.docx"), DisplayName = "论文-版本对比.docx", FullPath = Path.Combine(AppPaths.Sessions, "demo", "论文-版本对比.docx"), EphemeralSession = true, Kind = WorkspaceDocKind.Compare }, false),
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"pvw|C:\稿件\外审.docx", DisplayName = "外审.docx", FullPath = @"C:\稿件\外审.docx", IsProtectedView = true, IsReadOnly = true, Kind = WorkspaceDocKind.ProtectedView }, false),
                     WorkspaceTab.Section("最近关闭"),
                     new WorkspaceTab(@"C:\稿件\毕业设计\旧稿.docx", false),
                 };
@@ -1634,7 +1637,16 @@ namespace WordGit
                     ReadTabs = () => tabs,
                     ActiveFile = () => @"C:\稿件\毕业设计\论文.docx",
                     OpenFile = (p, r) => { },
+                    NewDocument = () => newDocCount++,
                     CloseFile = p => { },
+                    CloseOtherFiles = p => { },
+                    CloseAllFiles = () => { },
+                    ToggleLockTab = p => true,
+                    SaveFile = p => { },
+                    SaveFileAs = p => { },
+                    EnableEditing = p => { },
+                    RenameFile = p => { },
+                    RevealInExplorer = p => { },
                     RemoveHistory = p => { },
                     ClearHistory = () => { },
                     SelectFolder = f => selectedFolders.Add(f),
@@ -1655,8 +1667,26 @@ namespace WordGit
                 if (pathBox.Text != @"C:\稿件\毕业设计" || !pathBox.ReadOnly)
                     throw new InvalidOperationException("Workspace path box did not show the full current folder path");
                 var list = Descendants(pane).OfType<ListBox>().Single();
-                if (list.Items.Count != 4 || !((WorkspaceTab)list.Items[2]).IsSection)
-                    throw new InvalidOperationException("Workspace tabs did not render the history section divider");
+                if (list.Items.Count != 6 || !((WorkspaceTab)list.Items[4]).IsSection)
+                    throw new InvalidOperationException("Workspace tabs did not render all OfficeTab items and the history section divider");
+                var newDocButton = Named<Button>(pane, "newDocument");
+                if (!newDocButton.Visible)
+                    throw new InvalidOperationException("Workspace tabs toolbar did not render the New Document button");
+                newDocButton.PerformClick();
+                if (newDocCount != 1)
+                    throw new InvalidOperationException("Clicking New Document button did not invoke host.NewDocument");
+                var menuCancel = new System.ComponentModel.CancelEventArgs();
+                var tabMenu = pane.TabMenuFor(tabs[0], menuCancel);
+                var tabMenuNames = tabMenu.Items.Cast<ToolStripItem>().Select(i => i.Name ?? "").ToArray();
+                foreach (var expectedItem in new[] { "saveTab", "saveAsTab", "renameTab", "lockTab", "closeTab", "closeOtherTabs", "closeAllTabs", "revealExplorer", "copyTabPath", "copyFileName" })
+                    if (!tabMenuNames.Contains(expectedItem))
+                        throw new InvalidOperationException("OfficeTab context menu missing item: " + expectedItem);
+                var lockedMenu = pane.TabMenuFor(tabs[1], menuCancel);
+                if (lockedMenu.Items.Cast<ToolStripItem>().Single(i => i.Name == "closeTab").Enabled)
+                    throw new InvalidOperationException("Locked tab should disable Close in context menu");
+                var protectedMenu = pane.TabMenuFor(tabs[3], menuCancel);
+                if (protectedMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "enableEditing"))
+                    throw new InvalidOperationException("Protected View tab context menu did not include Enable Editing");
                 var projectButton = Named<Button>(pane, "projectOverview");
                 if (!projectButton.Visible)
                     throw new InvalidOperationException("Workspace project bar should be visible inside a WordGit project");
@@ -1797,7 +1827,61 @@ namespace WordGit
             tracker.ClearHistory();
             if (persisted.Count != 0)
                 throw new InvalidOperationException("Clearing workspace history failed");
-            Console.WriteLine("PASS: workspace tab MRU ordering, reopen append, adjacent close handoff, cap, remove, and clear.");
+
+            // OfficeTab coverage: session comparison/preview, compatibility .doc, read-only, Protected View, unsaved blank doc,
+            // lock/unlock, in-place rename, and scrubbing .wordgit / ~$ / sessions from Recently Closed.
+            var officeSaved = new List<string>();
+            var sessionCompare = Path.Combine(AppPaths.Sessions, "s1", "issue7-版本对比.docx");
+            var sessionPreview = Path.Combine(AppPaths.Sessions, "s2", "a1b2c3d4-issue7.docx");
+            var staleSidecar = @"C:\docs\导师反馈-2.docx.wordgit";
+            var staleTemp = @"C:\docs\~$issue7.docx";
+            var compatDoc = @"C:\docs\旧版论文.doc";
+            var protectedKey = @"pvw|C:\docs\外审意见.docx";
+            var officeTracker = new WorkspaceTabTracker(
+                () => new[] { staleSidecar, staleTemp, sessionCompare, @"C:\docs\valid.docx" },
+                items => { officeSaved = items.ToList(); }, 10);
+
+            var openDocs = new[]
+            {
+                new WorkspaceOpenDoc { Key = @"C:\docs\issue7.docx", DisplayName = "issue7.docx", FullPath = @"C:\docs\issue7.docx", IsModified = true, Kind = WorkspaceDocKind.Normal },
+                new WorkspaceOpenDoc { Key = sessionCompare, DisplayName = "issue7-版本对比.docx", FullPath = sessionCompare, EphemeralSession = true, Kind = WorkspaceDocKind.Compare },
+                new WorkspaceOpenDoc { Key = sessionPreview, DisplayName = "a1b2c3d4-issue7.docx", FullPath = sessionPreview, EphemeralSession = true, IsReadOnly = true, Kind = WorkspaceDocKind.Preview },
+                new WorkspaceOpenDoc { Key = compatDoc, DisplayName = "旧版论文.doc", FullPath = compatDoc, IsCompatibility = true, IsReadOnly = true, Kind = WorkspaceDocKind.Normal },
+                new WorkspaceOpenDoc { Key = protectedKey, DisplayName = "外审意见.docx", FullPath = @"C:\docs\外审意见.docx", IsProtectedView = true, IsReadOnly = true, Kind = WorkspaceDocKind.ProtectedView },
+                new WorkspaceOpenDoc { Key = "文档1", DisplayName = "文档1", FullPath = "", IsUnsavedNew = true, IsModified = true, Kind = WorkspaceDocKind.Normal },
+            };
+            officeTracker.ToggleLock(compatDoc);
+            var officeTabs = officeTracker.Sync(openDocs, @"C:\docs\issue7.docx");
+            if (!officeSaved.SequenceEqual(new[] { @"C:\docs\valid.docx" }))
+                throw new InvalidOperationException("Stale .wordgit / ~$ / session items were not scrubbed from history: " + String.Join(", ", officeSaved));
+            if (officeTabs.Length != 8 || !officeTabs[6].IsSection || officeTabs[7].Path != @"C:\docs\valid.docx")
+                throw new InvalidOperationException("OfficeTab open + history count mismatch: " + officeTabs.Length);
+            if (officeTabs[0].ToString() != "* issue7.docx" ||
+                officeTabs[1].Badges().Select(x => x.Text).Single() != UiText.WorkspaceBadgeCompare ||
+                officeTabs[2].Badges().Length != 2 ||
+                !officeTabs[3].IsLocked || officeTabs[3].Badges().Length != 2 ||
+                officeTabs[4].Badges().Select(x => x.Text).Single() != UiText.WorkspaceBadgeProtected ||
+                !officeTabs[5].IsUnsavedNew)
+                throw new InvalidOperationException("OfficeTab badges or flags were not populated accurately");
+
+            // Rename compatDoc in place -> preserves slot index 3 and lock state!
+            var renamedDoc = @"C:\docs\正式定稿.doc";
+            officeTracker.ReplaceOpenKey(compatDoc, renamedDoc);
+            if (!officeTracker.IsLocked(renamedDoc) || officeTracker.IsLocked(compatDoc))
+                throw new InvalidOperationException("In-place rename lost tab lock state");
+
+            // Close sessionCompare, sessionPreview, unsaved "文档1", and Protected View -> ONLY Protected View's underlying file enters history!
+            officeTabs = officeTracker.Sync(new[]
+            {
+                openDocs[0],
+                new WorkspaceOpenDoc { Key = renamedDoc, DisplayName = "正式定稿.doc", FullPath = renamedDoc, IsCompatibility = true, Kind = WorkspaceDocKind.Normal },
+            }, @"C:\docs\issue7.docx");
+            if (!officeSaved.SequenceEqual(new[] { @"C:\docs\外审意见.docx", @"C:\docs\valid.docx" }))
+                throw new InvalidOperationException("Session or unsaved files leaked into Recently Closed, or Protected View source was missed: " + String.Join(", ", officeSaved));
+            if (officeTabs[1].Path != renamedDoc || !officeTabs[1].IsLocked)
+                throw new InvalidOperationException("Renamed tab did not keep its open tab position and lock state");
+
+            Console.WriteLine("PASS: workspace tab MRU ordering, OfficeTab badges/lock/rename, session & sidecar history exclusion.");
         }
 
         private static void VerifyImportReview(string output, List<Revision> items, CommitHistory graph)
