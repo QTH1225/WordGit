@@ -35,6 +35,7 @@ namespace WordGit
         private sealed class ControlMeta
         {
             internal bool? IsPrimaryButton;
+            internal bool IsDangerButton;
             internal bool IsMutedLabel;
             internal bool IsCardSurface;
             internal bool IsSidebarSurface;
@@ -59,6 +60,16 @@ namespace WordGit
         internal static void MarkSecondary(Button button)
         {
             if (button != null) MetaFor(button).IsPrimaryButton = false;
+        }
+
+        internal static void MarkDanger(Button button)
+        {
+            if (button != null)
+            {
+                var meta = MetaFor(button);
+                meta.IsDangerButton = true;
+                meta.IsPrimaryButton = false;
+            }
         }
 
         internal static void MarkMuted(Label label)
@@ -175,6 +186,12 @@ namespace WordGit
             var button = control as Button;
             if (button != null)
             {
+                if (meta != null && meta.IsDangerButton)
+                {
+                    if (firstVisit) PaneTheme.ConfigureDangerButton(button, () => state.Theme);
+                    else PaneTheme.ApplyDangerButtonColors(button, theme);
+                    return;
+                }
                 bool primary;
                 if (!state.ButtonRoles.TryGetValue(button, out primary))
                 {

@@ -551,5 +551,14 @@
   "settings.badRecentClosedLimit": "The recently closed documents limit must be between {min} and {max}.",
   "storage.summary": "History {repos} ({repoCount}) · Cache {sessions} · Logs {logs}",
   "storage.cleaned": "Cleared {count} temporary cache items, freeing {size}.",
-  "storage.nothingToClean": "No temporary cache to clear (active merge drafts are preserved)."
+  "storage.nothingToClean": "No temporary cache to clear (active merge drafts are preserved).",
+  "storage.docNone": "No saved local standalone .docx document is currently open.",
+  "storage.docSession": "The active window is a temporary preview or comparison copy and has no standalone history.",
+  "storage.docPendingMerge": "\"{name}\" has an unfinished merge draft. Finish or close the merge draft before deleting its history.",
+  "storage.docInProject": "\"{name}\" belongs to project \"{project}\" and shares its project repository; it cannot be deleted as a standalone document.",
+  "storage.docNoHistory": "\"{name}\" has no local version history yet.",
+  "storage.docStandalone": "\"{name}\" · Standalone repository · {commits} commits ({branches} branches) · {size}",
+  "storage.deleteNeedAck": "Tick the confirmation checkbox first to acknowledge that deleted local history cannot be recovered.",
+  "storage.deleteNameMismatch": "The typed file name does not match \"{name}\". Version history was not deleted.",
+  "storage.docDeleted": "Permanently deleted the local version history of \"{name}\", freeing {size} (your .docx file was kept intact)."
 }

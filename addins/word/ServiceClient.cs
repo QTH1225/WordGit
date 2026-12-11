@@ -179,14 +179,21 @@ namespace WordGit
             return GitInfo.From(Call("git/status", Args()));
         }
 
-        internal StorageStats StorageStats()
+        internal StorageStats StorageStats(string document = null)
         {
-            return WordGit.StorageStats.From(Call("storage/stats", Args()));
+            var body = String.IsNullOrEmpty(document) ? Args() : Args("document", document);
+            return WordGit.StorageStats.From(Call("storage/stats", body));
         }
 
         internal CacheCleanResult CleanCache()
         {
             return WordGit.CacheCleanResult.From(Call("storage/clean-cache", Args()));
+        }
+
+        internal DeleteHistoryResult DeleteDocumentHistory(string document, string confirmName, bool acknowledged)
+        {
+            return WordGit.DeleteHistoryResult.From(Call("storage/delete-document-history",
+                Args("document", document ?? "", "confirmName", confirmName ?? "", "acknowledged", acknowledged)));
         }
 
         // Downloads the pinned MinGit (archive == null) or installs it from a local ZIP.

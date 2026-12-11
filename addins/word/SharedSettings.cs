@@ -63,11 +63,38 @@ namespace WordGit
         }
     }
 
+    internal sealed class DocumentHistoryInfo
+    {
+        internal bool CanDelete;
+        internal string State = "", Document = "", FileName = "", ProjectName = "", SizeText = "", Summary = "";
+        internal int Commits, Branches;
+        internal long Bytes;
+
+        internal static DocumentHistoryInfo From(Dictionary<string, object> value)
+        {
+            if (value == null) return new DocumentHistoryInfo();
+            return new DocumentHistoryInfo
+            {
+                CanDelete = Json.Bool(value, "canDelete"),
+                State = Json.String(value, "state") ?? "",
+                Document = Json.String(value, "document") ?? "",
+                FileName = Json.String(value, "fileName") ?? "",
+                ProjectName = Json.String(value, "projectName") ?? "",
+                Commits = Json.Int(value, "commits"),
+                Branches = Json.Int(value, "branches"),
+                Bytes = StorageStats.ReadLongValue(value, "bytes"),
+                SizeText = Json.String(value, "sizeText") ?? "",
+                Summary = Json.String(value, "summary") ?? "",
+            };
+        }
+    }
+
     internal sealed class StorageStats
     {
         internal string DataDirectory = "", Summary = "";
         internal long RepositoriesBytes, SessionsBytes, LogsBytes, TotalBytes;
         internal int RepositoriesCount, SessionsCount, LogsCount;
+        internal DocumentHistoryInfo DocumentHistory = new DocumentHistoryInfo();
 
         internal static StorageStats From(Dictionary<string, object> value)
         {
@@ -76,17 +103,18 @@ namespace WordGit
             {
                 DataDirectory = Json.String(value, "dataDirectory") ?? "",
                 Summary = Json.String(value, "summary") ?? "",
-                RepositoriesBytes = ReadLong(value, "repositoriesBytes"),
+                RepositoriesBytes = ReadLongValue(value, "repositoriesBytes"),
                 RepositoriesCount = Json.Int(value, "repositoriesCount"),
-                SessionsBytes = ReadLong(value, "sessionsBytes"),
+                SessionsBytes = ReadLongValue(value, "sessionsBytes"),
                 SessionsCount = Json.Int(value, "sessionsCount"),
-                LogsBytes = ReadLong(value, "logsBytes"),
+                LogsBytes = ReadLongValue(value, "logsBytes"),
                 LogsCount = Json.Int(value, "logsCount"),
-                TotalBytes = ReadLong(value, "totalBytes"),
+                TotalBytes = ReadLongValue(value, "totalBytes"),
+                DocumentHistory = DocumentHistoryInfo.From(Json.Object(value, "documentHistory")),
             };
         }
 
-        private static long ReadLong(Dictionary<string, object> value, string key)
+        internal static long ReadLongValue(Dictionary<string, object> value, string key)
         {
             object item;
             if (value == null || !value.TryGetValue(key, out item) || item == null) return 0;
@@ -94,6 +122,28 @@ namespace WordGit
             if (item is int) return (int)item;
             long parsed;
             return Int64.TryParse(Convert.ToString(item, System.Globalization.CultureInfo.InvariantCulture), out parsed) ? parsed : 0;
+        }
+    }
+
+    internal sealed class DeleteHistoryResult
+    {
+        internal bool Deleted;
+        internal string Document = "", FileName = "", Message = "";
+        internal long FreedBytes;
+        internal StorageStats Stats;
+
+        internal static DeleteHistoryResult From(Dictionary<string, object> value)
+        {
+            if (value == null) return new DeleteHistoryResult();
+            return new DeleteHistoryResult
+            {
+                Deleted = Json.Bool(value, "deleted"),
+                Document = Json.String(value, "document") ?? "",
+                FileName = Json.String(value, "fileName") ?? "",
+                FreedBytes = StorageStats.ReadLongValue(value, "freedBytes"),
+                Message = Json.String(value, "message") ?? "",
+                Stats = StorageStats.From(Json.Object(value, "stats")),
+            };
         }
     }
 

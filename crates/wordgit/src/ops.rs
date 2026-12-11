@@ -369,6 +369,22 @@ pub struct GitInstallRequest {
 #[derive(Deserialize, Default)]
 pub struct EmptyRequest {}
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStatsRequest {
+    #[serde(default)]
+    pub document: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteDocumentHistoryRequest {
+    pub document: String,
+    pub confirm_name: String,
+    #[serde(default)]
+    pub acknowledged: bool,
+}
+
 /// A project addressed by one of its documents or by its folder.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -596,9 +612,10 @@ impl Context {
         Ok(self.git_info())
     }
 
-    /// Disk space summary for repositories, preview/review session cache, and logs.
-    pub fn storage_stats(&self, _request: &EmptyRequest) -> Result<Value> {
-        Ok(self.compute_storage_stats())
+    /// Disk space summary for repositories, preview/review session cache, logs, and (optionally)
+    /// the standalone history status of the active document.
+    pub fn storage_stats(&self, request: &StorageStatsRequest) -> Result<Value> {
+        Ok(self.compute_storage_stats_for(request.document.as_deref()))
     }
 
     /// Removes idle temporary session files (never touching pending merges that carry `*.wordgit`).
@@ -644,14 +661,122 @@ impl Context {
         }))
     }
 
+    /// Permanently deletes the local Git repository of a standalone `.docx` document after dual
+    /// confirmation (checkbox acknowledgment + exact file name), leaving the `.docx` working copy
+    /// on disk completely untouched.
+    pub fn delete_document_history(&self, request: &DeleteDocumentHistoryRequest) -> Result<Value> {
+        let raw = request.document.trim();
+        if raw.is_empty() {
+            return Err(Error::invalid(t!("ops.saveLocalFirst")));
+        }
+        if raw.contains("://") {
+            return Err(Error::invalid(t!("ops.cloudDocument")));
+        }
+        let path = fsutil::full_path(Path::new(raw));
+        let is_docx = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"));
+        if !is_docx {
+            return Err(Error::invalid(t!("ops.docxOnly")));
+        }
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| Error::invalid(t!("error.badDocumentPath")))?;
+
+        if let Some(review) = PendingReview::load(&self.paths, &path)? {
+            let orig_name = review
+                .original
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or(file_name);
+            return Err(Error::invalid(t!("storage.docPendingMerge", name = &orig_name)));
+        }
+        if self.paths.is_session_file(&path) {
+            return Err(Error::invalid(t!("storage.docSession")));
+        }
+        if let Some(project) = self.find_project(&path)? {
+            let project_name = views::folder_name(project.root());
+            return Err(Error::invalid(t!("storage.docInProject", name = &file_name, project = &project_name)));
+        }
+        if self.has_pending_review_for(&path) {
+            return Err(Error::invalid(t!("storage.docPendingMerge", name = &file_name)));
+        }
+        if self.has_pending_plan_for(&path) {
+            return Err(Error::invalid(t!("history.busy")));
+        }
+        if !request.acknowledged {
+            return Err(Error::invalid(t!("storage.deleteNeedAck")));
+        }
+        if request.confirm_name.trim() != file_name {
+            return Err(Error::invalid(t!("storage.deleteNameMismatch", name = &file_name)));
+        }
+
+        let repo_dir = history::repository_for(&path, &self.paths.repositories());
+        if !repo_dir.join("HEAD").is_file() {
+            return Err(Error::invalid(t!("storage.docNoHistory", name = &file_name)));
+        }
+        if repo_dir.join(journal::FILE_NAME).exists() {
+            return Err(Error::invalid(t!("project.recoveryPending")));
+        }
+
+        self.maintenance.unschedule(&repo_dir);
+        let freed_bytes = {
+            let _op_lock = fsutil::lock_within(&repo_dir.join("wordgit.lock"), Duration::from_secs(2))?
+                .ok_or_else(|| Error::invalid(t!("history.busy")))?;
+            let _repack_lock = fsutil::lock_within(&repo_dir.join("wordgit-repack.lock"), Duration::from_secs(2))?
+                .ok_or_else(|| Error::invalid(t!("history.compacting")))?;
+            if repo_dir.join(journal::FILE_NAME).exists() {
+                return Err(Error::invalid(t!("project.recoveryPending")));
+            }
+            directory_size(&repo_dir)
+        };
+
+        let trash_dir = self.paths.repositories().join(format!(".deleting-{}", wordgit_core::random_hex(8)));
+        let mut rename_err = None;
+        for attempt in 0..10 {
+            match std::fs::rename(&repo_dir, &trash_dir) {
+                Ok(()) => {
+                    rename_err = None;
+                    break;
+                }
+                Err(err) => {
+                    rename_err = Some(err);
+                    if attempt < 9 {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                }
+            }
+        }
+        if let Some(err) = rename_err {
+            return Err(err.into());
+        }
+        fsutil::remove_dir_force(&trash_dir)?;
+
+        let stats = self.compute_storage_stats_for(Some(raw));
+        let message = t!("storage.docDeleted", name = &file_name, size = format_bytes(freed_bytes));
+        Ok(json!({
+            "deleted": true,
+            "document": path,
+            "fileName": file_name,
+            "freedBytes": freed_bytes,
+            "message": message,
+            "stats": stats,
+        }))
+    }
+
     fn compute_storage_stats(&self) -> Value {
+        self.compute_storage_stats_for(None)
+    }
+
+    fn compute_storage_stats_for(&self, document: Option<&str>) -> Value {
         let repos_dir = self.paths.repositories();
         let sessions_dir = self.paths.sessions();
         let logs_dir = self.paths.root.join("logs");
 
         let repos_bytes = directory_size(&repos_dir);
         let repos_count = count_direct_entries(&repos_dir, |path| {
-            path.is_dir() && path.file_name().and_then(|n| n.to_str()) != Some("retired")
+            path.is_dir()
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n != "retired" && !n.starts_with(".deleting-"))
         });
         let sessions_bytes = directory_size(&sessions_dir);
         let sessions_count = count_direct_entries(&sessions_dir, |_| true);
@@ -665,6 +790,7 @@ impl Context {
             sessions = format_bytes(sessions_bytes),
             logs = format_bytes(logs_bytes)
         );
+        let document_history = self.inspect_document_history(document);
         json!({
             "dataDirectory": self.paths.data_directory(),
             "repositoriesBytes": repos_bytes,
@@ -675,7 +801,164 @@ impl Context {
             "logsCount": logs_count,
             "totalBytes": total_bytes,
             "summary": summary,
+            "documentHistory": document_history,
         })
+    }
+
+    fn inspect_document_history(&self, document: Option<&str>) -> Value {
+        let no_doc = || {
+            json!({
+                "canDelete": false,
+                "state": "noDocument",
+                "fileName": "",
+                "summary": t!("storage.docNone"),
+            })
+        };
+        let Some(raw) = document.map(str::trim).filter(|s| !s.is_empty() && !s.contains("://")) else {
+            return no_doc();
+        };
+        let path = fsutil::full_path(Path::new(raw));
+        if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+            return no_doc();
+        }
+        let Some(file_name) = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()) else {
+            return no_doc();
+        };
+
+        if let Ok(Some(review)) = PendingReview::load(&self.paths, &path) {
+            let orig_name = review
+                .original
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or(file_name);
+            return json!({
+                "canDelete": false,
+                "state": "pendingMerge",
+                "fileName": orig_name,
+                "summary": t!("storage.docPendingMerge", name = &orig_name),
+            });
+        }
+        if self.paths.is_session_file(&path) {
+            return json!({
+                "canDelete": false,
+                "state": "session",
+                "fileName": file_name,
+                "summary": t!("storage.docSession"),
+            });
+        }
+        if let Ok(Some(project)) = self.find_project(&path) {
+            let project_name = views::folder_name(project.root());
+            return json!({
+                "canDelete": false,
+                "state": "project",
+                "document": path,
+                "fileName": file_name,
+                "projectName": project_name,
+                "summary": t!("storage.docInProject", name = &file_name, project = &project_name),
+            });
+        }
+        if self.has_pending_review_for(&path) {
+            return json!({
+                "canDelete": false,
+                "state": "pendingMerge",
+                "document": path,
+                "fileName": file_name,
+                "summary": t!("storage.docPendingMerge", name = &file_name),
+            });
+        }
+
+        let repo_dir = history::repository_for(&path, &self.paths.repositories());
+        if !repo_dir.join("HEAD").is_file() {
+            return json!({
+                "canDelete": false,
+                "state": "noHistory",
+                "document": path,
+                "fileName": file_name,
+                "summary": t!("storage.docNoHistory", name = &file_name),
+            });
+        }
+        if repo_dir.join(journal::FILE_NAME).exists() {
+            return json!({
+                "canDelete": false,
+                "state": "recoveryPending",
+                "document": path,
+                "fileName": file_name,
+                "summary": t!("project.recoveryPending"),
+            });
+        }
+
+        let mut commits: usize = 0;
+        let mut branches: usize = 0;
+        let mut has_remote = false;
+        if let Ok(repo) = Repo::for_document(&path, &self.paths.repositories(), self.git_path().as_deref(), None) {
+            if let Ok(view) = repo.read_view() {
+                commits = view.history.len();
+                branches = view.branches.len();
+                has_remote = view.remote.url.is_some();
+            }
+            if commits == 0 && !has_remote {
+                return json!({
+                    "canDelete": false,
+                    "state": "noHistory",
+                    "document": path,
+                    "fileName": file_name,
+                    "summary": t!("storage.docNoHistory", name = &file_name),
+                });
+            }
+        }
+
+        let bytes = directory_size(&repo_dir);
+        let size_text = format_bytes(bytes);
+        let branch_count = branches.max(1);
+        json!({
+            "canDelete": true,
+            "state": "standalone",
+            "document": path,
+            "fileName": file_name,
+            "commits": commits,
+            "branches": branch_count,
+            "bytes": bytes,
+            "sizeText": size_text,
+            "summary": t!("storage.docStandalone", name = &file_name, commits = commits, branches = branch_count, size = &size_text),
+        })
+    }
+
+    fn has_pending_review_for(&self, original: &Path) -> bool {
+        fn check_meta(paths: &AppPaths, meta_path: &Path, original: &Path) -> bool {
+            if !meta_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wordgit")) {
+                return false;
+            }
+            let draft_path = meta_path.with_extension("");
+            if !draft_path.is_file() {
+                return false;
+            }
+            match PendingReview::load(paths, &draft_path) {
+                Ok(Some(review)) => same_doc_path(&review.original, original),
+                _ => false,
+            }
+        }
+        let Ok(entries) = std::fs::read_dir(self.paths.sessions()) else { return false };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Ok(inner) = std::fs::read_dir(&path) {
+                    for child in inner.flatten() {
+                        if check_meta(&self.paths, &child.path(), original) {
+                            return true;
+                        }
+                    }
+                }
+            } else if check_meta(&self.paths, &path, original) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn has_pending_plan_for(&self, target: &Path) -> bool {
+        let mut plans = self.plans.lock().unwrap_or_else(|p| p.into_inner());
+        plans.retain(|_, plan| plan.created.elapsed() < PLAN_LIFETIME);
+        plans.values().any(|plan| same_doc_path(&plan.document, target))
     }
 
     /// Downloads (or imports) the pinned MinGit. Long-running; cancellable and observable via `operation`.
@@ -1966,6 +2249,16 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+fn same_doc_path(a: &Path, b: &Path) -> bool {
+    let left = fsutil::full_path(a).to_string_lossy().into_owned();
+    let right = fsutil::full_path(b).to_string_lossy().into_owned();
+    if cfg!(any(windows, target_os = "macos")) {
+        history::upper_invariant(&left) == history::upper_invariant(&right)
+    } else {
+        left == right
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2029,7 +2322,7 @@ mod tests {
         std::fs::write(merge_session.join("draft.docx"), vec![3u8; 1024]).unwrap();
         std::fs::write(merge_session.join("draft.docx.wordgit"), b"meta").unwrap();
 
-        let before = ctx.storage_stats(&EmptyRequest {}).unwrap();
+        let before = ctx.storage_stats(&StorageStatsRequest::default()).unwrap();
         assert_eq!(before["repositoriesCount"], 1);
         assert_eq!(before["repositoriesBytes"], 2048);
         assert_eq!(before["sessionsCount"], 2);
@@ -2188,6 +2481,201 @@ mod tests {
         // Removing the cached git path triggers transparent refresh instead of returning a deleted path.
         std::fs::remove_file(&fake_git).unwrap();
         assert_ne!(ctx.git_path().as_deref(), Some(fake_git.as_path()));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_standalone_document_history_enforces_ab_confirmation_and_guards() {
+        let (root, ctx) = test_context("delete-history");
+        let doc = root.join("Thesis.docx");
+        let other = root.join("Other.docx");
+        let doc_str = doc.to_string_lossy().into_owned();
+        let other_str = other.to_string_lossy().into_owned();
+        let doc_bytes = make_test_docx(r#"<w:p><w:r><w:t>独立论文正文第 1 版</w:t></w:r></w:p>"#);
+        let other_bytes = make_test_docx(r#"<w:p><w:r><w:t>另一份独立稿件</w:t></w:r></w:p>"#);
+        std::fs::write(&doc, &doc_bytes).unwrap();
+        std::fs::write(&other, &other_bytes).unwrap();
+
+        // 1. Before any commit: noHistory, cannot delete
+        let initial_stats = ctx.storage_stats(&StorageStatsRequest { document: Some(doc_str.clone()) }).unwrap();
+        assert_eq!(initial_stats["documentHistory"]["state"], "noHistory");
+        assert_eq!(initial_stats["documentHistory"]["canDelete"], false);
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "Thesis.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+
+        // 2. Commit Thesis.docx (2 commits, 2 branches) and Other.docx (1 commit)
+        let c1 = ctx
+            .commit(&CommitRequest {
+                document: doc_str.clone(),
+                message: "初稿".into(),
+                author: "Tester".into(),
+                expected_head: None,
+                expected_branch: None,
+            })
+            .unwrap();
+        let rev1 = c1["commit"].as_str().unwrap().to_string();
+        ctx.create_branch(&BranchRequest {
+            document: doc_str.clone(),
+            name: "draft-2".into(),
+            revision: Some(rev1.clone()),
+            message: None,
+            author: String::new(),
+        })
+        .unwrap();
+        let doc_bytes_v2 = make_test_docx(r#"<w:p><w:r><w:t>独立论文正文第 2 版</w:t></w:r></w:p>"#);
+        std::fs::write(&doc, &doc_bytes_v2).unwrap();
+        ctx.commit(&CommitRequest {
+            document: doc_str.clone(),
+            message: "二稿".into(),
+            author: "Tester".into(),
+            expected_head: Some(rev1.clone()),
+            expected_branch: None,
+        })
+        .unwrap();
+        ctx.commit(&CommitRequest {
+            document: other_str.clone(),
+            message: "其他文档初稿".into(),
+            author: "Tester".into(),
+            expected_head: None,
+            expected_branch: None,
+        })
+        .unwrap();
+
+        let repo_dir = history::repository_for(&doc, &ctx.paths.repositories());
+        let other_repo_dir = history::repository_for(&other, &ctx.paths.repositories());
+        assert!(repo_dir.join("HEAD").is_file());
+        assert!(other_repo_dir.join("HEAD").is_file());
+
+        // Mark a mock object read-only to verify Windows read-only Git pack/object cleanup
+        let ro_marker = repo_dir.join("objects").join("readonly-test.pack");
+        std::fs::write(&ro_marker, b"packdata").unwrap();
+        let mut perms = std::fs::metadata(&ro_marker).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&ro_marker, perms).unwrap();
+
+        let ready_stats = ctx.storage_stats(&StorageStatsRequest { document: Some(doc_str.clone()) }).unwrap();
+        assert_eq!(ready_stats["documentHistory"]["state"], "standalone");
+        assert_eq!(ready_stats["documentHistory"]["canDelete"], true);
+        assert_eq!(ready_stats["documentHistory"]["fileName"], "Thesis.docx");
+        assert_eq!(ready_stats["documentHistory"]["commits"], 2);
+        assert_eq!(ready_stats["documentHistory"]["branches"], 2);
+        assert_eq!(ready_stats["repositoriesCount"], 2);
+
+        // 3. Enforce A+B dual confirmation: missing checkbox OR mismatched file name must refuse
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "Thesis.docx".into(),
+                acknowledged: false,
+            })
+            .is_err());
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "WrongName.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "thesis.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+        assert!(repo_dir.exists());
+
+        // 4. Refuse deletion while an unfinished merge draft points to Thesis.docx
+        let session_dir = ctx.paths.new_session().unwrap();
+        let merge_draft = session_dir.join("Merged.docx");
+        std::fs::write(&merge_draft, &doc_bytes_v2).unwrap();
+        let pending = PendingReview {
+            original: fsutil::full_path(&doc),
+            head: rev1.clone(),
+            branch: "main".into(),
+            source_branch: Some("draft-2".into()),
+            source_tip: Some(rev1),
+            apply_to_original: false,
+            record_only_merge: false,
+        };
+        pending.save(&merge_draft, &pending.head).unwrap();
+
+        let blocked_stats = ctx.storage_stats(&StorageStatsRequest { document: Some(doc_str.clone()) }).unwrap();
+        assert_eq!(blocked_stats["documentHistory"]["state"], "pendingMerge");
+        assert_eq!(blocked_stats["documentHistory"]["canDelete"], false);
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "Thesis.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+        std::fs::remove_dir_all(&session_dir).unwrap();
+
+        // 5. Refuse deletion for documents inside a multi-document project
+        let proj_dir = root.join("ProjectSuite");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        let proj_doc = proj_dir.join("Chapter1.docx");
+        let proj_doc_str = proj_doc.to_string_lossy().into_owned();
+        std::fs::write(&proj_doc, &other_bytes).unwrap();
+        ctx.project_create(&ProjectRequest {
+            document: None,
+            folder: Some(proj_dir.to_string_lossy().into_owned()),
+            files: None,
+            operation: None,
+        })
+        .unwrap();
+        ctx.commit(&CommitRequest {
+            document: proj_doc_str.clone(),
+            message: "项目章节初稿".into(),
+            author: "Tester".into(),
+            expected_head: None,
+            expected_branch: None,
+        })
+        .unwrap();
+        let proj_stats = ctx.storage_stats(&StorageStatsRequest { document: Some(proj_doc_str.clone()) }).unwrap();
+        assert_eq!(proj_stats["documentHistory"]["state"], "project");
+        assert_eq!(proj_stats["documentHistory"]["canDelete"], false);
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: proj_doc_str,
+                confirm_name: "Chapter1.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+
+        // 6. Valid A+B deletion removes ONLY Thesis.docx's repository and keeps Thesis.docx untouched
+        let deleted = ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "Thesis.docx".into(),
+                acknowledged: true,
+            })
+            .unwrap();
+        assert_eq!(deleted["deleted"], true);
+        assert!(deleted["freedBytes"].as_u64().unwrap() > 0);
+        assert_eq!(deleted["stats"]["documentHistory"]["state"], "noHistory");
+        assert_eq!(deleted["stats"]["documentHistory"]["canDelete"], false);
+        assert!(!repo_dir.exists());
+        assert_eq!(std::fs::read(&doc).unwrap(), doc_bytes_v2);
+        assert!(other_repo_dir.join("HEAD").is_file());
+
+        let status_after = ctx
+            .status(&DocumentRequest {
+                document: doc_str,
+                branch: None,
+                working_only: false,
+                unsaved: false,
+            })
+            .unwrap();
+        assert!(status_after["head"].is_null());
+        assert_eq!(status_after["workingState"], "noCommit");
 
         let _ = std::fs::remove_dir_all(&root);
     }

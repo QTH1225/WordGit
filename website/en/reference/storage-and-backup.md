@@ -24,7 +24,8 @@ WordGit stores version history separately from your working documents. Your docu
 In Word or WPS, click **WordGit → Settings → Storage & Maintenance** to:
 
 - Inspect the current data folder, open it directly in File Explorer (**Open Folder**), or move it to another drive (for example a roomier `D:\WordGitData`). WordGit copies and verifies the whole history before switching to the new location; Word and WPS automatically share the new setting. Review drafts currently open in `sessions` and `settings.json` stay in the original runtime folder;
-- View **live disk usage** across repositories, sessions and logs, and click **Clear Cache** to safely remove temporary preview and comparison files without ever touching version history or active merge drafts.
+- View **live disk usage** across repositories, sessions and logs, and click **Clear Cache** to safely remove temporary preview and comparison files without ever touching version history or active merge drafts;
+- View the local repository status and size of the **active standalone document**, and click **Delete Current Document History…** when you want to reset or purge its local Git history — protected by dual confirmation (**checkbox acknowledgment + typing the exact document file name**). Your `.docx` file on disk is never modified or deleted, and documents inside multi-document projects or with active merge drafts are automatically protected.
 
 ## How Paths Are Associated
 

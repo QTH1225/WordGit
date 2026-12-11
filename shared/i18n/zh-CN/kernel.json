@@ -552,5 +552,14 @@
   "settings.badRecentClosedLimit": "最近关闭文档显示数目应在 {min} 到 {max} 之间。",
   "storage.summary": "历史仓库 {repos}（{repoCount} 项） · 临时缓存 {sessions} · 日志 {logs}",
   "storage.cleaned": "已清理 {count} 项临时缓存，释放 {size}。",
-  "storage.nothingToClean": "当前没有可清理的临时缓存（进行中的合并稿会自动保留）。"
+  "storage.nothingToClean": "当前没有可清理的临时缓存（进行中的合并稿会自动保留）。",
+  "storage.docNone": "当前未打开已保存的本地 .docx 独立文档。",
+  "storage.docSession": "当前窗口是临时预览或对比稿，没有独立的版本历史。",
+  "storage.docPendingMerge": "「{name}」存在尚未完成的合并审阅稿，请先完成或关闭合并稿后再删除历史。",
+  "storage.docInProject": "「{name}」属于多文档项目「{project}」，与其他稿件共用项目仓库，不支持按单文档独立删除。",
+  "storage.docNoHistory": "「{name}」尚无本地版本历史。",
+  "storage.docStandalone": "「{name}」 · 独立版本库 · {commits} 个提交（{branches} 个分支） · 占用 {size}",
+  "storage.deleteNeedAck": "请先勾选确认已知晓本地版本历史删除后无法恢复。",
+  "storage.deleteNameMismatch": "输入的文档文件名与「{name}」不一致，未删除版本历史。",
+  "storage.docDeleted": "已永久删除「{name}」的本地版本历史，释放 {size}（原稿文件保留未动）。"
 }

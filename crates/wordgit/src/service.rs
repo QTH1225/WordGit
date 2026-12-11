@@ -269,6 +269,7 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/git/install", Context::git_install);
     route!(api, "/api/v1/storage/stats", Context::storage_stats);
     route!(api, "/api/v1/storage/clean-cache", Context::clean_cache);
+    route!(api, "/api/v1/storage/delete-document-history", Context::delete_document_history);
     route!(api, "/api/v1/version/restore", Context::restore_prepare);
     route!(api, "/api/v1/merge/collaboration", Context::collaboration_plan);
     route!(api, "/api/v1/merge/branch", Context::merge_branch_plan);

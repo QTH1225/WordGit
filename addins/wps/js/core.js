@@ -231,12 +231,20 @@
         return saved;
     };
 
-    WG.storageStats = function () {
-        return WG.call("storage/stats", {});
+    WG.storageStats = function (documentPath) {
+        return WG.call("storage/stats", documentPath ? { document: documentPath } : {});
     };
 
     WG.cleanCache = function () {
         return WG.call("storage/clean-cache", {});
+    };
+
+    WG.deleteDocumentHistory = function (documentPath, confirmName, acknowledged) {
+        return WG.call("storage/delete-document-history", {
+            document: documentPath || "",
+            confirmName: confirmName || "",
+            acknowledged: !!acknowledged
+        });
     };
 
     // ---- AI commit message assistant ----------------------------------------------------------

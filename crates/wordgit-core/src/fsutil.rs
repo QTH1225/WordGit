@@ -213,6 +213,47 @@ pub fn full_path(path: &Path) -> PathBuf {
     result
 }
 
+/// Clears read-only attributes (such as Git `.pack`/`.idx` and loose-object files on Windows) and
+/// removes a directory tree, retrying briefly if a child `git` process is still releasing handles.
+pub fn remove_dir_force(path: &Path) -> std::io::Result<()> {
+    clear_readonly_recursive(path);
+    let mut last_err = None;
+    for attempt in 0..10 {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < 9 {
+                    clear_readonly_recursive(path);
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("remove_dir_force failed")))
+}
+
+fn clear_readonly_recursive(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else { return };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    let mut perms = meta.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    if perms.readonly() {
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(path, perms);
+    }
+    if meta.is_dir() {
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                clear_readonly_recursive(&entry.path());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

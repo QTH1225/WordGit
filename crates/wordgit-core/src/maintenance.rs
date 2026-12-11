@@ -41,6 +41,10 @@ impl Maintenance {
         self.pending.lock().unwrap_or_else(|p| p.into_inner()).insert(repository.to_path_buf());
     }
 
+    pub fn unschedule(&self, repository: &Path) {
+        self.pending.lock().unwrap_or_else(|p| p.into_inner()).remove(repository);
+    }
+
     pub fn touch(&self) {
         self.last_activity.store(self.started.elapsed().as_millis() as u64, Ordering::SeqCst);
     }

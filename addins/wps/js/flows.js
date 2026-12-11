@@ -750,11 +750,13 @@
                 failure.message = WG.T("settings.unavailable", WG.errorText(failure));
                 throw failure;
             }
-            var info = null, error = null, git = null;
+            var info = null, error = null, git = null, activeDocument = null;
             try { info = await WG.call("info", {}); } catch (e) { error = WG.errorText(e); }
             if (info) try { git = await WG.call("git/status", {}); } catch (e) { git = null; }
+            try { activeDocument = WG.localPath(WG.activeDocument(), false); } catch (e) { activeDocument = null; }
             var result = await WG.dialog("settings", WG.T("settings.title"), 780, 540, {
-                settings: settings, info: info, error: error, git: git, userName: WG.userName(), tab: tab || "general"
+                settings: settings, info: info, error: error, git: git, userName: WG.userName(),
+                activeDocument: activeDocument, tab: tab || "general"
             });
             // Side panes, dialogs and Ribbon button captions switch immediately via GetLabel + Invalidate().
             if (result && result.effectiveLanguage) {

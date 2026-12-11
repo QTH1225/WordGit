@@ -415,9 +415,34 @@ namespace WordGit
             }
         }
 
-        StorageStats ISettingsHost.StorageStats() { return Kernel.StorageStats(); }
+        string ISettingsHost.ActiveDocumentPath()
+        {
+            object document = null;
+            try
+            {
+                if (context.App == null || (int)context.App.Documents.Count == 0) return null;
+                document = (object)context.App.ActiveDocument;
+                if (document == null) return null;
+                return WordDocuments.LocalPath(document, false);
+            }
+            catch (Exception) { return null; }
+            finally { WordDocuments.Release(document); }
+        }
+
+        StorageStats ISettingsHost.StorageStats(string document) { return Kernel.StorageStats(document); }
 
         CacheCleanResult ISettingsHost.CleanCache() { return Kernel.CleanCache(); }
+
+        DeleteHistoryResult ISettingsHost.DeleteDocumentHistory(string document, string confirmName, bool acknowledged)
+        {
+            return Kernel.DeleteDocumentHistory(document, confirmName, acknowledged);
+        }
+
+        void ISettingsHost.OnDocumentHistoryDeleted()
+        {
+            if (context.Workspace != null) context.Workspace.RefreshTabsInPlace();
+            context.RefreshPane(context.VisiblePanePath());
+        }
 
         string ISettingsHost.EnvironmentSummary()
         {

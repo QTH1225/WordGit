@@ -311,6 +311,46 @@ namespace WordGit
             button.Invalidate();
         }
 
+        internal static void ConfigureDangerButton(Button button, Func<PaneTheme> getTheme)
+        {
+            button.UseCompatibleTextRendering = false;
+            button.UseVisualStyleBackColor = false;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            button.Tag = "danger";
+            Action sync = () => ApplyDangerButtonColors(button, getTheme());
+            button.EnabledChanged += (sender, args) => sync();
+            button.Paint += (sender, args) =>
+            {
+                var theme = getTheme();
+                if (button.Enabled || !theme.IsDark) return;
+                var rect = button.ClientRectangle;
+                using (var fill = new SolidBrush(theme.BtnDisabledBg))
+                    args.Graphics.FillRectangle(fill, rect);
+                using (var pen = new Pen(theme.BtnDisabledBorder))
+                    args.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, rect.Width - 1), Math.Max(0, rect.Height - 1));
+                var textBounds = new Rectangle(rect.X + 2, rect.Y, Math.Max(0, rect.Width - 4), rect.Height);
+                var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+                if (button.AutoEllipsis) flags |= TextFormatFlags.EndEllipsis;
+                TextRenderer.DrawText(args.Graphics, button.Text, button.Font, textBounds, theme.BtnDisabledFg, flags);
+            };
+            sync();
+        }
+
+        internal static void ApplyDangerButtonColors(Button button, PaneTheme theme)
+        {
+            var dangerBg = Color.FromArgb(220, 38, 38);
+            var dangerHover = Color.FromArgb(185, 28, 28);
+            var dangerDown = Color.FromArgb(153, 27, 27);
+            button.FlatAppearance.MouseOverBackColor = dangerHover;
+            button.FlatAppearance.MouseDownBackColor = dangerDown;
+            button.BackColor = button.Enabled ? dangerBg : theme.BtnDisabledBg;
+            button.ForeColor = button.Enabled ? Color.White : theme.BtnDisabledFg;
+            button.FlatAppearance.BorderColor = button.Enabled ? dangerHover : theme.BtnDisabledBorder;
+            button.Invalidate();
+        }
+
         internal static void ApplyMenuTheme(ContextMenuStrip menu, PaneTheme theme)
         {
             menu.BackColor = theme.IsDark ? theme.CardBg : Color.White;

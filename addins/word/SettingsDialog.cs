@@ -24,8 +24,11 @@ namespace WordGit
         // Opens the data-directory dialog and starts the migration in the background.
         void MoveDataDirectory(IWin32Window owner);
         void OpenDataDirectory(IWin32Window owner);
-        StorageStats StorageStats();
+        string ActiveDocumentPath();
+        StorageStats StorageStats(string document);
         CacheCleanResult CleanCache();
+        DeleteHistoryResult DeleteDocumentHistory(string document, string confirmName, bool acknowledged);
+        void OnDocumentHistoryDeleted();
         string EnvironmentSummary();
         string GitSummary();
         void InstallGit(IWin32Window owner);
@@ -115,6 +118,10 @@ namespace WordGit
         private readonly Label cacheStatus = new Label { Name = "cacheStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
         private Button cleanCacheButton;
         private Button refreshStorageButton;
+        private readonly Label docHistorySummary = new Label { Name = "docHistorySummary", AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(10, 8, 10, 8), Margin = new Padding(0, 4, 0, 4) };
+        private readonly Label docHistoryStatus = new Label { Name = "docHistoryStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
+        private Button deleteDocHistoryButton;
+        private DocumentHistoryInfo currentDocHistory = new DocumentHistoryInfo();
         private bool storageLoaded;
 
         // Page 3: Updates & Diagnostics
@@ -140,6 +147,8 @@ namespace WordGit
         internal Action<string> Warning = null;
         // Replaceable by tests: confirms resetting preferences to defaults.
         internal Func<bool> ConfirmReset = null;
+        // Replaceable by tests: returns (typedFileName, acknowledged) or null when cancelled.
+        internal Func<DocumentHistoryInfo, Tuple<string, bool>> ConfirmDeleteHistory = null;
 
         internal AppSettings Saved { get; private set; }
 
@@ -922,24 +931,66 @@ namespace WordGit
             wrapped.Add(cacheStatus);
             Add(layout, cacheStatus);
             Add(layout, Note(UiText.SettingsStorageCleanNote));
+
+            Add(layout, Heading(UiText.SettingsDocHistoryHeading));
+            ApplyCardBorder(docHistorySummary);
+            docHistorySummary.Text = host == null ? UiText.SettingsDocHistoryOffline : UiText.SettingsStorageLoading;
+            wrapped.Add(docHistorySummary);
+            Add(layout, docHistorySummary);
+
+            var docActions = DialogLayout.Buttons(false);
+            docActions.Margin = new Padding(0, 6, 0, 0);
+            docActions.WrapContents = true;
+            deleteDocHistoryButton = DialogLayout.Button(UiText.SettingsDocHistoryDelete);
+            deleteDocHistoryButton.Name = "deleteDocHistory";
+            deleteDocHistoryButton.Enabled = false;
+            deleteDocHistoryButton.Click += async (sender, args) => await PromptAndDeleteDocumentHistoryAsync();
+            docActions.Controls.Add(deleteDocHistoryButton);
+            Add(layout, docActions);
+            DialogTheme.MarkMuted(docHistoryStatus);
+            wrapped.Add(docHistoryStatus);
+            Add(layout, docHistoryStatus);
+            Add(layout, Note(UiText.SettingsDocHistoryNote));
             return PageOf(layout);
+        }
+
+        private void ApplyDocumentHistory(DocumentHistoryInfo info)
+        {
+            currentDocHistory = info ?? new DocumentHistoryInfo();
+            docHistorySummary.Text = !String.IsNullOrEmpty(currentDocHistory.Summary)
+                ? currentDocHistory.Summary
+                : UiText.SettingsDocHistoryOffline;
+            if (deleteDocHistoryButton != null && !deleteDocHistoryButton.IsDisposed)
+                deleteDocHistoryButton.Enabled = host != null && currentDocHistory.CanDelete;
         }
 
         internal async Task RefreshStorageStatsAsync()
         {
             if (host == null) return;
+            UiThread.EnsureContext();
+            var activeDocument = host.ActiveDocumentPath();
             storageUsage.Text = UiText.SettingsStorageLoading;
+            docHistorySummary.Text = UiText.SettingsStorageLoading;
+            if (deleteDocHistoryButton != null) deleteDocHistoryButton.Enabled = false;
             if (refreshStorageButton != null) refreshStorageButton.Enabled = false;
             try
             {
-                var stats = await Task.Run(() => host.StorageStats());
+                var stats = await Task.Run(() => host.StorageStats(activeDocument));
                 if (IsDisposed) return;
                 storageUsage.Text = String.IsNullOrEmpty(stats.Summary) ? UiText.SettingsStorageLoading : stats.Summary;
                 if (!String.IsNullOrEmpty(stats.DataDirectory)) dataDirectory.Text = stats.DataDirectory;
+                ApplyDocumentHistory(stats.DocumentHistory);
             }
             catch (Exception error)
             {
-                if (!IsDisposed) storageUsage.Text = Diagnostics.FormatUserError(error);
+                if (!IsDisposed)
+                {
+                    var text = Diagnostics.FormatUserError(error);
+                    storageUsage.Text = text;
+                    docHistorySummary.Text = text;
+                    currentDocHistory = new DocumentHistoryInfo();
+                    if (deleteDocHistoryButton != null) deleteDocHistoryButton.Enabled = false;
+                }
             }
             finally
             {
@@ -947,9 +998,71 @@ namespace WordGit
             }
         }
 
+        internal async Task PromptAndDeleteDocumentHistoryAsync()
+        {
+            if (host == null || currentDocHistory == null || !currentDocHistory.CanDelete ||
+                String.IsNullOrEmpty(currentDocHistory.Document) || String.IsNullOrEmpty(currentDocHistory.FileName))
+                return;
+            UiThread.EnsureContext();
+
+            var targetDoc = currentDocHistory.Document;
+            Tuple<string, bool> confirmed = null;
+            if (ConfirmDeleteHistory != null)
+            {
+                confirmed = ConfirmDeleteHistory(currentDocHistory);
+            }
+            else
+            {
+                using (var dialog = new DeleteDocumentHistoryDialog(currentDocHistory.FileName, currentDocHistory.SizeText))
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        confirmed = Tuple.Create(dialog.ConfirmedName, dialog.Acknowledged);
+                }
+            }
+            if (confirmed == null) return;
+
+            deleteDocHistoryButton.Enabled = false;
+            deleteDocHistoryButton.Text = UiText.SettingsDocHistoryDeleting;
+            docHistoryStatus.Visible = false;
+            try
+            {
+                var result = await Task.Run(() => host.DeleteDocumentHistory(targetDoc, confirmed.Item1, confirmed.Item2));
+                if (IsDisposed) return;
+                if (result.Stats != null)
+                {
+                    if (!String.IsNullOrEmpty(result.Stats.Summary)) storageUsage.Text = result.Stats.Summary;
+                    ApplyDocumentHistory(result.Stats.DocumentHistory);
+                }
+                else
+                {
+                    await RefreshStorageStatsAsync();
+                }
+                docHistoryStatus.Text = result.Message;
+                docHistoryStatus.Visible = !String.IsNullOrEmpty(result.Message);
+                host.OnDocumentHistoryDeleted();
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed)
+                {
+                    docHistoryStatus.Text = Diagnostics.FormatUserError(error);
+                    docHistoryStatus.Visible = true;
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && deleteDocHistoryButton != null && !deleteDocHistoryButton.IsDisposed)
+                {
+                    deleteDocHistoryButton.Text = UiText.SettingsDocHistoryDelete;
+                    deleteDocHistoryButton.Enabled = host != null && currentDocHistory != null && currentDocHistory.CanDelete;
+                }
+            }
+        }
+
         internal async Task CleanCacheAsync()
         {
             if (host == null) return;
+            UiThread.EnsureContext();
             cleanCacheButton.Enabled = false;
             cleanCacheButton.Text = UiText.SettingsCleaningCache;
             cacheStatus.Visible = false;
@@ -1553,6 +1666,131 @@ namespace WordGit
                 if (Host != null) Host.OnSettingsApplied();
                 return true;
             }
+        }
+    }
+
+    internal sealed class DeleteDocumentHistoryDialog : Form
+    {
+        private readonly string expectedFileName;
+        private readonly CheckBox ackCheck;
+        private readonly TextBox nameBox;
+        private readonly Button confirmButton;
+
+        internal string ConfirmedName { get { return (nameBox.Text ?? "").Trim(); } }
+        internal bool Acknowledged { get { return ackCheck.Checked; } }
+        internal bool IsReadyToDelete
+        {
+            get { return ackCheck.Checked && String.Equals(ConfirmedName, expectedFileName, StringComparison.Ordinal); }
+        }
+
+        internal DeleteDocumentHistoryDialog(string fileName, string sizeText)
+        {
+            expectedFileName = fileName ?? "";
+            Text = UiText.SettingsDeleteHistoryTitle;
+            Font = DialogLayout.UiFont;
+            AutoScaleMode = AutoScaleMode.Font;
+            if (DialogLayout.AppIcon != null) Icon = DialogLayout.AppIcon;
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MinimizeBox = MaximizeBox = false;
+            ShowInTaskbar = false;
+
+            var baseWidth = DialogLayout.ScaleWidth(490, Font);
+            ClientSize = new Size(baseWidth, DialogLayout.ScaleWidth(290, Font));
+            MinimumSize = new Size(baseWidth, 0);
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 5,
+                Padding = new Padding(16, 14, 16, 14),
+                Margin = new Padding(0)
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (var r = 0; r < 5; r++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            Controls.Add(layout);
+
+            var displaySize = String.IsNullOrEmpty(sizeText) ? "0 B" : sizeText;
+            var introLabel = DialogLayout.Label(UiText.Format(UiText.SettingsDeleteHistoryIntro, expectedFileName, displaySize));
+            introLabel.Name = "deleteHistoryIntro";
+            introLabel.Margin = new Padding(0, 0, 0, 10);
+            layout.Controls.Add(introLabel, 0, 0);
+
+            ackCheck = new CheckBox
+            {
+                Name = "deleteHistoryAck",
+                Text = UiText.SettingsDeleteHistoryAck,
+                AutoSize = false,
+                UseCompatibleTextRendering = false,
+                Margin = new Padding(0, 2, 0, 10)
+            };
+            layout.Controls.Add(ackCheck, 0, 1);
+
+            var promptLabel = DialogLayout.Label(UiText.Format(UiText.SettingsDeleteHistoryNamePrompt, expectedFileName));
+            promptLabel.Name = "deleteHistoryNamePrompt";
+            promptLabel.Margin = new Padding(0, 2, 0, 5);
+            layout.Controls.Add(promptLabel, 0, 2);
+
+            nameBox = new TextBox
+            {
+                Name = "deleteHistoryName",
+                Dock = DockStyle.Top,
+                Margin = new Padding(0, 0, 0, 6),
+                AccessibleName = expectedFileName
+            };
+            layout.Controls.Add(nameBox, 0, 3);
+
+            var actions = DialogLayout.Buttons(true);
+            actions.Margin = new Padding(0, 10, 0, 0);
+            var cancelButton = DialogLayout.Button(UiText.CommonCancel);
+            cancelButton.Name = "cancelDeleteHistory";
+            cancelButton.DialogResult = DialogResult.Cancel;
+            cancelButton.MinimumSize = new Size(84, 0);
+            cancelButton.Margin = new Padding(8, 0, 0, 0);
+            confirmButton = DialogLayout.Button(UiText.SettingsDeleteHistoryConfirm);
+            confirmButton.Name = "confirmDeleteHistory";
+            confirmButton.Enabled = false;
+            confirmButton.MinimumSize = new Size(116, 0);
+            confirmButton.Margin = new Padding(0);
+            DialogTheme.MarkSecondary(cancelButton);
+            DialogTheme.MarkDanger(confirmButton);
+            actions.Controls.Add(cancelButton);
+            actions.Controls.Add(confirmButton);
+            layout.Controls.Add(actions, 0, 4);
+
+            CancelButton = cancelButton;
+            ActiveControl = cancelButton;
+
+            Action syncConfirm = () =>
+            {
+                var ready = !String.IsNullOrEmpty(expectedFileName) && IsReadyToDelete;
+                confirmButton.Enabled = ready;
+                AcceptButton = ready ? confirmButton : null;
+            };
+            ackCheck.CheckedChanged += (sender, args) => syncConfirm();
+            nameBox.TextChanged += (sender, args) => syncConfirm();
+            confirmButton.Click += (sender, args) =>
+            {
+                if (!IsReadyToDelete) return;
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+
+            DialogLayout.UseCrispText(this);
+            DialogLayout.FitContentHeight(this, layout, wrapWidth =>
+            {
+                introLabel.MaximumSize = new Size(wrapWidth, 0);
+                promptLabel.MaximumSize = new Size(wrapWidth, 0);
+                var boxTextW = Math.Max(100, wrapWidth - 26);
+                var boxH = Math.Max(Font.Height + 8,
+                    TextRenderer.MeasureText(ackCheck.Text, ackCheck.Font, new Size(boxTextW, int.MaxValue),
+                        TextFormatFlags.WordBreak).Height + 6);
+                ackCheck.Size = new Size(wrapWidth, boxH);
+                nameBox.Width = wrapWidth;
+            });
         }
     }
 }

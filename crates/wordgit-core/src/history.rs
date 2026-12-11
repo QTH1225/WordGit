@@ -153,7 +153,7 @@ pub fn repository_for(document: &Path, storage: &Path) -> PathBuf {
 
 /// .NET `ToUpperInvariant`: one-to-one simple case mapping, characters without a single-character
 /// upper case form are kept.
-pub(crate) fn upper_invariant(text: &str) -> String {
+pub fn upper_invariant(text: &str) -> String {
     text.chars()
         .map(|c| {
             let mut upper = c.to_uppercase();

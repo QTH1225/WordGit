@@ -392,6 +392,7 @@ namespace WordGit
                     Named<ComboBox>(dialog, "recentClosedLimit").Text != "10")
                     throw new InvalidOperationException("Reset to defaults did not send reset patch or clear form fields");
             }
+            VerifyDeleteDocumentHistoryDialogs(output);
             var tempSettings = Path.Combine(output, "startup-panes-check.json");
             try
             {
@@ -2278,11 +2279,23 @@ namespace WordGit
                     Render(dialog, Path.Combine(output, "ai-settings-dark.png"));
                     VerifyNoOverlap(dialog);
                     VerifyDarkSurface(dialog, "SettingsDialog.Ai");
+                    dialog.ShowPage((int)SettingsPage.Storage);
+                    Application.DoEvents();
+                    Render(dialog, Path.Combine(output, "settings-storage-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "SettingsDialog.Storage");
                     dialog.ShowPage((int)SettingsPage.About);
                     Application.DoEvents();
                     Render(dialog, Path.Combine(output, "settings-about-dark.png"));
                     VerifyNoOverlap(dialog);
                     VerifyDarkSurface(dialog, "SettingsDialog.About");
+                }
+
+                using (var delDark = new DeleteDocumentHistoryDialog("毕业论文_终稿.docx", "3.4 MB"))
+                {
+                    Render(delDark, Path.Combine(output, "delete-history-dark.png"));
+                    VerifyNoOverlap(delDark);
+                    VerifyDarkSurface(delDark, "DeleteDocumentHistoryDialog");
                 }
 
                 using (var dialog = new HistoryDialog("毕业论文.docx", graph, true, items[0].Id, "main",
@@ -2536,6 +2549,169 @@ namespace WordGit
             }
             form.Hide();
         }
+
+        private static void VerifyDeleteDocumentHistoryDialogs(string output)
+        {
+            using (var dialog = new DeleteDocumentHistoryDialog("毕业论文_终稿.docx", "3.4 MB"))
+            {
+                Render(dialog, Path.Combine(output, "delete-history.png"));
+                VerifyNoOverlap(dialog);
+                var originalFont = dialog.Font;
+                using (var larger = new Font(originalFont.FontFamily, 13.5f))
+                {
+                    dialog.Font = larger;
+                    try
+                    {
+                        Render(dialog, Path.Combine(output, "delete-history-large.png"));
+                        VerifyNoOverlap(dialog);
+                    }
+                    finally { dialog.Font = originalFont; }
+                }
+
+                dialog.Show();
+                Application.DoEvents();
+                var ack = Named<CheckBox>(dialog, "deleteHistoryAck");
+                var nameBox = Named<TextBox>(dialog, "deleteHistoryName");
+                var confirm = Named<Button>(dialog, "confirmDeleteHistory");
+
+                // Initially disabled
+                if (confirm.Enabled)
+                    throw new InvalidOperationException("Delete history button must be disabled initially");
+
+                // Condition A only (checkbox checked, name empty or mismatched) -> still disabled
+                ack.Checked = true;
+                if (confirm.Enabled)
+                    throw new InvalidOperationException("Delete history button enabled without matching file name");
+                nameBox.Text = "毕业论文.docx";
+                if (confirm.Enabled)
+                    throw new InvalidOperationException("Delete history button enabled with wrong file name");
+                nameBox.Text = "毕业论文_终稿.DOCX";
+                if (confirm.Enabled)
+                    throw new InvalidOperationException("Delete history button must require exact case-sensitive file name");
+
+                // Condition B only (name matched, checkbox unchecked) -> still disabled
+                nameBox.Text = "毕业论文_终稿.docx";
+                ack.Checked = false;
+                if (confirm.Enabled)
+                    throw new InvalidOperationException("Delete history button enabled without checkbox acknowledgment");
+
+                // A + B combined -> enabled with danger red background
+                ack.Checked = true;
+                if (!confirm.Enabled || !dialog.IsReadyToDelete || dialog.ConfirmedName != "毕业论文_终稿.docx" || !dialog.Acknowledged)
+                    throw new InvalidOperationException("Delete history button did not enable when both A and B were satisfied");
+                if (confirm.BackColor != Color.FromArgb(220, 38, 38))
+                    throw new InvalidOperationException("Enabled delete history button must use danger red styling");
+            }
+
+            // Verify end-to-end SettingsDialog Storage page flow with a mock ISettingsHost
+            var mockHost = new MockSettingsHost();
+            using (var settings = new SettingsDialog(DemoSettings(), SettingsPage.Storage, mockHost))
+            {
+                settings.Show();
+                Application.DoEvents();
+                WaitUiTask(settings.RefreshStorageStatsAsync());
+
+                var summaryLabel = Named<Label>(settings, "docHistorySummary");
+                var deleteBtn = Named<Button>(settings, "deleteDocHistory");
+                if (!deleteBtn.Enabled || !summaryLabel.Text.Contains("论文初稿.docx"))
+                    throw new InvalidOperationException("Storage page did not enable delete history button for standalone document");
+
+                settings.ConfirmDeleteHistory = info => Tuple.Create(info.FileName, true);
+                WaitUiTask(settings.PromptAndDeleteDocumentHistoryAsync());
+
+                if (mockHost.DeletedDoc != @"D:\Thesis\论文初稿.docx" || mockHost.DeletedConfirmName != "论文初稿.docx" ||
+                    !mockHost.DeletedAcknowledged || mockHost.NotifiedDeleted != 1)
+                    throw new InvalidOperationException("SettingsDialog did not invoke DeleteDocumentHistory and notify host");
+                if (deleteBtn.Enabled || !Named<Label>(settings, "docHistoryStatus").Visible)
+                    throw new InvalidOperationException("Storage page did not disable delete button and show status after deletion");
+            }
+        }
+
+        private static void WaitUiTask(System.Threading.Tasks.Task task)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (!task.IsCompleted)
+            {
+                if (DateTime.UtcNow >= deadline)
+                    throw new TimeoutException("Timed out waiting for UI async operation");
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(5);
+            }
+            task.GetAwaiter().GetResult();
+            Application.DoEvents();
+        }
+    }
+
+    internal sealed class MockSettingsHost : ISettingsHost
+    {
+        internal bool HasStandaloneHistory = true;
+        internal string DeletedDoc, DeletedConfirmName;
+        internal bool DeletedAcknowledged;
+        internal int NotifiedDeleted;
+
+        public void OnSettingsApplied() { }
+        public string DataDirectory() { return @"D:\WordGitData"; }
+        public bool CanMoveDataDirectory { get { return true; } }
+        public void MoveDataDirectory(IWin32Window owner) { }
+        public void OpenDataDirectory(IWin32Window owner) { }
+        public string ActiveDocumentPath() { return @"D:\Thesis\论文初稿.docx"; }
+        public StorageStats StorageStats(string document)
+        {
+            return new StorageStats
+            {
+                DataDirectory = @"D:\WordGitData",
+                Summary = HasStandaloneHistory ? "历史仓库 3.4 MB（1 项） · 临时缓存 0 B · 日志 12 KB" : "历史仓库 0 B（0 项） · 临时缓存 0 B · 日志 12 KB",
+                DocumentHistory = HasStandaloneHistory
+                    ? new DocumentHistoryInfo
+                    {
+                        CanDelete = true,
+                        State = "standalone",
+                        Document = document,
+                        FileName = "论文初稿.docx",
+                        Commits = 6,
+                        Branches = 2,
+                        Bytes = 3565158,
+                        SizeText = "3.4 MB",
+                        Summary = "「论文初稿.docx」 · 独立版本库 · 6 个提交（2 个分支） · 占用 3.4 MB"
+                    }
+                    : new DocumentHistoryInfo
+                    {
+                        CanDelete = false,
+                        State = "noHistory",
+                        Document = document,
+                        FileName = "论文初稿.docx",
+                        Summary = "「论文初稿.docx」尚无本地版本历史。"
+                    }
+            };
+        }
+        public CacheCleanResult CleanCache() { return new CacheCleanResult { Message = "ok", Stats = StorageStats(ActiveDocumentPath()) }; }
+        public DeleteHistoryResult DeleteDocumentHistory(string document, string confirmName, bool acknowledged)
+        {
+            DeletedDoc = document;
+            DeletedConfirmName = confirmName;
+            DeletedAcknowledged = acknowledged;
+            HasStandaloneHistory = false;
+            return new DeleteHistoryResult
+            {
+                Deleted = true,
+                Document = document,
+                FileName = confirmName,
+                FreedBytes = 3565158,
+                Message = "已永久删除「论文初稿.docx」的本地版本历史，释放 3.4 MB（原稿文件保留未动）。",
+                Stats = StorageStats(document)
+            };
+        }
+        public void OnDocumentHistoryDeleted() { NotifiedDeleted++; }
+        public string EnvironmentSummary() { return "WordGit 0.15.2"; }
+        public string GitSummary() { return "git version 2.47.1"; }
+        public void InstallGit(IWin32Window owner) { }
+        public System.Threading.Tasks.Task<UpdateResult> CheckUpdatesAsync(bool includeBeta, System.Threading.CancellationToken token)
+        {
+            return System.Threading.Tasks.Task.FromResult((UpdateResult)null);
+        }
+        public string BuildDiagnosticsReport() { return "report"; }
+        public string ExportDiagnostics() { return @"D:\WordGitData\diag.zip"; }
+        public void OpenLogs(IWin32Window owner) { }
     }
 
     internal sealed class PaneTestWindow
