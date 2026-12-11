@@ -35,7 +35,27 @@ function Get-WordGitRegistryViews {
     [Microsoft.Win32.RegistryView]::Registry32
 }
 
+function Test-WordGitWindows10OrLater {
+    if ([Environment]::OSVersion.Version.Major -ge 10) { return $true }
+    try {
+        $nt = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Default)
+        try {
+            $verKey = $nt.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
+            if ($verKey) {
+                try {
+                    $major = $verKey.GetValue('CurrentMajorVersionNumber')
+                    if ($null -ne $major -and [int]$major -ge 10) { return $true }
+                } finally { $verKey.Dispose() }
+            }
+        } finally { $nt.Dispose() }
+    } catch { }
+    $false
+}
+
 function Get-WordGitEnvironment {
+    if (-not [Environment]::Is64BitOperatingSystem -or -not (Test-WordGitWindows10OrLater)) {
+        throw 'WordGit 需要 64 位 Windows 10 或 Windows 11 系统，不支持 Windows 7 / 8.1 或 32 位 Windows。'
+    }
     $wordPath = $null
     foreach ($view in (Get-WordGitRegistryViews)) {
         foreach ($hive in @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser)) {
@@ -473,6 +493,16 @@ function Assert-WordGitAppDirectory([string]$Path) {
     $full
 }
 
+function Unblock-WordGitFiles([string]$Directory) {
+    $unblock = Get-Command Unblock-File -ErrorAction SilentlyContinue
+    if (-not $unblock -or -not (Test-Path -LiteralPath $Directory)) { return }
+    try {
+        Get-ChildItem -LiteralPath $Directory -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            try { & $unblock.Source -LiteralPath $_.FullName -ErrorAction SilentlyContinue } catch { }
+        }
+    } catch { }
+}
+
 function Install-WordGitFiles([string]$InstallDirectory, [string]$SourceDirectory, $Identity, [string]$SetupPath) {
     $destination = Assert-WordGitAppDirectory $InstallDirectory
     $source = Join-Path $SourceDirectory 'bin\WordGit.dll'
@@ -514,6 +544,7 @@ function Install-WordGitFiles([string]$InstallDirectory, [string]$SourceDirector
             Copy-Item -LiteralPath $SetupPath -Destination $targetSetup -Force
         }
     }
+    Unblock-WordGitFiles $destination
     $installed
 }
 

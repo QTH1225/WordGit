@@ -179,6 +179,7 @@ namespace WordGit
         internal Action<string> CloseOtherFiles;
         internal Action CloseAllFiles;
         internal Func<string, bool> ToggleLockTab;
+        internal Func<string, int, bool> ReorderTab;
         internal Action<string> SaveFile;
         internal Action<string> SaveFileAs;
         internal Action<string> EnableEditing;
@@ -373,7 +374,7 @@ namespace WordGit
         private readonly TableLayoutPanel projectBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 2, 0, 4), Visible = false };
         private readonly Label status = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, Height = 22, TextAlign = ContentAlignment.MiddleLeft };
         private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
-        private readonly ListBox outside = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
+        private readonly TabListBox outside = new TabListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
         private readonly Panel pathFrame;
         private readonly Panel treeFrame;
         private readonly Panel outsideFrame;
@@ -402,6 +403,106 @@ namespace WordGit
         private TreeNode contextTreeNode;
         private bool suppressNativeDoubleClickToggle;
         private Font badgeFont;
+        private WorkspaceTab dragTab;
+        private Point dragStartPoint;
+        private bool isDraggingTab;
+        private bool suppressClickAfterDrag;
+
+        private sealed class TabListBox : ListBox
+        {
+            private const int WmMouseMove = 0x0200;
+            private const int WmLButtonDown = 0x0201;
+            private const int WmLButtonUp = 0x0202;
+            private const int WmLButtonDblClk = 0x0203;
+
+            internal bool HandlingLeftUp;
+            private bool leftButtonDown;
+
+            internal TabListBox()
+            {
+                DoubleBuffered = true;
+            }
+
+            private static Point DecodePoint(IntPtr lParam)
+            {
+                var raw = unchecked((int)lParam.ToInt64());
+                var x = (short)(raw & 0xFFFF);
+                var y = (short)((raw >> 16) & 0xFFFF);
+                return new Point(x, y);
+            }
+
+            private void SelectHitRow(Point pt)
+            {
+                var hit = IndexFromPoint(pt);
+                if (hit < 0 || hit >= Items.Count) return;
+                var tab = Items[hit] as WorkspaceTab;
+                if (tab != null && !tab.IsSection) SelectedIndex = hit;
+            }
+
+            protected override void OnMouseCaptureChanged(EventArgs e)
+            {
+                if (!HandlingLeftUp && !Capture) leftButtonDown = false;
+                base.OnMouseCaptureChanged(e);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                // Bypass native Win32 LISTBOX WM_LBUTTONDOWN modal xxxTrackMouse loop, which otherwise
+                // swallows WM_MOUSEMOVE messages whenever the ListBox already has keyboard focus.
+                if (m.Msg == WmLButtonDown)
+                {
+                    var pt = DecodePoint(m.LParam);
+                    if (CanFocus && !Focused) Focus();
+                    SelectHitRow(pt);
+                    leftButtonDown = true;
+                    Capture = true;
+                    OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, pt.X, pt.Y, 0));
+                    return;
+                }
+                if (m.Msg == WmLButtonDblClk)
+                {
+                    var pt = DecodePoint(m.LParam);
+                    if (CanFocus && !Focused) Focus();
+                    if (IndexFromPoint(pt) < 0)
+                    {
+                        leftButtonDown = false;
+                        OnMouseDoubleClick(new MouseEventArgs(MouseButtons.Left, 2, pt.X, pt.Y, 0));
+                        return;
+                    }
+                    SelectHitRow(pt);
+                    leftButtonDown = true;
+                    Capture = true;
+                    OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, pt.X, pt.Y, 0));
+                    return;
+                }
+                if (m.Msg == WmMouseMove && leftButtonDown)
+                {
+                    if ((m.WParam.ToInt64() & 1) != 0 || (Control.MouseButtons & MouseButtons.Left) != 0)
+                    {
+                        var pt = DecodePoint(m.LParam);
+                        OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, pt.X, pt.Y, 0));
+                        return;
+                    }
+                    leftButtonDown = false;
+                }
+                if (m.Msg == WmLButtonUp)
+                {
+                    var pt = DecodePoint(m.LParam);
+                    var args = new MouseEventArgs(MouseButtons.Left, 1, pt.X, pt.Y, 0);
+                    leftButtonDown = false;
+                    HandlingLeftUp = true;
+                    try
+                    {
+                        if (Capture) Capture = false;
+                        if (ClientRectangle.Contains(pt)) OnMouseClick(args);
+                        OnMouseUp(args);
+                    }
+                    finally { HandlingLeftUp = false; }
+                    return;
+                }
+                base.WndProc(ref m);
+            }
+        }
 
         public WorkspacePane()
         {
@@ -485,9 +586,10 @@ namespace WordGit
             tree.KeyDown += (sender, args) => { if (args.KeyCode == Keys.Enter) { Activate(tree.SelectedNode); args.Handled = true; args.SuppressKeyPress = true; } };
             outside.MouseDown += RememberContextTab;
             outside.MouseClick += ClickExternal;
-            outside.MouseUp += MiddleClickExternal;
+            outside.MouseUp += ReleaseExternal;
             outside.MouseDoubleClick += DoubleClickExternal;
             outside.MouseMove += HoverExternal;
+            outside.MouseCaptureChanged += (sender, args) => { if (!outside.HandlingLeftUp && !outside.Capture && dragTab != null) ClearTabDrag(); };
             outside.KeyDown += (sender, args) => {
                 var selected = outside.SelectedItem as WorkspaceTab;
                 if (selected == null || selected.IsSection) return;
@@ -518,7 +620,7 @@ namespace WordGit
                 if (host != null && host.OpenProject != null && currentProject != null)
                     host.OpenProject(currentProject.Root, true);
             };
-            timer.Tick += (sender, args) => { RefreshTheme(); RefreshExternal(); };
+            timer.Tick += (sender, args) => { if (dragTab != null) return; RefreshTheme(); RefreshExternal(); };
             watchDebounce.Tick += (sender, args) => {
                 watchDebounce.Stop();
                 if (!IsDisposed && Visible && !String.IsNullOrEmpty(root)) ReloadTreeInPlace();
@@ -1064,9 +1166,52 @@ namespace WordGit
             return new Rectangle(row.Right - width, row.Y, width, row.Height);
         }
 
+        private int OpenTabCount()
+        {
+            var count = 0;
+            while (count < outside.Items.Count)
+            {
+                var tab = outside.Items[count] as WorkspaceTab;
+                if (tab == null || tab.IsSection || tab.History || !tab.CanClose) break;
+                count++;
+            }
+            return count;
+        }
+
+        private void ClearTabDrag()
+        {
+            var redraw = isDraggingTab;
+            dragTab = null;
+            isDraggingTab = false;
+            if (outside.Cursor != Cursors.Default) outside.Cursor = Cursors.Default;
+            if (redraw) outside.Invalidate();
+        }
+
         private void RememberContextTab(object sender, MouseEventArgs args)
         {
+            if (args.Button == MouseButtons.Left)
+            {
+                suppressClickAfterDrag = false;
+                if (host != null && host.ReorderTab != null)
+                {
+                    var openCount = OpenTabCount();
+                    var leftIndex = outside.IndexFromPoint(args.Location);
+                    if (openCount >= 2 && leftIndex >= 0 && leftIndex < openCount &&
+                        !TabActionBounds(outside.GetItemRectangle(leftIndex)).Contains(args.Location))
+                    {
+                        dragTab = outside.Items[leftIndex] as WorkspaceTab;
+                        dragStartPoint = args.Location;
+                        isDraggingTab = false;
+                        if (!String.IsNullOrEmpty(tips.GetToolTip(outside))) tips.SetToolTip(outside, "");
+                        tips.Hide(outside);
+                        return;
+                    }
+                }
+                ClearTabDrag();
+                return;
+            }
             if (args.Button != MouseButtons.Right) return;
+            ClearTabDrag();
             var index = outside.IndexFromPoint(args.Location);
             contextTab = index >= 0 ? outside.Items[index] as WorkspaceTab : null;
             if (contextTab != null && !contextTab.IsSection) outside.SelectedIndex = index;
@@ -1210,6 +1355,11 @@ namespace WordGit
         private void ClickExternal(object sender, MouseEventArgs args)
         {
             if (args.Button != MouseButtons.Left) return;
+            if (isDraggingTab || suppressClickAfterDrag)
+            {
+                suppressClickAfterDrag = false;
+                return;
+            }
             var index = outside.IndexFromPoint(args.Location);
             if (index < 0) return;
             var item = (WorkspaceTab)outside.Items[index];
@@ -1229,8 +1379,16 @@ namespace WordGit
             else OpenExternal(item);
         }
 
-        private void MiddleClickExternal(object sender, MouseEventArgs args)
+        private void ReleaseExternal(object sender, MouseEventArgs args)
         {
+            if (args.Button == MouseButtons.Left && dragTab != null)
+            {
+                var wasDragging = isDraggingTab;
+                ClearTabDrag();
+                suppressClickAfterDrag = false;
+                if (wasDragging) RefreshExternal();
+                return;
+            }
             if (args.Button != MouseButtons.Middle) return;
             var index = outside.IndexFromPoint(args.Location);
             if (index < 0) return;
@@ -1251,12 +1409,90 @@ namespace WordGit
         private void DoubleClickExternal(object sender, MouseEventArgs args)
         {
             if (args.Button != MouseButtons.Left) return;
+            ClearTabDrag();
             if (outside.IndexFromPoint(args.Location) < 0 && host != null && host.NewDocument != null)
                 host.NewDocument();
         }
 
+        private int FindOpenTabSlot(string key, int openCount)
+        {
+            for (var i = 0; i < openCount && i < outside.Items.Count; i++)
+            {
+                var candidate = outside.Items[i] as WorkspaceTab;
+                if (candidate != null && !candidate.IsSection && !candidate.History &&
+                    String.Equals(candidate.Path, key, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return -1;
+        }
+
         private void HoverExternal(object sender, MouseEventArgs args)
         {
+            if (dragTab != null)
+            {
+                if ((args.Button & MouseButtons.Left) == 0 && (Control.MouseButtons & MouseButtons.Left) == 0)
+                {
+                    ClearTabDrag();
+                }
+                else
+                {
+                    var openCount = OpenTabCount();
+                    var currentIndex = FindOpenTabSlot(dragTab.Path, openCount);
+                    if (openCount < 2 || currentIndex < 0)
+                    {
+                        ClearTabDrag();
+                    }
+                    else
+                    {
+                        if (!isDraggingTab && Math.Abs(args.Y - dragStartPoint.Y) >= 3)
+                        {
+                            isDraggingTab = true;
+                            suppressClickAfterDrag = true;
+                            outside.Cursor = Cursors.SizeNS;
+                            outside.Invalidate();
+                        }
+                        if (isDraggingTab)
+                        {
+                            if (args.Y < 4 && outside.TopIndex > 0)
+                                outside.TopIndex = Math.Max(0, outside.TopIndex - 1);
+                            else if (args.Y > outside.ClientSize.Height - 4 && outside.TopIndex + 1 < openCount)
+                                outside.TopIndex = Math.Min(openCount - 1, outside.TopIndex + 1);
+
+                            var target = currentIndex;
+                            while (target > 0)
+                            {
+                                var prevRect = outside.GetItemRectangle(target - 1);
+                                var margin = Math.Max(4, prevRect.Height / 4);
+                                if (args.Y <= prevRect.Bottom - margin) target--;
+                                else break;
+                            }
+                            while (target < openCount - 1)
+                            {
+                                var nextRect = outside.GetItemRectangle(target + 1);
+                                var margin = Math.Max(4, nextRect.Height / 4);
+                                if (args.Y >= nextRect.Top + margin) target++;
+                                else break;
+                            }
+                            if (target != currentIndex)
+                            {
+                                if (host != null && host.ReorderTab != null)
+                                    host.ReorderTab(dragTab.Path, target);
+                                var moved = outside.Items[currentIndex];
+                                outside.BeginUpdate();
+                                try
+                                {
+                                    outside.Items.RemoveAt(currentIndex);
+                                    outside.Items.Insert(target, moved);
+                                    outside.SelectedIndex = target;
+                                }
+                                finally { outside.EndUpdate(); }
+                                outside.Invalidate();
+                            }
+                        }
+                        return;
+                    }
+                }
+            }
             var index = outside.IndexFromPoint(args.Location);
             var tooltip = "";
             if (index >= 0)
@@ -1359,8 +1595,10 @@ namespace WordGit
                 return;
             }
             var current = !item.History && String.Equals(item.Path, activePath, StringComparison.OrdinalIgnoreCase);
+            var draggingThis = isDraggingTab && dragTab != null && !item.History &&
+                String.Equals(item.Path, dragTab.Path, StringComparison.OrdinalIgnoreCase);
             var selected = (args.State & DrawItemState.Selected) != 0 && outside.Focused;
-            using (var background = new SolidBrush(current || selected ? theme.SelectionBg : theme.Surface))
+            using (var background = new SolidBrush(current || selected || draggingThis ? theme.SelectionBg : theme.Surface))
                 args.Graphics.FillRectangle(background, bounds);
             if (current)
                 using (var accent = new SolidBrush(theme.Accent))
@@ -1415,7 +1653,15 @@ namespace WordGit
             else
                 TextRenderer.DrawText(args.Graphics, name, outside.Font, text, ink, flags | TextFormatFlags.EndEllipsis);
             if (showAction) DrawTabAction(args.Graphics, action, item.History, item.IsLocked);
-            args.DrawFocusRectangle();
+            if (draggingThis)
+            {
+                using (var outline = new Pen(theme.Accent, 1f))
+                    args.Graphics.DrawRectangle(outline, bounds.X + 1, bounds.Y, Math.Max(0, bounds.Width - 3), Math.Max(0, bounds.Height - 1));
+            }
+            else
+            {
+                args.DrawFocusRectangle();
+            }
         }
 
         private void DrawTabBadge(Graphics graphics, Rectangle bounds, WorkspaceTabBadge badge, Font font)

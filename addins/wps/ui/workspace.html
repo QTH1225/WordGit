@@ -46,6 +46,17 @@ header button { margin: 0; padding: 4px 7px; }
 .tab { display: flex; align-items: stretch; border-radius: 3px; }
 .tab .row { flex: 1 1 auto; min-width: 0; }
 .tab.current { background: #e1edfe; box-shadow: inset 3px 0 #2563c2; }
+.tab.dragging { background: #e1edfe; outline: 1px solid #2563c2; outline-offset: -1px; }
+body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-select: none; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 120; background: rgba(15, 23, 42, .35); display: flex; align-items: center; justify-content: center; padding: 12px; }
+.modal-backdrop[hidden] { display: none; }
+.modal-card { width: 100%; max-width: 310px; background: #fff; border: 1px solid #c6d0df; border-radius: 6px; box-shadow: 0 8px 24px rgba(15, 23, 42, .2); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.modal-card strong { font-size: 13px; }
+.modal-card label { font-size: 12px; color: #53657a; }
+.modal-card input { width: 100%; box-sizing: border-box; border: 1px solid #c6d0df; border-radius: 4px; padding: 5px 7px; font-size: 12px; color: #172333; background: #fff; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+.modal-actions button { margin: 0; padding: 4px 10px; }
+.modal-actions button.primary { background: #2563c2; border-color: #1d52a5; color: #fff; }
 .tab.current .row:hover { background: transparent; }
 .tab.history-tab { color: #6c7a8c; }
 .tab-divider { display: flex; align-items: center; gap: 6px; margin: 6px 2px 3px; padding-top: 5px; border-top: 1px solid #dce2eb; color: #6e7e92; font-size: 11px; }
@@ -89,6 +100,11 @@ header button { margin: 0; padding: 4px 7px; }
     :root:not([data-theme="light"]) #project-status.warn, :root:not([data-theme="light"]) .row.changed .name, :root:not([data-theme="light"]) .git-badge.changed { color: #f0b04c; }
     :root:not([data-theme="light"]) .row:hover, :root:not([data-theme="light"]) .row:focus-visible, :root:not([data-theme="light"]) .folder-caret:hover, :root:not([data-theme="light"]) .folder-caret:focus-visible, :root:not([data-theme="light"]) .tab-clear:hover, :root:not([data-theme="light"]) .tab-close:hover { background: #2c415e; color: #ececec; }
     :root:not([data-theme="light"]) .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
+    :root:not([data-theme="light"]) .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
+    :root:not([data-theme="light"]) .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
+    :root:not([data-theme="light"]) .modal-card label { color: #a4aab2; }
+    :root:not([data-theme="light"]) .modal-card input { background: #1e1e1e; border-color: #525252; color: #ececec; }
+    :root:not([data-theme="light"]) .modal-actions button:not(.primary) { background: #363636; border-color: #525252; color: #ececec; }
     :root:not([data-theme="light"]) .tab-divider { border-top-color: #3a3a3a; }
     :root:not([data-theme="light"]) .tab-close { color: #b8c0cc; }
     :root:not([data-theme="light"]) .tab-close.locked { color: #64a2f8; }
@@ -113,6 +129,11 @@ header button { margin: 0; padding: 4px 7px; }
 :root[data-theme="dark"] #project-status.warn, :root[data-theme="dark"] .row.changed .name, :root[data-theme="dark"] .git-badge.changed { color: #f0b04c; }
 :root[data-theme="dark"] .row:hover, :root[data-theme="dark"] .row:focus-visible, :root[data-theme="dark"] .folder-caret:hover, :root[data-theme="dark"] .folder-caret:focus-visible, :root[data-theme="dark"] .tab-clear:hover, :root[data-theme="dark"] .tab-close:hover { background: #2c415e; color: #ececec; }
 :root[data-theme="dark"] .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
+:root[data-theme="dark"] .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
+:root[data-theme="dark"] .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
+:root[data-theme="dark"] .modal-card label { color: #a4aab2; }
+:root[data-theme="dark"] .modal-card input { background: #1e1e1e; border-color: #525252; color: #ececec; }
+:root[data-theme="dark"] .modal-actions button:not(.primary) { background: #363636; border-color: #525252; color: #ececec; }
 :root[data-theme="dark"] .tab-divider { border-top-color: #3a3a3a; }
 :root[data-theme="dark"] .tab-close { color: #b8c0cc; }
 :root[data-theme="dark"] .tab-close.locked { color: #64a2f8; }
@@ -144,6 +165,17 @@ header button { margin: 0; padding: 4px 7px; }
 <p id="status" role="status" hidden></p>
 </main>
 <div id="tree-menu" class="ctx-menu" role="menu" hidden></div>
+<div id="rename-backdrop" class="modal-backdrop" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rename-title">
+    <strong id="rename-title" data-text="workspace.renameTitle"></strong>
+    <label for="rename-input" data-text="workspace.renamePrompt"></label>
+    <input id="rename-input" type="text">
+    <div class="modal-actions">
+      <button id="rename-cancel" type="button" data-text="common.cancel"></button>
+      <button id="rename-ok" type="button" class="primary" data-text="common.ok"></button>
+    </div>
+  </div>
+</div>
 <script>
 (function () {
     "use strict";
@@ -157,6 +189,9 @@ header button { margin: 0; padding: 4px 7px; }
     var openOrder = [];
     var openMeta = {};
     var lockedTabs = {};
+    var tabDrag = null;
+    var suppressTabClick = false;
+    var renameTargetFile = null;
     var history = [];
     var shown = "";
     var lastTouch = "";
@@ -316,7 +351,14 @@ header button { margin: 0; padding: 4px 7px; }
             row.setAttribute("aria-label", WG.T("workspace.historyAria", name));
             row.appendChild(badge);
         }
-        row.addEventListener("click", async function () { if (await open(path)) refreshExternal(); });
+        row.addEventListener("click", async function (event) {
+            if (suppressTabClick) {
+                suppressTabClick = false;
+                event.preventDefault();
+                return;
+            }
+            if (await open(path)) refreshExternal();
+        });
         return row;
     }
     // Documents with the same file name get the shortest trailing part of their folder that tells
@@ -372,6 +414,96 @@ header button { margin: 0; padding: 4px 7px; }
         shown = "";
         refreshExternal();
         return true;
+    }
+    function replaceOpenKey(oldKey, newKey) {
+        for (var i = 0; i < openOrder.length; i++) {
+            if (WG.samePath(openOrder[i], oldKey)) openOrder[i] = newKey;
+        }
+        var wasLocked = isTabLocked(oldKey);
+        setTabLocked(oldKey, false);
+        if (wasLocked) setTabLocked(newKey, true);
+        delete openMeta[oldKey];
+        if (removeFrom(history, newKey)) saveHistory();
+    }
+    function moveOpenTab(key, targetIndex) {
+        var from = -1;
+        for (var i = 0; i < openOrder.length; i++) {
+            if (WG.samePath(openOrder[i], key)) { from = i; break; }
+        }
+        if (from < 0 || openOrder.length < 2) return false;
+        var clamped = Math.max(0, Math.min(openOrder.length - 1, targetIndex));
+        if (from === clamped) return false;
+        var moved = openOrder.splice(from, 1)[0];
+        openOrder.splice(clamped, 0, moved);
+        return true;
+    }
+    function closeRenameModal() {
+        renameTargetFile = null;
+        at("rename-backdrop").hidden = true;
+    }
+    function promptRenameTab(file) {
+        note("");
+        renameTargetFile = file;
+        var currentName = file.name || leaf(file.fullPath || file.path);
+        var input = at("rename-input");
+        input.value = currentName;
+        at("rename-backdrop").hidden = false;
+        setTimeout(function () {
+            input.focus();
+            var dot = currentName.lastIndexOf(".");
+            if (dot > 0) input.setSelectionRange(0, dot);
+            else input.select();
+        }, 10);
+    }
+    function commitRenameTab() {
+        var file = renameTargetFile;
+        if (!file) return;
+        var raw = String(at("rename-input").value || "").trim();
+        if (!raw) return;
+        if (/[\\/:*?"<>|]/.test(raw)) {
+            closeRenameModal();
+            note(WG.T("workspace.unsupported"));
+            return;
+        }
+        var oldPath = file.fullPath || file.path;
+        var oldName = leaf(oldPath);
+        var oldExt = extension(oldName);
+        var newName = raw;
+        if (newName.indexOf(".") < 0 && oldExt) newName += "." + oldExt;
+        var sep = oldPath.indexOf("\\") >= 0 ? "\\" : "/";
+        var dir = parentFolder(oldPath);
+        if (!dir) { closeRenameModal(); return; }
+        var newPath = /[\\/]$/.test(dir) ? (dir + newName) : (dir + sep + newName);
+        closeRenameModal();
+        if (oldPath === newPath) return;
+        var caseOnly = WG.samePath(oldPath, newPath);
+        var files = window.wps && window.wps.FileSystem;
+        try {
+            if (!caseOnly && files && typeof files.Exists === "function" && files.Exists(newPath)) {
+                note(WG.T("workspace.renameExists", newName));
+                return;
+            }
+            var doc = findOpenDoc(file.path);
+            if (!doc) return;
+            var saveDocTo = function (d, p) {
+                if (typeof d.SaveAs2 === "function") d.SaveAs2(p);
+                else d.SaveAs(p);
+            };
+            if (caseOnly) {
+                var staging = (/[\\/]$/.test(dir) ? dir : (dir + sep)) + "~wordgit-rename-" + Date.now() + (oldExt ? "." + oldExt : "");
+                saveDocTo(doc, staging);
+                try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e0) { /* ignore */ }
+                saveDocTo(doc, newPath);
+                try { if (files && files.Exists && files.Exists(staging)) files.Remove(staging); } catch (e1) { /* ignore */ }
+            } else {
+                saveDocTo(doc, newPath);
+                try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e2) { /* ignore */ }
+            }
+            replaceOpenKey(file.path, newPath);
+            shown = "";
+            if (root) setFolder(root);
+            else refreshExternal();
+        } catch (error) { note(WG.errorText(error)); }
     }
     function saveDocTab(key, saveAs) {
         note("");
@@ -446,6 +578,16 @@ header button { margin: 0; padding: 4px 7px; }
                 refreshExternal();
             }
         });
+        if (file.open) {
+            container.setAttribute("data-tab-key", file.path);
+            container.addEventListener("mousedown", function (event) {
+                if (event.button !== 0) return;
+                if (event.target && event.target.closest && event.target.closest(".tab-close")) return;
+                if (openOrder.length < 2) return;
+                suppressTabClick = false;
+                tabDrag = { key: file.path, el: container, startY: event.clientY, active: false };
+            });
+        }
         container.addEventListener("contextmenu", function (event) {
             var actions = [];
             var diskPath = file.open ? (file.fullPath || "") : file.path;
@@ -453,6 +595,9 @@ header button { margin: 0; padding: 4px 7px; }
             if (file.open) {
                 actions.push({ label: WG.T("workspace.saveDoc"), disabled: !!(file.readOnly && !file.unsavedNew), run: function () { saveDocTab(file.path, false); } });
                 actions.push({ label: WG.T("workspace.saveAsDoc"), run: function () { saveDocTab(file.path, true); } });
+                if (isLocal(diskPath) && !file.readOnly && !isSessionPath(diskPath)) {
+                    actions.push({ label: WG.T("workspace.renameDoc"), run: function () { promptRenameTab(file); } });
+                }
                 actions.push("-");
                 actions.push({
                     label: WG.T(file.locked ? "workspace.unlockTab" : "workspace.lockTab"),
@@ -542,7 +687,20 @@ header button { margin: 0; padding: 4px 7px; }
         if (menu) menu.hidden = true;
     }
     document.addEventListener("click", hideTreeMenu);
-    document.addEventListener("keydown", function (event) { if (event.key === "Escape") hideTreeMenu(); });
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") {
+            hideTreeMenu();
+            if (!at("rename-backdrop").hidden) closeRenameModal();
+        }
+    });
+    at("rename-cancel").addEventListener("click", closeRenameModal);
+    at("rename-ok").addEventListener("click", commitRenameTab);
+    at("rename-input").addEventListener("keydown", function (event) {
+        if (event.key === "Enter") { event.preventDefault(); commitRenameTab(); }
+    });
+    at("rename-backdrop").addEventListener("click", function (event) {
+        if (event.target === at("rename-backdrop")) closeRenameModal();
+    });
     window.addEventListener("blur", hideTreeMenu);
     async function copyPathText(path, notice) {
         if (!path) return;
@@ -740,7 +898,56 @@ header button { margin: 0; padding: 4px 7px; }
         if (session) return readOnly ? "preview" : "compare";
         return "normal";
     }
+    function finishTabDrag() {
+        if (!tabDrag) return;
+        var wasActive = tabDrag.active;
+        if (tabDrag.el) tabDrag.el.classList.remove("dragging");
+        document.body.classList.remove("tab-dragging");
+        tabDrag = null;
+        if (wasActive) {
+            shown = "";
+            refreshExternal();
+            setTimeout(function () { suppressTabClick = false; }, 0);
+        }
+    }
+    window.addEventListener("mousemove", function (event) {
+        if (!tabDrag) return;
+        if ((event.buttons & 1) === 0) { finishTabDrag(); return; }
+        if (!tabDrag.active) {
+            if (Math.abs(event.clientY - tabDrag.startY) < 3) return;
+            tabDrag.active = true;
+            suppressTabClick = true;
+            tabDrag.el.classList.add("dragging");
+            document.body.classList.add("tab-dragging");
+        }
+        var host = at("external");
+        var nodes = Array.prototype.slice.call(host.querySelectorAll(".tab:not(.history-tab)"));
+        var currentIdx = nodes.indexOf(tabDrag.el);
+        if (currentIdx < 0 || nodes.length < 2) { finishTabDrag(); return; }
+        var targetIdx = currentIdx;
+        while (targetIdx > 0) {
+            var prevRect = nodes[targetIdx - 1].getBoundingClientRect();
+            var upMargin = Math.max(4, Math.round(prevRect.height / 4));
+            if (event.clientY <= prevRect.bottom - upMargin) targetIdx--;
+            else break;
+        }
+        while (targetIdx < nodes.length - 1) {
+            var nextRect = nodes[targetIdx + 1].getBoundingClientRect();
+            var downMargin = Math.max(4, Math.round(nextRect.height / 4));
+            if (event.clientY >= nextRect.top + downMargin) targetIdx++;
+            else break;
+        }
+        if (targetIdx !== currentIdx) {
+            moveOpenTab(tabDrag.key, targetIdx);
+            if (targetIdx < currentIdx) host.insertBefore(tabDrag.el, nodes[targetIdx]);
+            else host.insertBefore(tabDrag.el, nodes[targetIdx].nextSibling);
+        }
+    });
+    window.addEventListener("mouseup", finishTabDrag);
+    window.addEventListener("blur", finishTabDrag);
+
     function refreshExternal() {
+        if (tabDrag) return;
         var openDocs = [];
         var openFiles = [];
         var current = "";

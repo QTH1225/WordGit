@@ -3,12 +3,20 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace WordGit
 {
     internal static class UiSmoke
     {
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        private static IntPtr MakeMouseLParam(int x, int y)
+        {
+            return (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+        }
         [STAThread]
         public static void Main(string[] args)
         {
@@ -1631,12 +1639,27 @@ namespace WordGit
                     WorkspaceTab.Section("最近关闭"),
                     new WorkspaceTab(@"C:\稿件\毕业设计\旧稿.docx", false),
                 };
+                var openedTabs = new List<string>();
                 var callbacks = new WorkspaceHost
                 {
                     ReadFolder = folder => folder == @"C:\稿件\毕业设计\附录" ? appendix : top(),
                     ReadTabs = () => tabs,
                     ActiveFile = () => @"C:\稿件\毕业设计\论文.docx",
-                    OpenFile = (p, r) => { },
+                    OpenFile = (p, r) => openedTabs.Add(p),
+                    ReorderTab = (key, targetIndex) =>
+                    {
+                        var openLen = tabs.TakeWhile(t => !t.IsSection && !t.History).Count();
+                        var fromIdx = Array.FindIndex(tabs, 0, openLen, t => String.Equals(t.Path, key, StringComparison.OrdinalIgnoreCase));
+                        if (fromIdx < 0) return false;
+                        var clamped = Math.Max(0, Math.Min(openLen - 1, targetIndex));
+                        if (fromIdx == clamped) return false;
+                        var listCopy = tabs.ToList();
+                        var movedItem = listCopy[fromIdx];
+                        listCopy.RemoveAt(fromIdx);
+                        listCopy.Insert(clamped, movedItem);
+                        tabs = listCopy.ToArray();
+                        return true;
+                    },
                     NewDocument = () => newDocCount++,
                     CloseFile = p => { },
                     CloseOtherFiles = p => { },
@@ -1669,6 +1692,37 @@ namespace WordGit
                 var list = Descendants(pane).OfType<ListBox>().Single();
                 if (list.Items.Count != 6 || !((WorkspaceTab)list.Items[4]).IsSection)
                     throw new InvalidOperationException("Workspace tabs did not render all OfficeTab items and the history section divider");
+
+                // Real Win32 HWND mouse drag simulation while ListBox already holds keyboard focus:
+                // 1) Drag row 1 up above row 0 (y = -15) -> live swaps to slot 0 without triggering OpenFile!
+                list.Focus();
+                Application.DoEvents();
+                var row0Rect = list.GetItemRectangle(0);
+                var row1Rect = list.GetItemRectangle(1);
+                var originalRow0Path = ((WorkspaceTab)list.Items[0]).Path;
+                var originalRow1Path = ((WorkspaceTab)list.Items[1]).Path;
+                SendMessage(list.Handle, 0x0201, (IntPtr)1, MakeMouseLParam(40, row1Rect.Top + row1Rect.Height / 2));
+                SendMessage(list.Handle, 0x0200, (IntPtr)1, MakeMouseLParam(40, -15));
+                SendMessage(list.Handle, 0x0202, IntPtr.Zero, MakeMouseLParam(40, -15));
+                if (((WorkspaceTab)list.Items[0]).Path != originalRow1Path ||
+                    ((WorkspaceTab)list.Items[1]).Path != originalRow0Path ||
+                    openedTabs.Count != 0)
+                    throw new InvalidOperationException("Focused ListBox upward drag failed or accidentally triggered OpenFile");
+
+                // 2) Immediate rapid back-to-back drag (WM_LBUTTONDBLCLK 0x0203) dragging row 0 just 1/3 into row 1 -> swaps back!
+                SendMessage(list.Handle, 0x0203, (IntPtr)1, MakeMouseLParam(40, row0Rect.Top + row0Rect.Height / 2));
+                SendMessage(list.Handle, 0x0200, (IntPtr)1, MakeMouseLParam(40, row1Rect.Top + row1Rect.Height / 3));
+                SendMessage(list.Handle, 0x0202, IntPtr.Zero, MakeMouseLParam(40, row1Rect.Top + row1Rect.Height / 3));
+                if (((WorkspaceTab)list.Items[0]).Path != originalRow0Path ||
+                    ((WorkspaceTab)list.Items[1]).Path != originalRow1Path ||
+                    openedTabs.Count != 0)
+                    throw new InvalidOperationException("Rapid WM_LBUTTONDBLCLK downward drag failed to swap back cleanly");
+
+                // 3) Normal click without dragging still opens the clicked tab.
+                SendMessage(list.Handle, 0x0201, (IntPtr)1, MakeMouseLParam(40, row0Rect.Top + row0Rect.Height / 2));
+                SendMessage(list.Handle, 0x0202, IntPtr.Zero, MakeMouseLParam(40, row0Rect.Top + row0Rect.Height / 2));
+                if (openedTabs.Count != 1 || openedTabs[0] != originalRow0Path)
+                    throw new InvalidOperationException("Normal click after drag did not invoke OpenFile");
                 var newDocButton = Named<Button>(pane, "newDocument");
                 if (!newDocButton.Visible)
                     throw new InvalidOperationException("Workspace tabs toolbar did not render the New Document button");
@@ -1881,7 +1935,20 @@ namespace WordGit
             if (officeTabs[1].Path != renamedDoc || !officeTabs[1].IsLocked)
                 throw new InvalidOperationException("Renamed tab did not keep its open tab position and lock state");
 
-            Console.WriteLine("PASS: workspace tab MRU ordering, OfficeTab badges/lock/rename, session & sidecar history exclusion.");
+            // Drag-and-drop reorder open tab -> moves renamedDoc to slot 0 while preserving lock state and leaving Recently Closed untouched!
+            if (!officeTracker.MoveOpenTab(renamedDoc, 0) || officeTracker.MoveOpenTab(renamedDoc, 0))
+                throw new InvalidOperationException("MoveOpenTab return value mismatch on valid reorder and no-op slot");
+            officeTabs = officeTracker.Sync(new[]
+            {
+                openDocs[0],
+                new WorkspaceOpenDoc { Key = renamedDoc, DisplayName = "正式定稿.doc", FullPath = renamedDoc, IsCompatibility = true, Kind = WorkspaceDocKind.Normal },
+            }, @"C:\docs\issue7.docx");
+            if (officeTabs[0].Path != renamedDoc || !officeTabs[0].IsLocked || officeTabs[1].Path != @"C:\docs\issue7.docx")
+                throw new InvalidOperationException("Reordered tab order or lock state was not preserved");
+            if (!officeSaved.SequenceEqual(new[] { @"C:\docs\外审意见.docx", @"C:\docs\valid.docx" }))
+                throw new InvalidOperationException("Tab reorder unexpectedly mutated Recently Closed history");
+
+            Console.WriteLine("PASS: workspace tab MRU ordering, OfficeTab badges/lock/rename/reorder, session & sidecar history exclusion.");
         }
 
         private static void VerifyImportReview(string output, List<Revision> items, CommitHistory graph)

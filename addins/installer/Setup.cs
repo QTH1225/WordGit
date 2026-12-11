@@ -1385,6 +1385,33 @@ namespace WordGitSetup
             }
         }
 
+        private static bool IsWindows10OrLater()
+        {
+            if (Environment.OSVersion.Version.Major >= 10) return true;
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (key != null)
+                    {
+                        var major = key.GetValue("CurrentMajorVersionNumber");
+                        if (major is int && (int)major >= 10) return true;
+                        if (major != null && Convert.ToInt32(major, CultureInfo.InvariantCulture) >= 10) return true;
+                    }
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private static void EnsureSupportedWindows()
+        {
+            if (!Environment.Is64BitOperatingSystem || !IsWindows10OrLater())
+                throw new InvalidOperationException(Payload.IsSystemEnglish()
+                    ? "WordGit requires 64-bit Windows 10 or Windows 11. Windows 7, Windows 8.1, and 32-bit Windows are not supported."
+                    : "WordGit 需要 64 位 Windows 10 或 Windows 11 系统，不支持 Windows 7 / 8.1 或 32 位 Windows。");
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
@@ -1403,6 +1430,7 @@ namespace WordGitSetup
                 ParseArguments(args, out command, out cleanupPid, out requestedTemp);
                 if (command == "/cleanup") return CleanupInstalledCopy(cleanupPid);
                 isCli = command == "/verify" || command == "/check" || command == "/plan";
+                EnsureSupportedWindows();
                 if (!isCli)
                 {
                     Application.EnableVisualStyles();

@@ -76,6 +76,19 @@ namespace WordGit
             return true;
         }
 
+        internal bool MoveOpenTab(string key, int targetIndex)
+        {
+            if (String.IsNullOrEmpty(key) || openOrder.Count < 2) return false;
+            var from = openOrder.FindIndex(candidate => String.Equals(candidate, key, StringComparison.OrdinalIgnoreCase));
+            if (from < 0) return false;
+            var clamped = Math.Max(0, Math.Min(openOrder.Count - 1, targetIndex));
+            if (from == clamped) return false;
+            var moved = openOrder[from];
+            openOrder.RemoveAt(from);
+            openOrder.Insert(clamped, moved);
+            return true;
+        }
+
         internal void ReplaceOpenKey(string oldKey, string newKey)
         {
             if (String.IsNullOrEmpty(oldKey) || String.IsNullOrEmpty(newKey)) return;
@@ -468,15 +481,22 @@ namespace WordGit
                 var path = SafeActiveFile();
                 if (operations.Count != 0 || !WorkspaceTabTracker.IsWorkspaceDocument(path)) return;
                 workspaceSwitching = true;
+                var previousHwnd = workspaceWindow;
                 try
                 {
+                    WorkspaceWindows.SetTransitionsDisabled(previousHwnd, true);
+                    WorkspaceWindows.SetTransitionsDisabled(next, true);
                     var targetHistory = panes.VisibleHistoryWidth(next);
                     if (!historyWidth.HasValue && targetHistory.HasValue)
                         historyWidth = targetHistory;
                     if (placement != null) placement.Apply(next, true);
                     Show(workspaceFolder, true);
                 }
-                finally { workspaceSwitching = false; }
+                finally
+                {
+                    WorkspaceWindows.RestoreTransitionsSoon(previousHwnd, next);
+                    workspaceSwitching = false;
+                }
             }
             catch (Exception error)
             {
@@ -643,6 +663,7 @@ namespace WordGit
                 CloseOtherFiles = path => guard(() => CloseOtherFiles(path)),
                 CloseAllFiles = () => guard(CloseAllFiles),
                 ToggleLockTab = path => tabTracker.ToggleLock(path),
+                ReorderTab = (path, index) => tabTracker.MoveOpenTab(path, index),
                 SaveFile = path => guard(() => SaveFile(path)),
                 SaveFileAs = path => guard(() => SaveFileAs(path)),
                 EnableEditing = path => guard(() => EnableProtectedEditing(path)),
@@ -667,6 +688,11 @@ namespace WordGit
             panes.RestoreDocking(workspaceWindow);
             if (switching) WorkspaceWindows.PaintReadyWindow(workspaceWindow);
             windows.Display((object)application, workspaceWindow);
+            if (switching)
+            {
+                WorkspaceWindows.PaintReadyWindow(workspaceWindow);
+                WorkspaceWindows.FlushCompositor();
+            }
             placement = WorkspacePlacement.Capture(workspaceWindow) ?? placement;
             closeTrigger.Watch(workspaceWindow);
             followTimer.Start();
@@ -942,11 +968,15 @@ namespace WordGit
 
         private void ActivateDocument(object document, string path, string folder)
         {
-            var currentPlacement = WorkspacePlacement.Capture(workspaceWindow) ?? placement;
+            var previousHwnd = workspaceWindow;
+            var currentPlacement = WorkspacePlacement.Capture(previousHwnd) ?? placement;
             object targetWindow = DocumentWindow(document);
+            var hwnd = 0;
             try
             {
-                var hwnd = (int)((dynamic)targetWindow).Hwnd;
+                hwnd = (int)((dynamic)targetWindow).Hwnd;
+                WorkspaceWindows.SetTransitionsDisabled(previousHwnd, true);
+                WorkspaceWindows.SetTransitionsDisabled(hwnd, true);
                 if (!(bool)((dynamic)targetWindow).Visible)
                 {
                     // A newly opened document was hidden by Documents.Open / Documents.Add, not by Display.
@@ -955,12 +985,17 @@ namespace WordGit
                 }
                 Bind(folder, targetWindow, path);
                 ApplyHistory(targetWindow);
+                if (currentPlacement != null) currentPlacement.Apply(hwnd, true);
                 windows.Reveal(targetWindow);
                 word.ActivateIfNeeded(document);
                 if (currentPlacement != null) currentPlacement.Apply(hwnd, true);
                 UpdateWindows(true);
             }
-            finally { WordDocuments.Release(targetWindow); }
+            finally
+            {
+                WorkspaceWindows.RestoreTransitionsSoon(previousHwnd, hwnd);
+                WordDocuments.Release(targetWindow);
+            }
         }
 
         private void ApplyHistory(object window)
@@ -1355,10 +1390,13 @@ namespace WordGit
                     }
                 }
                 placement = WorkspacePlacement.Capture(workspaceWindow) ?? placement;
+                var closingHwnd = workspaceWindow;
                 var panes = Panes;
                 if (WorkspaceWindows.IsAlive(workspaceWindow) && panes != null)
                     historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
-                ((dynamic)document).Close(SaveChanges: promptToSaveChanges);
+                WorkspaceWindows.SetTransitionsDisabled(closingHwnd, true);
+                try { ((dynamic)document).Close(SaveChanges: promptToSaveChanges); }
+                finally { WorkspaceWindows.RestoreTransitionsSoon(closingHwnd); }
                 var remainingRegular = application == null ? new List<string>() : OpenRegularDocumentKeys();
                 var closed = application == null || !remainingRegular.Contains(path, StringComparer.OrdinalIgnoreCase);
                 if (closed) tabTracker.RecordClosed(path);
