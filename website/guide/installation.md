@@ -21,9 +21,9 @@
 ::: tip 校验下载文件完整性（推荐）
 每次发布都会随附 `SHA256SUMS.txt`（Linux / macOS 另附独立 `.sha256` 文件），所有哈希均由发布流水线自动生成校验：
 
-- **Windows（PowerShell）**：`Get-FileHash .\WordGit-0.15.1-Setup.exe -Algorithm SHA256`
-- **Linux**：`sha256sum -c WordGit-0.15.1-linux-x86_64.tar.gz.sha256`
-- **macOS**：`shasum -a 256 -c WordGit-0.15.1-macos-universal.tar.gz.sha256`
+- **Windows（PowerShell）**：`Get-FileHash .\WordGit-0.15.2-Setup.exe -Algorithm SHA256`
+- **Linux**：`sha256sum -c WordGit-0.15.2-linux-x86_64.tar.gz.sha256`
+- **macOS**：`shasum -a 256 -c WordGit-0.15.2-macos-universal.tar.gz.sha256`
 :::
 
 ---
@@ -51,9 +51,9 @@
    - 窗口右上角提供 **语言切换下拉框**（跟随系统 / 简体中文 / English），可实时切换安装界面与免责声明语言，并将所选语言直接写入安装后的默认设置；
    - 启动时会自动对内嵌的全部组件执行 SHA-256 完整性自检，并扫描本机 Word 位数、Git 与 .NET 环境；
    - 如刚补装完某项依赖，点击窗口内的 **检查环境** 即可实时重扫。
-3. **按需指定历史数据目录（可选）**：
-   - 默认路径为 `%LOCALAPPDATA%\WordGit`，用于集中存储所有稿件与项目的 Git 历史仓库（`repositories`）；
-   - 如果 C 盘空间有限，可点击 **浏览…** 改选如 `D:\WordGitData` 等大容量本地磁盘分区（切勿选入云盘同步目录）。升级时若修改路径，安装器会自动复制校验并平滑迁移全部既有历史。
+3. **按需指定历史数据目录与安装临时目录（可选）**：
+   - **数据目录**：默认为 `%LOCALAPPDATA%\WordGit`，用于集中存储所有稿件与项目的 Git 历史仓库（`repositories`）。如果 C 盘空间有限，可点击 **浏览…** 改选如 `D:\WordGitData` 等大容量本地磁盘分区（切勿选入云盘同步目录）；升级时若修改路径，安装器会自动复制校验并平滑迁移全部既有历史；
+   - **临时目录**：默认使用系统 `%TEMP%`。若在公司或机房的非管理员受限电脑上遇到默认临时目录无写入权限导致自解压或安装失败，可在向导的 **临时目录** 栏改选任意可写本地文件夹（命令行同样支持传入 `/temp <目录>` 或预先设置环境变量 `WORDGIT_TEMP`）。
 4. **确认免责声明并执行安装**：
    - 点击 **安装 / 更新**，阅读弹出的 [插件使用免责声明](/reference/disclaimer)，勾选 **我同意** 后点击 **继续安装**；
    - 进度日志提示 **「安装完成」** 后关闭安装窗口。
@@ -111,8 +111,8 @@ WordGit 坚持最小侵入原则，不写系统目录、不申请管理员提权
 确保系统已安装 `git` 与 WPS 文字个人版 12.1+，关闭 WPS 后在下载目录运行：
 
 ```sh
-tar -xzf WordGit-0.15.1-linux-x86_64.tar.gz
-cd WordGit-0.15.1-linux-x86_64
+tar -xzf WordGit-0.15.2-linux-x86_64.tar.gz
+cd WordGit-0.15.2-linux-x86_64
 ./install.sh
 ```
 

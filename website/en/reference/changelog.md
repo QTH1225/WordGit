@@ -2,6 +2,16 @@
 
 This page summarizes the release highlights of WordGit. To download any stable or Beta preview installer, go to [Download & Install](/en/guide/installation) and select the version from the drop-down.
 
+## v0.15.2
+
+- Upgraded Project Panel document tabs to an OfficeTab-style workflow: single-window tabs for all document and session types, status badges, New button, drag-to-reorder, middle-click close, tab locking, and in-place rename
+- Automatically scrub temporary session and missing files from Recently Closed, and hide the section when empty
+- Added a custom installer Temp directory (`/temp`, `WORDGIT_TEMP`), Windows 10/11 OS check, and automatic ZIP download unblocking on Windows ([#5](https://github.com/QTH1225/WordGit/issues/5))
+- Added one-click machine-wide COM registration repair in Windows Setup for PCs where Word fails to load per-user add-ins ([#6](https://github.com/QTH1225/WordGit/issues/6))
+- Added OLE `IMessageFilter` retry to fix intermittent `RPC_E_CALL_REJECTED` errors when Word is busy ([#7](https://github.com/QTH1225/WordGit/issues/7))
+
+---
+
 ## v0.15.1
 
 - Automatically replace older background core processes on upgrade

@@ -4,9 +4,9 @@ WPS Writer connects to WordGit's local Rust service through a JS add-in and full
 
 ## Installation (Windows)
 
-- **Both Microsoft Word and WPS Writer installed**: just run the Windows graphical installer `WordGit-0.15.1-Setup.exe`; it deploys both the Word and WPS add-ins in one go.
+- **Both Microsoft Word and WPS Writer installed**: just run the Windows graphical installer `WordGit-0.15.2-Setup.exe`; it deploys both the Word and WPS add-ins in one go.
 - **WPS Writer only**:
-  1. Download `WordGit-0.15.1-windows.zip` and extract it to a folder you will keep;
+  1. Download `WordGit-0.15.2-windows.zip` and extract it to a folder you will keep;
   2. Open PowerShell in the extracted folder and run the commands below (the first one downloads the lightweight MinGit automatically if Git 2.46+ is missing; when offline, add `--archive <MinGit archive>`):
 
 ```powershell
@@ -22,7 +22,7 @@ Requires **WPS Writer Personal Edition 12.1+** and system **Git**.
 
 ### Using the release package (recommended)
 
-Download `WordGit-0.15.1-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/QTH1225/WordGit/releases), extract it and run:
+Download `WordGit-0.15.2-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/QTH1225/WordGit/releases), extract it and run:
 
 ```sh
 ./install.sh
@@ -65,7 +65,7 @@ Requires **macOS 12+** (Apple Silicon and Intel are both supported), **WPS Offic
 
 ### Using the universal release package (recommended)
 
-1. Download and extract `WordGit-0.15.1-macos-universal.tar.gz` from [GitHub Releases](https://github.com/QTH1225/WordGit/releases);
+1. Download and extract `WordGit-0.15.2-macos-universal.tar.gz` from [GitHub Releases](https://github.com/QTH1225/WordGit/releases);
 2. Save your documents and quit WPS Office completely (`⌘ + Q`);
 3. Double-click **`Install.command`** in the extracted folder, or run in a terminal:
 

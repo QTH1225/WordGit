@@ -4,9 +4,9 @@ WPS 文字通过 JS 加载项连接 WordGit 的 Rust 本地服务，完整支持
 
 ## 安装（Windows）
 
-- **同时安装了 Microsoft Word 与 WPS 文字**：直接运行 Windows 图形安装程序 `WordGit-0.15.1-Setup.exe`，一次即可同时部署 Word 与 WPS 两个加载项。
+- **同时安装了 Microsoft Word 与 WPS 文字**：直接运行 Windows 图形安装程序 `WordGit-0.15.2-Setup.exe`，一次即可同时部署 Word 与 WPS 两个加载项。
 - **仅使用 WPS 文字**：
-  1. 下载 `WordGit-0.15.1-windows.zip` 并解压到长期保留的目录；
+  1. 下载 `WordGit-0.15.2-windows.zip` 并解压到长期保留的目录；
   2. 在解压目录打开 PowerShell 运行（第一条在没有 Git 2.46+ 时自动下载精简版 MinGit，离线时加 `--archive <MinGit 压缩包>`）：
 
 ```powershell
@@ -22,7 +22,7 @@ WPS 文字通过 JS 加载项连接 WordGit 的 Rust 本地服务，完整支持
 
 ### 使用发布包（推荐）
 
-从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载 `WordGit-0.15.1-linux-x86_64.tar.gz`，解压后运行：
+从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载 `WordGit-0.15.2-linux-x86_64.tar.gz`，解压后运行：
 
 ```sh
 ./install.sh
@@ -65,7 +65,7 @@ sudo apt install libnss3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libasound2
 
 ### 使用通用发布包（推荐）
 
-1. 从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载并解压 `WordGit-0.15.1-macos-universal.tar.gz`；
+1. 从 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 下载并解压 `WordGit-0.15.2-macos-universal.tar.gz`；
 2. 保存文档并完全退出 WPS Office（`⌘ + Q`）；
 3. 双击解压目录中的 **`Install.command`**，或在终端运行：
 
