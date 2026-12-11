@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -8,6 +9,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -679,6 +681,49 @@ namespace WordGitSetup
             }
         }
 
+        // State of the machine-wide copy of this account's COM classes: none, foreign, current or stale
+        // (see -MachineRegistration in install.ps1).
+        public string MachineRegistrationStatus()
+        {
+            var result = Run("-MachineRegistration Status");
+            if (result.Code != 0) return "none";
+            var lines = result.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            return lines.Length == 0 ? "none" : lines[lines.Length - 1].Trim();
+        }
+
+        internal static bool IsElevated()
+        {
+            using (var identity = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+
+        // Register or Remove the machine-wide COM classes. Without administrator rights Setup starts an
+        // elevated copy of itself (UAC prompt) that writes the script output to a file read back here.
+        // A declined prompt surfaces as Win32Exception 1223.
+        public ScriptResult RunMachineRegistration(string mode)
+        {
+            if (mode != "Register" && mode != "Remove") throw new ArgumentException("mode");
+            if (IsElevated()) return Run("-MachineRegistration " + mode);
+            var logBase = !String.IsNullOrEmpty(TempBase) && Directory.Exists(TempBase) ? TempBase : System.IO.Path.GetTempPath();
+            var output = System.IO.Path.Combine(logBase, "WordGit-Registration-" + Guid.NewGuid().ToString("N") + ".log");
+            try
+            {
+                var args = "/machine-registration " + mode + " " + Quote(output);
+                if (!String.IsNullOrEmpty(TempBase)) args += " /temp " + Quote(TempBase);
+                var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, args)
+                {
+                    UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (var process = Process.Start(start))
+                {
+                    process.WaitForExit();
+                    var text = File.Exists(output) ? File.ReadAllText(output, Encoding.UTF8) : "";
+                    return new ScriptResult { Code = process.ExitCode, Output = text };
+                }
+            }
+            finally { try { File.Delete(output); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        }
+
         internal static string Quote(string value)
         {
             var output = new StringBuilder("\"");
@@ -756,6 +801,7 @@ namespace WordGitSetup
         };
         private readonly LinkLabel offlineGit = new LinkLabel { AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
         private readonly LinkLabel dotnetLink = new LinkLabel { AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
+        private readonly LinkLabel repairLink = new LinkLabel { Name = "repairLink", AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
         private readonly Label locationLabel = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) };
         private readonly Label locationHint = new Label { AutoSize = true, Margin = new Padding(0, 1, 0, 4) };
         private readonly Label tempLabel = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) };
@@ -842,6 +888,9 @@ namespace WordGitSetup
             links.Controls.Add(offlineGit);
             dotnetLink.LinkClicked += (sender, args) => Process.Start(new ProcessStartInfo("https://dotnet.microsoft.com/download/dotnet-framework/net48") { UseShellExecute = true });
             links.Controls.Add(dotnetLink);
+            // For computers where Word ignores per-user COM classes and unticks WordGit (issue #6).
+            repairLink.LinkClicked += (sender, args) => RepairWordLoading();
+            links.Controls.Add(repairLink);
             layout.Controls.Add(links, 0, 2);
 
             var current = CurrentDataDirectory();
@@ -982,6 +1031,7 @@ namespace WordGitSetup
                 ? (en ? "Install Git offline (choose MinGit archive)…" : "离线安装 Git（选择 MinGit 压缩包）…")
                 : (en ? "Offline Git: " + Path.GetFileName(gitArchive) + " (click to change)" : "离线 Git：" + Path.GetFileName(gitArchive) + "（点击更换）");
             dotnetLink.Text = en ? "Download .NET Framework 4.8" : "下载 .NET Framework 4.8";
+            repairLink.Text = en ? "Word can't load WordGit? Repair (admin)" : "Word 无法加载 WordGit？修复（需管理员）";
             locationLabel.Text = en ? "Data directory" : "数据目录";
             locationHint.Text = en ? "Changing this location migrates existing commit history." : "更改位置会迁移已有提交历史。";
             tempLabel.Text = en ? "Temp directory" : "临时目录";
@@ -1134,7 +1184,7 @@ namespace WordGitSetup
             var en = IsEnglish;
             var chosenLanguage = SelectedLanguageCode;
             foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = false;
-            browse.Enabled = dataDirectory.Enabled = tempBrowse.Enabled = tempDirectory.Enabled = languagePicker.Enabled = false;
+            browse.Enabled = dataDirectory.Enabled = tempBrowse.Enabled = tempDirectory.Enabled = languagePicker.Enabled = repairLink.Enabled = false;
             progress.Visible = true;
             try
             {
@@ -1194,6 +1244,8 @@ namespace WordGitSetup
                 log.Text = result.Output.Trim();
                 if (result.Code != 0)
                     log.AppendText(en ? "\r\n\r\nOperation did not complete. Review the details above and try again." : "\r\n\r\n操作未完成。请根据上面的提示处理后重试。");
+                else if (mode == "" || mode == "-Uninstall")
+                    await OfferMachineRegistrationUpdate(mode == "-Uninstall", en);
             }
             catch (OperationCanceledException)
             {
@@ -1213,8 +1265,79 @@ namespace WordGitSetup
                     progress.Visible = false;
                     ApplyLanguage();
                     foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = true;
-                    browse.Enabled = dataDirectory.Enabled = tempBrowse.Enabled = tempDirectory.Enabled = languagePicker.Enabled = true;
+                    browse.Enabled = dataDirectory.Enabled = tempBrowse.Enabled = tempDirectory.Enabled = languagePicker.Enabled = repairLink.Enabled = true;
                 }
+            }
+        }
+
+        // After installing or uninstalling, a machine-wide copy (from "Repair", or added by hand) may point
+        // to the previous DLL or to a removed install; offer to update or remove it with UAC.
+        private async Task OfferMachineRegistrationUpdate(bool uninstalling, bool en)
+        {
+            var status = await Task.Run(() => payload.MachineRegistrationStatus());
+            if (status != "stale" || IsDisposed) return;
+            var question = uninstalling
+                ? (en ? "WordGit components registered for all accounts on this computer are still present. Remove them now? Windows will ask for administrator permission."
+                      : "本机仍保留着为所有账户注册的 WordGit 组件。现在移除吗？Windows 会请求管理员授权。")
+                : (en ? "WordGit components registered for all accounts on this computer still point to the previous version. Update them now? Windows will ask for administrator permission."
+                      : "为本机所有账户注册的 WordGit 组件仍指向旧版本。现在更新吗？Windows 会请求管理员授权。");
+            if (MessageBox.Show(this, question, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            var text = await MachineRegistrationText(uninstalling ? "Remove" : "Register", en);
+            if (!IsDisposed) log.AppendText("\r\n\r\n" + text);
+        }
+
+        private async void RepairWordLoading()
+        {
+            if (busy) return;
+            busy = true;
+            logIsInitialStatus = false;
+            var en = IsEnglish;
+            foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = false;
+            browse.Enabled = dataDirectory.Enabled = tempBrowse.Enabled = tempDirectory.Enabled = languagePicker.Enabled = repairLink.Enabled = false;
+            progress.Visible = true;
+            log.Text = en ? "Registering WordGit for all accounts on this computer…" : "正在为本机所有账户注册 WordGit 组件……";
+            try
+            {
+                var chosenTemp = tempDirectory.Text.Trim();
+                if (chosenTemp.Length > 0)
+                {
+                    payload.UseTempDirectory(chosenTemp, en);
+                    tempDirectory.Text = payload.TempBase ?? chosenTemp;
+                }
+                var text = await MachineRegistrationText("Register", en);
+                if (!IsDisposed) log.Text = text;
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed) log.Text = (en ? "Operation failed: " : "操作未完成：") + error.Message;
+            }
+            finally
+            {
+                busy = false;
+                if (!IsDisposed)
+                {
+                    progress.Visible = false;
+                    ApplyLanguage();
+                    foreach (var button in new[] { install, uninstall, check, close }) button.Enabled = true;
+                    browse.Enabled = dataDirectory.Enabled = tempBrowse.Enabled = tempDirectory.Enabled = languagePicker.Enabled = repairLink.Enabled = true;
+                }
+            }
+        }
+
+        private async Task<string> MachineRegistrationText(string mode, bool en)
+        {
+            try
+            {
+                var result = await Task.Run(() => payload.RunMachineRegistration(mode));
+                var text = result.Output.Trim();
+                if (result.Code != 0)
+                    text += en ? "\r\n\r\nOperation did not complete. Review the details above and try again." : "\r\n\r\n操作未完成。请根据上面的提示处理后重试。";
+                return text;
+            }
+            catch (Win32Exception error)
+            {
+                if (error.NativeErrorCode != 1223) throw;
+                return en ? "Administrator permission was not granted; nothing was changed." : "未获得管理员授权，没有做任何更改。";
             }
         }
     }
@@ -1266,6 +1389,13 @@ namespace WordGitSetup
         private static int Main(string[] args)
         {
             var isCli = false;
+            if (args != null && args.Length >= 3 && args[0] == "/machine-registration" && (args[1] == "Register" || args[1] == "Remove"))
+            {
+                string ignoredCmd, machineTemp;
+                int ignoredPid;
+                ParseArguments(args, out ignoredCmd, out ignoredPid, out machineTemp);
+                return MachineRegistration(args[1], args[2], machineTemp);
+            }
             try
             {
                 string command, requestedTemp;
@@ -1320,6 +1450,21 @@ namespace WordGitSetup
                 });
             }
             catch (Exception) { }
+        }
+
+        // The elevated half of Payload.RunMachineRegistration: its window is hidden and its output
+        // cannot be redirected, so the script output goes to the file the caller reads back.
+        private static int MachineRegistration(string mode, string outputFile, string requestedTemp = null)
+        {
+            ScriptResult result;
+            try
+            {
+                using (var payload = Payload.Extract(requestedTemp, false)) result = payload.Run("-MachineRegistration " + mode);
+            }
+            catch (Exception error) { result = new ScriptResult { Code = 1, Output = error.Message }; }
+            try { File.WriteAllText(outputFile, result.Output, new UTF8Encoding(false)); }
+            catch (IOException) { } catch (UnauthorizedAccessException) { }
+            return result.Code;
         }
 
         private static int CleanupInstalledCopy(int parentId)

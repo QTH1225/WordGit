@@ -264,7 +264,29 @@ try {
             $key = $base.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\WordGit')
             try { Assert-InstallTest ($key.GetValue('UninstallString') -match 'WordGit.Setup.exe.* /uninstall') 'Missing installed-app uninstaller' }
             finally { $key.Dispose() }
+            # Machine-wide copy of the COM classes (issue #6), exercised on a fixture key instead of HKLM:
+            # only a copy whose DLL lies in this account's app folder counts as ours.
+            $machineBase = $base.CreateSubKey('MachineFixture')
+            try {
+                $currentCodeBase = ([Uri]$installed).AbsoluteUri
+                Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'none') 'Empty machine registration was not reported as none'
+                Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() ([Uri](Join-Path $app 'WordGit.0.0.0.1.000000000000.dll')).AbsoluteUri
+                Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'stale') 'An outdated machine registration was not reported as stale'
+                Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() $currentCodeBase
+                Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'current') 'A matching machine registration was not reported as current'
+                Assert-InstallTest ($null -eq $machineBase.OpenSubKey("Software\Microsoft\Office\Word\Addins\$WordGitConnectProgId")) 'Machine registration enabled the Word add-in for every account'
+                foreach ($other in @((Join-Path $workspace 'other\WordGit\app\WordGit.dll'), ($app + '-copy\WordGit.dll'))) {
+                    Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() ([Uri]$other).AbsoluteUri
+                    Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'foreign') ('Another installation was treated as ours: ' + $other)
+                }
+                Remove-WordGitClasses $machineBase
+                Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'none') 'Machine COM classes remained after removal'
+                Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() $currentCodeBase
+            } finally { $machineBase.Dispose() }
             Remove-WordGitRegistration $base
+            $machineBase = $base.OpenSubKey('MachineFixture')
+            try { Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'stale') 'A machine registration left after uninstall was not reported as stale' }
+            finally { $machineBase.Dispose() }
             Assert-InstallTest ($null -eq $base.OpenSubKey('Software\Classes\WordGit.Connect')) 'COM registration remained after uninstall'
             Assert-InstallTest ($null -eq $base.OpenSubKey('Software\Microsoft\Office\Word\AddinsData\WordGit.Connect')) 'Word load-state entry remained after uninstall'
             Assert-InstallTest ($null -eq $base.OpenSubKey('Software\Kingsoft\Office\WPS\Addins\WordGit.Connect')) 'WPS registration remained after uninstall'
