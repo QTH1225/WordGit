@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://qth1225.github.io/WordGit/"><strong>官网与在线手册</strong></a> ·
+  <a href="https://wordgit.cn/"><strong>官网与在线手册</strong></a> ·
   <a href="#界面展示">界面展示</a> ·
   <a href="#安装与环境要求">下载安装</a> ·
   <a href="#快速上手">快速上手</a> ·
@@ -97,7 +97,7 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 
 ## 安装与环境要求
 
-从 [在线下载中心（支持切换版本直装）](https://qth1225.github.io/WordGit/guide/installation) 或 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 直接下载对应系统的安装包：
+从 [在线下载中心（支持切换版本直装）](https://wordgit.cn/guide/installation) 或 [GitHub Releases](https://github.com/QTH1225/WordGit/releases) 直接下载对应系统的安装包：
 
 | 平&#8288;台 | 直&#8288;连&#8288;下&#8288;载&#8288;安&#8288;装&#8288;包&#8288;（v0.15.2） | 安&#8288;装&#8288;入&#8288;口 |
 | --- | --- | --- |

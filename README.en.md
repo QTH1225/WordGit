@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://qth1225.github.io/WordGit/en/"><strong>Website &amp; Online Manual</strong></a> ·
+  <a href="https://wordgit.cn/en/"><strong>Website &amp; Online Manual</strong></a> ·
   <a href="#interface-overview">Screenshots</a> ·
   <a href="#download--requirements">Download &amp; Install</a> ·
   <a href="#quick-start">Quick Start</a> ·
@@ -97,13 +97,13 @@ WordGit brings native Git version control to `.docx` documents in Microsoft Word
 
 ## Download & Requirements
 
-Download from the [Online Download Center (version selector)](https://qth1225.github.io/WordGit/en/guide/installation) or [GitHub Releases](https://github.com/QTH1225/WordGit/releases):
+Download from the [Online Download Center (version selector)](https://wordgit.cn/en/guide/installation) or [GitHub Releases](https://github.com/QTH1225/WordGit/releases):
 
 | Platform | Direct Download (`v0.15.2`) | Entry Point |
 | --- | --- | --- |
-| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.15.2-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-Setup.exe) or [`WordGit-0.15.2-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-windows.zip) | Double-click the graphical wizard, or see [WPS-only Windows install](https://qth1225.github.io/WordGit/en/guide/wps-and-macos#installation-windows) |
-| Linux&nbsp;x86_64 | [`WordGit-0.15.2-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-linux-x86_64.tar.gz) | Extract and run `./install.sh` — see [Linux WPS guide](https://qth1225.github.io/WordGit/en/guide/wps-and-macos#installation-linux) |
-| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.15.2-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-macos-universal.tar.gz) | Extract and double-click `Install.command` (or `./install.sh`) — see [macOS guide](https://qth1225.github.io/WordGit/en/guide/wps-and-macos#install-macos) |
+| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.15.2-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-Setup.exe) or [`WordGit-0.15.2-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-windows.zip) | Double-click the graphical wizard, or see [WPS-only Windows install](https://wordgit.cn/en/guide/wps-and-macos#installation-windows) |
+| Linux&nbsp;x86_64 | [`WordGit-0.15.2-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-linux-x86_64.tar.gz) | Extract and run `./install.sh` — see [Linux WPS guide](https://wordgit.cn/en/guide/wps-and-macos#installation-linux) |
+| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.15.2-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-macos-universal.tar.gz) | Extract and double-click `Install.command` (or `./install.sh`) — see [macOS guide](https://wordgit.cn/en/guide/wps-and-macos#install-macos) |
 
 ### Windows Requirements
 
@@ -146,7 +146,7 @@ The **WordGit** tab is organized into **6 groups and 19 buttons** (shared across
 | **Collaboration** | **Pull** remote updates (with tracked-changes merge on divergence) and **Push** committed versions; compact actions for **Fetch**, **Link Repository**, and **Clone Repository**. |
 | **WordGit** | Open **Settings** (5-page Settings Center): live language & light/dark theme switching, independent startup side pane options, commit author & reminders, AI commit summary & connection test, disk usage / cache cleanup / data folder migration, updates / Git repair / redacted diagnostics export, and About / Reset to Defaults. |
 
-See the full [Ribbon Reference](https://qth1225.github.io/WordGit/en/reference/ribbon) and [Online Documentation](https://qth1225.github.io/WordGit/en/) for detailed walkthroughs.
+See the full [Ribbon Reference](https://wordgit.cn/en/reference/ribbon) and [Online Documentation](https://wordgit.cn/en/) for detailed walkthroughs.
 
 ## Project Structure
 

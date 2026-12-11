@@ -311,14 +311,14 @@ Word 与 WPS 共用一份设置，由内核保存在 `<数据根目录>/settings
 
 ## 官网与在线手册
 
-官方网站与在线使用手册位于 `website/`，基于 VitePress 构建，线上地址为 [https://qth1225.github.io/WordGit/](https://qth1225.github.io/WordGit/)。
+官方网站与在线使用手册位于 `website/`，基于 VitePress 构建，线上地址为 [https://wordgit.cn/](https://wordgit.cn/)。
 
 ### 本地预览与构建
 
 ```powershell
 cd website
 npm install
-npm run docs:dev     # 本地热更新预览（默认 http://localhost:5173/WordGit/）
+npm run docs:dev     # 本地热更新预览（默认 http://localhost:5173/）
 npm run docs:build   # 生产构建校验，产物输出至 website/.vitepress/dist/
 ```
 
