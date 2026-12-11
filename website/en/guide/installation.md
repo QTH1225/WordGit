@@ -21,9 +21,9 @@ If you're not sure which file to download, find your situation in the table belo
 ::: tip Verify the integrity of downloaded files (recommended)
 Every release includes `SHA256SUMS.txt` (Linux and macOS packages also come with separate `.sha256` files). All hashes are generated and verified automatically by the release pipeline:
 
-- **Windows (PowerShell)**: `Get-FileHash .\WordGit-0.15.1-Setup.exe -Algorithm SHA256`
-- **Linux**: `sha256sum -c WordGit-0.15.1-linux-x86_64.tar.gz.sha256`
-- **macOS**: `shasum -a 256 -c WordGit-0.15.1-macos-universal.tar.gz.sha256`
+- **Windows (PowerShell)**: `Get-FileHash .\WordGit-0.15.2-Setup.exe -Algorithm SHA256`
+- **Linux**: `sha256sum -c WordGit-0.15.2-linux-x86_64.tar.gz.sha256`
+- **macOS**: `shasum -a 256 -c WordGit-0.15.2-macos-universal.tar.gz.sha256`
 :::
 
 ---
@@ -53,9 +53,9 @@ The setup wizard supports both **English and Simplified Chinese** (auto-detectin
    - Use the **language selector** in the top-right corner (**Follow System / 简体中文 / English**) at any time to switch the installer and disclaimer language live; your selection is also saved as WordGit's initial add-in language;
    - On startup it runs a SHA-256 integrity self-check on all embedded components and scans for your Word bitness, Git and .NET;
    - If you have just installed a missing dependency, click **Check Environment** in the window to rescan immediately.
-3. **Choose a history data folder if needed (optional)**:
-   - The default path is `%LOCALAPPDATA%\WordGit`, which holds the Git history repositories (`repositories`) for all your documents and projects;
-   - If space on drive C is limited, click **Browse…** and pick a roomier local drive such as `D:\WordGitData` (never choose a cloud-sync folder). If you change the path during an upgrade, the installer copies, verifies and seamlessly migrates all existing history.
+3. **Choose a history data folder or installer temp folder if needed (optional)**:
+   - **Data folder**: defaults to `%LOCALAPPDATA%\WordGit`, which holds the Git history repositories (`repositories`) for all your documents and projects. If space on drive C is limited, click **Browse…** and pick a roomier local drive such as `D:\WordGitData` (never choose a cloud-sync folder); if you change the path during an upgrade, the installer copies, verifies and seamlessly migrates all existing history;
+   - **Temp directory**: defaults to `%TEMP%`. On corporate or lab non-admin PCs where writing to `%TEMP%` is restricted, pick any writable local folder in the wizard's **Temp directory** row (also supported on the command line via `/temp <dir>` or the `WORDGIT_TEMP` environment variable).
 4. **Accept the disclaimer and install**:
    - Click **Install / Update**, read the [add-in disclaimer](/en/reference/disclaimer) that pops up, tick **I agree** and click **Continue Installation**;
    - When the progress log shows **"Installation complete"**, close the installer window.
@@ -113,8 +113,8 @@ WordGit follows a minimal-footprint principle: it writes nothing to system folde
 Make sure `git` and WPS Writer Personal Edition 12.1+ are installed, close WPS, and run the following in your download folder:
 
 ```sh
-tar -xzf WordGit-0.15.1-linux-x86_64.tar.gz
-cd WordGit-0.15.1-linux-x86_64
+tar -xzf WordGit-0.15.2-linux-x86_64.tar.gz
+cd WordGit-0.15.2-linux-x86_64
 ./install.sh
 ```
 

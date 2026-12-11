@@ -169,6 +169,28 @@ namespace WordGit
                     catch (InvalidOperationException) { blocked = true; }
                     Require(blocked, "Untrusted redirect host was allowed during installer download");
                 }
+
+                // WORDGIT_TEMP override and unwritable-path fallback for corporate PCs.
+                var prevWgTemp = Environment.GetEnvironmentVariable("WORDGIT_TEMP");
+                try
+                {
+                    var customUpdateTemp = Path.Combine(tempRoot, "custom-wg-temp");
+                    Environment.SetEnvironmentVariable("WORDGIT_TEMP", customUpdateTemp);
+                    var resolvedDir = UpdateChecker.ResolveDownloadDirectory(null);
+                    Require(String.Equals(resolvedDir, Path.GetFullPath(Path.Combine(customUpdateTemp, "WordGit-Update")), StringComparison.OrdinalIgnoreCase),
+                        "UpdateChecker did not honor WORDGIT_TEMP override");
+                    var blockedTempFile = Path.Combine(tempRoot, "blocked-wg-temp");
+                    File.WriteAllText(blockedTempFile, "locked");
+                    Environment.SetEnvironmentVariable("WORDGIT_TEMP", blockedTempFile);
+                    var fallbackDir = UpdateChecker.ResolveDownloadDirectory(null);
+                    Require(!String.IsNullOrEmpty(fallbackDir) && Directory.Exists(fallbackDir) &&
+                        !fallbackDir.StartsWith(blockedTempFile, StringComparison.OrdinalIgnoreCase),
+                        "UpdateChecker did not fall back when WORDGIT_TEMP was unwritable");
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable("WORDGIT_TEMP", prevWgTemp);
+                }
             }
             finally
             {

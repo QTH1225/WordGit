@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
@@ -12,19 +13,63 @@ namespace WordGit
     internal sealed class WorkspaceWindows
     {
         private const uint Invalidate = 0x0001;
-        private const uint UpdateNow = 0x0100;
+        private const uint Erase = 0x0004;
         private const uint AllChildren = 0x0080;
+        private const uint UpdateNow = 0x0100;
+        private const uint Frame = 0x0400;
+        private const int DwmwaTransitionsForceDisabled = 3;
         private readonly HashSet<int> hidden = new HashSet<int>();
         private TransitionFrame frame;
+
+        internal static void SetTransitionsDisabled(int handle, bool disabled)
+        {
+            if (handle == 0) return;
+            var ptr = new IntPtr(handle);
+            if (!IsWindow(ptr)) return;
+            try
+            {
+                var flag = disabled ? 1 : 0;
+                DwmSetWindowAttribute(ptr, DwmwaTransitionsForceDisabled, ref flag, sizeof(int));
+            }
+            catch (Exception) { }
+        }
+
+        internal static void RestoreTransitionsSoon(params int[] handles)
+        {
+            if (handles == null || handles.Length == 0) return;
+            var copy = (int[])handles.Clone();
+            var restoreTimer = new Timer { Interval = 240 };
+            restoreTimer.Tick += (sender, args) =>
+            {
+                restoreTimer.Stop();
+                restoreTimer.Dispose();
+                for (var i = 0; i < copy.Length; i++)
+                    SetTransitionsDisabled(copy[i], false);
+            };
+            restoreTimer.Start();
+        }
+
+        private static bool IsSameProcessOrCurrentForeground(IntPtr foreground, IntPtr owner)
+        {
+            if (foreground == IntPtr.Zero || foreground == owner) return true;
+            uint fgPid, ownerPid;
+            GetWindowThreadProcessId(foreground, out fgPid);
+            GetWindowThreadProcessId(owner, out ownerPid);
+            if (fgPid != 0 && fgPid == ownerPid) return true;
+            try { return fgPid != 0 && (int)fgPid == Process.GetCurrentProcess().Id; }
+            catch (Exception) { return false; }
+        }
 
         internal void HoldCurrentFrame(int handle, WorkspacePlacement placement)
         {
             ReleaseCurrentFrame();
             var owner = new IntPtr(handle);
-            if (placement == null || GetForegroundWindow() != owner) return;
+            if (placement == null || !IsWindow(owner) || !IsWindowVisible(owner) || IsIconic(owner)) return;
+            if (!IsSameProcessOrCurrentForeground(GetForegroundWindow(), owner)) return;
             var bounds = Rectangle.Intersect(placement.ScreenBounds, Screen.FromHandle(owner).Bounds);
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
 
+            PaintReadyWindow(handle);
             Bitmap image = null;
             try
             {
@@ -50,7 +95,7 @@ namespace WordGit
             if (frame != null) frame.Dispose();
         }
 
-        internal void ReleaseCurrentFrameAfterPaint(int delayMs = 45)
+        internal void ReleaseCurrentFrameAfterPaint(int delayMs = 95)
         {
             if (frame != null) frame.ReleaseSoon(delayMs);
         }
@@ -136,10 +181,33 @@ namespace WordGit
         [DllImport("user32.dll")]
         private static extern bool IsWindow(IntPtr handle);
 
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmFlush();
+
         internal static void PaintReadyWindow(int handle)
         {
             // Let Word and its hosted controls paint before removing the previous document window.
-            RedrawWindow(new IntPtr(handle), IntPtr.Zero, IntPtr.Zero, Invalidate | UpdateNow | AllChildren);
+            var ptr = new IntPtr(handle);
+            if (handle == 0 || !IsWindow(ptr)) return;
+            RedrawWindow(ptr, IntPtr.Zero, IntPtr.Zero, Invalidate | Erase | Frame | UpdateNow | AllChildren);
+        }
+
+        internal static void FlushCompositor()
+        {
+            try { DwmFlush(); }
+            catch (Exception) { }
         }
 
         [DllImport("user32.dll")]
@@ -163,6 +231,11 @@ namespace WordGit
                     hidden.Add(handle);
                 }
             });
+        }
+
+        internal bool IsHiddenByWorkspace(int handle)
+        {
+            return handle != 0 && hidden.Contains(handle);
         }
 
         internal void TrackHiddenTarget(object window)
@@ -197,12 +270,15 @@ namespace WordGit
 
         private static bool IsDocumentWindow(object window)
         {
-            object document = ((dynamic)window).Document;
+            object document = null;
             try
             {
+                document = ((dynamic)window).Document;
+                if (document == null) return false;
                 var path = (string)((dynamic)document).FullName;
-                return !String.IsNullOrEmpty(path) && !AppPaths.IsSessionFile(path);
+                return !String.IsNullOrEmpty(path);
             }
+            catch (COMException) { return false; }
             finally { WordDocuments.Release(document); }
         }
 

@@ -174,7 +174,8 @@ namespace WordGit
         {
             var file = Kernel.PreviewVersion(path, revision, context.Author);
             if (file == null) throw new InvalidOperationException(UiText.VersionPrepareFailed);
-            Word.Open(file, true);
+            if (context.Workspace != null) context.Workspace.OpenDocumentInHost(file, true);
+            else Word.Open(file, true);
         }
 
         internal void ShowDiffSummary(string path, string revision)
@@ -217,7 +218,11 @@ namespace WordGit
             using (AddInContext.Busy())
             {
                 var exported = Kernel.ExportVersion(path, revision, context.Author);
-                if (exported.File != null) Word.Open(exported.File, false);
+                if (exported.File != null)
+                {
+                    if (context.Workspace != null) context.Workspace.OpenDocumentInHost(exported.File, false);
+                    else Word.Open(exported.File, false);
+                }
                 context.Notice(exported.Message ?? UiText.VersionExported);
             }
         }

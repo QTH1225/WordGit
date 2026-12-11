@@ -13,7 +13,11 @@ id=$(release_id)
 if [[ -z $id ]]; then
     gh release create "$RELEASE_TAG" --verify-tag --draft --title "WordGit $VERSION" \
         --notes-file release-notes.md --prerelease="$PRERELEASE" --latest=false
-    id=$(release_id)
+    for _ in 1 2 3 4 5; do
+        id=$(release_id)
+        [[ -n $id ]] && break
+        sleep 2
+    done
 fi
 [[ -n $id ]]
 endpoint="repos/$GH_REPO/releases/$id"

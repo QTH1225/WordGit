@@ -11,7 +11,7 @@ $PackageRoot = [IO.Path]::GetFullPath($PackageRoot)
 function Assert-InstallTest([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
-function Invoke-SetupProbe([string]$Mode) {
+function Invoke-SetupProbe([string]$Mode, [hashtable]$ExtraEnvironment = $null) {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = Join-Path $PackageRoot 'WordGit.Setup.exe'
     $start.Arguments = $Mode
@@ -21,6 +21,12 @@ function Invoke-SetupProbe([string]$Mode) {
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    if ($ExtraEnvironment) {
+        foreach ($envKey in $ExtraEnvironment.Keys) {
+            if ($null -eq $ExtraEnvironment[$envKey]) { [void]$start.EnvironmentVariables.Remove($envKey) }
+            else { $start.EnvironmentVariables[$envKey] = [string]$ExtraEnvironment[$envKey] }
+        }
+    }
     $process = [Diagnostics.Process]::Start($start)
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
@@ -149,6 +155,24 @@ try {
     Assert-InstallTest ($installationPlan.Scope -eq 'CurrentUser' -and $installationPlan.Version -eq $identity.Version.ToString()) 'Invalid setup plan'
     Assert-InstallTest ($installationPlan.WordBits -in @(32,64) -and $installationPlan.RegistryView -eq ('Registry' + $installationPlan.WordBits) -and
         (Test-Path -LiteralPath $installationPlan.WordPath -PathType Leaf)) 'Invalid Word path or architecture in setup plan'
+
+    # Simulate a locked-down corporate PC where system TEMP/TMP cannot be written to:
+    # 1) explicit /temp <folder> succeeds for both /verify (embedded extraction) and /plan (PowerShell child process);
+    # 2) running WordGit.Setup.exe from the extracted ZIP folder falls back automatically without touching blocked TEMP.
+    $blockedSysTemp = Join-Path $workspace 'blocked-sys-temp'
+    [IO.File]::WriteAllText($blockedSysTemp, 'locked', [Text.Encoding]::ASCII)
+    $customSetupTemp = Join-Path $workspace 'custom-setup-temp'
+    $verifyCustomTemp = Invoke-SetupProbe ('/verify /temp "' + $customSetupTemp + '"') @{
+        TEMP = $blockedSysTemp; TMP = $blockedSysTemp; WORDGIT_TEMP = $null; WORDGIT_HOME = $blockedSysTemp
+    }
+    Assert-InstallTest ($verifyCustomTemp -match 'PASS') 'Setup /verify failed when TEMP was blocked and /temp was provided'
+    Assert-InstallTest (-not (Test-Path -LiteralPath $customSetupTemp) -or @(Get-ChildItem -LiteralPath $customSetupTemp -Force).Count -eq 0) 'Setup /temp left extracted payload behind'
+    $planWithBlockedTemp = Invoke-SetupProbe '/plan' @{
+        TEMP = $blockedSysTemp; TMP = $blockedSysTemp; WORDGIT_TEMP = $null; WORDGIT_HOME = $wordgitRoot
+    } | ConvertFrom-Json
+    Assert-InstallTest ($planWithBlockedTemp.Version -eq $identity.Version.ToString()) 'In-place ZIP Setup /plan failed when system TEMP was blocked'
+    $resolvedScriptTemp = Resolve-WordGitTempDirectory '' $app $PackageRoot
+    Assert-InstallTest (-not [string]::IsNullOrEmpty($resolvedScriptTemp) -and (Test-Path -LiteralPath $resolvedScriptTemp -PathType Container)) 'Resolve-WordGitTempDirectory did not return a writable directory'
     $env:WORDGIT_HOME = $wordgitRoot
     $env:APPDATA = Join-Path $workspace 'roaming'
     Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
@@ -240,7 +264,29 @@ try {
             $key = $base.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\WordGit')
             try { Assert-InstallTest ($key.GetValue('UninstallString') -match 'WordGit.Setup.exe.* /uninstall') 'Missing installed-app uninstaller' }
             finally { $key.Dispose() }
+            # Machine-wide copy of the COM classes (issue #6), exercised on a fixture key instead of HKLM:
+            # only a copy whose DLL lies in this account's app folder counts as ours.
+            $machineBase = $base.CreateSubKey('MachineFixture')
+            try {
+                $currentCodeBase = ([Uri]$installed).AbsoluteUri
+                Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'none') 'Empty machine registration was not reported as none'
+                Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() ([Uri](Join-Path $app 'WordGit.0.0.0.1.000000000000.dll')).AbsoluteUri
+                Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'stale') 'An outdated machine registration was not reported as stale'
+                Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() $currentCodeBase
+                Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'current') 'A matching machine registration was not reported as current'
+                Assert-InstallTest ($null -eq $machineBase.OpenSubKey("Software\Microsoft\Office\Word\Addins\$WordGitConnectProgId")) 'Machine registration enabled the Word add-in for every account'
+                foreach ($other in @((Join-Path $workspace 'other\WordGit\app\WordGit.dll'), ($app + '-copy\WordGit.dll'))) {
+                    Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() ([Uri]$other).AbsoluteUri
+                    Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'foreign') ('Another installation was treated as ours: ' + $other)
+                }
+                Remove-WordGitClasses $machineBase
+                Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'none') 'Machine COM classes remained after removal'
+                Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() $currentCodeBase
+            } finally { $machineBase.Dispose() }
             Remove-WordGitRegistration $base
+            $machineBase = $base.OpenSubKey('MachineFixture')
+            try { Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'stale') 'A machine registration left after uninstall was not reported as stale' }
+            finally { $machineBase.Dispose() }
             Assert-InstallTest ($null -eq $base.OpenSubKey('Software\Classes\WordGit.Connect')) 'COM registration remained after uninstall'
             Assert-InstallTest ($null -eq $base.OpenSubKey('Software\Microsoft\Office\Word\AddinsData\WordGit.Connect')) 'Word load-state entry remained after uninstall'
             Assert-InstallTest ($null -eq $base.OpenSubKey('Software\Kingsoft\Office\WPS\Addins\WordGit.Connect')) 'WPS registration remained after uninstall'

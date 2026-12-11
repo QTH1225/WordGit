@@ -2,6 +2,16 @@
 
 本页汇总 WordGit 各主要版本的更新条目。如需下载任意历史正式版或 Beta 预览版安装包，请前往 [下载与安装](/guide/installation) 选择对应版本一键下载。
 
+## v0.15.2
+
+- 项目侧栏「文档标签」升级为 OfficeTab 体验：单窗口收纳各类稿件与会话稿，支持状态胶囊、新建、拖拽排序、中键关闭、标签锁定与原地重命名
+- 「最近关闭」自动过滤临时会话与失效路径，无记录时自动隐藏
+- Windows 安装程序新增自定义「临时目录」（`/temp`、`WORDGIT_TEMP`）、系统版本检测与 ZIP 解压自动解除锁定（[#5](https://github.com/QTH1225/WordGit/issues/5)）
+- Windows 安装程序新增一键全局 COM 注册修复，解决部分电脑 Word 报 `mscoree.dll` 加载错误（[#6](https://github.com/QTH1225/WordGit/issues/6)）
+- 修复 Word 繁忙时 COM 调用偶发 `RPC_E_CALL_REJECTED` 报错的问题（[#7](https://github.com/QTH1225/WordGit/issues/7)）
+
+---
+
 ## v0.15.1
 
 - 升级时自动替换旧版后台内核，修复跨版本更新后设置页连接异常

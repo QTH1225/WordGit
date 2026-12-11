@@ -97,9 +97,28 @@ namespace WordGit
                 await QuietWord.Run(wordExe, build);
                 if (validate != null) validate();
                 if (review != null) await Task.Run(() => ServiceClient.Connect().RegisterMerge(resultPath, review));
-                var draft = Word.Open(resultPath, false);
-                opened = true;
-                if (review != null && showPane) ShowMergePane(draft);
+                if (context.Workspace != null && context.Workspace.IsVisible)
+                {
+                    context.Workspace.OpenDocumentInHost(resultPath, false);
+                    opened = true;
+                    if (review != null && showPane && context.Panes != null)
+                    {
+                        object activeWin = null;
+                        try
+                        {
+                            activeWin = (object)context.App.ActiveWindow;
+                            context.ShowPane(activeWin);
+                        }
+                        catch (Exception error) { AppPaths.LogError("open merge review pane: " + error); }
+                        finally { WordDocuments.Release(activeWin); }
+                    }
+                }
+                else
+                {
+                    var draft = Word.Open(resultPath, false);
+                    opened = true;
+                    if (review != null && showPane) ShowMergePane(draft);
+                }
             }
             finally
             {

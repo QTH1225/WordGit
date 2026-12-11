@@ -23,7 +23,12 @@ namespace WordGit
 
         internal static bool IsSessionFile(string path)
         {
-            return path.StartsWith(Sessions + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            if (String.IsNullOrEmpty(path)) return false;
+            var normalized = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+            if (normalized.StartsWith(Sessions + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                return true;
+            var activeSessions = Path.Combine(ServiceClient.Root, "sessions") + Path.DirectorySeparatorChar;
+            return normalized.StartsWith(activeSessions, StringComparison.OrdinalIgnoreCase);
         }
 
         public static int CleanSessions(int days) { return CleanSessions(Sessions, days); }

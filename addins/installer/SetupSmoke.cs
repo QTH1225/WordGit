@@ -140,8 +140,11 @@ namespace WordGitSetup
                             Application.DoEvents();
                             form.PerformLayout();
                             var directory = All(form).Single(control => control.Name == "dataDirectory");
+                            var tempBox = All(form).Single(control => control.Name == "tempDirectory");
                             if (!directory.Visible || directory.Text.Length == 0 || !directory.Parent.ClientRectangle.Contains(directory.Bounds))
                                 throw new Exception("Missing or clipped data directory field.");
+                            if (!tempBox.Visible || tempBox.Text.Length == 0 || !tempBox.Parent.ClientRectangle.Contains(tempBox.Bounds))
+                                throw new Exception("Missing or clipped temporary directory field.");
                             foreach (var control in All(form).Where(control => control is Button || control is Label))
                                 if (control.Visible && !control.Parent.ClientRectangle.Contains(control.Bounds))
                                     throw new Exception("Clipped setup control: " + control.Text);
@@ -159,12 +162,73 @@ namespace WordGitSetup
                         }
                     }
                     langPicker.SelectedIndex = 1;
+                    VerifyTempRelocationAndFallback(payload);
                     VerifySetupCancellation(payload, form);
                 }
-                Console.WriteLine("PASS: setup embedded payload, bilingual UI & disclaimer consent, cancellation before installation, default/minimum layouts.");
+                Console.WriteLine("PASS: setup embedded payload, configurable & fallback temp directory, bilingual UI & disclaimer consent, cancellation before installation, default/minimum layouts.");
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
+        }
+
+        private static void VerifyTempRelocationAndFallback(Payload payload)
+        {
+            var customBase = Path.Combine(Path.GetTempPath(), "WordGit-CustomTemp-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            var blockedPath = Path.Combine(customBase, "blocked-file-as-dir");
+            var previousRoot = payload.Root;
+            var oldTemp = Environment.GetEnvironmentVariable("TEMP");
+            var oldTmp = Environment.GetEnvironmentVariable("TMP");
+            var oldWgTemp = Environment.GetEnvironmentVariable("WORDGIT_TEMP");
+            var oldWgHome = Environment.GetEnvironmentVariable("WORDGIT_HOME");
+            try
+            {
+                Directory.CreateDirectory(customBase);
+                File.WriteAllText(blockedPath, "not-a-directory");
+
+                // 1. Rejects an unwritable temp directory cleanly while keeping current extracted root intact.
+                var rejected = false;
+                try { payload.UseTempDirectory(blockedPath, false); }
+                catch (InvalidOperationException) { rejected = true; }
+                if (!rejected || payload.Root != previousRoot || !File.Exists(Path.Combine(payload.Root, "install.ps1")))
+                    throw new Exception("Unwritable temp directory was not rejected cleanly.");
+
+                // 2. Relocates extracted payload to a user-chosen temp directory and removes the old temp extraction.
+                var relocatedTemp = Path.Combine(customBase, "user-selected-temp");
+                payload.UseTempDirectory(relocatedTemp, false);
+                if (!String.Equals(payload.TempBase, Path.GetFullPath(relocatedTemp), StringComparison.OrdinalIgnoreCase) ||
+                    !payload.Root.StartsWith(Path.GetFullPath(relocatedTemp) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    !File.Exists(Path.Combine(payload.Root, "bin", "WordGit.dll")) ||
+                    Directory.Exists(previousRoot))
+                    throw new Exception("Payload did not relocate cleanly to the user-selected temporary directory.");
+
+                // 3. Automatic fallback when system TEMP/TMP are unwritable.
+                var fallbackHome = Path.Combine(customBase, "fallback-home");
+                Environment.SetEnvironmentVariable("TEMP", blockedPath);
+                Environment.SetEnvironmentVariable("TMP", blockedPath);
+                Environment.SetEnvironmentVariable("WORDGIT_TEMP", null);
+                Environment.SetEnvironmentVariable("WORDGIT_HOME", fallbackHome);
+                string fallbackRoot;
+                using (var fallbackPayload = Payload.Extract(null, false, false))
+                {
+                    fallbackRoot = fallbackPayload.Root;
+                    var expectedBase = Path.GetFullPath(Path.Combine(fallbackHome, "temp"));
+                    if (!String.Equals(fallbackPayload.TempBase, expectedBase, StringComparison.OrdinalIgnoreCase) ||
+                        !File.Exists(Path.Combine(fallbackRoot, "install.ps1")))
+                        throw new Exception("Payload.Extract did not fall back when system TEMP was unwritable.");
+                }
+                if (Directory.Exists(fallbackRoot))
+                    throw new Exception("Fallback payload extraction folder was not cleaned up on Dispose.");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TEMP", oldTemp);
+                Environment.SetEnvironmentVariable("TMP", oldTmp);
+                Environment.SetEnvironmentVariable("WORDGIT_TEMP", oldWgTemp);
+                Environment.SetEnvironmentVariable("WORDGIT_HOME", oldWgHome);
+                // Move payload back to normal system temp before caller disposes customBase.
+                if (Directory.Exists(oldTemp)) payload.UseTempDirectory(oldTemp, false);
+                try { if (Directory.Exists(customBase)) Directory.Delete(customBase, true); } catch { }
+            }
         }
     }
 }

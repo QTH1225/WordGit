@@ -55,7 +55,7 @@ const zhNav: DefaultTheme.NavItem[] = [
     ],
   },
   {
-    text: 'v0.15.1',
+    text: 'v0.15.2',
     items: [
       { text: '版本更新日志（Changelog）', link: '/reference/changelog' },
       { text: '下载历史与预发布包（Releases）', link: '/guide/installation' },
@@ -170,7 +170,7 @@ const enNav: DefaultTheme.NavItem[] = [
     ],
   },
   {
-    text: 'v0.15.1',
+    text: 'v0.15.2',
     items: [
       { text: 'Changelog', link: '/en/reference/changelog' },
       { text: 'Release History & Pre-releases', link: '/en/guide/installation' },
