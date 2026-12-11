@@ -1,8 +1,11 @@
 import { defineConfig, type DefaultTheme } from 'vitepress'
+import { buildSeoHead, enrichPageData, resolveSiteUrl, writeRobotsTxt } from './seo'
 
 const GITHUB = 'https://github.com/QTH1225/WordGit'
-const pagesUrl = process.env.WORDGIT_PAGES_URL
-const base = pagesUrl ? `${new URL(pagesUrl).pathname.replace(/\/+$/, '')}/` : '/WordGit/'
+const DEFAULT_SITE_URL = 'https://wordgit.cn'
+const pagesUrl = process.env.WORDGIT_PAGES_URL || DEFAULT_SITE_URL
+const base = `${new URL(pagesUrl).pathname.replace(/\/+$/, '')}/`
+const siteUrl = resolveSiteUrl(pagesUrl, base)
 
 // ---------------------------------------------------------------------------
 // 简体中文（根语言）
@@ -240,16 +243,35 @@ export default defineConfig({
   cleanUrls: true,
   lastUpdated: true,
 
+  sitemap: {
+    hostname: siteUrl,
+  },
+
   head: [
     ['link', { rel: 'icon', href: `${base}favicon.ico` }],
+    ['link', { rel: 'apple-touch-icon', href: `${base}logo-mark.png` }],
     ['meta', { name: 'theme-color', content: '#09090b' }],
+    ['meta', { name: 'application-name', content: 'WordGit' }],
   ],
+
+  transformPageData(pageData, ctx) {
+    enrichPageData(pageData, ctx)
+  },
+
+  transformHead(ctx) {
+    return buildSeoHead(ctx, siteUrl)
+  },
+
+  buildEnd(siteConfig) {
+    writeRobotsTxt(siteConfig, siteUrl)
+  },
 
   locales: {
     root: {
       label: '简体中文',
       lang: 'zh-CN',
       title: 'WordGit',
+      titleTemplate: ':title | WordGit 文档版本管理',
       description: '为 Microsoft Word 与 WPS 文字打造的本地 Git 版本管理、AI 提交摘要与返稿修订合并插件',
       themeConfig: {
         nav: zhNav,
@@ -302,6 +324,7 @@ export default defineConfig({
       lang: 'en-US',
       link: '/en/',
       title: 'WordGit',
+      titleTemplate: ':title | WordGit for Word & WPS',
       description:
         'Local Git version control, AI commit summaries and reviewer-feedback merging for Microsoft Word and WPS Writer',
       themeConfig: {

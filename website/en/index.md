@@ -1,5 +1,8 @@
 ---
 layout: home
+title: 'WordGit — Native Git Version Control, AI Summaries & Review Merge for Word and WPS'
+titleTemplate: false
+description: 'WordGit brings native, no-CLI Git version control to Microsoft Word and WPS Writer: commit snapshots, compare branches, generate AI commit summaries, merge reviewer tracked changes, manage OfficeTab-style document tabs, and sync over GitHub, Gitee, or self-hosted Git.'
 
 hero:
   name: WordGit
