@@ -100,7 +100,9 @@ pub fn apply_ribbon_language(root: &Path, language: &str) {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .and_then(|config| config["home"].as_str().map(PathBuf::from));
-        if home.as_deref().map(wordgit_core::fsutil::full_path) != Some(wordgit_core::fsutil::full_path(root)) {
+        if !home.as_deref().is_some_and(|h| {
+            wordgit_core::fsutil::same_path(&wordgit_core::fsutil::full_path(h), &wordgit_core::fsutil::full_path(root))
+        }) {
             continue;
         }
         let Ok(wanted) = std::fs::read(folder.join(format!("ribbon.{language}.xml"))) else { continue };
@@ -219,17 +221,21 @@ pub fn enable_autostart(executable: &Path) -> Result<String> {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let launcher = executable.with_file_name("wordgit-launcher.exe");
         if !launcher.is_file() {
             return Err(Error::invalid(t!("install.launcherMissing")));
         }
         let value = format!("\"{}\"", launcher.display());
-        let status = std::process::Command::new("reg")
+        let output = std::process::Command::new("reg")
             .args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WordGit", "/t", "REG_SZ", "/d"])
             .arg(&value)
             .arg("/f")
-            .status()?;
-        if !status.success() {
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        if !output.status.success() {
             return Err(Error::invalid(t!("install.registryFailed")));
         }
         Ok(t!("install.autostartAddedWindows"))
@@ -259,8 +265,14 @@ pub fn disable_autostart() -> Result<()> {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = std::process::Command::new("reg")
             .args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WordGit", "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status();
     }
     Ok(())

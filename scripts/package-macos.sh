@@ -78,8 +78,8 @@ echo ""
 if command -v xattr >/dev/null 2>&1; then
     xattr -dr com.apple.quarantine "$package_dir" 2>/dev/null || true
 fi
-"$package_dir/install.sh" "$@"
-status=$?
+status=0
+"$package_dir/install.sh" "$@" || status=$?
 echo ""
 if [ "$status" -eq 0 ]; then
     echo "安装完成！请完全退出并重新打开 WPS Office。"
@@ -99,8 +99,8 @@ echo "=========================================="
 echo "  WordGit for macOS (WPS 文字) 卸载程序"
 echo "=========================================="
 echo ""
-"$package_dir/uninstall.sh" "$@"
-status=$?
+status=0
+"$package_dir/uninstall.sh" "$@" || status=$?
 echo ""
 printf "按回车键关闭窗口..."
 read -r _

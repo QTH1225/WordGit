@@ -114,9 +114,10 @@ $realBefore = Get-TestDataHashes $realRepositories
 # Use a short temporary path so Windows PowerShell can read and remove nested Git objects.
 $workspaceParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $workspace = Join-Path $workspaceParent ('wg-it-' + [Guid]::NewGuid().ToString('N').Substring(0,12))
-$wordgitRoot = Join-Path $workspace 'user\WordGit'
+$specialAccount = "Binshuai Liu [1]#2 & ('A')`$%20"
+$wordgitRoot = Join-Path (Join-Path $workspace $specialAccount) 'WordGit'
 $app = Join-Path $wordgitRoot 'app'
-$dataRoot = Join-Path $workspace 'configured-storage'
+$dataRoot = Join-Path $workspace "storage [1]#2 & ('B')%20"
 $repositories = Join-Path $dataRoot 'repositories'
 $sessions = Join-Path $wordgitRoot 'sessions'
 $config = Join-Path $wordgitRoot 'data-directory.json'
@@ -161,7 +162,7 @@ try {
     # 2) running WordGit.Setup.exe from the extracted ZIP folder falls back automatically without touching blocked TEMP.
     $blockedSysTemp = Join-Path $workspace 'blocked-sys-temp'
     [IO.File]::WriteAllText($blockedSysTemp, 'locked', [Text.Encoding]::ASCII)
-    $customSetupTemp = Join-Path $workspace 'custom-setup-temp'
+    $customSetupTemp = Join-Path $workspace "temp [1]#2 & ('A')%20"
     $verifyCustomTemp = Invoke-SetupProbe ('/verify /temp "' + $customSetupTemp + '"') @{
         TEMP = $blockedSysTemp; TMP = $blockedSysTemp; WORDGIT_TEMP = $null; WORDGIT_HOME = $blockedSysTemp
     }
@@ -174,7 +175,7 @@ try {
     $resolvedScriptTemp = Resolve-WordGitTempDirectory '' $app $PackageRoot
     Assert-InstallTest (-not [string]::IsNullOrEmpty($resolvedScriptTemp) -and (Test-Path -LiteralPath $resolvedScriptTemp -PathType Container)) 'Resolve-WordGitTempDirectory did not return a writable directory'
     $env:WORDGIT_HOME = $wordgitRoot
-    $env:APPDATA = Join-Path $workspace 'roaming'
+    $env:APPDATA = Join-Path (Join-Path $workspace $specialAccount) 'roaming'
     Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
     $kernelPath = Join-Path $app 'wordgit.exe'
     $previous = if ($PreviousPackageRoot) { [IO.Path]::GetFullPath($PreviousPackageRoot) } else { $PackageRoot }
@@ -208,6 +209,49 @@ try {
     }
 
     $installed = Install-WordGitFiles $app $PackageRoot $identity (Join-Path $PackageRoot 'WordGit.Setup.exe')
+    $expectedCodeBase = ([Reflection.AssemblyName]::GetAssemblyName($installed)).CodeBase
+    Assert-InstallTest ((ConvertTo-WordGitCodeBase $installed) -eq $expectedCodeBase) 'ConvertTo-WordGitCodeBase diverged from .NET AssemblyName.CodeBase'
+    Assert-InstallTest ((ConvertFrom-WordGitCodeBase $expectedCodeBase $app) -eq [IO.Path]::GetFullPath($installed)) 'ConvertFrom-WordGitCodeBase corrupted special characters (# or literal %20)'
+    $uncSample = '\\corp-fs\profiles\Binshuai Liu #1\WordGit\app\WordGit.dll'
+    Assert-InstallTest ((ConvertFrom-WordGitCodeBase (ConvertTo-WordGitCodeBase $uncSample)) -eq $uncSample) 'UNC CodeBase round-trip failed'
+    $legacySpaceApp = Join-Path $workspace 'Binshuai Liu\WordGit\app'
+    $legacySpaceDll = Join-Path $legacySpaceApp 'WordGit.0.15.2.0.000000000000.dll'
+    $legacyEscapedCodeBase = ([Uri]$legacySpaceDll).AbsoluteUri
+    Assert-InstallTest ($legacyEscapedCodeBase -match 'Binshuai%20Liu' -and (Test-WordGitOwnedCodeBase $legacyEscapedCodeBase $legacySpaceApp)) 'Legacy v0.15.2 %20-encoded CodeBase was not recognised as owned during upgrade'
+    # Real out-of-process Win32 COM activation (issue #9): mscoree.dll must load WordGit.Connect from
+    # a path containing spaces, quotes, brackets, '#', '&', parentheses, '$' and literal '%20'.
+    $probeClsid = '{' + [Guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+    $probeKeyPath = "Software\Classes\CLSID\$probeClsid"
+    $probeView = if ([Environment]::Is64BitProcess) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Registry32 }
+    $probeHive = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $probeView)
+    try {
+        $probeServer = $probeHive.CreateSubKey("$probeKeyPath\InprocServer32")
+        try {
+            $probeServer.SetValue('', 'mscoree.dll')
+            $probeServer.SetValue('ThreadingModel', 'Both')
+            $probeServer.SetValue('Class', $WordGitConnectProgId)
+            $probeServer.SetValue('Assembly', $identity.FullName)
+            $probeServer.SetValue('RuntimeVersion', 'v4.0.30319')
+            $probeServer.SetValue('CodeBase', (ConvertTo-WordGitCodeBase $installed))
+        } finally { $probeServer.Dispose() }
+        $comProbeScript = "`$ErrorActionPreference = 'Stop'; `$t = [Type]::GetTypeFromCLSID([Guid]'$probeClsid', `$true); `$o = [Activator]::CreateInstance(`$t); if (`$null -eq `$o) { throw 'null COM object' }; Write-Output 'COM_OK'"
+        $encodedProbe = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($comProbeScript))
+        $comStart = New-Object Diagnostics.ProcessStartInfo((Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'), "-NoProfile -NonInteractive -EncodedCommand $encodedProbe")
+        $comStart.UseShellExecute = $false
+        $comStart.CreateNoWindow = $true
+        $comStart.RedirectStandardOutput = $true
+        $comStart.RedirectStandardError = $true
+        $comProc = [Diagnostics.Process]::Start($comStart)
+        try {
+            $comOut = $comProc.StandardOutput.ReadToEnd()
+            $comErr = $comProc.StandardError.ReadToEnd()
+            $comProc.WaitForExit()
+            Assert-InstallTest ($comProc.ExitCode -eq 0 -and $comOut -match 'COM_OK') ("mscoree.dll COM activation failed on special-character path: " + $comErr + $comOut)
+        } finally { $comProc.Dispose() }
+    } finally {
+        $probeHive.DeleteSubKeyTree($probeKeyPath, $false)
+        $probeHive.Dispose()
+    }
     # Verify installer language selection persists to settings.json (preserving existing keys) and selects the matching WPS ribbon.
     $testSettingsFile = Join-Path $wordgitRoot 'settings.json'
     [IO.File]::WriteAllText($testSettingsFile, '{"theme":"dark","language":"zh-CN"}', [Text.UTF8Encoding]::new($false))
@@ -240,8 +284,8 @@ try {
             Set-WordGitRegistryValue $base $wpsListPath $WordGitConnectProgId ''
             $legacy = $base.CreateSubKey("Software\Kingsoft\Office\WPS\Addins\$WordGitConnectProgId")
             try { $legacy.SetValue('LoadBehavior', 3, [Microsoft.Win32.RegistryValueKind]::DWord) } finally { $legacy.Dispose() }
-            Register-WordGitPlugin $base $previousIdentity.FullName $previousIdentity.Version.ToString() ([Uri]$first).AbsoluteUri
-            Register-WordGitPlugin $base $identity.FullName $identity.Version.ToString() ([Uri]$installed).AbsoluteUri
+            Register-WordGitPlugin $base $previousIdentity.FullName $previousIdentity.Version.ToString() (ConvertTo-WordGitCodeBase $first)
+            Register-WordGitPlugin $base $identity.FullName $identity.Version.ToString() (ConvertTo-WordGitCodeBase $installed)
             Register-WordGitProgram $base $app $identity.Version.ToString()
             Set-WordGitRegistryValue $base $WordGitStartupKey 'WordGit' ('"' + (Join-Path $app 'wordgit.exe') + '" serve')
             [void](Register-WordGitKernel $base $app)
@@ -252,7 +296,7 @@ try {
             } finally { $key.Dispose() }
             $key = $base.OpenSubKey('Software\Classes\CLSID\{C5707F76-F46F-4A11-800B-18E7D98377D3}\InprocServer32')
             try {
-                Assert-InstallTest ($key.GetValue('CodeBase') -eq ([Uri]$installed).AbsoluteUri -and $key.GetValue('ThreadingModel') -eq 'Both') 'Invalid COM registration'
+                Assert-InstallTest ($key.GetValue('CodeBase') -eq (ConvertTo-WordGitCodeBase $installed) -and $key.GetValue('ThreadingModel') -eq 'Both') 'Invalid COM registration'
             } finally { $key.Dispose() }
             $key = $base.OpenSubKey('Software\Microsoft\Office\Word\Addins\WordGit.Connect')
             try { Assert-InstallTest ($key.GetValue('LoadBehavior') -eq 3) 'Word add-in is not enabled' }
@@ -268,15 +312,15 @@ try {
             # only a copy whose DLL lies in this account's app folder counts as ours.
             $machineBase = $base.CreateSubKey('MachineFixture')
             try {
-                $currentCodeBase = ([Uri]$installed).AbsoluteUri
+                $currentCodeBase = ConvertTo-WordGitCodeBase $installed
                 Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'none') 'Empty machine registration was not reported as none'
-                Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() ([Uri](Join-Path $app 'WordGit.0.0.0.1.000000000000.dll')).AbsoluteUri
+                Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() (ConvertTo-WordGitCodeBase (Join-Path $app 'WordGit.0.0.0.1.000000000000.dll'))
                 Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'stale') 'An outdated machine registration was not reported as stale'
                 Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() $currentCodeBase
                 Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'current') 'A matching machine registration was not reported as current'
                 Assert-InstallTest ($null -eq $machineBase.OpenSubKey("Software\Microsoft\Office\Word\Addins\$WordGitConnectProgId")) 'Machine registration enabled the Word add-in for every account'
                 foreach ($other in @((Join-Path $workspace 'other\WordGit\app\WordGit.dll'), ($app + '-copy\WordGit.dll'))) {
-                    Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() ([Uri]$other).AbsoluteUri
+                    Register-WordGitClasses $machineBase $identity.FullName $identity.Version.ToString() (ConvertTo-WordGitCodeBase $other)
                     Assert-InstallTest ((Get-WordGitMachineState $machineBase $base $app) -eq 'foreign') ('Another installation was treated as ours: ' + $other)
                 }
                 Remove-WordGitClasses $machineBase
@@ -319,6 +363,35 @@ try {
     $service = $null
     $uninstallHistoryBefore = Get-TestDataHashes $repositories
     $uninstallSessionsBefore = Get-TestDataHashes $sessions
+    # Verify `wordgit.exe uninstall` removes the WPS add-in cleanly and emits zero stderr even when
+    # the CurrentVersion\Run entry is absent (issue #9). Use an isolated USERPROFILE/APPDATA so a
+    # developer machine's real HKCU Run key is preserved if present.
+    $realRunKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
+    $savedRealRun = $null
+    try {
+        if ($realRunKey) { $savedRealRun = $realRunKey.GetValue('WordGit', $null) }
+        if ($realRunKey -and $null -ne $savedRealRun) { $realRunKey.DeleteValue('WordGit', $false) }
+        $uninstInfo = New-Object Diagnostics.ProcessStartInfo($kernelPath, 'uninstall')
+        $uninstInfo.UseShellExecute = $false
+        $uninstInfo.CreateNoWindow = $true
+        $uninstInfo.RedirectStandardOutput = $true
+        $uninstInfo.RedirectStandardError = $true
+        $uninstInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $uninstInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
+        $uninstProc = [Diagnostics.Process]::Start($uninstInfo)
+        try {
+            $uninstOut = $uninstProc.StandardOutput.ReadToEnd()
+            $uninstErr = $uninstProc.StandardError.ReadToEnd()
+            $uninstProc.WaitForExit()
+            Assert-InstallTest ($uninstProc.ExitCode -eq 0 -and [string]::IsNullOrWhiteSpace($uninstErr)) ("wordgit.exe uninstall emitted unexpected error output: " + $uninstErr + $uninstOut)
+        } finally { $uninstProc.Dispose() }
+    } finally {
+        if ($realRunKey) {
+            try {
+                if ($null -ne $savedRealRun) { $realRunKey.SetValue('WordGit', $savedRealRun, [Microsoft.Win32.RegistryValueKind]::String) }
+            } finally { $realRunKey.Dispose() }
+        }
+    }
     Remove-WordGitFiles $app
     Assert-InstallTest (-not(Test-Path -LiteralPath $installed)) 'Uninstall left the installed plugin'
     Assert-InstallTest (-not(Test-Path -LiteralPath $app)) 'Uninstall left an empty app folder'
