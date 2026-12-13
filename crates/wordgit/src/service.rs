@@ -388,6 +388,43 @@ pub fn write_service_file(path: &Path, port: u16, token: &str) -> std::io::Resul
     std::fs::rename(&temporary, path)
 }
 
+const MAX_PING_RESPONSE_BYTES: u64 = 4096;
+
+fn extract_ping_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let pattern = format!("\"{key}\"");
+    let mut rest = text;
+    while let Some(pos) = rest.find(&pattern) {
+        let after_key = rest[pos + pattern.len()..].trim_start();
+        if let Some(after_colon) = after_key.strip_prefix(':') {
+            let after_colon = after_colon.trim_start();
+            if let Some(value_rest) = after_colon.strip_prefix('"') {
+                let end = value_rest.find('"')?;
+                let value = &value_rest[..end];
+                if !value.contains('\\') && value.len() <= 64 {
+                    return Some(value);
+                }
+            }
+        }
+        rest = &rest[pos + pattern.len()..];
+    }
+    None
+}
+
+fn parse_ping_version(response: &str) -> Option<String> {
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .or_else(|| response.split_once("\n\n").map(|(_, b)| b))
+        .unwrap_or(response);
+    if extract_ping_field(body, "service") != Some("wordgit") {
+        return None;
+    }
+    let version = extract_ping_field(body, "version")
+        .filter(|v| v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+        .unwrap_or_default();
+    Some(version.to_owned())
+}
+
 /// Returns the version reported by a WordGit service answering on `port` (`Some("")` if a legacy
 /// response carries `"service":"wordgit"` without a `"version"` string), or `None` if nothing or
 /// another program answers.
@@ -405,18 +442,8 @@ pub fn running_service_version(port: u16) -> Option<String> {
         return None;
     }
     let mut response = String::new();
-    let _ = stream.read_to_string(&mut response);
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, b)| b)
-        .or_else(|| response.split_once("\n\n").map(|(_, b)| b))
-        .unwrap_or(&response);
-    if let Ok(parsed) = serde_json::from_str::<Value>(body.trim()) {
-        if parsed["service"].as_str() == Some("wordgit") {
-            return Some(parsed["version"].as_str().unwrap_or_default().to_owned());
-        }
-    }
-    response.contains("\"service\":\"wordgit\"").then(String::new)
+    let _ = (&mut stream).take(MAX_PING_RESPONSE_BYTES).read_to_string(&mut response);
+    parse_ping_version(&response)
 }
 
 fn parse_semver_triplet(version: &str) -> Option<(u64, u64, u64)> {
@@ -463,5 +490,17 @@ mod tests {
         assert!(!version_older("0.15.0", "0.15.0"));
         assert!(!version_older("0.16.0", "0.15.0"));
         assert!(version_older("0.15.0-beta.1", "0.15.1"));
+    }
+
+    #[test]
+    fn parses_bounded_ping_responses() {
+        let standard = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"api\":1,\"ok\":true,\"service\":\"wordgit\",\"version\":\"0.15.2\"}";
+        assert_eq!(parse_ping_version(standard).as_deref(), Some("0.15.2"));
+        let spaced = "HTTP/1.1 200 OK\n\n{ \"service\" : \"wordgit\" , \"version\" : \"0.15.3-beta.1\" }";
+        assert_eq!(parse_ping_version(spaced).as_deref(), Some("0.15.3-beta.1"));
+        let legacy = "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"service\":\"wordgit\"}";
+        assert_eq!(parse_ping_version(legacy).as_deref(), Some(""));
+        let other = "HTTP/1.1 200 OK\r\nX-Note: \"service\":\"wordgit\"\r\n\r\n{\"service\":\"other\",\"version\":\"1.0.0\"}";
+        assert_eq!(parse_ping_version(other), None);
     }
 }
