@@ -168,6 +168,33 @@ async function run() {
     assert.equal(ribbon.GetImage({Id: "WordGitHistory"}), "images/graph.svg");
     assert.equal(ribbon.WordGit.ribbonButtons.WordGitSettings.action, "settings");
     assert.equal(ribbon.GetImage({Id: "WordGitSettings"}), "images/settings.svg");
+
+    // Verify WordOpenXML Flat OPC package namespace validation (CodeQL URL check hardening).
+    const snapshotFiles = new Map();
+    const coreCtx = {
+        URL,
+        location: {href: "file:///addin/index.html", search: ""},
+        navigator: {platform: "Linux x86_64"},
+        wps: {FileSystem: {
+            Exists: p => snapshotFiles.has(p),
+            WriteFile: (p, v) => snapshotFiles.set(p, v)
+        }},
+        WordGit: {T: key => key}
+    };
+    coreCtx.window = coreCtx;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/core.js"), "utf8"), coreCtx);
+    const validOpc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<?mso-application progid="Word.Document"?>\n' +
+        '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><pkg:part/></pkg:package>';
+    coreCtx.WordGit.writeComparisonSnapshot({WordOpenXML: validOpc}, "/tmp/snap.xml");
+    assert.equal(snapshotFiles.get("/tmp/snap.xml"), validOpc);
+    for (const invalidOpc of [
+        "",
+        "<doc>http://schemas.microsoft.com/office/2006/xmlPackage</doc>",
+        '<pkg:package xmlns:pkg="http://schemas.microsoft.com.evil.example/office/2006/xmlPackage"></pkg:package>',
+        '<pkg:package xmlns:pkg="http://evil.example/?u=http://schemas.microsoft.com/office/2006/xmlPackage"></pkg:package>'
+    ]) {
+        assert.throws(() => coreCtx.WordGit.writeComparisonSnapshot({WordOpenXML: invalidOpc}, "/tmp/bad.xml"), /document\.snapshotUnsupported/);
+    }
     console.log("PASS: WPS stable/Beta ordering, kernel Beta setting and its migration, downloads, later and ignore choices, higher releases and manual checks");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

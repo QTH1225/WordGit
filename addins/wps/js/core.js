@@ -436,10 +436,29 @@
         return String(files.ReadFile(path));
     };
 
+    function isWordOpenXmlPackage(xml) {
+        var head = String(xml || "").slice(0, 4096);
+        var tagMatch = /<(?:[A-Za-z0-9_.-]+:)?package\b([^>]*)>/.exec(head);
+        if (!tagMatch) return false;
+        var attrPattern = /\bxmlns(?::[A-Za-z0-9_.-]+)?\s*=\s*["']([^"']+)["']/g;
+        var UrlCtor = global.URL || URL;
+        var attr;
+        while ((attr = attrPattern.exec(tagMatch[1])) !== null) {
+            try {
+                var parsed = new UrlCtor(attr[1]);
+                if (parsed.protocol === "http:" && parsed.host === "schemas.microsoft.com" &&
+                    parsed.pathname === "/office/2006/xmlPackage" && !parsed.search && !parsed.hash) {
+                    return true;
+                }
+            } catch (e) { /* try next attribute */ }
+        }
+        return false;
+    }
+
     WG.writeComparisonSnapshot = function (doc, path) {
         var xml;
         try { xml = String(doc.WordOpenXML || ""); } catch (e) { xml = ""; }
-        if (!xml || !xml.includes("http://schemas.microsoft.com/office/2006/xmlPackage")) {
+        if (!isWordOpenXmlPackage(xml)) {
             throw new Error(WG.T("document.snapshotUnsupported"));
         }
         var files = fs();
