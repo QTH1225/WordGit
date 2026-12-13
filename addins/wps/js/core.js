@@ -22,9 +22,9 @@
     };
 
     WG.baseUrl = function () {
-        var href = decodeURI(location.href.split("?")[0].split("#")[0]);
+        var href = String(location.href || "").split("?")[0].split("#")[0];
         var folder = href.substring(0, href.lastIndexOf("/") + 1);
-        // Pages under ui/ resolve against the add-in root.
+        // Pages under ui/ resolve against the add-in root; keep valid URL percent-encoding intact.
         return folder.replace(/ui\/$/, "");
     };
 
@@ -459,9 +459,20 @@
         try { if (fs().Exists(path)) fs().Remove(path); } catch (e) { /* the service cleans old sessions */ }
     };
 
+    function decodeFileUrlPath(url) {
+        var clean = String(url || "").split("?")[0].split("#")[0];
+        if (/^file:\/\/\//i.test(clean)) clean = clean.substring(7);
+        else if (/^file:\/\/[^/]/i.test(clean)) clean = clean.substring(5); // UNC file://server/share/...
+        else clean = clean.replace(/^file:\/\//i, "");
+        var decoded = clean.split("/").map(function (part) {
+            try { return decodeURIComponent(part); } catch (e) { return part; }
+        }).join("/");
+        if (/^\/[A-Za-z]:\//.test(decoded)) decoded = decoded.substring(1); // file:///C:/... on Windows
+        return decoded;
+    }
+
     function addinFolder() {
-        var href = decodeURI(location.href.split("?")[0].split("#")[0]).replace(/^file:\/\//, "");
-        if (/^\/[A-Za-z]:\//.test(href)) href = href.substring(1); // file:///C:/... on Windows
+        var href = decodeFileUrlPath(location.href);
         var folder = href.substring(0, href.lastIndexOf("/"));
         return folder.replace(/\/ui$/, "");
     }

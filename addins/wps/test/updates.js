@@ -168,6 +168,39 @@ async function run() {
     assert.equal(ribbon.GetImage({Id: "WordGitHistory"}), "images/graph.svg");
     assert.equal(ribbon.WordGit.ribbonButtons.WordGitSettings.action, "settings");
     assert.equal(ribbon.GetImage({Id: "WordGitSettings"}), "images/settings.svg");
+
+    // Verify WPS file:// URL decoding in core.js across spaces, '#', literal '%20', brackets, quotes,
+    // URI-reserved delimiters, UNC shares, Unix paths and CJK usernames.
+    function loadCoreWithHref(href) {
+        const ctx = {
+            location: {href, search: href.includes("?") ? href.slice(href.indexOf("?")).split("#")[0] : ""},
+            navigator: {platform: "Win32"},
+            WordGit: {T: key => key}
+        };
+        ctx.window = ctx;
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/core.js"), "utf8"), ctx);
+        return ctx.WordGit;
+    }
+    const trickyWinHref = "file:///C:/Users/Binshuai%20Liu%20%231%20%5BLab%5D%20'A'%20&%20%2520%3B%2B%E5%BC%A0%E4%B8%89/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2/ui/pane.html?key=k1#top";
+    const coreWin = loadCoreWithHref(trickyWinHref);
+    assert.equal(
+        coreWin.addinFolder(),
+        "C:/Users/Binshuai Liu #1 [Lab] 'A' & %20;+张三/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2"
+    );
+    assert.equal(
+        coreWin.baseUrl(),
+        "file:///C:/Users/Binshuai%20Liu%20%231%20%5BLab%5D%20'A'%20&%20%2520%3B%2B%E5%BC%A0%E4%B8%89/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2/"
+    );
+    const trickyMacHref = "file:///Users/Alice%20%231%20%3F/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/wps/jsaddons/WordGit_0.15.2/index.html";
+    assert.equal(
+        loadCoreWithHref(trickyMacHref).addinFolder(),
+        "/Users/Alice #1 ?/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/wps/jsaddons/WordGit_0.15.2"
+    );
+    const trickyUncHref = "file://corp-fs/profiles/Binshuai%20Liu%20%231/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2/ui/settings.html?key=1";
+    assert.equal(
+        loadCoreWithHref(trickyUncHref).addinFolder(),
+        "//corp-fs/profiles/Binshuai Liu #1/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2"
+    );
     console.log("PASS: WPS stable/Beta ordering, kernel Beta setting and its migration, downloads, later and ignore choices, higher releases and manual checks");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
