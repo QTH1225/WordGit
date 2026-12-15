@@ -79,6 +79,33 @@ namespace WordGit
             return handle;
         }
 
+        private object CreateTopTabsCtp(object window)
+        {
+            foreach (var blankTitle in new[] { " ", "\u00A0" })
+            {
+                try { return factory.CreateCTP(TopTabsPane.ProgId, blankTitle, window); }
+                catch (ArgumentException) { }
+                catch (COMException) { }
+            }
+            return factory.CreateCTP(TopTabsPane.ProgId, UiText.WorkspaceTopTabsTitle, window);
+        }
+
+        private static void EnsureTopTabsHeight(dynamic native, TopTabsPane control)
+        {
+            var font = control == null ? null : control.Font;
+            var targetHeight = TopTabsPane.RecommendedDockHeight(font);
+            try { if ((int)native.Height < targetHeight) native.Height = targetHeight; }
+            catch (Exception) { }
+            if (control == null) return;
+            var desiredClient = TopTabsPane.DesiredClientHeight(font);
+            if (control.Height > 0 && control.Height < desiredClient)
+            {
+                var adjusted = Math.Min(140, targetHeight + (desiredClient - control.Height));
+                try { native.Height = adjusted; }
+                catch (Exception) { }
+            }
+        }
+
         internal int ShowTopTabs(object window, Action<TopTabsPane> bind)
         {
             Prune();
@@ -86,13 +113,14 @@ namespace WordGit
             object topPane;
             if (!topTabPanes.TryGetValue(handle, out topPane))
             {
-                topPane = factory.CreateCTP(TopTabsPane.ProgId, UiText.WorkspaceTopTabsTitle, window);
+                topPane = CreateTopTabsCtp(window);
                 try
                 {
                     dynamic native = topPane;
                     try { native.Visible = false; } catch (COMException) { }
                     PinDock(topPane, DockTop);
-                    try { native.Height = TopTabsPane.RecommendedDockHeight(null); } catch (Exception) { }
+                    var initialControl = native.ContentControl as TopTabsPane;
+                    try { native.Height = TopTabsPane.RecommendedDockHeight(initialControl == null ? null : initialControl.Font); } catch (Exception) { }
                     topTabPanes.Add(handle, topPane);
                 }
                 catch
@@ -103,9 +131,10 @@ namespace WordGit
                 }
             }
             dynamic target = topPane;
-            bind((TopTabsPane)target.ContentControl);
+            var control = (TopTabsPane)target.ContentControl;
+            bind(control);
             ShowDocked(topPane, DockTop);
-            try { target.Height = TopTabsPane.RecommendedDockHeight(null); } catch (Exception) { }
+            EnsureTopTabsHeight(target, control);
             return handle;
         }
 

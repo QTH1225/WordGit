@@ -1023,7 +1023,7 @@ namespace WordGit
                         if (factory.Workspace.DockPosition != 2 || factory.Workspace.DockPositionRestrict != 1 ||
                             factory.Pane.DockPosition != 0 || factory.Pane.DockPositionRestrict != 1 ||
                             factory.TopTabs == null || factory.TopTabs.DockPosition != 1 || factory.TopTabs.DockPositionRestrict != 1 ||
-                            factory.TopTabs.Height < 60)
+                            factory.TopTabs.Height < 74 || !String.IsNullOrWhiteSpace(factory.LastTopTabsTitle))
                             throw new InvalidOperationException("Live dock swap or TopTabsPane top docking failed");
                     }
                     finally
@@ -2917,6 +2917,7 @@ namespace WordGit
         internal PaneTestNative Pane;
         internal PaneTestNative Workspace;
         internal PaneTestNative TopTabs;
+        internal string LastTopTabsTitle;
         internal int Creates;
         internal PaneTestFactory(Form host) { this.host = host; }
         public object CreateCTP(string controlId, string title, object window)
@@ -2930,6 +2931,7 @@ namespace WordGit
             }
             if (controlId == TopTabsPane.ProgId)
             {
+                LastTopTabsTitle = title;
                 TopTabs = new PaneTestNative(new TopTabsPane(), 1);
                 host.Controls.Add((Control)TopTabs.ContentControl);
                 return TopTabs;

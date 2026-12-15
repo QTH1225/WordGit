@@ -171,9 +171,17 @@ namespace WordGit
             DialogLayout.UseCrispText(this);
         }
 
+        internal static int DesiredClientHeight(Font font)
+        {
+            var f = font ?? DialogLayout.UiFont;
+            return Math.Max(36, f.Height * 2 + 4);
+        }
+
         internal static int RecommendedDockHeight(Font font)
         {
-            return Math.Max(60, DialogLayout.ScaleWidth(62, font ?? DialogLayout.UiFont));
+            var f = font ?? DialogLayout.UiFont;
+            var ratio = Math.Max(1.0, f.Height / 15.0);
+            return Math.Max(74, (int)Math.Round(76 * ratio));
         }
 
         internal WorkspaceTab[] OpenTabItems { get { return openTabs.ToArray(); } }
@@ -215,9 +223,9 @@ namespace WordGit
             if (activeFont != null) activeFont.Dispose();
             badgeFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.SizeInPoints - 1.3f), FontStyle.Regular, GraphicsUnit.Point);
             activeFont = new Font(Font, FontStyle.Bold);
-            var btnHeight = Math.Max(24, Font.Height + 8);
+            var btnHeight = Math.Max(28, Font.Height + 12);
             foreach (var button in new[] { scrollLeft, scrollRight, newDoc, openDoc, recentBtn })
-                button.MinimumSize = new Size(button == scrollLeft || button == scrollRight ? 22 : 0, btnHeight);
+                button.MinimumSize = new Size(button == scrollLeft || button == scrollRight ? 24 : 0, btnHeight);
             RecalculateLayout();
         }
 
@@ -294,9 +302,9 @@ namespace WordGit
         private void RecalculateLayout()
         {
             tabRects.Clear();
-            var stripHeight = Math.Max(26, strip.ClientSize.Height > 0 ? strip.ClientSize.Height : (Font.Height + 14));
+            var stripHeight = Math.Max(34, strip.ClientSize.Height > 0 ? strip.ClientSize.Height : DesiredClientHeight(Font));
             var tabTop = 3;
-            var tabHeight = Math.Max(22, stripHeight - tabTop - 1);
+            var tabHeight = Math.Max(28, stripHeight - tabTop - 1);
             var minWidth = DialogLayout.ScaleWidth(112, Font);
             var maxWidth = DialogLayout.ScaleWidth(236, Font);
             var x = 4;
