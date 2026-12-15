@@ -91,6 +91,9 @@ namespace WordGit
         private readonly ComboBox themePicker = new ThemedComboBox { Name = "settingsTheme", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly CheckBox autoOpenWorkspace = new CheckBox { Name = "autoOpenWorkspace", AutoSize = true, Margin = new Padding(0, 4, 0, 2) };
         private readonly CheckBox autoOpenHistory = new CheckBox { Name = "autoOpenHistory", AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
+        private readonly ComboBox workspaceDockPicker = new ThemedComboBox { Name = "workspaceDock", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly ComboBox historyDockPicker = new ThemedComboBox { Name = "historyDock", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly ComboBox tabsPositionPicker = new ThemedComboBox { Name = "tabsPosition", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly ComboBox recentClosedLimit = new ThemedComboBox { Name = "recentClosedLimit", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly TextBox authorName = new TextBox { Name = "authorName", Dock = DockStyle.Top, MaxLength = 120 };
         private readonly TextBox authorEmail = new TextBox { Name = "authorEmail", Dock = DockStyle.Top, MaxLength = 200 };
@@ -685,6 +688,29 @@ namespace WordGit
             autoOpenHistory.Checked = current.AutoOpenHistory;
             Add(layout, autoOpenHistory);
             Add(layout, Note(UiText.SettingsStartupPanesNote));
+
+            Add(layout, Field(UiText.SettingsWorkspaceDock));
+            workspaceDockPicker.AccessibleName = UiText.SettingsWorkspaceDock;
+            workspaceDockPicker.Items.Add(new Choice("left", UiText.SettingsDockLeftDefault));
+            workspaceDockPicker.Items.Add(new Choice("right", UiText.SettingsDockRight));
+            workspaceDockPicker.SelectedIndex = Math.Max(0, IndexOf(workspaceDockPicker, AppSettings.NormalizeDock(current.WorkspaceDock, "left")));
+            Add(layout, workspaceDockPicker);
+
+            Add(layout, Field(UiText.SettingsHistoryDock));
+            historyDockPicker.AccessibleName = UiText.SettingsHistoryDock;
+            historyDockPicker.Items.Add(new Choice("right", UiText.SettingsDockRightDefault));
+            historyDockPicker.Items.Add(new Choice("left", UiText.SettingsDockLeft));
+            historyDockPicker.SelectedIndex = Math.Max(0, IndexOf(historyDockPicker, AppSettings.NormalizeDock(current.HistoryDock, "right")));
+            Add(layout, historyDockPicker);
+
+            Add(layout, Field(UiText.SettingsTabsPosition));
+            tabsPositionPicker.AccessibleName = UiText.SettingsTabsPosition;
+            tabsPositionPicker.Items.Add(new Choice("sidebar", UiText.SettingsTabsSidebar));
+            tabsPositionPicker.Items.Add(new Choice("top", UiText.SettingsTabsTop));
+            tabsPositionPicker.SelectedIndex = Math.Max(0, IndexOf(tabsPositionPicker, AppSettings.NormalizeTabsPosition(current.TabsPosition)));
+            Add(layout, tabsPositionPicker);
+            Add(layout, Note(UiText.SettingsPaneLayoutNote));
+
             Add(layout, Field(UiText.SettingsRecentClosedLimit));
             recentClosedLimit.AccessibleName = UiText.SettingsRecentClosedLimit;
             PopulateRecentClosedChoices();
@@ -1458,6 +1484,9 @@ namespace WordGit
             finally { applyingThemeSelection = false; }
             autoOpenWorkspace.Checked = current.AutoOpenWorkspace;
             autoOpenHistory.Checked = current.AutoOpenHistory;
+            workspaceDockPicker.SelectedIndex = Math.Max(0, IndexOf(workspaceDockPicker, AppSettings.NormalizeDock(current.WorkspaceDock, "left")));
+            historyDockPicker.SelectedIndex = Math.Max(0, IndexOf(historyDockPicker, AppSettings.NormalizeDock(current.HistoryDock, "right")));
+            tabsPositionPicker.SelectedIndex = Math.Max(0, IndexOf(tabsPositionPicker, AppSettings.NormalizeTabsPosition(current.TabsPosition)));
             PopulateRecentClosedChoices();
             authorName.Text = current.AuthorName ?? "";
             authorEmail.Text = current.AuthorEmail ?? "";
@@ -1547,6 +1576,9 @@ namespace WordGit
             var aiLanguage = aiLanguagePicker.SelectedItem as Choice;
             var minutes = reminderMinutes.SelectedItem as Choice;
             var recentClosed = recentClosedLimit.SelectedItem as Choice;
+            var workspaceDock = workspaceDockPicker.SelectedItem as Choice;
+            var historyDock = historyDockPicker.SelectedItem as Choice;
+            var tabsPosition = tabsPositionPicker.SelectedItem as Choice;
             var ai = ServiceClient.Args(
                 "baseUrl", url,
                 "model", model,
@@ -1557,7 +1589,12 @@ namespace WordGit
             if (key.Length != 0) ai["apiKey"] = key;
             var reminder = ServiceClient.Args("enabled", reminderEnabled.Checked);
             if (minutes != null) reminder["minutes"] = Int32.Parse(minutes.Value, System.Globalization.CultureInfo.InvariantCulture);
-            var panes = ServiceClient.Args("autoOpenWorkspace", autoOpenWorkspace.Checked, "autoOpenHistory", autoOpenHistory.Checked);
+            var panes = ServiceClient.Args(
+                "autoOpenWorkspace", autoOpenWorkspace.Checked,
+                "autoOpenHistory", autoOpenHistory.Checked,
+                "workspaceDock", workspaceDock == null ? "left" : workspaceDock.Value,
+                "historyDock", historyDock == null ? "right" : historyDock.Value,
+                "tabsPosition", tabsPosition == null ? "sidebar" : tabsPosition.Value);
             if (recentClosed != null) panes["recentClosedLimit"] = Int32.Parse(recentClosed.Value, System.Globalization.CultureInfo.InvariantCulture);
             return ServiceClient.Args(
                 "language", language == null ? "auto" : language.Value,

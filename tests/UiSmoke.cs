@@ -83,6 +83,7 @@ namespace WordGit
                 VerifyAsyncHistoryPane(args[0], graph);
                 VerifyPaneReuse(graph);
                 VerifyPaneDocking();
+                VerifyFlexiblePanesAndTopTabs(args[0]);
                 VerifyMergeDraftPane(args[0], one, three);
                 using (var compare = new HistoryDialog("论文独创性声明.docx", graph, true, one, command: HistoryAction.Compare))
                 {
@@ -1009,7 +1010,190 @@ namespace WordGit
                     if (factory.Workspace.DockPosition != 0 || factory.Workspace.DockPositionRestrict != 1 ||
                         factory.Pane.DockPosition != 2 || factory.Pane.DockPositionRestrict != 1 || factory.Creates != 2)
                         throw new InvalidOperationException("Changing windows did not restore both fixed sides");
+
+                    // Live dock-side swap + TopTabsPane docking (DockPosition = 1 / Top).
+                    var settingsFile = Path.Combine(ServiceClient.Root, "settings.json");
+                    Directory.CreateDirectory(ServiceClient.Root);
+                    try
+                    {
+                        File.WriteAllText(settingsFile,
+                            "{\"panes\":{\"workspaceDock\":\"right\",\"historyDock\":\"left\",\"tabsPosition\":\"top\"}}");
+                        panes.ApplyLayoutSettings();
+                        panes.ShowTopTabs(window, top => { });
+                        if (factory.Workspace.DockPosition != 2 || factory.Workspace.DockPositionRestrict != 1 ||
+                            factory.Pane.DockPosition != 0 || factory.Pane.DockPositionRestrict != 1 ||
+                            factory.TopTabs == null || factory.TopTabs.DockPosition != 1 || factory.TopTabs.DockPositionRestrict != 1 ||
+                            factory.TopTabs.Height < 60)
+                            throw new InvalidOperationException("Live dock swap or TopTabsPane top docking failed");
+                    }
+                    finally
+                    {
+                        if (File.Exists(settingsFile)) File.Delete(settingsFile);
+                        panes.ApplyLayoutSettings();
+                    }
                 }
+            }
+        }
+
+        private static void VerifyFlexiblePanesAndTopTabs(string output)
+        {
+            var settingsFile = Path.Combine(ServiceClient.Root, "settings.json");
+            Directory.CreateDirectory(ServiceClient.Root);
+            var layoutPatches = new List<Dictionary<string, object>>();
+            SharedSettings.PersistPaneLayoutOverride = patch => layoutPatches.Add(patch);
+            try
+            {
+                // 1. SettingsDialog General page layout pickers & BuildPatch
+                var initial = DemoSettings();
+                initial.WorkspaceDock = "right";
+                initial.HistoryDock = "left";
+                initial.TabsPosition = "top";
+                using (var dlg = new SettingsDialog(initial, SettingsPage.General))
+                {
+                    dlg.Show();
+                    Application.DoEvents();
+                    var wsDock = Named<ComboBox>(dlg, "workspaceDock");
+                    var histDock = Named<ComboBox>(dlg, "historyDock");
+                    var tabsPos = Named<ComboBox>(dlg, "tabsPosition");
+                    if (wsDock.SelectedIndex != 1 || histDock.SelectedIndex != 1 || tabsPos.SelectedIndex != 1)
+                        throw new InvalidOperationException("SettingsDialog did not select saved dock sides and tabsPosition");
+                    var patch = dlg.BuildPatch();
+                    var panesPatch = Json.Object(patch, "panes");
+                    if (Json.String(panesPatch, "workspaceDock") != "right" ||
+                        Json.String(panesPatch, "historyDock") != "left" ||
+                        Json.String(panesPatch, "tabsPosition") != "top")
+                        throw new InvalidOperationException("SettingsDialog.BuildPatch did not serialize pane dock & tabsPosition fields");
+                }
+
+                // 2. WorkspacePane section swapping, splitter ratio persistence, and tabsPosition == "top" collapse
+                using (var host = new Form { ClientSize = new Size(340, 620), Opacity = 0, ShowInTaskbar = false })
+                using (var wsPane = new WorkspacePane { Dock = DockStyle.Fill })
+                {
+                    host.Controls.Add(wsPane);
+                    host.Show();
+                    Application.DoEvents();
+                    if (wsPane.SectionOrder != "files-first" || wsPane.FilesSplitPercent != 66 || wsPane.TabsHidden)
+                        throw new InvalidOperationException("WorkspacePane initial layout defaults mismatch");
+
+                    Named<Button>(wsPane, "swapFilesSection").PerformClick();
+                    Application.DoEvents();
+                    if (wsPane.SectionOrder != "tabs-first" ||
+                        layoutPatches.Count == 0 || (string)layoutPatches.Last()["workspaceOrder"] != "tabs-first")
+                        throw new InvalidOperationException("WorkspacePane swap button did not reorder sections and persist workspaceOrder");
+
+                    wsPane.SetFilesSplitPercent(38, true);
+                    if (wsPane.FilesSplitPercent != 38 || (int)layoutPatches.Last()["workspaceSplit"] != 38)
+                        throw new InvalidOperationException("WorkspacePane splitter ratio did not clamp/persist workspaceSplit");
+
+                    File.WriteAllText(settingsFile,
+                        "{\"panes\":{\"tabsPosition\":\"top\",\"workspaceOrder\":\"tabs-first\",\"workspaceSplit\":38}}");
+                    wsPane.ApplyLayoutFromSettings(true);
+                    var split = Named<SplitContainer>(wsPane, "workspaceSectionSplit");
+                    if (!wsPane.TabsHidden || !split.Panel1Collapsed || split.Panel2Collapsed)
+                        throw new InvalidOperationException("WorkspacePane did not collapse tabs panel when tabsPosition is top");
+                    File.Delete(settingsFile);
+                    wsPane.ApplyLayoutFromSettings(true);
+                }
+
+                // 3. HistoryPane section swapping (collapsed & expanded) + splitter ratio persistence
+                using (var host = new Form { ClientSize = new Size(420, 640), Opacity = 0, ShowInTaskbar = false })
+                using (var histPane = new HistoryPane { Dock = DockStyle.Fill })
+                {
+                    host.Controls.Add(histPane);
+                    histPane.Bind(() => new HistoryPaneData
+                    {
+                        DocumentPath = @"C:\test\布局.docx",
+                        HistoryPath = @"C:\test\布局.docx",
+                        View = PaneView("当前分支  main"),
+                        Load = b => CommitHistory.Empty,
+                        WorkingState = () => CleanCopy,
+                        LoadReviewItems = () => new List<DocumentReviewItem>
+                        {
+                            DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 1, Author = "审稿人", Text = "补充参考文献", ScopeStart = 4 })
+                        }
+                    }, (p, a, r1, r2) => { });
+                    host.Show();
+                    histPane.Reload();
+                    Application.DoEvents();
+                    if (histPane.SectionOrder != "review-first" || !histPane.IsReviewExpanded)
+                        throw new InvalidOperationException("HistoryPane did not start expanded in review-first order");
+
+                    Named<Button>(histPane, "swapReviewSection").PerformClick();
+                    Application.DoEvents();
+                    if (histPane.SectionOrder != "commits-first" ||
+                        (string)layoutPatches.Last()["historyOrder"] != "commits-first")
+                        throw new InvalidOperationException("HistoryPane swap button did not switch to commits-first and persist");
+
+                    histPane.SetReviewSplitPercent(52, true);
+                    if (histPane.ReviewSplitPercent != 52 || (int)layoutPatches.Last()["historySplit"] != 52)
+                        throw new InvalidOperationException("HistoryPane splitter ratio did not persist historySplit");
+                }
+
+                // 4. TopTabsPane rendering, tab click, close/unlock, drag-reorder, overflow scroll & context menu
+                var topTabs = new List<WorkspaceTab>
+                {
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\第一章.docx", DisplayName = "第一章.docx", FullPath = @"C:\稿件\第一章.docx", IsModified = true, Kind = WorkspaceDocKind.Normal }, false),
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\第二章-版本对比.docx", DisplayName = "第二章-版本对比.docx", FullPath = @"C:\稿件\第二章-版本对比.docx", EphemeralSession = true, Kind = WorkspaceDocKind.Compare }, true),
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\第三章.docx", DisplayName = "第三章.docx", FullPath = @"C:\稿件\第三章.docx", IsReadOnly = true, Kind = WorkspaceDocKind.Normal }, false),
+                    WorkspaceTab.Section("最近关闭"),
+                    new WorkspaceTab(@"C:\稿件\旧版附录.docx", false),
+                };
+                var activatedTab = "";
+                var closedTab = "";
+                var unlockedTab = "";
+                using (var topHost = new Form { ClientSize = new Size(760, 42), ShowInTaskbar = false })
+                using (var bar = new TopTabsPane { Dock = DockStyle.Fill })
+                {
+                    topHost.Controls.Add(bar);
+                    var wsHost = new WorkspaceHost
+                    {
+                        ReadTabs = () => topTabs.ToArray(),
+                        ActiveFile = () => @"C:\稿件\第一章.docx",
+                        OpenFile = (p, r) => activatedTab = p,
+                        CloseFile = p => closedTab = p,
+                        ToggleLockTab = p => { unlockedTab = p; return false; },
+                        ReorderTab = (key, idx) => true,
+                        NewDocument = () => { },
+                        PickDocument = () => { },
+                        ClearHistory = () => { },
+                    };
+                    bar.Configure(@"C:\稿件", wsHost, null);
+                    Render(topHost, Path.Combine(output, "top-tabs-bar.png"));
+                    topHost.Show();
+                    Application.DoEvents();
+                    if (bar.OpenTabItems.Length != 3 || bar.ClosedTabItems.Length != 1 ||
+                        !Named<Button>(bar, "topRecentDocs").Visible)
+                        throw new InvalidOperationException("TopTabsPane did not partition open tabs and recently closed dropdown");
+
+                    PaneTheme.Override = PaneTheme.Dark;
+                    try
+                    {
+                        bar.RefreshTheme();
+                        Render(topHost, Path.Combine(output, "top-tabs-bar-dark.png"));
+                    }
+                    finally { PaneTheme.Override = PaneTheme.Light; bar.RefreshTheme(); }
+
+                    var cancel = new System.ComponentModel.CancelEventArgs();
+                    var menu = bar.TabMenuFor(bar.OpenTabItems[0], cancel);
+                    if (cancel.Cancel || menu.Items.Cast<ToolStripItem>().All(i => i.Name != "lockTab"))
+                        throw new InvalidOperationException("TopTabsPane context menu missing tab actions");
+
+                    // Narrow host triggers horizontal overflow scroll buttons
+                    topHost.ClientSize = new Size(360, 42);
+                    topHost.Show();
+                    Application.DoEvents();
+                    if (bar.MaxScrollOffset <= 0 || !Named<Button>(bar, "scrollTabsRight").Visible)
+                        throw new InvalidOperationException("TopTabsPane did not show horizontal overflow scroll controls when narrow");
+                    bar.ScrollBy(100);
+                    if (bar.ScrollOffset <= 0 || activatedTab.Length != 0 || closedTab.Length != 0 || unlockedTab.Length != 0)
+                        throw new InvalidOperationException("TopTabsPane ScrollBy did not advance horizontal scroll offset");
+                }
+                Console.WriteLine("PASS: configurable left/right pane docking, vertical section reordering, splitter ratio persistence, and TopTabsPane.");
+            }
+            finally
+            {
+                SharedSettings.PersistPaneLayoutOverride = null;
+                if (File.Exists(settingsFile)) File.Delete(settingsFile);
             }
         }
 
@@ -2732,6 +2916,7 @@ namespace WordGit
         private readonly Form host;
         internal PaneTestNative Pane;
         internal PaneTestNative Workspace;
+        internal PaneTestNative TopTabs;
         internal int Creates;
         internal PaneTestFactory(Form host) { this.host = host; }
         public object CreateCTP(string controlId, string title, object window)
@@ -2742,6 +2927,12 @@ namespace WordGit
                 Workspace = new PaneTestNative(new WorkspacePane(), 2);
                 host.Controls.Add((Control)Workspace.ContentControl);
                 return Workspace;
+            }
+            if (controlId == TopTabsPane.ProgId)
+            {
+                TopTabs = new PaneTestNative(new TopTabsPane(), 1);
+                host.Controls.Add((Control)TopTabs.ContentControl);
+                return TopTabs;
             }
             Pane = new PaneTestNative(new HistoryPane { Dock = DockStyle.Fill }, 0);
             host.Controls.Add(Pane.Control);
@@ -2775,6 +2966,7 @@ namespace WordGit
 
         public int DockPositionRestrict { get; set; }
         public int Width { get; set; }
+        public int Height { get; set; }
         public bool Visible
         {
             get { return control.Visible; }

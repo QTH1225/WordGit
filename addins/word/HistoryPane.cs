@@ -83,7 +83,11 @@ namespace WordGit
         private readonly TableLayoutPanel remoteCard;
         private readonly TableLayoutPanel remoteHeaderRow;
         private readonly TableLayoutPanel remoteSyncRow;
+        private readonly Panel reviewSection = new Panel { Name = "reviewSection", Dock = DockStyle.Fill, Margin = new Padding(0) };
         private readonly TableLayoutPanel reviewToggleBar;
+        private readonly TableLayoutPanel commitsHeader;
+        private readonly Button reviewSwapButton = new Button { Name = "swapReviewSection", Text = "⇅", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        private readonly Button commitsSwapButton = new Button { Name = "swapCommitsSection", Text = "⇅", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly TableLayoutPanel commentLayout;
         private readonly Panel commentsFrame;
         private readonly Panel graphFrame;
@@ -116,8 +120,12 @@ namespace WordGit
         private bool reviewExpanded;
         private bool adjustingSplitter;
         private bool splitterDragging;
-        private bool reviewSplitterUserSet;
-        private int lastReviewHeight;
+        private string historyOrder = "review-first";
+        private int historySplit = AppSettings.DefaultHistorySplit;
+        private bool draggingSectionHeader;
+        private bool draggedSectionIsReview;
+        private bool suppressReviewClickAfterDrag;
+        private Point headerDragStartScreen;
         private readonly ThemedComboBox reviewFilter = new ThemedComboBox { Name = "reviewFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed,
             Width = 72, AccessibleName = UiText.PaneReviewFilter, Visible = false };
         private readonly ListBox comments = new ListBox
@@ -334,11 +342,12 @@ namespace WordGit
             reviewToggleBar = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 4, RowCount = 1,
+                ColumnCount = 5, RowCount = 1,
                 Padding = new Padding(10, 4, 10, 4), Margin = new Padding(0), Cursor = Cursors.Hand
             };
             reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             reviewToggleBar.Paint += (sender, args) =>
@@ -360,28 +369,43 @@ namespace WordGit
             reviewFilter.Margin = new Padding(4, 0, 0, 0);
             reviewFilter.DrawItem += (sender, args) => PaintComboItem(reviewFilter, args);
             reviewFilter.SelectedIndexChanged += (sender, args) => { if (!updating) FilterReviewItems(); };
+            StyleCompactButton(reviewSwapButton);
+            reviewSwapButton.Padding = new Padding(4, 0, 4, 0);
+            reviewSwapButton.Margin = new Padding(4, 0, 0, 0);
+            reviewSwapButton.AccessibleName = UiText.PaneSwapSectionsTip;
+            reviewSwapButton.Click += (sender, args) => SwapSections();
             EventHandler toggleReview = (sender, args) => ToggleReviewExpanded();
             reviewToggleBar.Click += toggleReview;
             reviewChevron.Click += toggleReview;
             commentsTitle.Click += toggleReview;
             reviewExpandHint.Click += toggleReview;
+            AttachHeaderDrag(reviewToggleBar, true);
+            AttachHeaderDrag(reviewChevron, true);
+            AttachHeaderDrag(commentsTitle, true);
+            AttachHeaderDrag(reviewExpandHint, true);
             reviewToggleBar.Controls.Add(reviewChevron, 0, 0);
             reviewToggleBar.Controls.Add(commentsTitle, 1, 0);
             reviewToggleBar.Controls.Add(reviewExpandHint, 2, 0);
             reviewToggleBar.Controls.Add(reviewFilter, 3, 0);
+            reviewToggleBar.Controls.Add(reviewSwapButton, 4, 0);
 
-            // ---- Split body: Panel1 = collapsible review items, Panel2 = commit graph ----
+            // ---- Split body: collapsible review items & commit graph (reorderable) ----
             bodySplit.Size = new Size(Size.Width, 420);
+            bodySplit.Paint += PaintBodySplitter;
             bodySplit.Resize += (sender, args) => AdjustSplitter();
             bodySplit.MouseDown += (sender, args) => { splitterDragging = true; };
-            bodySplit.MouseUp += (sender, args) => { splitterDragging = false; };
+            bodySplit.MouseUp += (sender, args) =>
+            {
+                if (splitterDragging)
+                {
+                    splitterDragging = false;
+                    PersistCurrentSplitterRatio();
+                }
+            };
             bodySplit.SplitterMoved += (sender, args) =>
             {
-                if (splitterDragging && !adjustingSplitter && !bodySplit.Panel1Collapsed && bodySplit.Height > 0)
-                {
-                    lastReviewHeight = bodySplit.SplitterDistance;
-                    reviewSplitterUserSet = true;
-                }
+                if (splitterDragging && !adjustingSplitter && !bodySplit.Panel1Collapsed && !bodySplit.Panel2Collapsed && bodySplit.Height > 0)
+                    UpdateSplitterRatioFromDistance();
             };
 
             commentLayout = new TableLayoutPanel
@@ -431,9 +455,10 @@ namespace WordGit
             reviewActions.Controls.Add(rejectRevision, 1, 0);
             reviewActions.Controls.Add(reviewStatus, 2, 0);
             commentLayout.Controls.Add(reviewActions, 0, 1);
-            bodySplit.Panel1.Controls.Add(commentLayout);
+            reviewSection.Controls.Add(commentLayout);
+            bodySplit.Panel1.Controls.Add(reviewSection);
 
-            // ---- Commit history area (Panel2) ----
+            // ---- Commit history area (Panel2 by default) ----
             commitLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
@@ -446,21 +471,31 @@ namespace WordGit
             commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var commitsHeader = new TableLayoutPanel
+            commitsHeader = new TableLayoutPanel
             {
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0)
+                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0)
             };
             commitsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            commitsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             commitsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             commitsHeading.Font = boldFont;
             commitsHeading.Height = Font.Height + 8;
             commitsHeading.Margin = new Padding(0, 0, 6, 0);
+            commitsHeading.Cursor = Cursors.SizeNS;
             filter.Margin = new Padding(0);
             filter.DrawItem += (sender, args) => PaintComboItem(filter, args);
             filter.SelectedIndexChanged += (sender, args) => { if (!updating && data != null) LoadGraph(null); };
+            StyleCompactButton(commitsSwapButton);
+            commitsSwapButton.Padding = new Padding(4, 0, 4, 0);
+            commitsSwapButton.Margin = new Padding(4, 0, 0, 0);
+            commitsSwapButton.AccessibleName = UiText.PaneSwapSectionsTip;
+            commitsSwapButton.Click += (sender, args) => SwapSections();
+            AttachHeaderDrag(commitsHeader, false);
+            AttachHeaderDrag(commitsHeading, false);
             commitsHeader.Controls.Add(commitsHeading, 0, 0);
             commitsHeader.Controls.Add(filter, 1, 0);
+            commitsHeader.Controls.Add(commitsSwapButton, 2, 0);
             commitLayout.Controls.Add(commitsHeader, 0, 0);
 
             commitSearchBar = new TableLayoutPanel
@@ -581,6 +616,7 @@ namespace WordGit
             content.Controls.Add(bodySplit);
             content.Controls.Add(reviewToggleBar);
             content.Controls.Add(topPanel);
+            ApplyLayoutFromSettings(false);
 
             workingTimer.Tick += (sender, args) =>
             {
@@ -611,6 +647,9 @@ namespace WordGit
             hints.SetToolTip(preview, UiText.PanePreviewTip);
             hints.SetToolTip(compare, UiText.PaneCompareTip);
             hints.SetToolTip(reviewToggleBar, UiText.PaneReviewToggleTip);
+            hints.SetToolTip(reviewSwapButton, UiText.PaneSwapSectionsTip);
+            hints.SetToolTip(commitsSwapButton, UiText.PaneSwapSectionsTip);
+            hints.SetToolTip(commitsHeading, UiText.PaneSwapSectionsTip);
 
             loadingFrame.ReviewHeight = () => 0;
             loadingFrame.FooterHeight = () => 0;
@@ -657,6 +696,7 @@ namespace WordGit
             bodySplit.BackColor = theme.Splitter;
             bodySplit.Panel1.BackColor = theme.Canvas;
             bodySplit.Panel2.BackColor = theme.Canvas;
+            reviewSection.BackColor = theme.Canvas;
             commentLayout.BackColor = theme.Canvas;
             commitLayout.BackColor = theme.Canvas;
             commitSearchBar.BackColor = theme.Canvas;
@@ -692,7 +732,7 @@ namespace WordGit
 
             PaneTheme.ApplyButtonColors(commit, theme, true);
             PaneTheme.ApplyButtonColors(emptyFirstCommit, theme, true);
-            foreach (var button in new[] { refresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare })
+            foreach (var button in new[] { refresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare, reviewSwapButton, commitsSwapButton })
                 PaneTheme.ApplyButtonColors(button, theme, false);
 
             PaneTheme.ApplyMenuTheme(commitMenu, theme);
@@ -787,7 +827,7 @@ namespace WordGit
             var rowHeight = 3 * Font.Height + 21;
             graph.RowTemplate.Height = rowHeight;
             foreach (DataGridViewRow row in graph.Rows) row.Height = rowHeight;
-            foreach (var button in new[] { refresh, linkRemote, acceptRevision, rejectRevision })
+            foreach (var button in new[] { refresh, linkRemote, acceptRevision, rejectRevision, reviewSwapButton, commitsSwapButton })
                 button.MinimumSize = new Size(0, compactHeight);
             emptyFirstCommit.MinimumSize = new Size(0, primaryHeight);
             foreach (var button in new[] { commit, compareLatest, importReview, fetchRemote, pullRemote, pushRemote, preview, compare })
@@ -979,6 +1019,11 @@ namespace WordGit
 
         private void ToggleReviewExpanded()
         {
+            if (suppressReviewClickAfterDrag)
+            {
+                suppressReviewClickAfterDrag = false;
+                return;
+            }
             reviewUserExpanded = !reviewExpanded;
             SetReviewExpanded(!reviewExpanded);
         }
@@ -1021,6 +1066,67 @@ namespace WordGit
             }
         }
 
+        internal string SectionOrder { get { return historyOrder; } }
+        internal int ReviewSplitPercent { get { return historySplit; } }
+        internal bool IsReviewExpanded { get { return reviewExpanded; } }
+
+        internal void ApplyLayoutFromSettings(bool force = true)
+        {
+            string nextOrder;
+            int nextSplit;
+            SharedSettings.ReadHistoryLayout(out nextOrder, out nextSplit);
+            var changed = force || nextOrder != historyOrder || nextSplit != historySplit;
+            historyOrder = nextOrder;
+            historySplit = nextSplit;
+            if (!changed) return;
+            MountSections();
+        }
+
+        internal void SwapSections()
+        {
+            historyOrder = historyOrder == "commits-first" ? "review-first" : "commits-first";
+            MountSections();
+            SharedSettings.SavePaneLayout(historyOrder: historyOrder);
+        }
+
+        internal void SetReviewSplitPercent(int percent, bool persist = true)
+        {
+            historySplit = AppSettings.ClampPaneSplit(percent, AppSettings.DefaultHistorySplit);
+            if (reviewExpanded) AdjustSplitter();
+            if (persist) SharedSettings.SavePaneLayout(historySplit: historySplit);
+        }
+
+        private void AttachHeaderDrag(Control surface, bool isReview)
+        {
+            surface.MouseDown += (sender, args) =>
+            {
+                if (args.Button != MouseButtons.Left) return;
+                draggingSectionHeader = true;
+                draggedSectionIsReview = isReview;
+                suppressReviewClickAfterDrag = false;
+                headerDragStartScreen = Control.MousePosition;
+            };
+            surface.MouseMove += (sender, args) =>
+            {
+                if (!draggingSectionHeader) return;
+                if ((Control.MouseButtons & MouseButtons.Left) == 0)
+                {
+                    draggingSectionHeader = false;
+                    return;
+                }
+                var deltaY = Control.MousePosition.Y - headerDragStartScreen.Y;
+                var isTop = (draggedSectionIsReview && historyOrder == "review-first") ||
+                            (!draggedSectionIsReview && historyOrder == "commits-first");
+                if ((isTop && deltaY >= 22) || (!isTop && deltaY <= -22))
+                {
+                    if (draggedSectionIsReview) suppressReviewClickAfterDrag = true;
+                    headerDragStartScreen = Control.MousePosition;
+                    SwapSections();
+                }
+            };
+            surface.MouseUp += (sender, args) => { draggingSectionHeader = false; };
+        }
+
         private void SetReviewExpanded(bool expanded)
         {
             reviewExpanded = expanded;
@@ -1030,34 +1136,129 @@ namespace WordGit
                 (data != null && data.PendingMerge);
             commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
             reviewChevron.Invalidate();
-            if (bodySplit.Panel1Collapsed == expanded)
+            MountSections();
+        }
+
+        private void MountSections()
+        {
+            if (content == null || bodySplit == null || topPanel == null || reviewToggleBar == null) return;
+            content.SuspendLayout();
+            bodySplit.SuspendLayout();
+            reviewSection.SuspendLayout();
+            try
             {
-                bodySplit.Panel1Collapsed = !expanded;
-                if (expanded) AdjustSplitter();
+                var first = historyOrder == "commits-first" ? (Control)commitLayout : reviewSection;
+                var second = historyOrder == "commits-first" ? (Control)reviewSection : commitLayout;
+                if (bodySplit.Panel1.Controls.Count != 1 || !ReferenceEquals(bodySplit.Panel1.Controls[0], first) ||
+                    bodySplit.Panel2.Controls.Count != 1 || !ReferenceEquals(bodySplit.Panel2.Controls[0], second))
+                {
+                    bodySplit.Panel1.Controls.Clear();
+                    bodySplit.Panel2.Controls.Clear();
+                    bodySplit.Panel1.Controls.Add(first);
+                    bodySplit.Panel2.Controls.Add(second);
+                }
+
+                if (reviewExpanded)
+                {
+                    if (!ReferenceEquals(reviewToggleBar.Parent, reviewSection))
+                    {
+                        if (reviewToggleBar.Parent != null) reviewToggleBar.Parent.Controls.Remove(reviewToggleBar);
+                        reviewSection.Controls.Add(reviewToggleBar);
+                    }
+                    reviewToggleBar.Dock = DockStyle.Top;
+                    reviewSection.Controls.SetChildIndex(commentLayout, 0);
+                    reviewSection.Controls.SetChildIndex(reviewToggleBar, 1);
+
+                    content.Controls.SetChildIndex(bodySplit, 0);
+                    content.Controls.SetChildIndex(topPanel, content.Controls.Count - 1);
+
+                    bodySplit.Panel1Collapsed = false;
+                    bodySplit.Panel2Collapsed = false;
+                }
+                else
+                {
+                    if (!ReferenceEquals(reviewToggleBar.Parent, content))
+                    {
+                        if (reviewToggleBar.Parent != null) reviewToggleBar.Parent.Controls.Remove(reviewToggleBar);
+                        content.Controls.Add(reviewToggleBar);
+                    }
+                    reviewToggleBar.Dock = historyOrder == "commits-first" ? DockStyle.Bottom : DockStyle.Top;
+                    content.Controls.SetChildIndex(bodySplit, 0);
+                    content.Controls.SetChildIndex(reviewToggleBar, 1);
+                    content.Controls.SetChildIndex(topPanel, content.Controls.Count - 1);
+
+                    if (historyOrder == "commits-first")
+                    {
+                        bodySplit.Panel1Collapsed = false;
+                        bodySplit.Panel2Collapsed = true;
+                    }
+                    else
+                    {
+                        bodySplit.Panel2Collapsed = false;
+                        bodySplit.Panel1Collapsed = true;
+                    }
+                }
             }
+            finally
+            {
+                reviewSection.ResumeLayout(true);
+                bodySplit.ResumeLayout(true);
+                content.ResumeLayout(true);
+            }
+            if (reviewExpanded) AdjustSplitter();
+        }
+
+        private void PaintBodySplitter(object sender, PaintEventArgs args)
+        {
+            if (bodySplit.Panel1Collapsed || bodySplit.Panel2Collapsed) return;
+            var rect = bodySplit.SplitterRectangle;
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+            var gripWidth = Math.Min(32, Math.Max(16, rect.Width / 6));
+            var y = rect.Y + rect.Height / 2;
+            var x = rect.X + (rect.Width - gripWidth) / 2;
+            using (var pen = new Pen(theme.Border, 1.4f))
+                args.Graphics.DrawLine(pen, x, y, x + gripWidth, y);
+        }
+
+        private void UpdateSplitterRatioFromDistance()
+        {
+            if (bodySplit.Panel1Collapsed || bodySplit.Panel2Collapsed) return;
+            var usable = bodySplit.Height - bodySplit.SplitterWidth;
+            if (usable <= 40) return;
+            var topPct = (int)Math.Round(bodySplit.SplitterDistance * 100.0 / usable);
+            var reviewPct = historyOrder == "commits-first" ? (100 - topPct) : topPct;
+            historySplit = AppSettings.ClampPaneSplit(reviewPct, AppSettings.DefaultHistorySplit);
+        }
+
+        private void PersistCurrentSplitterRatio()
+        {
+            UpdateSplitterRatioFromDistance();
+            SharedSettings.SavePaneLayout(historySplit: historySplit);
         }
 
         private void AdjustSplitter()
         {
-            if (bodySplit.Panel1Collapsed || !bodySplit.Visible) return;
+            if (bodySplit.Panel1Collapsed || bodySplit.Panel2Collapsed || !bodySplit.Visible) return;
             var total = bodySplit.Height;
-            var min1 = 76;
-            var min2 = 140;
-            if (total <= bodySplit.SplitterWidth + 40) return;
-            if (total < min1 + min2 + bodySplit.SplitterWidth)
+            var usable = total - bodySplit.SplitterWidth;
+            var minReview = 76;
+            var minCommits = 140;
+            var min1 = historyOrder == "commits-first" ? minCommits : minReview;
+            var min2 = historyOrder == "commits-first" ? minReview : minCommits;
+            if (usable <= 40) return;
+            if (usable < min1 + min2)
             {
-                min1 = Math.Max(24, (total - bodySplit.SplitterWidth) * 34 / 100);
-                min2 = Math.Max(24, total - bodySplit.SplitterWidth - min1);
+                min1 = Math.Max(24, usable * 34 / 100);
+                min2 = Math.Max(24, usable - min1);
             }
             adjustingSplitter = true;
             try
             {
                 bodySplit.Panel1MinSize = 0;
                 bodySplit.Panel2MinSize = 0;
-                var desired = reviewSplitterUserSet && lastReviewHeight > 0
-                    ? lastReviewHeight
-                    : Math.Max(min1, (int)(total * 0.42));
-                var clamped = Math.Max(min1, Math.Min(total - min2 - bodySplit.SplitterWidth, desired));
+                var topPct = historyOrder == "commits-first" ? (100 - historySplit) : historySplit;
+                var desired = usable * topPct / 100;
+                var clamped = Math.Max(min1, Math.Min(usable - min2, desired));
                 bodySplit.SplitterDistance = clamped;
                 bodySplit.Panel1MinSize = min1;
                 bodySplit.Panel2MinSize = min2;
@@ -1070,6 +1271,7 @@ namespace WordGit
         internal void PrepareForShow(string path = null)
         {
             RefreshTheme();
+            ApplyLayoutFromSettings(false);
             requestedPath = path;
             showQueued = path != null;
             ++reloadGeneration;

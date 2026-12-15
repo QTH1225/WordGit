@@ -6,11 +6,22 @@
 <link rel="stylesheet" href="style.css">
 <style>
 body { margin: 0; height: 100vh; overflow: hidden; background: #f5f7fa; color: #172333; }
-main { display: grid; grid-template-rows: minmax(0, 2fr) minmax(0, 1fr) auto; height: 100%; padding: 10px; gap: 9px; box-sizing: border-box; }
+main { display: grid; grid-template-rows: minmax(76px, calc(var(--ws-split, 66) * 1fr)) 7px minmax(76px, calc((100 - var(--ws-split, 66)) * 1fr)) auto; height: 100%; padding: 10px; gap: 4px; box-sizing: border-box; }
+main.tabs-first { grid-template-rows: minmax(76px, calc((100 - var(--ws-split, 66)) * 1fr)) 7px minmax(76px, calc(var(--ws-split, 66) * 1fr)) auto; }
+main.tabs-top { grid-template-rows: minmax(0, 1fr) auto auto; gap: 6px; }
 section { min-height: 0; display: flex; flex-direction: column; background: white; border: 1px solid #dce2eb; border-radius: 7px; overflow: hidden; }
-header { padding: 7px 8px; display: flex; gap: 5px; align-items: center; border-bottom: 1px solid #e3e8f0; flex-wrap: wrap; }
-header strong { flex: 1 1 auto; }
+section[hidden], .ws-splitter[hidden], .top-recent-bar[hidden] { display: none !important; }
+header { padding: 7px 8px; display: flex; gap: 5px; align-items: center; border-bottom: 1px solid #e3e8f0; flex-wrap: wrap; user-select: none; }
+header strong { flex: 1 1 auto; cursor: ns-resize; }
+main.tabs-top header strong { cursor: default; }
 header button { margin: 0; padding: 4px 7px; }
+header button.swap-btn { padding: 4px 6px; min-width: 24px; line-height: 1; }
+.ws-splitter { position: relative; cursor: row-resize; touch-action: none; border-radius: 3px; display: flex; align-items: center; justify-content: center; }
+.ws-splitter::after { content: ""; width: 28px; height: 2px; border-radius: 2px; background: #cbd5e1; transition: background-color .12s; }
+.ws-splitter:hover::after, .ws-splitter:focus-visible::after { background: #2563c2; }
+.top-recent-bar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.top-recent-bar button { width: 100%; margin: 0; padding: 5px 10px; font-size: 12px; border-radius: 6px; text-align: left; display: flex; align-items: center; justify-content: space-between; background: #fff; border: 1px solid #dce2eb; color: #2e3d4f; cursor: pointer; }
+.top-recent-bar button:hover { background: #eaf1ff; border-color: #b7d0f7; }
 #path-bar { display: flex; align-items: center; gap: 4px; padding: 5px 8px 3px; font-size: 12px; }
 #path-bar .path-label { color: #53657a; flex: 0 0 auto; }
 #root-path { flex: 1 1 auto; min-width: 0; border: 1px solid #d7dfe9; border-radius: 4px; padding: 3px 6px; font-size: 12px; color: #2e3d4f; background: #fbfcfe; box-sizing: border-box; }
@@ -116,6 +127,10 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     :root:not([data-theme="light"]) .ctx-menu button { color: #ececec; }
     :root:not([data-theme="light"]) .ctx-menu button:hover:not(:disabled) { background: #2c415e; }
     :root:not([data-theme="light"]) .ctx-sep { background: #404040; }
+    :root:not([data-theme="light"]) .ws-splitter::after { background: #4b5563; }
+    :root:not([data-theme="light"]) .ws-splitter:hover::after, :root:not([data-theme="light"]) .ws-splitter:focus-visible::after { background: #64a2f8; }
+    :root:not([data-theme="light"]) .top-recent-bar button { background: #1e1e1e; border-color: #444444; color: #ececec; }
+    :root:not([data-theme="light"]) .top-recent-bar button:hover { background: #2c415e; border-color: #4d739e; }
 }
 :root[data-theme="dark"] body { color-scheme: dark; background: #262626; color: #ececec; }
 :root[data-theme="dark"] section { background: #1e1e1e; border-color: #444444; }
@@ -145,23 +160,29 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 :root[data-theme="dark"] .ctx-menu button { color: #ececec; }
 :root[data-theme="dark"] .ctx-menu button:hover:not(:disabled) { background: #2c415e; }
 :root[data-theme="dark"] .ctx-sep { background: #404040; }
+:root[data-theme="dark"] .ws-splitter::after { background: #4b5563; }
+:root[data-theme="dark"] .ws-splitter:hover::after, :root[data-theme="dark"] .ws-splitter:focus-visible::after { background: #64a2f8; }
+:root[data-theme="dark"] .top-recent-bar button { background: #1e1e1e; border-color: #444444; color: #ececec; }
+:root[data-theme="dark"] .top-recent-bar button:hover { background: #2c415e; border-color: #4d739e; }
 </style>
 <script src="../js/strings.js"></script>
 <script src="../js/core.js"></script>
 <script src="../js/flows.js"></script>
 </head>
 <body>
-<main>
-<section data-text-aria="workspace.files">
-  <header><strong data-text="workspace.files"></strong><button id="choose" type="button" data-text="workspace.chooseFolder"></button><button id="refresh" type="button" data-text="common.refresh"></button></header>
+<main id="ws-main">
+<section id="files-section" data-text-aria="workspace.files">
+  <header id="files-header"><strong data-text="workspace.files" data-text-title="pane.swapSectionsTip"></strong><button id="choose" type="button" data-text="workspace.chooseFolder"></button><button id="refresh" type="button" data-text="common.refresh"></button><button id="swap-files" type="button" class="swap-btn" data-text-title="pane.swapSectionsTip">⇅</button></header>
   <div id="path-bar"><span class="path-label" data-text="workspace.currentFolder"></span><input id="root-path" type="text" readonly data-text-aria="workspace.pathName" data-text-placeholder="workspace.noFolder"><button id="copy-path" type="button" data-text-title="workspace.copyPathName" data-text="workspace.copy"></button></div>
   <div id="project-bar" hidden><span id="project-status"></span><button id="project-action" type="button"></button></div>
   <div id="tree"></div>
 </section>
-<section data-text-aria="workspace.tabs">
-  <header><strong data-text="workspace.tabs"></strong><button id="new-doc" type="button" data-text="workspace.newDoc" data-text-title="workspace.newDocTip"></button><button id="add" type="button" data-text="workspace.openFile"></button></header>
+<div id="ws-splitter" class="ws-splitter" role="separator" aria-orientation="horizontal" aria-valuemin="15" aria-valuemax="85" aria-valuenow="66" tabindex="0"></div>
+<section id="tabs-section" data-text-aria="workspace.tabs">
+  <header id="tabs-header"><strong data-text="workspace.tabs" data-text-title="pane.swapSectionsTip"></strong><button id="new-doc" type="button" data-text="workspace.newDoc" data-text-title="workspace.newDocTip"></button><button id="add" type="button" data-text="workspace.openFile"></button><button id="swap-tabs" type="button" class="swap-btn" data-text-title="pane.swapSectionsTip">⇅</button></header>
   <div id="external"></div>
 </section>
+<div id="top-recent-bar" class="top-recent-bar" hidden><button id="top-recent-btn" type="button"></button></div>
 <p id="status" role="status" hidden></p>
 </main>
 <div id="tree-menu" class="ctx-menu" role="menu" hidden></div>
@@ -193,6 +214,11 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     var suppressTabClick = false;
     var renameTargetFile = null;
     var history = [];
+    var latestHistoryTabs = [];
+    var latestHints = {};
+    var workspaceOrder = "files-first";
+    var workspaceSplit = 66;
+    var tabsPosition = "sidebar";
     var shown = "";
     var lastTouch = "";
     var app = WG.app();
@@ -1042,16 +1068,19 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         }).slice(0, recentLimit).map(function (path) {
             return { path: path, name: leaf(path), fullPath: path, open: false, history: true, active: false };
         }) : [];
-        var signature = JSON.stringify({ open: openTabs, history: historyTabs });
+        var hintCandidates = openTabs.concat(historyTabs)
+            .map(function (file) { return file.fullPath || ""; })
+            .filter(function (p) { return p && !isSessionPath(p) && (p.indexOf("\\") >= 0 || p.indexOf("/") >= 0); });
+        var hints = folderHints(hintCandidates);
+        latestHistoryTabs = historyTabs;
+        latestHints = hints;
+        updateTopRecentBar();
+        var signature = JSON.stringify({ open: openTabs, history: historyTabs, pos: tabsPosition });
         if (signature === shown) return;
         var target = at("external");
         var scroll = target.scrollTop;
         shown = signature;
         target.textContent = (openTabs.length || historyTabs.length) ? "" : WG.T("workspace.noOpen");
-        var hintCandidates = openTabs.concat(historyTabs)
-            .map(function (file) { return file.fullPath || ""; })
-            .filter(function (p) { return p && !isSessionPath(p) && (p.indexOf("\\") >= 0 || p.indexOf("/") >= 0); });
-        var hints = folderHints(hintCandidates);
         openTabs.forEach(function (file) { target.appendChild(workspaceTab(file, hints, openTabs)); });
         if (historyTabs.length) {
             var divider = document.createElement("div");
@@ -1076,6 +1105,180 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         }
         target.scrollTop = scroll;
     }
+    function updateTopRecentBar() {
+        var bar = at("top-recent-bar");
+        var btn = at("top-recent-btn");
+        if (!bar || !btn) return;
+        var show = tabsPosition === "top" && latestHistoryTabs.length > 0;
+        bar.hidden = !show;
+        if (show) {
+            btn.innerHTML = "";
+            var textSpan = document.createElement("span");
+            textSpan.textContent = WG.T("workspace.recentButton", latestHistoryTabs.length);
+            var arrowSpan = document.createElement("span");
+            arrowSpan.textContent = "▾";
+            btn.appendChild(textSpan);
+            btn.appendChild(arrowSpan);
+        }
+    }
+
+    function applyWorkspaceLayout(cfg) {
+        var layout = typeof WG.normalizePaneLayout === "function" ? WG.normalizePaneLayout(cfg) : (cfg || {});
+        workspaceOrder = layout.workspaceOrder === "tabs-first" ? "tabs-first" : "files-first";
+        workspaceSplit = typeof layout.workspaceSplit === "number" ? layout.workspaceSplit : 66;
+        tabsPosition = layout.tabsPosition === "top" ? "top" : "sidebar";
+
+        var mainEl = at("ws-main");
+        var filesEl = at("files-section");
+        var tabsEl = at("tabs-section");
+        var splitEl = at("ws-splitter");
+        var recentBar = at("top-recent-bar");
+        var statusEl = at("status");
+
+        var topMode = tabsPosition === "top";
+        mainEl.classList.toggle("tabs-top", topMode);
+        mainEl.classList.toggle("tabs-first", !topMode && workspaceOrder === "tabs-first");
+        mainEl.style.setProperty("--ws-split", String(workspaceSplit));
+        splitEl.setAttribute("aria-valuenow", String(workspaceSplit));
+
+        tabsEl.hidden = topMode;
+        splitEl.hidden = topMode;
+        at("swap-files").hidden = topMode;
+        at("swap-tabs").hidden = topMode;
+
+        if (!topMode) {
+            if (workspaceOrder === "tabs-first") {
+                mainEl.insertBefore(tabsEl, recentBar);
+                mainEl.insertBefore(splitEl, recentBar);
+                mainEl.insertBefore(filesEl, recentBar);
+            } else {
+                mainEl.insertBefore(filesEl, recentBar);
+                mainEl.insertBefore(splitEl, recentBar);
+                mainEl.insertBefore(tabsEl, recentBar);
+            }
+        } else {
+            mainEl.insertBefore(filesEl, recentBar);
+        }
+        mainEl.appendChild(statusEl);
+        updateTopRecentBar();
+    }
+
+    function swapWorkspaceSections() {
+        if (tabsPosition === "top") return;
+        workspaceOrder = workspaceOrder === "tabs-first" ? "files-first" : "tabs-first";
+        applyWorkspaceLayout({
+            workspaceOrder: workspaceOrder,
+            workspaceSplit: workspaceSplit,
+            tabsPosition: tabsPosition
+        });
+        if (typeof WG.savePaneLayout === "function") {
+            WG.savePaneLayout({ workspaceOrder: workspaceOrder });
+        }
+    }
+
+    at("swap-files").addEventListener("click", swapWorkspaceSections);
+    at("swap-tabs").addEventListener("click", swapWorkspaceSections);
+
+    function bindHeaderVerticalDrag(headerEl, isFiles) {
+        var dragStart = null;
+        headerEl.addEventListener("pointerdown", function (event) {
+            if (event.button !== 0 || tabsPosition === "top") return;
+            if (event.target && event.target.closest && event.target.closest("button")) return;
+            dragStart = event.clientY;
+            try { headerEl.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+        });
+        headerEl.addEventListener("pointermove", function (event) {
+            if (dragStart === null || tabsPosition === "top") return;
+            if ((event.buttons & 1) === 0) { dragStart = null; return; }
+            var deltaY = event.clientY - dragStart;
+            var isTop = (isFiles && workspaceOrder === "files-first") || (!isFiles && workspaceOrder === "tabs-first");
+            if ((isTop && deltaY >= 22) || (!isTop && deltaY <= -22)) {
+                dragStart = event.clientY;
+                swapWorkspaceSections();
+            }
+        });
+        headerEl.addEventListener("pointerup", function () { dragStart = null; });
+        headerEl.addEventListener("pointercancel", function () { dragStart = null; });
+    }
+    bindHeaderVerticalDrag(at("files-header"), true);
+    bindHeaderVerticalDrag(at("tabs-header"), false);
+
+    (function bindWorkspaceSplitter() {
+        var splitEl = at("ws-splitter");
+        var mainEl = at("ws-main");
+        var dragging = false;
+        function updateFromPointer(clientY) {
+            var rect = mainEl.getBoundingClientRect();
+            var usable = rect.height - 28;
+            if (usable <= 60) return;
+            var rel = Math.max(0, Math.min(usable, clientY - rect.top - 10));
+            var topPct = Math.round(rel * 100 / usable);
+            var filesPct = workspaceOrder === "tabs-first" ? (100 - topPct) : topPct;
+            workspaceSplit = Math.max(15, Math.min(85, filesPct));
+            mainEl.style.setProperty("--ws-split", String(workspaceSplit));
+            splitEl.setAttribute("aria-valuenow", String(workspaceSplit));
+        }
+        splitEl.addEventListener("pointerdown", function (event) {
+            if (tabsPosition === "top") return;
+            dragging = true;
+            try { splitEl.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+        });
+        splitEl.addEventListener("pointermove", function (event) {
+            if (!dragging) return;
+            updateFromPointer(event.clientY);
+        });
+        function finishSplitDrag() {
+            if (!dragging) return;
+            dragging = false;
+            if (typeof WG.savePaneLayout === "function") {
+                WG.savePaneLayout({ workspaceSplit: workspaceSplit });
+            }
+        }
+        splitEl.addEventListener("pointerup", finishSplitDrag);
+        splitEl.addEventListener("pointercancel", finishSplitDrag);
+        splitEl.addEventListener("keydown", function (event) {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            var delta = event.key === "ArrowDown" ? 4 : -4;
+            if (workspaceOrder === "tabs-first") delta = -delta;
+            workspaceSplit = Math.max(15, Math.min(85, workspaceSplit + delta));
+            mainEl.style.setProperty("--ws-split", String(workspaceSplit));
+            splitEl.setAttribute("aria-valuenow", String(workspaceSplit));
+            if (typeof WG.savePaneLayout === "function") {
+                WG.savePaneLayout({ workspaceSplit: workspaceSplit });
+            }
+        });
+    })();
+
+    at("top-recent-btn").addEventListener("click", function (event) {
+        event.stopPropagation();
+        if (!latestHistoryTabs.length) return;
+        var rect = at("top-recent-btn").getBoundingClientRect();
+        var actions = latestHistoryTabs.map(function (file) {
+            var hint = latestHints && latestHints[file.path];
+            var label = hint ? (file.name + "  (" + hint + ")") : file.name;
+            return {
+                label: label,
+                run: function () { open(file.path).then(function (ok) { if (ok) refreshExternal(); }); }
+            };
+        });
+        actions.push("-");
+        actions.push({
+            label: WG.T("workspace.clear"),
+            run: function () {
+                history = [];
+                saveHistory();
+                shown = "";
+                refreshExternal();
+            }
+        });
+        showTreeMenu({ preventDefault: function () {}, clientX: rect.left, clientY: Math.max(8, rect.top - 8) }, actions);
+    });
+
+    if (typeof WG.readStoredPaneLayout === "function") {
+        applyWorkspaceLayout(WG.readStoredPaneLayout());
+    }
+
     at("choose").addEventListener("click", function () {
         var path = WG.pickFolder(WG.T("workspace.pickFolder"), root);
         if (path) { note(""); setFolder(path); }
@@ -1133,7 +1336,11 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     try { lastTouch = app.PluginStorage.getItem("wordgit.changed") || ""; } catch (e) { /* ignore */ }
     setFolder(root);
     if (typeof WG.loadSettings === "function") {
-        WG.loadSettings().then(function () { shown = ""; refreshExternal(); }).catch(function () { /* keep stored fallback */ });
+        WG.loadSettings().then(function (s) {
+            if (s && s.panes) applyWorkspaceLayout(s.panes);
+            shown = "";
+            refreshExternal();
+        }).catch(function () { /* keep stored fallback */ });
     }
     ["DocumentOpen", "WindowActivate", "DocumentAfterClose"].forEach(function (event) {
         try { app.ApiEvent.AddApiEventListener(event, function () {
@@ -1147,6 +1354,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             if (touch && touch !== lastTouch) {
                 lastTouch = touch;
                 WG.applyTheme(WG.readStoredTheme(), false);
+                if (typeof WG.readStoredPaneLayout === "function") applyWorkspaceLayout(WG.readStoredPaneLayout());
                 if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
                 shown = "";
                 if (root) setFolder(root);

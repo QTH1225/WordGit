@@ -24,16 +24,29 @@ namespace WordGit
     internal sealed class TaskPanes : IDisposable
     {
         private const int DockLeft = 0;
+        private const int DockTop = 1;
         private const int DockRight = 2;
         private const int DockUnrestricted = 0;
         private const int DockLocked = 1;
         private readonly ICTPFactory factory;
         private readonly Dictionary<int, Pane> panes = new Dictionary<int, Pane>();
         private readonly Dictionary<int, object> workspaces = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> topTabPanes = new Dictionary<int, object>();
+
+        private static int WorkspaceDockPosition
+        {
+            get { return SharedSettings.ReadWorkspaceDock() == "right" ? DockRight : DockLeft; }
+        }
+
+        private static int HistoryDockPosition
+        {
+            get { return SharedSettings.ReadHistoryDock() == "left" ? DockLeft : DockRight; }
+        }
 
         internal int ShowWorkspace(object window, int previous, Action<WorkspacePane> bind)
         {
             Prune();
+            var dock = WorkspaceDockPosition;
             var handle = (int)((dynamic)window).Hwnd;
             object workspace;
             if (!workspaces.TryGetValue(handle, out workspace))
@@ -43,7 +56,7 @@ namespace WordGit
                 {
                     dynamic native = workspace;
                     native.Visible = false;
-                    PinDock(workspace, DockLeft);
+                    PinDock(workspace, dock);
                     native.Width = 340;
                     workspaces.Add(handle, workspace);
                 }
@@ -62,16 +75,86 @@ namespace WordGit
                 if ((int)target.Width != width) target.Width = width;
             }
             bind((WorkspacePane)target.ContentControl);
-            ShowDocked(workspace, DockLeft);
+            ShowDocked(workspace, dock);
+            return handle;
+        }
+
+        internal int ShowTopTabs(object window, Action<TopTabsPane> bind)
+        {
+            Prune();
+            var handle = (int)((dynamic)window).Hwnd;
+            object topPane;
+            if (!topTabPanes.TryGetValue(handle, out topPane))
+            {
+                topPane = factory.CreateCTP(TopTabsPane.ProgId, UiText.WorkspaceTopTabsTitle, window);
+                try
+                {
+                    dynamic native = topPane;
+                    try { native.Visible = false; } catch (COMException) { }
+                    PinDock(topPane, DockTop);
+                    try { native.Height = TopTabsPane.RecommendedDockHeight(null); } catch (Exception) { }
+                    topTabPanes.Add(handle, topPane);
+                }
+                catch
+                {
+                    Delete(topPane);
+                    WordDocuments.Release(topPane);
+                    throw;
+                }
+            }
+            dynamic target = topPane;
+            bind((TopTabsPane)target.ContentControl);
+            ShowDocked(topPane, DockTop);
+            try { target.Height = TopTabsPane.RecommendedDockHeight(null); } catch (Exception) { }
             return handle;
         }
 
         internal void RestoreDocking(int handle)
         {
             object workspace;
-            if (workspaces.TryGetValue(handle, out workspace)) PinDock(workspace, DockLeft);
+            if (workspaces.TryGetValue(handle, out workspace)) PinDock(workspace, WorkspaceDockPosition);
+            object topPane;
+            if (topTabPanes.TryGetValue(handle, out topPane)) PinDock(topPane, DockTop);
             Pane pane;
-            if (panes.TryGetValue(handle, out pane)) PinDock((object)pane.Native, DockRight);
+            if (panes.TryGetValue(handle, out pane)) PinDock((object)pane.Native, HistoryDockPosition);
+        }
+
+        internal void ApplyLayoutSettings()
+        {
+            Prune();
+            var wsDock = WorkspaceDockPosition;
+            var histDock = HistoryDockPosition;
+            var topMode = SharedSettings.ReadTabsPosition() == "top";
+            foreach (var workspace in workspaces.Values)
+            {
+                try
+                {
+                    PinDock(workspace, wsDock);
+                    ((WorkspacePane)((dynamic)workspace).ContentControl).ApplyLayoutFromSettings(true);
+                }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+            }
+            foreach (var pane in panes.Values)
+            {
+                try
+                {
+                    PinDock((object)pane.Native, histDock);
+                    if (!pane.Control.IsDisposed) pane.Control.ApplyLayoutFromSettings(true);
+                }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+            }
+            foreach (var topPane in topTabPanes.Values)
+            {
+                try
+                {
+                    if (!topMode) ((dynamic)topPane).Visible = false;
+                    else PinDock(topPane, DockTop);
+                }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+            }
         }
 
         private static void ShowDocked(object pane, int position)
@@ -97,9 +180,13 @@ namespace WordGit
         internal void RefreshWorkspaceTabs(int handle)
         {
             Prune();
+            if (!IsWindow(new IntPtr(handle))) return;
             object workspace;
-            if (IsWindow(new IntPtr(handle)) && workspaces.TryGetValue(handle, out workspace))
+            if (workspaces.TryGetValue(handle, out workspace))
                 ((WorkspacePane)((dynamic)workspace).ContentControl).RefreshExternal();
+            object topPane;
+            if (topTabPanes.TryGetValue(handle, out topPane))
+                ((TopTabsPane)((dynamic)topPane).ContentControl).RefreshExternal();
         }
 
         internal void RefreshWorkspaceTree(int handle)
@@ -110,18 +197,61 @@ namespace WordGit
                 ((WorkspacePane)((dynamic)workspace).ContentControl).ReloadTreeInPlace();
         }
 
+        internal bool IsWorkspaceOpen(int handle)
+        {
+            object workspace;
+            return IsWindow(new IntPtr(handle)) && workspaces.TryGetValue(handle, out workspace) && (bool)((dynamic)workspace).Visible;
+        }
+
+        internal bool IsTopTabsOpen(int handle)
+        {
+            object topPane;
+            return IsWindow(new IntPtr(handle)) && topTabPanes.TryGetValue(handle, out topPane) && (bool)((dynamic)topPane).Visible;
+        }
+
         internal bool WorkspaceVisible(int handle)
         {
             // Closing a document can destroy its pane before the next window is activated.
             if (!IsWindow(new IntPtr(handle))) return true;
+            return IsWorkspaceOpen(handle);
+        }
+
+        internal bool TopTabsVisible(int handle)
+        {
+            if (!IsWindow(new IntPtr(handle))) return true;
+            return IsTopTabsOpen(handle);
+        }
+
+        internal bool AnyTabSurfaceVisible(int handle)
+        {
+            if (!IsWindow(new IntPtr(handle))) return true;
+            return IsWorkspaceOpen(handle) || IsTopTabsOpen(handle);
+        }
+
+        internal void HideWorkspace(int handle)
+        {
             object workspace;
-            return workspaces.TryGetValue(handle, out workspace) && (bool)((dynamic)workspace).Visible;
+            if (workspaces.TryGetValue(handle, out workspace))
+            {
+                try { if ((bool)((dynamic)workspace).Visible) ((dynamic)workspace).Visible = false; }
+                catch (COMException) { }
+            }
         }
 
         internal void HideWorkspaces()
         {
             Prune();
             foreach (var workspace in workspaces.Values) ((dynamic)workspace).Visible = false;
+        }
+
+        internal void HideTopTabs()
+        {
+            Prune();
+            foreach (var topPane in topTabPanes.Values)
+            {
+                try { ((dynamic)topPane).Visible = false; }
+                catch (COMException) { }
+            }
         }
 
         private sealed class Pane
@@ -137,6 +267,7 @@ namespace WordGit
             Action<string, HistoryAction, string, string> openVersion, int? width = null)
         {
             Prune();
+            var dock = HistoryDockPosition;
             var handle = (int)((dynamic)window).Hwnd;
             Pane pane;
             if (!panes.TryGetValue(handle, out pane))
@@ -148,7 +279,7 @@ namespace WordGit
                     try { native.Visible = false; }
                     catch (COMException) { }
                     var control = (HistoryPane)native.ContentControl;
-                    PinDock((object)native, DockRight);
+                    PinDock((object)native, dock);
                     native.Width = width ?? 420;
                     pane = new Pane { Native = native, Control = control };
                     control.BindAsync(load, openVersion);
@@ -163,12 +294,12 @@ namespace WordGit
             if (width.HasValue && (int)pane.Native.Width != width.Value) pane.Native.Width = width.Value;
             if (!pane.NeedsRefresh && pane.Control.CanReuse(documentPath))
             {
-                ShowDocked((object)pane.Native, DockRight);
+                ShowDocked((object)pane.Native, dock);
                 return;
             }
             pane.NeedsRefresh = false;
             pane.Control.PrepareForShow(documentPath);
-            ShowDocked((object)pane.Native, DockRight);
+            ShowDocked((object)pane.Native, dock);
             // Paint the single loading surface before posting the background-load callback.
             pane.Control.Refresh();
             pane.Control.Update();
@@ -221,6 +352,12 @@ namespace WordGit
                 catch (COMException) { }
                 catch (InvalidComObjectException) { }
             }
+            foreach (var topPane in topTabPanes.Values)
+            {
+                try { ((TopTabsPane)((dynamic)topPane).ContentControl).RefreshTheme(); }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+            }
         }
 
         // Tears down existing custom task panes so they can be recreated with fresh localized
@@ -240,6 +377,12 @@ namespace WordGit
                 WordDocuments.Release(workspace);
             }
             workspaces.Clear();
+            foreach (var topPane in topTabPanes.Values)
+            {
+                Delete(topPane);
+                WordDocuments.Release(topPane);
+            }
+            topTabPanes.Clear();
         }
 
         private static bool Refresh(Pane pane)
@@ -263,6 +406,12 @@ namespace WordGit
                 WordDocuments.Release(workspace);
             }
             workspaces.Clear();
+            foreach (var topPane in topTabPanes.Values)
+            {
+                Delete(topPane);
+                WordDocuments.Release(topPane);
+            }
+            topTabPanes.Clear();
         }
 
         private void Prune()
@@ -273,6 +422,13 @@ namespace WordGit
                 workspaces.Remove(handle);
                 Delete(workspace);
                 WordDocuments.Release(workspace);
+            }
+            foreach (var handle in topTabPanes.Keys.Where(handle => !IsWindow(new IntPtr(handle))).ToArray())
+            {
+                var topPane = topTabPanes[handle];
+                topTabPanes.Remove(handle);
+                Delete(topPane);
+                WordDocuments.Release(topPane);
             }
             foreach (var handle in panes.Where(entry => entry.Value.Control.IsDisposed || !IsWindow(new IntPtr(entry.Key))).Select(entry => entry.Key).ToArray())
             {
@@ -324,7 +480,8 @@ namespace WordGit
             if (done || application == null) return;
             bool autoWorkspace, autoHistory;
             SharedSettings.ReadStartupPanes(out autoWorkspace, out autoHistory);
-            if (!autoWorkspace && !autoHistory)
+            var wantTopTabs = SharedSettings.ReadTabsPosition() == "top";
+            if (!autoWorkspace && !autoHistory && !wantTopTabs)
             {
                 done = true;
                 return;
@@ -398,18 +555,24 @@ namespace WordGit
         {
             bool wantWorkspace, wantHistory;
             SharedSettings.ReadStartupPanes(out wantWorkspace, out wantHistory);
+            var wantTopTabs = SharedSettings.ReadTabsPosition() == "top";
             var workspace = workspaceProvider();
             if (wantWorkspace && workspace != null && !workspace.IsVisible)
             {
                 try { workspace.ShowDefault(); }
                 catch (Exception error) { AppPaths.LogError("startup open workspace: " + error); }
             }
+            else if (wantTopTabs && workspace != null && !workspace.IsTopTabsVisible)
+            {
+                try { workspace.ShowTopTabsOnly(); }
+                catch (Exception error) { AppPaths.LogError("startup open top tabs: " + error); }
+            }
             if (wantHistory && showHistory != null && !panes.VisibleHistoryWidth(hwnd).HasValue)
             {
                 try
                 {
                     showHistory(activeWindow);
-                    if (workspace != null && workspace.IsVisible) workspace.CaptureHistoryWidth();
+                    if (workspace != null && workspace.IsTabConsolidationActive) workspace.CaptureHistoryWidth();
                 }
                 catch (Exception error) { AppPaths.LogError("startup open history: " + error); }
             }

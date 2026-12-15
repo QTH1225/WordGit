@@ -304,6 +304,7 @@ namespace WordGit
 
         private string workspaceFolder;
         private int workspaceWindow;
+        private bool sidebarWanted;
         private bool workspaceSwitching;
         private bool workspaceClosePending;
         private bool closingWorkspaceDocument;
@@ -337,7 +338,25 @@ namespace WordGit
             get
             {
                 var panes = Panes;
-                return workspaceWindow != 0 && panes != null && WorkspaceWindows.IsAlive(workspaceWindow) && panes.WorkspaceVisible(workspaceWindow);
+                return workspaceWindow != 0 && panes != null && WorkspaceWindows.IsAlive(workspaceWindow) && panes.IsWorkspaceOpen(workspaceWindow);
+            }
+        }
+
+        internal bool IsTopTabsVisible
+        {
+            get
+            {
+                var panes = Panes;
+                return workspaceWindow != 0 && panes != null && WorkspaceWindows.IsAlive(workspaceWindow) && panes.IsTopTabsOpen(workspaceWindow);
+            }
+        }
+
+        internal bool IsTabConsolidationActive
+        {
+            get
+            {
+                var panes = Panes;
+                return workspaceWindow != 0 && panes != null && WorkspaceWindows.IsAlive(workspaceWindow) && panes.AnyTabSurfaceVisible(workspaceWindow);
             }
         }
 
@@ -345,6 +364,42 @@ namespace WordGit
         {
             workspaceWindow = 0;
             Show(folder ?? workspaceFolder ?? InitialWorkspace());
+        }
+
+        internal void ShowTopTabsOnly()
+        {
+            var panes = Panes;
+            if (panes == null || application == null || (int)application.Windows.Count == 0) return;
+            sidebarWanted = false;
+            object editor = application.ActiveWindow;
+            try
+            {
+                Bind(workspaceFolder ?? InitialWorkspace(), editor, null, false);
+                historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
+                UpdateWindows(false);
+            }
+            finally { WordDocuments.Release(editor); }
+        }
+
+        internal void ApplyPaneSettings()
+        {
+            var panes = Panes;
+            if (panes == null || application == null || (int)application.Windows.Count == 0) return;
+            var topMode = SharedSettings.ReadTabsPosition() == "top";
+            var sidebarOpen = IsVisible;
+            if (topMode)
+            {
+                if (sidebarOpen)
+                    Show(workspaceFolder ?? InitialWorkspace());
+                else
+                    ShowTopTabsOnly();
+            }
+            else
+            {
+                panes.HideTopTabs();
+                if (!sidebarOpen && workspaceWindow != 0)
+                    Stop();
+            }
         }
 
         internal void Attach()
@@ -359,7 +414,7 @@ namespace WordGit
                 if (workspaceWindow == 0 || panes == null) return;
                 try
                 {
-                    if (panes.WorkspaceVisible(workspaceWindow))
+                    if (panes.AnyTabSurfaceVisible(workspaceWindow))
                         tabTracker.RecordOpened((string)((dynamic)document).FullName);
                 }
                 catch (COMException error) { AppPaths.LogError("record workspace document: " + error); }
@@ -386,6 +441,7 @@ namespace WordGit
             if (closeTrigger != null) closeTrigger.Watch(0);
             windows.Restore((object)application);
             workspaceWindow = 0;
+            sidebarWanted = false;
             placement = null;
             historyWidth = null;
         }
@@ -428,7 +484,7 @@ namespace WordGit
         {
             if (String.IsNullOrEmpty(path)) return;
             var panes = Panes;
-            if (workspaceWindow != 0 && panes != null && panes.WorkspaceVisible(workspaceWindow))
+            if (workspaceWindow != 0 && panes != null && panes.AnyTabSurfaceVisible(workspaceWindow))
                 OpenFile(path, workspaceFolder, readOnly);
             else
                 word.Open(path, readOnly);
@@ -463,12 +519,14 @@ namespace WordGit
             {
                 var panes = Panes;
                 if (panes == null || workspaceWindow == 0 || (int)application.Windows.Count == 0 ||
-                    !panes.WorkspaceVisible(workspaceWindow))
+                    !panes.AnyTabSurfaceVisible(workspaceWindow))
                 {
                     Stop();
-                    if (panes != null) panes.HideWorkspaces();
+                    if (panes != null) { panes.HideWorkspaces(); panes.HideTopTabs(); }
                     return;
                 }
+                if (WorkspaceWindows.IsAlive(workspaceWindow))
+                    sidebarWanted = panes.IsWorkspaceOpen(workspaceWindow);
                 if (!String.IsNullOrEmpty(TryActiveProtectedViewKey())) return;
                 int next;
                 if (!TryActiveWindowHwnd(out next)) return;
@@ -482,6 +540,7 @@ namespace WordGit
                 if (operations.Count != 0 || !WorkspaceTabTracker.IsWorkspaceDocument(path)) return;
                 workspaceSwitching = true;
                 var previousHwnd = workspaceWindow;
+                var keepSidebar = sidebarWanted;
                 try
                 {
                     WorkspaceWindows.SetTransitionsDisabled(previousHwnd, true);
@@ -490,7 +549,7 @@ namespace WordGit
                     if (!historyWidth.HasValue && targetHistory.HasValue)
                         historyWidth = targetHistory;
                     if (placement != null) placement.Apply(next, true);
-                    Show(workspaceFolder, true);
+                    ShowCore(workspaceFolder, true, keepSidebar);
                 }
                 finally
                 {
@@ -623,13 +682,19 @@ namespace WordGit
 
         internal void Show(string folder, bool switching = false)
         {
+            ShowCore(folder, switching, true);
+        }
+
+        private void ShowCore(string folder, bool switching, bool showSidebar)
+        {
             var panes = Panes;
             if (panes == null || application.Windows.Count == 0)
                 throw new InvalidOperationException(UiText.WorkspaceNeedWindow);
+            sidebarWanted = showSidebar;
             object editor = application.ActiveWindow;
             try
             {
-                Bind(folder, editor, null);
+                Bind(folder, editor, null, showSidebar);
                 if (switching) ApplyHistory(editor);
                 else historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
                 UpdateWindows(switching);
@@ -642,7 +707,7 @@ namespace WordGit
             return ServiceClient.Connect().WorkspaceList(path);
         }
 
-        private void Bind(string folder, object editor, string incomingDocument)
+        private void Bind(string folder, object editor, string incomingDocument, bool showSidebar)
         {
             var panes = Panes;
             if (!String.Equals(workspaceFolder, folder, StringComparison.OrdinalIgnoreCase))
@@ -676,8 +741,21 @@ namespace WordGit
                 PickDocument = () => guard(PickDocument),
                 RefreshTree = () => guard(RefreshTree),
             };
-            workspaceWindow = panes.ShowWorkspace(editor, workspaceWindow,
-                pane => pane.Configure(folder, expandedFolders, entries, host, incomingDocument));
+            var handle = (int)((dynamic)editor).Hwnd;
+            if (showSidebar)
+            {
+                workspaceWindow = panes.ShowWorkspace(editor, workspaceWindow,
+                    pane => pane.Configure(folder, expandedFolders, entries, host, incomingDocument));
+            }
+            else
+            {
+                workspaceWindow = handle;
+                panes.HideWorkspace(handle);
+            }
+            if (SharedSettings.ReadTabsPosition() == "top")
+                panes.ShowTopTabs(editor, top => top.Configure(folder, host, incomingDocument));
+            else
+                panes.HideTopTabs();
         }
 
         private void UpdateWindows(bool switching)
@@ -968,7 +1046,12 @@ namespace WordGit
 
         private void ActivateDocument(object document, string path, string folder)
         {
+            var panes = Panes;
             var previousHwnd = workspaceWindow;
+            var showSidebar = panes != null && WorkspaceWindows.IsAlive(previousHwnd)
+                ? panes.IsWorkspaceOpen(previousHwnd)
+                : sidebarWanted;
+            sidebarWanted = showSidebar;
             var currentPlacement = WorkspacePlacement.Capture(previousHwnd) ?? placement;
             object targetWindow = DocumentWindow(document);
             var hwnd = 0;
@@ -983,7 +1066,7 @@ namespace WordGit
                     windows.TrackHiddenTarget(targetWindow);
                     if (currentPlacement != null) currentPlacement.Apply(hwnd, false);
                 }
-                Bind(folder, targetWindow, path);
+                Bind(folder, targetWindow, path, showSidebar);
                 ApplyHistory(targetWindow);
                 if (currentPlacement != null) currentPlacement.Apply(hwnd, true);
                 windows.Reveal(targetWindow);
@@ -1280,7 +1363,7 @@ namespace WordGit
             try
             {
                 var panes = Panes;
-                if (panes == null || !panes.WorkspaceVisible(handle)) return false;
+                if (panes == null || !panes.AnyTabSurfaceVisible(handle)) return false;
                 var tabs = OpenRegularDocumentKeys().ToArray();
                 if (tabs.Length < 2) return false;
                 var current = ActiveFile();

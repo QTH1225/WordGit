@@ -229,6 +229,96 @@ async function run() {
     ]) {
         assert.throws(() => coreCtx.WordGit.writeComparisonSnapshot({WordOpenXML: invalidOpc}, "/tmp/bad.xml"), /document\.snapshotUnsupported/);
     }
+
+    // Verify WPS pane layout normalization, storage persistence, and dynamic Left/Right TaskPane re-docking
+    // (including host recreation fallback when a Linux/macOS WPS build ignores in-place DockPosition mutation).
+    const paneStore = new Map();
+    const taskPanes = new Map();
+    let nextPaneId = 1, immutableDock = false;
+    const dockCtx = {
+        URL,
+        location: {href: "file:///addin/index.html", search: ""},
+        navigator: {platform: "Linux x86_64"},
+        wps: {
+            WpsApplication: () => ({
+                PluginStorage: {
+                    getItem: k => paneStore.has(k) ? paneStore.get(k) : "",
+                    setItem: (k, v) => paneStore.set(k, String(v))
+                },
+                GetTaskPane: id => taskPanes.get(String(id)) || null,
+                CreateTaskPane: (url, title) => {
+                    const id = String(nextPaneId++);
+                    let dock = 2, initialized = false;
+                    const tp = {
+                        ID: id, url, Title: title, Width: 300, Visible: false, deleted: false,
+                        get DockPosition() { return dock; },
+                        set DockPosition(v) {
+                            if (!immutableDock || !initialized) { dock = v; initialized = true; }
+                        },
+                        Delete() { this.deleted = true; taskPanes.delete(id); }
+                    };
+                    taskPanes.set(id, tp);
+                    return tp;
+                }
+            })
+        },
+        WordGit: {T: key => key}
+    };
+    dockCtx.window = dockCtx;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/core.js"), "utf8"), dockCtx);
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/flows.js"), "utf8"), dockCtx);
+
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(dockCtx.WordGit.normalizePaneLayout({
+            workspaceDock: "right",
+            historyDock: "left",
+            tabsPosition: "top",
+            workspaceOrder: "tabs-first",
+            workspaceSplit: 95,
+            historyOrder: "commits-first",
+            historySplit: 5
+        }))),
+        {
+            workspaceDock: "right",
+            historyDock: "left",
+            tabsPosition: "top",
+            workspaceOrder: "tabs-first",
+            workspaceSplit: 85,
+            historyOrder: "commits-first",
+            historySplit: 15
+        }
+    );
+    dockCtx.WordGit.applyPaneLayout({workspaceDock: "right", historyDock: "left", tabsPosition: "top", workspaceSplit: 40});
+    assert.equal(dockCtx.WordGit.readStoredPaneLayout().workspaceDock, "right");
+    assert.equal(dockCtx.WordGit.readStoredPaneLayout().historyDock, "left");
+    assert.equal(dockCtx.WordGit.readStoredPaneLayout().tabsPosition, "top");
+    assert.equal(dockCtx.WordGit.readStoredPaneLayout().workspaceSplit, 40);
+    dockCtx.WordGit.applyPaneLayout({workspaceDock: "left", historyDock: "right", tabsPosition: "sidebar", workspaceSplit: 66});
+
+    const ws1 = dockCtx.WordGit.showWorkspacePane();
+    const hp1 = dockCtx.WordGit.showPane();
+    assert.equal(ws1.DockPosition, 0, "Workspace pane defaults to Left (0)");
+    assert.equal(hp1.DockPosition, 2, "History pane defaults to Right (2)");
+
+    // Mutable host: in-place re-docking swaps sides without creating extra TaskPanes
+    dockCtx.WordGit.syncPaneDocking({workspaceDock: "right", historyDock: "left"});
+    assert.equal(ws1.DockPosition, 2);
+    assert.equal(hp1.DockPosition, 0);
+    assert.equal(nextPaneId, 3);
+
+    // Immutable DockPosition host: visible pane is cleanly recreated on the requested side preserving width
+    immutableDock = true;
+    ws1.Width = 372;
+    dockCtx.WordGit.syncPaneDocking({workspaceDock: "left", historyDock: "right"});
+    const recreatedWs = taskPanes.get(paneStore.get("wordgit.workspace"));
+    const recreatedHp = taskPanes.get(paneStore.get("wordgit.pane"));
+    assert.equal(ws1.deleted, true);
+    assert.equal(recreatedWs.DockPosition, 0);
+    assert.equal(recreatedWs.Width, 372);
+    assert.equal(recreatedWs.Visible, true);
+    assert.equal(recreatedHp.DockPosition, 2);
+    assert.equal(recreatedHp.Visible, true);
+
     console.log("PASS: WPS stable/Beta ordering, kernel Beta setting and its migration, downloads, later and ignore choices, higher releases and manual checks");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

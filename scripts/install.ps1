@@ -28,6 +28,8 @@ $WordGitConnectProgId = 'WordGit.Connect'
 $WordGitPaneProgId = 'WordGit.HistoryPane'
 $WordGitWorkspaceClsid = '{0A5CA3F1-133A-4E74-9498-50CD373364BE}'
 $WordGitWorkspaceProgId = 'WordGit.WorkspacePane'
+$WordGitTopTabsClsid = '{7E3B9D42-5C81-4F2A-9B14-6D8E2A41C905}'
+$WordGitTopTabsProgId = 'WordGit.TopTabsPane'
 $WordGitStartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Get-WordGitRegistryViews {
@@ -223,7 +225,8 @@ function Register-WordGitClasses($Base, [string]$Assembly, [string]$Version, [st
     Register-WordGitClass $Base $WordGitConnectClsid $WordGitConnectProgId $Assembly $Version $CodeBase 'Both'
     Register-WordGitClass $Base $WordGitPaneClsid $WordGitPaneProgId $Assembly $Version $CodeBase 'Apartment'
     Register-WordGitClass $Base $WordGitWorkspaceClsid $WordGitWorkspaceProgId $Assembly $Version $CodeBase 'Apartment'
-    foreach ($classId in @($WordGitPaneClsid, $WordGitWorkspaceClsid)) {
+    Register-WordGitClass $Base $WordGitTopTabsClsid $WordGitTopTabsProgId $Assembly $Version $CodeBase 'Apartment'
+    foreach ($classId in @($WordGitPaneClsid, $WordGitWorkspaceClsid, $WordGitTopTabsClsid)) {
         $control = $Base.CreateSubKey("Software\Classes\CLSID\$classId\Control")
         $control.Dispose()
     }
@@ -236,7 +239,9 @@ function Remove-WordGitClasses($Base) {
         "Software\Classes\CLSID\$WordGitPaneClsid",
         "Software\Classes\$WordGitPaneProgId",
         "Software\Classes\CLSID\$WordGitWorkspaceClsid",
-        "Software\Classes\$WordGitWorkspaceProgId"
+        "Software\Classes\$WordGitWorkspaceProgId",
+        "Software\Classes\CLSID\$WordGitTopTabsClsid",
+        "Software\Classes\$WordGitTopTabsProgId"
     )) { $Base.DeleteSubKeyTree($path, $false) }
 }
 

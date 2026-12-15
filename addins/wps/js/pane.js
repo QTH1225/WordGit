@@ -13,6 +13,7 @@ window.onerror = function (message, source, line) {
     var loading = false, reloadQueued = false, graphGeneration = 0, graphLoading = false;
     var resolving = false, reviewReady = false, remaining = 0, reviewSignature = "", reviewTicks = 0;
     var reviewUserExpanded = null, reviewExpanded = false;
+    var historyOrder = "review-first", historySplit = 42, suppressReviewToggle = false;
     var observedSave = null, lastChange = "", graphError = "";
 
     function currentDocument() {
@@ -96,11 +97,15 @@ window.onerror = function (message, source, line) {
     }
 
     $("reviewToggleBar").onclick = function (event) {
-        if (event.target.closest("#filter")) return;
+        if (event.target.closest("#filter") || event.target.closest("#swapReview")) return;
+        if (suppressReviewToggle) {
+            suppressReviewToggle = false;
+            return;
+        }
         toggleReviewExpanded();
     };
     $("reviewToggleBar").onkeydown = function (event) {
-        if (event.target.closest("#filter")) return;
+        if (event.target.closest("#filter") || event.target.closest("#swapReview")) return;
         if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             toggleReviewExpanded();
@@ -555,23 +560,120 @@ window.onerror = function (message, source, line) {
     $("compare").onclick = compareSelected;
 
     var splitter = $("splitter"), split = $("paneContent");
-    function resizeReview(height) {
-        var total = split.clientHeight;
-        if (total <= 0) return;
-        var available = Math.max(78, total - 140);
-        var size = Math.min(available, Math.max(78, height));
-        split.style.setProperty("--review-height", size + "px");
-        splitter.setAttribute("aria-valuenow", String(Math.round(size / total * 100)));
+    var reviewSection = $("reviewSection"), versionsSection = $("versionsSection");
+
+    function applyHistoryLayout(cfg) {
+        var layout = typeof WG.normalizePaneLayout === "function" ? WG.normalizePaneLayout(cfg) : (cfg || {});
+        historyOrder = layout.historyOrder === "commits-first" ? "commits-first" : "review-first";
+        historySplit = typeof layout.historySplit === "number" ? layout.historySplit : 42;
+        var commitsFirst = historyOrder === "commits-first";
+        split.classList.toggle("commits-first", commitsFirst);
+        split.style.setProperty("--review-height", historySplit + "%");
+        splitter.setAttribute("aria-valuenow", String(historySplit));
+        if (commitsFirst) {
+            split.appendChild(versionsSection);
+            split.appendChild(splitter);
+            split.appendChild(reviewSection);
+        } else {
+            split.appendChild(reviewSection);
+            split.appendChild(splitter);
+            split.appendChild(versionsSection);
+        }
     }
-    splitter.onpointerdown = function (event) { splitter.setPointerCapture(event.pointerId); };
-    splitter.onpointermove = function (event) {
-        if (splitter.hasPointerCapture(event.pointerId)) resizeReview(event.clientY - split.getBoundingClientRect().top);
+
+    function swapHistorySections() {
+        historyOrder = historyOrder === "commits-first" ? "review-first" : "commits-first";
+        applyHistoryLayout({ historyOrder: historyOrder, historySplit: historySplit });
+        if (typeof WG.savePaneLayout === "function") {
+            WG.savePaneLayout({ historyOrder: historyOrder });
+        }
+    }
+
+    $("swapReview").onclick = function (event) {
+        event.stopPropagation();
+        swapHistorySections();
     };
+    $("swapCommits").onclick = function (event) {
+        event.stopPropagation();
+        swapHistorySections();
+    };
+
+    function bindHeaderDrag(headerEl, isReview) {
+        var dragStart = null;
+        headerEl.addEventListener("pointerdown", function (event) {
+            if (event.button !== 0) return;
+            if (event.target && event.target.closest && event.target.closest("select, button")) return;
+            dragStart = event.clientY;
+            if (isReview) suppressReviewToggle = false;
+            try { headerEl.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+        });
+        headerEl.addEventListener("pointermove", function (event) {
+            if (dragStart === null) return;
+            if ((event.buttons & 1) === 0) { dragStart = null; return; }
+            var deltaY = event.clientY - dragStart;
+            var isTop = (isReview && historyOrder === "review-first") || (!isReview && historyOrder === "commits-first");
+            if ((isTop && deltaY >= 22) || (!isTop && deltaY <= -22)) {
+                if (isReview) suppressReviewToggle = true;
+                dragStart = event.clientY;
+                swapHistorySections();
+            }
+        });
+        headerEl.addEventListener("pointerup", function () { dragStart = null; });
+        headerEl.addEventListener("pointercancel", function () { dragStart = null; });
+    }
+    bindHeaderDrag($("reviewToggleBar"), true);
+    bindHeaderDrag($("commitsHeader"), false);
+
+    function resizeReviewFromPointer(clientY) {
+        var rect = split.getBoundingClientRect();
+        var total = rect.height - 5;
+        if (total <= 60) return;
+        var rel = Math.max(0, Math.min(total, clientY - rect.top));
+        var topPct = Math.round(rel * 100 / total);
+        var reviewPct = historyOrder === "commits-first" ? (100 - topPct) : topPct;
+        historySplit = Math.max(15, Math.min(85, reviewPct));
+        split.style.setProperty("--review-height", historySplit + "%");
+        splitter.setAttribute("aria-valuenow", String(historySplit));
+    }
+
+    var splitterDragging = false;
+    splitter.onpointerdown = function (event) {
+        splitterDragging = true;
+        try { splitter.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+    };
+    splitter.onpointermove = function (event) {
+        if (splitterDragging) resizeReviewFromPointer(event.clientY);
+    };
+    function finishSplitterDrag() {
+        if (!splitterDragging) return;
+        splitterDragging = false;
+        if (typeof WG.savePaneLayout === "function") {
+            WG.savePaneLayout({ historySplit: historySplit });
+        }
+    }
+    splitter.onpointerup = finishSplitterDrag;
+    splitter.onpointercancel = finishSplitterDrag;
     splitter.onkeydown = function (event) {
         if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
         event.preventDefault();
-        resizeReview($("reviewBody").offsetHeight + (event.key === "ArrowDown" ? 16 : -16));
+        var delta = event.key === "ArrowDown" ? 4 : -4;
+        if (historyOrder === "commits-first") delta = -delta;
+        historySplit = Math.max(15, Math.min(85, historySplit + delta));
+        split.style.setProperty("--review-height", historySplit + "%");
+        splitter.setAttribute("aria-valuenow", String(historySplit));
+        if (typeof WG.savePaneLayout === "function") {
+            WG.savePaneLayout({ historySplit: historySplit });
+        }
     };
+
+    if (typeof WG.readStoredPaneLayout === "function") {
+        applyHistoryLayout(WG.readStoredPaneLayout());
+    }
+    if (typeof WG.loadSettings === "function") {
+        WG.loadSettings().then(function (s) {
+            if (s && s.panes) applyHistoryLayout(s.panes);
+        }).catch(function () { /* keep stored fallback */ });
+    }
 
     try {
         ["WindowActivate", "DocumentOpen", "DocumentAfterClose", "DocumentAfterSave"].forEach(function (name) {
@@ -615,6 +717,7 @@ window.onerror = function (message, source, line) {
         if (changed !== lastChange) {
             lastChange = changed;
             WG.applyTheme(WG.readStoredTheme(), false);
+            if (typeof WG.readStoredPaneLayout === "function") applyHistoryLayout(WG.readStoredPaneLayout());
             if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
             load();
             return;

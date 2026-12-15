@@ -168,8 +168,62 @@
 
     var THEME_KEY = "wordgit.theme";
     var RECENT_CLOSED_KEY = "wordgit.recentClosedLimit";
+    var PANE_LAYOUT_KEY = "wordgit.paneLayout";
     var DEFAULT_RECENT_CLOSED_LIMIT = 10;
     var MAX_RECENT_CLOSED_LIMIT = 50;
+    var MIN_PANE_SPLIT = 15;
+    var MAX_PANE_SPLIT = 85;
+    var DEFAULT_WORKSPACE_SPLIT = 66;
+    var DEFAULT_HISTORY_SPLIT = 42;
+
+    WG.normalizePaneLayout = function (panes, base) {
+        var src = panes || {};
+        var fallback = base || {};
+        var wsDock = src.workspaceDock || fallback.workspaceDock;
+        var histDock = src.historyDock || fallback.historyDock;
+        var tabsPos = src.tabsPosition || fallback.tabsPosition;
+        var wsOrder = src.workspaceOrder || fallback.workspaceOrder;
+        var histOrder = src.historyOrder || fallback.historyOrder;
+        var rawWsSplit = typeof src.workspaceSplit === "number" && isFinite(src.workspaceSplit)
+            ? Math.round(src.workspaceSplit)
+            : (typeof fallback.workspaceSplit === "number" && isFinite(fallback.workspaceSplit) ? Math.round(fallback.workspaceSplit) : DEFAULT_WORKSPACE_SPLIT);
+        var rawHistSplit = typeof src.historySplit === "number" && isFinite(src.historySplit)
+            ? Math.round(src.historySplit)
+            : (typeof fallback.historySplit === "number" && isFinite(fallback.historySplit) ? Math.round(fallback.historySplit) : DEFAULT_HISTORY_SPLIT);
+        return {
+            workspaceDock: wsDock === "right" ? "right" : "left",
+            historyDock: histDock === "left" ? "left" : "right",
+            tabsPosition: tabsPos === "top" ? "top" : "sidebar",
+            workspaceOrder: wsOrder === "tabs-first" ? "tabs-first" : "files-first",
+            workspaceSplit: Math.max(MIN_PANE_SPLIT, Math.min(MAX_PANE_SPLIT, rawWsSplit)),
+            historyOrder: histOrder === "commits-first" ? "commits-first" : "review-first",
+            historySplit: Math.max(MIN_PANE_SPLIT, Math.min(MAX_PANE_SPLIT, rawHistSplit))
+        };
+    };
+
+    WG.readStoredPaneLayout = function () {
+        var store = pluginStorage();
+        try {
+            var raw = store && store.getItem(PANE_LAYOUT_KEY);
+            if (!raw) return WG.normalizePaneLayout(null);
+            return WG.normalizePaneLayout(JSON.parse(raw));
+        } catch (e) {
+            return WG.normalizePaneLayout(null);
+        }
+    };
+
+    WG.applyPaneLayout = function (panes) {
+        var merged = WG.normalizePaneLayout(panes, WG.readStoredPaneLayout());
+        var store = pluginStorage();
+        try { if (store) store.setItem(PANE_LAYOUT_KEY, JSON.stringify(merged)); } catch (e) { /* ignore */ }
+        return merged;
+    };
+
+    WG.savePaneLayout = function (patch) {
+        if (!patch || typeof patch !== "object") return Promise.resolve(WG.readStoredPaneLayout());
+        WG.applyPaneLayout(patch);
+        return WG.saveSettings({ panes: patch }).catch(function () { return null; });
+    };
 
     WG.readStoredTheme = function () {
         var store = pluginStorage();
@@ -220,14 +274,20 @@
             if (migrated) settings.migrated = true;
         }
         WG.applyTheme(settings.theme);
-        if (settings && settings.panes) WG.applyRecentClosedLimit(settings.panes.recentClosedLimit);
+        if (settings && settings.panes) {
+            WG.applyRecentClosedLimit(settings.panes.recentClosedLimit);
+            WG.applyPaneLayout(settings.panes);
+        }
         return settings;
     };
 
     WG.saveSettings = async function (patch) {
         var saved = await WG.call("settings/set", patch || {});
         if (saved && typeof saved.theme === "string") WG.applyTheme(saved.theme);
-        if (saved && saved.panes) WG.applyRecentClosedLimit(saved.panes.recentClosedLimit);
+        if (saved && saved.panes) {
+            WG.applyRecentClosedLimit(saved.panes.recentClosedLimit);
+            WG.applyPaneLayout(saved.panes);
+        }
         return saved;
     };
 

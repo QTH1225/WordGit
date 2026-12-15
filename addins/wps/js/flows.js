@@ -706,33 +706,73 @@
 
     // ---- pane -------------------------------------------------------------------------------------
 
-    WG.showWorkspacePane = function () {
+    function dockCode(side, defaultRight) {
+        if (side === "left") return 0;
+        if (side === "right") return 2;
+        return defaultRight ? 2 : 0;
+    }
+
+    function ensureTaskPane(storageKey, pagePath, titleKey, defaultWidth, desiredDock, makeVisible) {
         var app = WG.app();
-        var id = app.PluginStorage.getItem("wordgit.workspace");
+        var id = app.PluginStorage.getItem(storageKey);
         var pane = null;
-        try { pane = id ? app.GetTaskPane(id) : null; } catch (e) { /* closed pane */ }
-        if (!pane) {
-            pane = app.CreateTaskPane(WG.baseUrl() + "ui/workspace.html", WG.T("workspace.title"));
-            app.PluginStorage.setItem("wordgit.workspace", pane.ID);
-            try { pane.DockPosition = 0; } catch (e) { /* host default */ }
-            try { pane.Width = 340; } catch (e) { /* host default */ }
+        try { pane = id ? app.GetTaskPane(id) : null; } catch (e) { pane = null; }
+        if (pane) {
+            var currentDock = desiredDock;
+            try {
+                pane.DockPosition = desiredDock;
+                if (typeof pane.DockPosition === "number") currentDock = pane.DockPosition;
+            } catch (e) {
+                try { if (typeof pane.DockPosition === "number") currentDock = pane.DockPosition; } catch (e2) { /* keep */ }
+            }
+            if (currentDock !== desiredDock) {
+                var wasVisible = false;
+                var prevWidth = defaultWidth;
+                try { wasVisible = !!pane.Visible; } catch (e) { /* ignore */ }
+                try { if (pane.Width > 100) prevWidth = pane.Width; } catch (e) { /* ignore */ }
+                try { pane.Visible = false; } catch (e) { /* ignore */ }
+                try { if (typeof pane.Delete === "function") pane.Delete(); } catch (e) { /* ignore */ }
+                app.PluginStorage.setItem(storageKey, "");
+                pane = null;
+                defaultWidth = prevWidth;
+                if (wasVisible) makeVisible = true;
+            }
         }
-        pane.Visible = true;
+        if (!pane) {
+            if (!makeVisible) return null;
+            pane = app.CreateTaskPane(WG.baseUrl() + pagePath, WG.T(titleKey));
+            app.PluginStorage.setItem(storageKey, pane.ID);
+            try { pane.DockPosition = desiredDock; } catch (e) { /* host default */ }
+            try { pane.Width = defaultWidth; } catch (e) { /* host default */ }
+        }
+        if (makeVisible && !pane.Visible) pane.Visible = true;
+        return pane;
+    }
+
+    WG.syncPaneDocking = function (panesCfg) {
+        var layout = typeof WG.applyPaneLayout === "function"
+            ? (panesCfg ? WG.applyPaneLayout(panesCfg) : WG.readStoredPaneLayout())
+            : (panesCfg || {});
+        try {
+            ensureTaskPane("wordgit.workspace", "ui/workspace.html", "workspace.title", 340,
+                dockCode(layout.workspaceDock, false), false);
+        } catch (e) { /* host pane unavailable */ }
+        try {
+            ensureTaskPane("wordgit.pane", "ui/pane.html", "pane.title", 420,
+                dockCode(layout.historyDock, true), false);
+        } catch (e) { /* host pane unavailable */ }
+    };
+
+    WG.showWorkspacePane = function () {
+        var layout = typeof WG.readStoredPaneLayout === "function" ? WG.readStoredPaneLayout() : {};
+        return ensureTaskPane("wordgit.workspace", "ui/workspace.html", "workspace.title", 340,
+            dockCode(layout.workspaceDock, false), true);
     };
 
     WG.showPane = function () {
-        var app = WG.app();
-        var id = app.PluginStorage.getItem("wordgit.pane");
-        var pane = null;
-        try { pane = id ? app.GetTaskPane(id) : null; } catch (e) { pane = null; }
-        if (!pane) {
-            pane = app.CreateTaskPane(WG.baseUrl() + "ui/pane.html", WG.T("pane.title"));
-            app.PluginStorage.setItem("wordgit.pane", pane.ID);
-            try { pane.DockPosition = 2; } catch (e) { /* right */ }
-            try { pane.Width = 420; } catch (e) { /* keep the host default */ }
-        }
-        if (!pane.Visible) pane.Visible = true;
-        return pane;
+        var layout = typeof WG.readStoredPaneLayout === "function" ? WG.readStoredPaneLayout() : {};
+        return ensureTaskPane("wordgit.pane", "ui/pane.html", "pane.title", 420,
+            dockCode(layout.historyDock, true), true);
     };
 
     WG.about = function () {
@@ -771,6 +811,7 @@
                 } catch (e) { /* host keeps initial pane title */ }
             }
             if (result && result.theme) WG.applyTheme(result.theme);
+            if (result && result.panes) WG.syncPaneDocking(result.panes);
             WG.touch();
             if (result && result.action === "updates") return WG.showUpdates();
             if (result && result.action === "git") await WG.offerGit();

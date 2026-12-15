@@ -17,6 +17,10 @@ pub const MAX_REMINDER_MINUTES: u32 = 24 * 60;
 pub const DEFAULT_RECENT_CLOSED_LIMIT: u32 = 10;
 pub const MIN_RECENT_CLOSED_LIMIT: u32 = 0;
 pub const MAX_RECENT_CLOSED_LIMIT: u32 = 50;
+pub const MIN_PANE_SPLIT: u32 = 15;
+pub const MAX_PANE_SPLIT: u32 = 85;
+pub const DEFAULT_WORKSPACE_SPLIT: u32 = 66;
+pub const DEFAULT_HISTORY_SPLIT: u32 = 42;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -36,6 +40,34 @@ fn default_recent_closed_limit() -> u32 {
     DEFAULT_RECENT_CLOSED_LIMIT
 }
 
+fn default_workspace_dock() -> String {
+    "left".into()
+}
+
+fn default_history_dock() -> String {
+    "right".into()
+}
+
+fn default_tabs_position() -> String {
+    "sidebar".into()
+}
+
+fn default_workspace_order() -> String {
+    "files-first".into()
+}
+
+fn default_workspace_split() -> u32 {
+    DEFAULT_WORKSPACE_SPLIT
+}
+
+fn default_history_order() -> String {
+    "review-first".into()
+}
+
+fn default_history_split() -> u32 {
+    DEFAULT_HISTORY_SPLIT
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Panes {
@@ -43,6 +75,20 @@ pub struct Panes {
     pub auto_open_history: bool,
     #[serde(default = "default_recent_closed_limit")]
     pub recent_closed_limit: u32,
+    #[serde(default = "default_workspace_dock")]
+    pub workspace_dock: String,
+    #[serde(default = "default_history_dock")]
+    pub history_dock: String,
+    #[serde(default = "default_tabs_position")]
+    pub tabs_position: String,
+    #[serde(default = "default_workspace_order")]
+    pub workspace_order: String,
+    #[serde(default = "default_workspace_split")]
+    pub workspace_split: u32,
+    #[serde(default = "default_history_order")]
+    pub history_order: String,
+    #[serde(default = "default_history_split")]
+    pub history_split: u32,
 }
 
 impl Default for Panes {
@@ -51,6 +97,13 @@ impl Default for Panes {
             auto_open_workspace: false,
             auto_open_history: false,
             recent_closed_limit: DEFAULT_RECENT_CLOSED_LIMIT,
+            workspace_dock: default_workspace_dock(),
+            history_dock: default_history_dock(),
+            tabs_position: default_tabs_position(),
+            workspace_order: default_workspace_order(),
+            workspace_split: DEFAULT_WORKSPACE_SPLIT,
+            history_order: default_history_order(),
+            history_split: DEFAULT_HISTORY_SPLIT,
         }
     }
 }
@@ -156,6 +209,13 @@ pub struct PanesPatch {
     pub auto_open_workspace: Option<bool>,
     pub auto_open_history: Option<bool>,
     pub recent_closed_limit: Option<u32>,
+    pub workspace_dock: Option<String>,
+    pub history_dock: Option<String>,
+    pub tabs_position: Option<String>,
+    pub workspace_order: Option<String>,
+    pub workspace_split: Option<u32>,
+    pub history_order: Option<String>,
+    pub history_split: Option<u32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -336,6 +396,53 @@ impl SettingsStore {
                 }
                 next.panes.recent_closed_limit = limit;
             }
+            if let Some(dock) = &panes.workspace_dock {
+                let normalized = dock.trim().to_ascii_lowercase();
+                if normalized != "left" && normalized != "right" {
+                    return Err(Error::invalid(t!("settings.badPaneDock", dock)));
+                }
+                next.panes.workspace_dock = normalized;
+            }
+            if let Some(dock) = &panes.history_dock {
+                let normalized = dock.trim().to_ascii_lowercase();
+                if normalized != "left" && normalized != "right" {
+                    return Err(Error::invalid(t!("settings.badPaneDock", dock)));
+                }
+                next.panes.history_dock = normalized;
+            }
+            if let Some(pos) = &panes.tabs_position {
+                let normalized = pos.trim().to_ascii_lowercase();
+                if normalized != "sidebar" && normalized != "top" {
+                    return Err(Error::invalid(t!("settings.badTabsPosition", position = pos)));
+                }
+                next.panes.tabs_position = normalized;
+            }
+            if let Some(order) = &panes.workspace_order {
+                let normalized = order.trim().to_ascii_lowercase();
+                if normalized != "files-first" && normalized != "tabs-first" {
+                    return Err(Error::invalid(t!("settings.badPaneOrder", order)));
+                }
+                next.panes.workspace_order = normalized;
+            }
+            if let Some(split) = panes.workspace_split {
+                if !(MIN_PANE_SPLIT..=MAX_PANE_SPLIT).contains(&split) {
+                    return Err(Error::invalid(t!("settings.badPaneSplit", min = MIN_PANE_SPLIT, max = MAX_PANE_SPLIT)));
+                }
+                next.panes.workspace_split = split;
+            }
+            if let Some(order) = &panes.history_order {
+                let normalized = order.trim().to_ascii_lowercase();
+                if normalized != "review-first" && normalized != "commits-first" {
+                    return Err(Error::invalid(t!("settings.badPaneOrder", order)));
+                }
+                next.panes.history_order = normalized;
+            }
+            if let Some(split) = panes.history_split {
+                if !(MIN_PANE_SPLIT..=MAX_PANE_SPLIT).contains(&split) {
+                    return Err(Error::invalid(t!("settings.badPaneSplit", min = MIN_PANE_SPLIT, max = MAX_PANE_SPLIT)));
+                }
+                next.panes.history_split = split;
+            }
         }
         write_private(&self.path, &serde_json::to_vec_pretty(&next).unwrap_or_default())?;
         if next.language != guard.language {
@@ -407,6 +514,15 @@ fn view(settings: &Settings) -> Value {
             "recentClosedLimit": settings.panes.recent_closed_limit,
             "minRecentClosedLimit": MIN_RECENT_CLOSED_LIMIT,
             "maxRecentClosedLimit": MAX_RECENT_CLOSED_LIMIT,
+            "workspaceDock": settings.panes.workspace_dock,
+            "historyDock": settings.panes.history_dock,
+            "tabsPosition": settings.panes.tabs_position,
+            "workspaceOrder": settings.panes.workspace_order,
+            "workspaceSplit": settings.panes.workspace_split,
+            "historyOrder": settings.panes.history_order,
+            "historySplit": settings.panes.history_split,
+            "minPaneSplit": MIN_PANE_SPLIT,
+            "maxPaneSplit": MAX_PANE_SPLIT,
         },
         "secretProtection": secret::scheme(),
     })
@@ -508,6 +624,24 @@ mod tests {
         assert_eq!(store.view()["panes"]["recentClosedLimit"], 5);
         store.update(&patch(json!({ "panes": { "recentClosedLimit": 0 } }))).unwrap();
         assert_eq!(store.view()["panes"]["recentClosedLimit"], 0);
+        store.update(&patch(json!({
+            "panes": {
+                "workspaceDock": "right",
+                "historyDock": "left",
+                "tabsPosition": "top",
+                "workspaceOrder": "tabs-first",
+                "workspaceSplit": 40,
+                "historyOrder": "commits-first",
+                "historySplit": 30
+            }
+        }))).unwrap();
+        assert_eq!(store.view()["panes"]["workspaceDock"], "right");
+        assert_eq!(store.view()["panes"]["historyDock"], "left");
+        assert_eq!(store.view()["panes"]["tabsPosition"], "top");
+        assert_eq!(store.view()["panes"]["workspaceOrder"], "tabs-first");
+        assert_eq!(store.view()["panes"]["workspaceSplit"], 40);
+        assert_eq!(store.view()["panes"]["historyOrder"], "commits-first");
+        assert_eq!(store.view()["panes"]["historySplit"], 30);
 
         // Reset restores defaults cleanly.
         let reset = store.update(&patch(json!({ "reset": true }))).unwrap();
@@ -519,6 +653,13 @@ mod tests {
         assert_eq!(reset["panes"]["autoOpenWorkspace"], false);
         assert_eq!(reset["panes"]["autoOpenHistory"], false);
         assert_eq!(reset["panes"]["recentClosedLimit"], DEFAULT_RECENT_CLOSED_LIMIT);
+        assert_eq!(reset["panes"]["workspaceDock"], "left");
+        assert_eq!(reset["panes"]["historyDock"], "right");
+        assert_eq!(reset["panes"]["tabsPosition"], "sidebar");
+        assert_eq!(reset["panes"]["workspaceOrder"], "files-first");
+        assert_eq!(reset["panes"]["workspaceSplit"], DEFAULT_WORKSPACE_SPLIT);
+        assert_eq!(reset["panes"]["historyOrder"], "review-first");
+        assert_eq!(reset["panes"]["historySplit"], DEFAULT_HISTORY_SPLIT);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -532,6 +673,13 @@ mod tests {
         assert!(store.update(&patch(json!({ "ai": { "baseUrl": "ftp://x" } }))).is_err());
         assert!(store.update(&patch(json!({ "ai": { "language": "fr" } }))).is_err());
         assert!(store.update(&patch(json!({ "panes": { "recentClosedLimit": 51 } }))).is_err());
+        assert!(store.update(&patch(json!({ "panes": { "workspaceDock": "center" } }))).is_err());
+        assert!(store.update(&patch(json!({ "panes": { "historyDock": "bottom" } }))).is_err());
+        assert!(store.update(&patch(json!({ "panes": { "tabsPosition": "floating" } }))).is_err());
+        assert!(store.update(&patch(json!({ "panes": { "workspaceOrder": "random" } }))).is_err());
+        assert!(store.update(&patch(json!({ "panes": { "historyOrder": "random" } }))).is_err());
+        assert!(store.update(&patch(json!({ "panes": { "workspaceSplit": 5 } }))).is_err());
+        assert!(store.update(&patch(json!({ "panes": { "historySplit": 95 } }))).is_err());
         let mut body = json!({ "document": "a.docx", "author": "Word User" });
         store.apply_identity(&mut body);
         assert_eq!(body["author"], "Word User");

@@ -216,21 +216,43 @@ body.pane {
 .pane-expand-hint { font-size: 12px; color: var(--pane-muted); flex-shrink: 0; }
 .pane-review-bar select { width: auto; min-width: 72px; max-width: 118px; padding-inline: 6px 4px; height: 24px; flex-shrink: 0; }
 
+.pane-review-section {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.pane button.pane-swap-btn {
+    width: auto;
+    min-width: 24px;
+    height: 23px;
+    padding: 0 5px;
+    font-size: 12px;
+    line-height: 1;
+    flex-shrink: 0;
+}
+.pane-drag-title { cursor: ns-resize; user-select: none; flex: 1; min-width: 0; }
+
 .pane-content {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: clamp(78px, var(--review-height, 42%), max(78px, 100% - 140px)) 5px minmax(0, 1fr);
+    grid-template-rows: clamp(106px, var(--review-height, 42%), max(106px, 100% - 140px)) 5px minmax(0, 1fr);
     flex: 1;
     min-height: 0;
 }
+.pane-content.commits-first {
+    grid-template-rows: minmax(140px, 1fr) 5px clamp(106px, var(--review-height, 42%), max(106px, 100% - 140px));
+}
 .pane-content.review-collapsed {
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+}
+.pane-content.commits-first.review-collapsed {
+    grid-template-rows: minmax(0, 1fr) auto;
 }
 .pane-content.review-collapsed .pane-review,
 .pane-content.review-collapsed .pane-splitter {
     display: none;
 }
-.pane-review { padding: 6px 10px 4px; display: flex; flex-direction: column; min-height: 0; gap: 5px; }
+.pane-review { padding: 6px 10px 4px; display: flex; flex-direction: column; min-height: 0; gap: 5px; flex: 1; }
 .pane .items, .pane .graph { border: 1px solid var(--pane-border); background: #fff; min-height: 0; overflow: auto; }
 .pane .items { flex: 1; }
 .pane .review-actions { display: flex; align-items: center; min-width: 0; gap: 6px; }
