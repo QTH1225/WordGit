@@ -33,6 +33,8 @@ const SCAN_LIMIT: usize = 2000;
 struct State {
     root: PathBuf,
     files: Vec<FileScope>,
+    #[serde(default)]
+    archived: Vec<FileScope>,
 }
 
 #[derive(Clone)]
@@ -205,7 +207,7 @@ impl Project {
         };
         let repo = project.repo()?;
         repo.ensure_repository()?;
-        project.write_state(&State { root: folder.clone(), files: Vec::new() })?;
+        project.write_state(&State { root: folder.clone(), ..State::default() })?;
         write_marker(&folder, &project.id)?;
         Ok(project)
     }
@@ -247,7 +249,7 @@ impl Project {
     }
 
     fn state(&self) -> Result<State> {
-        Ok(self.read_state()?.unwrap_or_else(|| State { root: self.root.clone(), files: Vec::new() }))
+        Ok(self.read_state()?.unwrap_or_else(|| State { root: self.root.clone(), ..State::default() }))
     }
 
     fn write_state(&self, state: &State) -> Result<()> {
@@ -360,6 +362,47 @@ impl Project {
         Err(Error::invalid(t!("project.noFreeId")))
     }
 
+    /// Inspect without adopting a moved file or importing a standalone repository.
+    pub fn registered(&self, document: &Path) -> Result<Option<FileScope>> {
+        Ok(find_path(&self.state()?.files, &self.relative_path(document)?).cloned())
+    }
+
+    pub fn inventory(repository: &Path) -> Result<Vec<(PathBuf, FileScope, bool)>> {
+        let state: State = serde_json::from_slice(&std::fs::read(repository.join(STATE_FILE))?)
+            .map_err(|e| Error::data(e.to_string()))?;
+        let mut entries = Vec::new();
+        for (files, archived) in [(state.files, false), (state.archived, true)] {
+            for file in files {
+                entries.push((state.root.join(&file.path), file, archived));
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Switch only the local path binding. The old refs remain intact, including remote backups.
+    pub fn switch_history(&self, document: &Path, restore: Option<&str>, _lock: &FileLock) -> Result<()> {
+        let mut state = self.state()?;
+        let path = self.relative_path(document)?;
+        let replacement = if let Some(id) = restore {
+            let index = state.archived.iter().position(|f| f.id == id)
+                .ok_or_else(|| Error::invalid(t!("ops.historyChanged")))?;
+            let mut file = state.archived.remove(index);
+            file.path = path.clone();
+            file
+        } else {
+            FileScope { id: self.unused_id(&state, &path)?, path: path.clone() }
+        };
+        if let Some(i) = state.files.iter().position(|f| path_key(&f.path) == path_key(&path)) {
+            let old = state.files.remove(i);
+            if self.file_repo(old.clone())?.head()?.is_some() {
+                state.archived.push(old);
+            }
+        }
+        crate::identity::bind(&self.file_repo(replacement.clone())?, document)?;
+        state.files.push(replacement);
+        self.write_state(&state)
+    }
+
     fn adopt_moved(&self, state: &mut State, path: &str, document: &Path) -> Result<Option<(FileScope, String)>> {
         let missing: Vec<usize> = (0..state.files.len()).filter(|&i| !self.absolute(&state.files[i].path).exists()).collect();
         if missing.is_empty() {
@@ -389,6 +432,7 @@ impl Project {
         if crate::journal::path_for(&legacy).exists() {
             return Err(Error::invalid(t!("project.recoveryPending")));
         }
+        crate::identity::check(&legacy, document)?;
         let project_repo = self.repo()?;
         project_repo.ensure_repository()?;
         let id = self.unused_id(state, path)?;
@@ -415,6 +459,7 @@ impl Project {
             }
             scoped.ensure_file_head(&legacy.active_branch()?)?;
         }
+        crate::identity::bind(&scoped, document)?;
         state.files.push(file.clone());
         self.write_state(state)?;
         let retired = self.storage.join(RETIRED_FOLDER);
@@ -520,7 +565,7 @@ impl Project {
         let mut result = Vec::new();
         let mut paths: Vec<String> = state.files.iter().map(|f| f.path.clone()).collect();
         for (id, branches) in remote_documents(repo)? {
-            if state.files.iter().any(|f| f.id == id) {
+            if state.files.iter().chain(&state.archived).any(|f| f.id == id) {
                 continue;
             }
             let (branch, tip) = default_branch(&branches, preferred);
@@ -693,6 +738,7 @@ impl Project {
             return Err(Error::invalid(t!("project.relinkHasStandalone", path = new_path)));
         }
         let old_path = std::mem::replace(&mut state.files[index].path, new_path.clone());
+        crate::identity::bind(&self.file_repo(state.files[index].clone())?, &target)?;
         self.write_state(&state)?;
         let notice = t!("project.relinked", newPath = new_path, oldPath = old_path);
         Ok((state.files[index].clone(), notice))
@@ -791,7 +837,7 @@ fn clone_project(
     // The remote's branches stay remote-tracking refs; the download's own branch setting is
     // meaningless for a project.
     let _ = repo.invoke(None, None, &["config", "--local", "--remove-section", &format!("branch.{branch}")]);
-    let mut state = State { root: folder.to_path_buf(), files: Vec::new() };
+    let mut state = State { root: folder.to_path_buf(), ..State::default() };
     let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut created: Vec<PathBuf> = Vec::new();
     let mut notices = Vec::new();

@@ -958,5 +958,16 @@
   "ribbon.cloneRemote": "克隆仓库",
   "ribbonTip.cloneRemote": "把远程 WordGit 仓库克隆到所选文件夹：项目还原全部稿件和目录结构，单份稿件还原为一个 DOCX。",
   "ribbon.settings": "设置",
-  "ribbonTip.settings": "WordGit 设置、语言与主题、提交署名、AI 摘要、存储清理、检查更新、诊断包与关于信息。"
+  "ribbonTip.settings": "WordGit 设置、语言与主题、提交署名、AI 摘要、存储清理、检查更新、诊断包与关于信息。",
+  "binding.title": "历史仓库管理",
+  "binding.start": "作为新文档开始",
+  "binding.inherit": "继承已有历史",
+  "binding.link": "关联到当前文档",
+  "binding.startConfirm": "将「{0}」的历史归档，下一次提交将开始独立历史。原文档和旧记录均会保留。继续吗？",
+  "binding.linkConfirm": "将以下历史关联到「{0}」？文档内容保持不变。\n{1}",
+  "binding.hint": "选择仓库查看最近 100 条提交。要关联其他历史，请先归档当前历史。",
+  "binding.detail": "{0} 条提交  ·  分支 {1}",
+  "binding.empty": "暂无历史仓库",
+  "binding.search": "搜索路径或状态",
+  "binding.conflict": "此路径下的文档可能已被替换。请核对提交记录，再选择继承或重新开始。"
 }

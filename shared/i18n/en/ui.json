@@ -956,5 +956,16 @@
   "ribbon.cloneRemote": "Clone Repository",
   "ribbonTip.cloneRemote": "Clone a remote WordGit repository into a folder: a project restores all documents and folders, a single document restores one DOCX.",
   "ribbon.settings": "Settings",
-  "ribbonTip.settings": "WordGit settings, language & theme, commit author, AI summary, storage cleanup, updates, diagnostics and about."
+  "ribbonTip.settings": "WordGit settings, language & theme, commit author, AI summary, storage cleanup, updates, diagnostics and about.",
+  "binding.title": "History manager",
+  "binding.start": "Start fresh",
+  "binding.inherit": "Keep history",
+  "binding.link": "Link to current document",
+  "binding.startConfirm": "Archive the history of “{0}” and start a separate history on the next commit? The document and old records will be kept.",
+  "binding.linkConfirm": "Link this history to “{0}” without changing its contents?\n{1}",
+  "binding.hint": "Select a history to see up to 100 recent commits. Archive the current history before linking another.",
+  "binding.detail": "{0} commits  ·  Branches {1}",
+  "binding.empty": "No histories yet",
+  "binding.search": "Search by path or status",
+  "binding.conflict": "This document may have been replaced. Review the commits before keeping the history or starting fresh."
 }

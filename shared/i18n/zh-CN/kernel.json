@@ -561,5 +561,14 @@
   "storage.docStandalone": "「{name}」 · 独立版本库 · {commits} 个提交（{branches} 个分支） · 占用 {size}",
   "storage.deleteNeedAck": "请先勾选确认已知晓本地版本历史删除后无法恢复。",
   "storage.deleteNameMismatch": "输入的文档文件名与「{name}」不一致，未删除版本历史。",
-  "storage.docDeleted": "已永久删除「{name}」的本地版本历史，释放 {size}（原稿文件保留未动）。"
+  "storage.docDeleted": "已永久删除「{name}」的本地版本历史，释放 {size}（原稿文件保留未动）。",
+  "binding.moveHint": "原路径的文件已找不到，另有一份内容相同的历史。可在「设置 → 存储与维护 → 历史仓库管理」中核对并关联。",
+  "binding.conflict": "此路径可能已换成另一份文档。请在「设置 → 存储与维护 → 历史仓库管理」中查看旧记录，选择继承历史或作为新文档开始。",
+  "binding.suspect": "待确认",
+  "binding.current": "当前文档",
+  "binding.archived": "已归档",
+  "binding.moved": "疑似移动 · 内容相同",
+  "binding.missing": "原文件缺失",
+  "binding.unknown": "旧仓库 · 路径未知",
+  "binding.linked": "已关联"
 }

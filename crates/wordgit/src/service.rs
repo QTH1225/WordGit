@@ -102,7 +102,7 @@ fn error_response(error: &Error) -> Response {
 }
 
 /// Runs a blocking operation off the async runtime.
-async fn blocking<T, F>(state: AppState, mut body: Value, run: F) -> Response
+async fn blocking<T, F>(state: AppState, mut body: Value, exclusive: bool, run: F) -> Response
 where
     T: DeserializeOwned + Send + 'static,
     F: FnOnce(&Context, T) -> wordgit_core::Result<Value> + Send + 'static,
@@ -126,7 +126,15 @@ where
         let ctx = &running.ctx;
         data_directory::ensure_access(&ctx.paths)?;
         ctx.maintenance.touch();
-        let result = run(ctx, request);
+        // A directory move must exclude the entire resolve-to-use window, including
+        // after Windows repository handles have been closed for the rename.
+        let result = if exclusive {
+            let _gate = ctx.history_gate.write().unwrap_or_else(|e| e.into_inner());
+            run(ctx, request)
+        } else {
+            let _gate = ctx.history_gate.read().unwrap_or_else(|e| e.into_inner());
+            run(ctx, request)
+        };
         ctx.maintenance.touch();
         if let Err(error) = &result {
             if matches!(error, Error::Io(_) | Error::Data(_)) {
@@ -148,7 +156,8 @@ macro_rules! route {
         $router = $router.route(
             $path,
             post(|State(state): State<AppState>, Json(body): Json<Value>| async move {
-                blocking(state, body, |ctx, request| $method(ctx, &request)).await
+                let exclusive = matches!($path, "/api/v1/storage/bindings" | "/api/v1/storage/delete-document-history" | "/api/v1/project/create" | "/api/v1/project/relink");
+                blocking(state, body, exclusive, |ctx, request| $method(ctx, &request)).await
             }),
         );
     };
@@ -270,6 +279,7 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/storage/stats", Context::storage_stats);
     route!(api, "/api/v1/storage/clean-cache", Context::clean_cache);
     route!(api, "/api/v1/storage/delete-document-history", Context::delete_document_history);
+    route!(api, "/api/v1/storage/bindings", Context::bindings);
     route!(api, "/api/v1/version/restore", Context::restore_prepare);
     route!(api, "/api/v1/merge/collaboration", Context::collaboration_plan);
     route!(api, "/api/v1/merge/branch", Context::merge_branch_plan);

@@ -846,7 +846,18 @@
             "wordObject.revisionPosition": "修订位置",
             "wordObject.revisionAnchor": "修订锚点",
             "review.currentAuthor": "当前主稿 {0}",
-            "review.returnedAuthor": "返稿"
+            "review.returnedAuthor": "返稿",
+            "binding.title": "历史仓库管理",
+            "binding.start": "作为新文档开始",
+            "binding.inherit": "继承已有历史",
+            "binding.link": "关联到当前文档",
+            "binding.startConfirm": "将「{0}」的历史归档，下一次提交将开始独立历史。原文档和旧记录均会保留。继续吗？",
+            "binding.linkConfirm": "将以下历史关联到「{0}」？文档内容保持不变。\n{1}",
+            "binding.hint": "选择仓库查看最近 100 条提交。要关联其他历史，请先归档当前历史。",
+            "binding.detail": "{0} 条提交  ·  分支 {1}",
+            "binding.empty": "暂无历史仓库",
+            "binding.search": "搜索路径或状态",
+            "binding.conflict": "此路径下的文档可能已被替换。请核对提交记录，再选择继承或重新开始。"
         },
         "en": {
             "common.cancel": "Cancel",
@@ -1687,7 +1698,18 @@
             "wordObject.revisionPosition": "revision position",
             "wordObject.revisionAnchor": "revision anchor",
             "review.currentAuthor": "Current draft {0}",
-            "review.returnedAuthor": "Returned draft"
+            "review.returnedAuthor": "Returned draft",
+            "binding.title": "History manager",
+            "binding.start": "Start fresh",
+            "binding.inherit": "Keep history",
+            "binding.link": "Link to current document",
+            "binding.startConfirm": "Archive the history of “{0}” and start a separate history on the next commit? The document and old records will be kept.",
+            "binding.linkConfirm": "Link this history to “{0}” without changing its contents?\n{1}",
+            "binding.hint": "Select a history to see up to 100 recent commits. Archive the current history before linking another.",
+            "binding.detail": "{0} commits  ·  Branches {1}",
+            "binding.empty": "No histories yet",
+            "binding.search": "Search by path or status",
+            "binding.conflict": "This document may have been replaced. Review the commits before keeping the history or starting fresh."
         }
     };
     var LANGUAGE_KEY = "wordgit.language";

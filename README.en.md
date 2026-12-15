@@ -184,6 +184,8 @@ WordGit/
 
 Inspect disk usage, clear temporary cache, or move `<Data Folder>\repositories` safely under **WordGit → Settings → Storage & Maintenance**. To back up, close Word/WPS and copy your `.docx` documents together with `repositories` (and `sessions` if a merge review is in progress).
 
+If a document appears to have been replaced at the same path, open **Settings → Storage & Maintenance → History manager**. Review the commits, then keep the history or archive it and start fresh. Renaming a DOCX in a WordGit tab keeps its history. Use the manager to reconnect a standalone document moved outside WordGit.
+
 ## Building from Source
 
 Requires the [Rust toolchain](https://rustup.rs/) and Windows .NET Framework 4.8 (`csc.exe`):

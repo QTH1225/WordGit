@@ -56,14 +56,19 @@ function New-TestDocument([string]$Path, [string]$Text) {
         '_rels/.rels' = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
         'word/document.xml' = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>' + $Text + '</w:t></w:r></w:p></w:body></w:document>'
     }
-    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path }
-    $zip = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
+    # Model two saves of one document. Deleting it and reusing its name would
+    # intentionally require a history decision (covered by replacement_history_round_trip).
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Create, [IO.FileAccess]::Write)
     try {
+        $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
         foreach ($name in $parts.Keys) {
             $writer = [IO.StreamWriter]::new($zip.CreateEntry($name).Open())
             try { $writer.Write($parts[$name]) } finally { $writer.Dispose() }
         }
-    } finally { $zip.Dispose() }
+    } finally {
+        if ($zip) { $zip.Dispose() }
+        $stream.Dispose()
+    }
 }
 
 function Start-TestService([string]$Kernel, [string]$Root) {

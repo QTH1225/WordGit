@@ -844,6 +844,17 @@ namespace WordGit
         internal static string WordObjectRevisionAnchor { get { return Text(836); } }
         internal static string ReviewCurrentAuthor { get { return Text(837); } }
         internal static string ReviewReturnedAuthor { get { return Text(838); } }
+        internal static string BindingTitle { get { return Text(839); } }
+        internal static string BindingStart { get { return Text(840); } }
+        internal static string BindingInherit { get { return Text(841); } }
+        internal static string BindingLink { get { return Text(842); } }
+        internal static string BindingStartConfirm { get { return Text(843); } }
+        internal static string BindingLinkConfirm { get { return Text(844); } }
+        internal static string BindingHint { get { return Text(845); } }
+        internal static string BindingDetail { get { return Text(846); } }
+        internal static string BindingEmpty { get { return Text(847); } }
+        internal static string BindingSearch { get { return Text(848); } }
+        internal static string BindingConflict { get { return Text(849); } }
 
         private static string Text(int index)
         {
@@ -1694,6 +1705,17 @@ namespace WordGit
                 "修订锚点",
                 "当前主稿 {0}",
                 "返稿",
+                "历史仓库管理",
+                "作为新文档开始",
+                "继承已有历史",
+                "关联到当前文档",
+                "将「{0}」的历史归档，下一次提交将开始独立历史。原文档和旧记录均会保留。继续吗？",
+                "将以下历史关联到「{0}」？文档内容保持不变。\n{1}",
+                "选择仓库查看最近 100 条提交。要关联其他历史，请先归档当前历史。",
+                "{0} 条提交  ·  分支 {1}",
+                "暂无历史仓库",
+                "搜索路径或状态",
+                "此路径下的文档可能已被替换。请核对提交记录，再选择继承或重新开始。",
             },
             // en
             new[]
@@ -2537,6 +2559,17 @@ namespace WordGit
                 "revision anchor",
                 "Current draft {0}",
                 "Returned draft",
+                "History manager",
+                "Start fresh",
+                "Keep history",
+                "Link to current document",
+                "Archive the history of “{0}” and start a separate history on the next commit? The document and old records will be kept.",
+                "Link this history to “{0}” without changing its contents?\n{1}",
+                "Select a history to see up to 100 recent commits. Archive the current history before linking another.",
+                "{0} commits  ·  Branches {1}",
+                "No histories yet",
+                "Search by path or status",
+                "This document may have been replaced. Review the commits before keeping the history or starting fresh.",
             }
         };
 

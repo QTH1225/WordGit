@@ -1188,6 +1188,10 @@ namespace WordGit
                 var caseOnly = String.Equals(key, newPath, StringComparison.OrdinalIgnoreCase);
                 if (!caseOnly && File.Exists(newPath))
                     throw new InvalidOperationException(UiText.Format(UiText.WorkspaceRenameExists, newName));
+                var historyToken = "";
+                if (String.Equals(oldExt, ".docx", StringComparison.OrdinalIgnoreCase) &&
+                    String.Equals(Path.GetExtension(newName), ".docx", StringComparison.OrdinalIgnoreCase))
+                    historyToken = Json.String(ServiceClient.Connect().Bindings("beforeRename", key, target: newPath), "token");
                 if (caseOnly)
                 {
                     var staging = Path.Combine(directory, "~wordgit-rename-" + Guid.NewGuid().ToString("N").Substring(0, 8) + oldExt);
@@ -1204,6 +1208,8 @@ namespace WordGit
                     catch (UnauthorizedAccessException) { }
                 }
                 tabTracker.ReplaceOpenKey(key, newPath);
+                if (!String.IsNullOrEmpty(historyToken))
+                    ServiceClient.Connect().Bindings("rename", key, token: historyToken, target: newPath);
                 RefreshTabsInPlace();
                 RefreshTreeInPlace();
                 var panes = Panes;

@@ -241,7 +241,7 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
     Ok(DocContent { paragraphs, tables, comments, equations, media })
 }
 
-fn read_zip_member<R: Read + Seek>(stream: &mut R, entry: &ZipCentralEntry, max_bytes: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_zip_member<R: Read + Seek>(stream: &mut R, entry: &ZipCentralEntry, max_bytes: usize) -> Result<Vec<u8>> {
     if entry.uncompressed_size > max_bytes as u64 {
         return Err(Error::data(t!("diff.bodyTooLarge")));
     }

@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use wordgit_core::fsutil::{self, FileLock};
 use wordgit_core::graph;
+use wordgit_core::identity;
+mod bindings;
 use wordgit_core::history::{self, PreparedSnapshot, Repo};
 use wordgit_core::maintenance::Maintenance;
 use wordgit_core::paths::AppPaths;
@@ -24,6 +26,7 @@ use wordgit_core::{diff, docx, journal, object_id, t, Error, Result};
 const PLAN_LIFETIME: Duration = Duration::from_secs(600);
 
 pub struct Context {
+    pub(crate) history_gate: RwLock<()>,
     pub paths: AppPaths,
     /// Settings shared by both editors (`settings.json` next to `service.json`).
     pub settings: SettingsStore,
@@ -71,6 +74,7 @@ struct ReplacePlan {
 impl Context {
     pub fn new(paths: AppPaths, git: Option<PathBuf>, maintenance: Arc<Maintenance>) -> Arc<Context> {
         Arc::new(Context {
+            history_gate: RwLock::new(()),
             settings: SettingsStore::open(&paths.root),
             paths,
             git: RwLock::new(git),
@@ -532,6 +536,9 @@ impl Context {
         let review = PendingReview::load(&self.paths, &path)?;
         let history_path = review::history_path(&self.paths, &path)?;
         let (repo, project) = self.resolve_history(&history_path)?;
+        if project.as_ref().is_none_or(|(_, f)| f.registered) {
+            identity::check(&repo, &history_path)?;
+        }
         if let Some(notice) = project.as_ref().and_then(|(_, resolved)| resolved.notice.clone()) {
             self.add_notices(vec![notice]);
         }
@@ -719,6 +726,8 @@ impl Context {
             return Err(Error::invalid(t!("project.recoveryPending")));
         }
 
+        let repo = Repo::open(repo_dir.clone(), self.git_path().as_deref(), None)?;
+        identity::check(&repo, &document_path(raw)?)?;
         self.maintenance.unschedule(&repo_dir);
         let freed_bytes = {
             let _op_lock = fsutil::lock_within(&repo_dir.join("wordgit.lock"), Duration::from_secs(2))?
@@ -776,7 +785,7 @@ impl Context {
         let repos_bytes = directory_size(&repos_dir);
         let repos_count = count_direct_entries(&repos_dir, |path| {
             path.is_dir()
-                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n != "retired" && !n.starts_with(".deleting-"))
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| !matches!(n,"retired"|"archived") && !n.starts_with(".deleting-"))
         });
         let sessions_bytes = directory_size(&sessions_dir);
         let sessions_count = count_direct_entries(&sessions_dir, |_| true);
@@ -845,6 +854,12 @@ impl Context {
                 "fileName": file_name,
                 "summary": t!("storage.docSession"),
             });
+        }
+        if path.is_file() && self.bound_repo(&path).and_then(|repo| match repo {
+            Some(r) => identity::conflict(&r, &path),
+            None => Ok(false),
+        }).unwrap_or(true) {
+            return json!({"canDelete":false,"state":"conflict","document":path,"fileName":file_name,"summary":t!("binding.conflict")});
         }
         if let Ok(Some(project)) = self.find_project(&path) {
             let project_name = views::folder_name(project.root());
@@ -1031,6 +1046,10 @@ impl Context {
         let head = view.remote.local_tip.clone();
         let working_state = opened.working_state(head.as_deref())?;
         let reminder = self.reminder(&opened.repo, head.as_deref(), working_state, request.unsaved);
+        let mut working_view = views::working(working_state, pending_merge);
+        if head.is_none() && opened.project.is_none() && !opened.repo.exists() && self.possible_move(&path).unwrap_or(false) {
+            working_view["saved"] = json!({"label":t!("binding.moved"),"tone":"warning","tooltip":t!("binding.moveHint")});
+        }
         let graph = graph::layout(&view.history, head.as_deref());
         let project_name = opened.project.as_ref().map(|(project, _)| views::folder_name(project.root()));
         let display = views::status(
@@ -1055,7 +1074,7 @@ impl Context {
             "history": view.history,
             "graph": graph,
             "workingState": working_state,
-            "workingView": views::working(working_state, pending_merge),
+            "workingView": working_view,
             "reminder": reminder,
             "view": display,
         }))
@@ -1107,6 +1126,9 @@ impl Context {
         let id = {
             let lock = repo.lock()?;
             let repo = opened.commit_repo(&lock)?;
+            if opened.review.is_none() {
+                identity::bind(&repo, &opened.history_path)?;
+            }
             repo.commit_file(&opened.path, &request.message, &request.author, head.as_deref(), Some(&branch), None, None)?
         };
         if let Some(mut review) = opened.review {
@@ -1379,6 +1401,7 @@ impl Context {
             return Err(Error::invalid(t!("ops.commitDraftDirectly")));
         }
         let repo = self.repo_for_history(&review.original)?;
+        identity::check(&repo, &review.original)?;
         if repo.active_branch()? != review.branch || repo.head()?.as_deref() != Some(review.head.as_str()) {
             return Err(Error::invalid(t!("ops.originalUpdatedDuringReview")));
         }
@@ -2263,7 +2286,7 @@ fn same_doc_path(a: &Path, b: &Path) -> bool {
 mod tests {
     use super::*;
 
-    fn test_context(name: &str) -> (PathBuf, Arc<Context>) {
+    pub(super) fn test_context(name: &str) -> (PathBuf, Arc<Context>) {
         let root = std::env::temp_dir().join(format!("wordgit-ops-{name}-{}", wordgit_core::random_hex(4)));
         std::fs::create_dir_all(&root).unwrap();
         let paths = AppPaths::new(root.join("home"));
@@ -2337,7 +2360,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    fn make_test_docx(body: &str) -> Vec<u8> {
+    pub(super) fn make_test_docx(body: &str) -> Vec<u8> {
         let mut zip = docx::ZipWriter::new(Vec::new());
         for (name, bytes) in [
             ("[Content_Types].xml", b"<Types/>".to_vec()),

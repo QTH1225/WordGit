@@ -382,7 +382,19 @@
                     <h4 data-text="settings.docHistoryHeading"></h4>
                     <div id="docHistorySummary" class="info-card" data-text="settings.storageLoading"></div>
                     <div class="row">
+                        <button type="button" id="manageHistory" data-text="binding.title" aria-expanded="false" aria-controls="bindings"></button>
                         <button type="button" id="deleteDocHistory" data-text="settings.docHistoryDelete" disabled></button>
+                    </div>
+                    <div id="bindings" hidden>
+                        <p id="bindingHint" role="status" class="hint"></p>
+                        <input type="text" id="bindingSearch" data-text-placeholder="binding.search" data-text-aria="binding.search" style="width:100%">
+                        <select size="6" id="bindingRows" data-text-aria="binding.title" style="height:auto;width:100%;margin:6px 0"></select>
+                        <textarea id="bindingDetail" readonly rows="6" style="width:100%;min-height:110px"></textarea>
+                        <div class="row">
+                            <button type="button" id="bindingStart" data-text="binding.start" disabled></button>
+                            <button type="button" id="bindingInherit" data-text="binding.inherit" disabled></button>
+                            <button type="button" id="bindingLink" data-text="binding.link" disabled></button>
+                        </div>
                     </div>
                     <p id="docHistoryStatus" class="message muted" role="status" aria-live="polite"></p>
                     <p class="hint" data-text="settings.docHistoryNote"></p>
@@ -796,7 +808,79 @@
             catch (e) { return data.activeDocument || null; }
         }
 
+        var bindingList, bindingVersion = 0;
+        var bindingRows = $("bindingRows"), bindingDetail = $("bindingDetail");
+        function disableBindings() {
+            $("bindingStart").disabled = $("bindingInherit").disabled = $("bindingLink").disabled = true;
+        }
+        async function selectBinding() {
+            var version = ++bindingVersion;
+            disableBindings();
+            var row = bindingList.rows.find(function (r) { return r.key === bindingRows.value; });
+            if (!row) { bindingDetail.value = WordGit.T("binding.empty"); return; }
+            bindingDetail.value = WordGit.T("settings.storageLoading");
+            try {
+                var result = await WordGit.call("storage/bindings", {action:"detail", key:row.key});
+                if (version !== bindingVersion) return;
+                bindingDetail.value = WordGit.T("binding.detail", result.count, result.branches.join(", ")) + "\n" + result.detail;
+                $("bindingStart").disabled = !row.current || !bindingList.canStart;
+                $("bindingInherit").disabled = !row.current || !bindingList.conflict;
+                $("bindingLink").disabled = !row.canLink;
+            } catch (error) { if (version === bindingVersion) bindingDetail.value = WordGit.errorText(error); }
+        }
+        function filterBindings() {
+            if (!bindingList) return;
+            var term = $("bindingSearch").value.trim().toLowerCase();
+            bindingRows.textContent = "";
+            bindingList.rows.forEach(function (row) {
+                if (row.label.toLowerCase().indexOf(term) < 0) return;
+                var option = document.createElement("option");
+                option.value = row.key;
+                option.textContent = option.title = row.label;
+                bindingRows.appendChild(option);
+            });
+            if (bindingRows.options.length) bindingRows.selectedIndex = 0;
+            selectBinding();
+        }
+        async function loadBindings() {
+            ++bindingVersion;
+            disableBindings();
+            bindingList = null;
+            bindingRows.textContent = "";
+            bindingDetail.value = WordGit.T("settings.storageLoading");
+            try {
+                bindingList = await WordGit.call("storage/bindings", {action:"list", document:currentActiveDocument() || ""});
+                $("bindingHint").textContent = WordGit.T(bindingList.conflict ? "binding.conflict" : "binding.hint");
+                $("bindingSearch").value = "";
+                filterBindings();
+            } catch (error) { bindingDetail.value = WordGit.errorText(error); }
+        }
+        $("manageHistory").onclick = function () {
+            var panel = $("bindings");
+            panel.hidden = !panel.hidden;
+            this.setAttribute("aria-expanded", String(!panel.hidden));
+            if (!panel.hidden) { loadBindings(); panel.scrollIntoView({block:"nearest"}); }
+        };
+        $("bindingSearch").oninput = filterBindings;
+        bindingRows.onchange = selectBinding;
+        ["start","inherit","link"].forEach(function (action) {
+            $("binding" + action[0].toUpperCase() + action.slice(1)).onclick = async function () {
+                var doc = bindingList.document;
+                var label = bindingRows.options[bindingRows.selectedIndex].textContent;
+                if (!window.confirm(action === "start" ? WordGit.T("binding.startConfirm",doc) : WordGit.T("binding.linkConfirm",doc,label))) return;
+                disableBindings();
+                bindingRows.disabled = $("bindingSearch").disabled = true;
+                try {
+                    await WordGit.call("storage/bindings", {action:action,document:doc,key:bindingRows.value,token:bindingList.token});
+                    WordGit.touch();
+                    await loadStorageStats();
+                } catch (error) { bindingDetail.value = WordGit.errorText(error); }
+                finally { bindingRows.disabled = $("bindingSearch").disabled = false; }
+            };
+        });
+
         function applyDocumentHistory(docHist) {
+            if (!$("bindings").hidden) loadBindings();
             currentDocHistory = docHist || null;
             docHistorySummary.textContent = (docHist && docHist.summary)
                 ? docHist.summary

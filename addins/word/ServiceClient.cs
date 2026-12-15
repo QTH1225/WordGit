@@ -190,6 +190,12 @@ namespace WordGit
             return WordGit.CacheCleanResult.From(Call("storage/clean-cache", Args()));
         }
 
+        internal Dictionary<string, object> Bindings(string action, string document, string key = "", string token = "", string target = "")
+        {
+            return CallLong("storage/bindings", Args("action", action, "document", document ?? "",
+                "key", key, "token", token, "target", target));
+        }
+
         internal DeleteHistoryResult DeleteDocumentHistory(string document, string confirmName, bool acknowledged)
         {
             return WordGit.DeleteHistoryResult.From(Call("storage/delete-document-history",

@@ -455,7 +455,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             else input.select();
         }, 10);
     }
-    function commitRenameTab() {
+    async function commitRenameTab() {
         var file = renameTargetFile;
         if (!file) return;
         var raw = String(at("rename-input").value || "").trim();
@@ -483,6 +483,8 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 note(WG.T("workspace.renameExists", newName));
                 return;
             }
+            var binding = /\.docx$/i.test(oldPath) && /\.docx$/i.test(newPath)
+                ? await WG.call("storage/bindings", {action:"beforeRename", document:oldPath, target:newPath}) : null;
             var doc = findOpenDoc(file.path);
             if (!doc) return;
             var saveDocTo = function (d, p) {
@@ -500,6 +502,8 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e2) { /* ignore */ }
             }
             replaceOpenKey(file.path, newPath);
+            if (binding && binding.token)
+                await WG.call("storage/bindings", {action:"rename", document:oldPath, target:newPath, token:binding.token});
             shown = "";
             if (root) setFolder(root);
             else refreshExternal();

@@ -941,6 +941,22 @@ namespace WordGit
             var docActions = DialogLayout.Buttons(false);
             docActions.Margin = new Padding(0, 6, 0, 0);
             docActions.WrapContents = true;
+            var manager = DialogLayout.Button(UiText.BindingTitle);
+            manager.Name = "historyManager";
+            manager.Enabled = host != null;
+            manager.Click += async (sender, args) =>
+            {
+                using (var dialog = new HistoryManagerDialog(host.ActiveDocumentPath()))
+                {
+                    dialog.ShowDialog(this);
+                    if (dialog.Changed)
+                    {
+                        host.OnDocumentHistoryDeleted();
+                        await RefreshStorageStatsAsync();
+                    }
+                }
+            };
+            docActions.Controls.Add(manager);
             deleteDocHistoryButton = DialogLayout.Button(UiText.SettingsDocHistoryDelete);
             deleteDocHistoryButton.Name = "deleteDocHistory";
             deleteDocHistoryButton.Enabled = false;
