@@ -15,7 +15,6 @@ header { padding: 7px 8px; display: flex; gap: 5px; align-items: center; border-
 header strong { flex: 1 1 auto; cursor: ns-resize; }
 main.tabs-top header strong { cursor: default; }
 header button { margin: 0; padding: 4px 7px; }
-header button.swap-btn { padding: 4px 6px; min-width: 24px; line-height: 1; }
 .ws-splitter { position: relative; cursor: row-resize; touch-action: none; border-radius: 3px; display: flex; align-items: center; justify-content: center; }
 .ws-splitter::after { content: ""; width: 28px; height: 2px; border-radius: 2px; background: #cbd5e1; transition: background-color .12s; }
 .ws-splitter:hover::after, .ws-splitter:focus-visible::after { background: #2563c2; }
@@ -172,14 +171,14 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 <body>
 <main id="ws-main">
 <section id="files-section" data-text-aria="workspace.files">
-  <header id="files-header"><strong data-text="workspace.files" data-text-title="pane.swapSectionsTip"></strong><button id="choose" type="button" data-text="workspace.chooseFolder"></button><button id="refresh" type="button" data-text="common.refresh"></button><button id="swap-files" type="button" class="swap-btn" data-text-title="pane.swapSectionsTip">⇅</button></header>
+  <header id="files-header"><strong data-text="workspace.files" data-text-title="pane.swapSectionsTip"></strong><button id="choose" type="button" data-text="workspace.chooseFolder"></button><button id="refresh" type="button" data-text="common.refresh"></button></header>
   <div id="path-bar"><span class="path-label" data-text="workspace.currentFolder"></span><input id="root-path" type="text" readonly data-text-aria="workspace.pathName" data-text-placeholder="workspace.noFolder"><button id="copy-path" type="button" data-text-title="workspace.copyPathName" data-text="workspace.copy"></button></div>
   <div id="project-bar" hidden><span id="project-status"></span><button id="project-action" type="button"></button></div>
   <div id="tree"></div>
 </section>
 <div id="ws-splitter" class="ws-splitter" role="separator" aria-orientation="horizontal" aria-valuemin="15" aria-valuemax="85" aria-valuenow="66" tabindex="0"></div>
 <section id="tabs-section" data-text-aria="workspace.tabs">
-  <header id="tabs-header"><strong data-text="workspace.tabs" data-text-title="pane.swapSectionsTip"></strong><button id="new-doc" type="button" data-text="workspace.newDoc" data-text-title="workspace.newDocTip"></button><button id="add" type="button" data-text="workspace.openFile"></button><button id="swap-tabs" type="button" class="swap-btn" data-text-title="pane.swapSectionsTip">⇅</button></header>
+  <header id="tabs-header"><strong data-text="workspace.tabs" data-text-title="pane.swapSectionsTip"></strong><button id="new-doc" type="button" data-text="workspace.newDoc" data-text-title="workspace.newDocTip"></button><button id="add" type="button" data-text="workspace.openFile"></button></header>
   <div id="external"></div>
 </section>
 <div id="top-recent-bar" class="top-recent-bar" hidden><button id="top-recent-btn" type="button"></button></div>
@@ -1143,8 +1142,6 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 
         tabsEl.hidden = topMode;
         splitEl.hidden = topMode;
-        at("swap-files").hidden = topMode;
-        at("swap-tabs").hidden = topMode;
 
         if (!topMode) {
             if (workspaceOrder === "tabs-first") {
@@ -1176,9 +1173,6 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         }
     }
 
-    at("swap-files").addEventListener("click", swapWorkspaceSections);
-    at("swap-tabs").addEventListener("click", swapWorkspaceSections);
-
     function bindHeaderVerticalDrag(headerEl, isFiles) {
         var dragStart = null;
         headerEl.addEventListener("pointerdown", function (event) {
@@ -1192,7 +1186,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             if ((event.buttons & 1) === 0) { dragStart = null; return; }
             var deltaY = event.clientY - dragStart;
             var isTop = (isFiles && workspaceOrder === "files-first") || (!isFiles && workspaceOrder === "tabs-first");
-            if ((isTop && deltaY >= 22) || (!isTop && deltaY <= -22)) {
+            if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18)) {
                 dragStart = event.clientY;
                 swapWorkspaceSections();
             }

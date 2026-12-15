@@ -366,8 +366,6 @@ namespace WordGit
         private readonly Button copyPath = new Button { Name = "copyPath", Text = UiText.WorkspaceCopy, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
         private readonly Button newDoc = new Button { Name = "newDocument", Text = UiText.WorkspaceNewDoc, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 4, 0) };
         private readonly Button add = new Button { Name = "openFile", Text = UiText.WorkspaceOpenFile, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button filesSwapButton = new Button { Name = "swapFilesSection", Text = "⇅", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
-        private readonly Button tabsSwapButton = new Button { Name = "swapTabsSection", Text = "⇅", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
         private readonly Button projectAction = new Button { Name = "projectOverview", Text = UiText.ProjectOverview, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(6, 0, 0, 0) };
         private readonly Label pathCaption = new Label { Text = UiText.WorkspaceCurrentFolder, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 5, 0) };
         private readonly TextBox pathBox = new TextBox { Name = "folderPath", Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Margin = new Padding(0) };
@@ -524,9 +522,9 @@ namespace WordGit
             tree.ItemHeight = Math.Max(Font.Height + 4, icons.ImageSize.Height + 4);
             outside.ItemHeight = Math.Max(26, Font.Height + 10);
             outside.DrawItem += DrawExternal;
-            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction, filesSwapButton, tabsSwapButton })
+            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
             {
-                button.Padding = new Padding(button == filesSwapButton || button == tabsSwapButton ? 4 : 6, 0, button == filesSwapButton || button == tabsSwapButton ? 4 : 6, 0);
+                button.Padding = new Padding(6, 0, 6, 0);
                 PaneTheme.ConfigureButton(button, false, () => theme);
             }
             pathFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 1, 0, 1) };
@@ -569,7 +567,7 @@ namespace WordGit
             filesSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             filesSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             filesSection.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            filesSection.Controls.Add(Toolbar(UiText.WorkspaceFiles, true, choose, refresh, filesSwapButton), 0, 0);
+            filesSection.Controls.Add(Toolbar(UiText.WorkspaceFiles, true, choose, refresh), 0, 0);
             filesSection.Controls.Add(pathBar, 0, 1);
             filesSection.Controls.Add(projectBar, 0, 2);
             filesSection.Controls.Add(treeFrame, 0, 3);
@@ -585,7 +583,7 @@ namespace WordGit
             tabsSection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             tabsSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             tabsSection.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            tabsSection.Controls.Add(Toolbar(UiText.WorkspaceTabs, false, newDoc, add, tabsSwapButton), 0, 0);
+            tabsSection.Controls.Add(Toolbar(UiText.WorkspaceTabs, false, newDoc, add), 0, 0);
             tabsSection.Controls.Add(outsideFrame, 0, 1);
 
             sectionSplit = new SplitContainer
@@ -616,13 +614,6 @@ namespace WordGit
             rootLayout.Controls.Add(sectionSplit);
             rootLayout.Controls.Add(status);
             Controls.Add(rootLayout);
-
-            filesSwapButton.AccessibleName = UiText.PaneSwapSectionsTip;
-            tabsSwapButton.AccessibleName = UiText.PaneSwapSectionsTip;
-            tips.SetToolTip(filesSwapButton, UiText.PaneSwapSectionsTip);
-            tips.SetToolTip(tabsSwapButton, UiText.PaneSwapSectionsTip);
-            filesSwapButton.Click += (sender, args) => SwapSections();
-            tabsSwapButton.Click += (sender, args) => SwapSections();
 
             ApplyLayoutFromSettings(false);
 
@@ -720,7 +711,7 @@ namespace WordGit
             outside.ItemHeight = Math.Max(26, Font.Height + 10);
             if (badgeFont != null) badgeFont.Dispose();
             badgeFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.SizeInPoints - 1.2f), FontStyle.Regular, GraphicsUnit.Point);
-            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction, filesSwapButton, tabsSwapButton })
+            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
                 button.MinimumSize = new Size(0, Font.Height + 10);
             status.Height = Font.Height + 6;
             if (pathFrame != null)
@@ -758,7 +749,7 @@ namespace WordGit
             tree.LineColor = theme.Border;
             outside.BackColor = theme.Surface;
             outside.ForeColor = theme.Ink;
-            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction, filesSwapButton, tabsSwapButton })
+            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
                 PaneTheme.ApplyButtonColors(button, theme, false);
             if (sectionSplit != null)
             {
@@ -851,8 +842,8 @@ namespace WordGit
                     sectionSplit.Panel1.Controls.Add(first);
                     sectionSplit.Panel2.Controls.Add(second);
                 }
-                filesSwapButton.Visible = !tabsHidden;
-                tabsSwapButton.Visible = !tabsHidden;
+                foreach (var label in sectionLabels)
+                    label.Cursor = tabsHidden ? Cursors.Default : Cursors.SizeNS;
                 if (tabsHidden)
                 {
                     if (workspaceOrder == "tabs-first")
@@ -928,7 +919,7 @@ namespace WordGit
                 args.Graphics.DrawLine(pen, x, y, x + gripWidth, y);
         }
 
-        private void AttachHeaderDrag(Control surface, bool isFilesSection)
+        private void AttachHeaderDrag(Control surface, bool isFilesSection, Cursor restingCursor)
         {
             surface.MouseDown += (sender, args) =>
             {
@@ -943,24 +934,27 @@ namespace WordGit
                 if ((Control.MouseButtons & MouseButtons.Left) == 0)
                 {
                     draggingSectionHeader = false;
-                    if (surface.Cursor != Cursors.Default) surface.Cursor = Cursors.Default;
+                    var restore = tabsHidden ? Cursors.Default : restingCursor;
+                    if (surface.Cursor != restore) surface.Cursor = restore;
                     return;
                 }
                 var deltaY = Control.MousePosition.Y - headerDragStartScreen.Y;
-                if (Math.Abs(deltaY) >= 6 && surface.Cursor != Cursors.SizeNS)
+                if (Math.Abs(deltaY) >= 5 && surface.Cursor != Cursors.SizeNS)
                     surface.Cursor = Cursors.SizeNS;
                 var isTop = (draggedSectionIsFiles && workspaceOrder == "files-first") ||
                             (!draggedSectionIsFiles && workspaceOrder == "tabs-first");
-                if ((isTop && deltaY >= 22) || (!isTop && deltaY <= -22))
+                if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18))
                 {
                     headerDragStartScreen = Control.MousePosition;
                     SwapSections();
+                    try { surface.Capture = true; } catch { }
                 }
             };
             surface.MouseUp += (sender, args) =>
             {
                 draggingSectionHeader = false;
-                if (surface.Cursor != Cursors.Default) surface.Cursor = Cursors.Default;
+                var restore = tabsHidden ? Cursors.Default : restingCursor;
+                if (surface.Cursor != restore) surface.Cursor = restore;
             };
         }
 
@@ -969,9 +963,10 @@ namespace WordGit
             var row = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 2) };
             var heading = new Label { Text = label, AutoSize = true, ForeColor = theme.Ink, Margin = new Padding(0, 6, 6, 0), Cursor = Cursors.SizeNS };
             tips.SetToolTip(heading, UiText.PaneSwapSectionsTip);
+            tips.SetToolTip(row, UiText.PaneSwapSectionsTip);
             sectionLabels.Add(heading);
-            AttachHeaderDrag(row, isFilesSection);
-            AttachHeaderDrag(heading, isFilesSection);
+            AttachHeaderDrag(row, isFilesSection, Cursors.Default);
+            AttachHeaderDrag(heading, isFilesSection, Cursors.SizeNS);
             row.Controls.Add(heading);
             row.Controls.AddRange(actions);
             return row;

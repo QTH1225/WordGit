@@ -221,15 +221,6 @@ body.pane {
     flex-direction: column;
     min-height: 0;
 }
-.pane button.pane-swap-btn {
-    width: auto;
-    min-width: 24px;
-    height: 23px;
-    padding: 0 5px;
-    font-size: 12px;
-    line-height: 1;
-    flex-shrink: 0;
-}
 .pane-drag-title { cursor: ns-resize; user-select: none; flex: 1; min-width: 0; }
 
 .pane-content {

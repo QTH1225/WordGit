@@ -1075,11 +1075,11 @@ namespace WordGit
                     if (wsPane.SectionOrder != "files-first" || wsPane.FilesSplitPercent != 66 || wsPane.TabsHidden)
                         throw new InvalidOperationException("WorkspacePane initial layout defaults mismatch");
 
-                    Named<Button>(wsPane, "swapFilesSection").PerformClick();
+                    wsPane.SwapSections();
                     Application.DoEvents();
                     if (wsPane.SectionOrder != "tabs-first" ||
                         layoutPatches.Count == 0 || (string)layoutPatches.Last()["workspaceOrder"] != "tabs-first")
-                        throw new InvalidOperationException("WorkspacePane swap button did not reorder sections and persist workspaceOrder");
+                        throw new InvalidOperationException("WorkspacePane vertical header drag swap did not reorder sections and persist workspaceOrder");
 
                     wsPane.SetFilesSplitPercent(38, true);
                     if (wsPane.FilesSplitPercent != 38 || (int)layoutPatches.Last()["workspaceSplit"] != 38)
@@ -1118,11 +1118,11 @@ namespace WordGit
                     if (histPane.SectionOrder != "review-first" || !histPane.IsReviewExpanded)
                         throw new InvalidOperationException("HistoryPane did not start expanded in review-first order");
 
-                    Named<Button>(histPane, "swapReviewSection").PerformClick();
+                    histPane.SwapSections();
                     Application.DoEvents();
                     if (histPane.SectionOrder != "commits-first" ||
                         (string)layoutPatches.Last()["historyOrder"] != "commits-first")
-                        throw new InvalidOperationException("HistoryPane swap button did not switch to commits-first and persist");
+                        throw new InvalidOperationException("HistoryPane vertical header drag swap did not switch to commits-first and persist");
 
                     histPane.SetReviewSplitPercent(52, true);
                     if (histPane.ReviewSplitPercent != 52 || (int)layoutPatches.Last()["historySplit"] != 52)

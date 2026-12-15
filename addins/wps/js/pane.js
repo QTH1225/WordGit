@@ -97,7 +97,7 @@ window.onerror = function (message, source, line) {
     }
 
     $("reviewToggleBar").onclick = function (event) {
-        if (event.target.closest("#filter") || event.target.closest("#swapReview")) return;
+        if (event.target.closest("#filter")) return;
         if (suppressReviewToggle) {
             suppressReviewToggle = false;
             return;
@@ -105,7 +105,7 @@ window.onerror = function (message, source, line) {
         toggleReviewExpanded();
     };
     $("reviewToggleBar").onkeydown = function (event) {
-        if (event.target.closest("#filter") || event.target.closest("#swapReview")) return;
+        if (event.target.closest("#filter")) return;
         if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             toggleReviewExpanded();
@@ -589,15 +589,6 @@ window.onerror = function (message, source, line) {
         }
     }
 
-    $("swapReview").onclick = function (event) {
-        event.stopPropagation();
-        swapHistorySections();
-    };
-    $("swapCommits").onclick = function (event) {
-        event.stopPropagation();
-        swapHistorySections();
-    };
-
     function bindHeaderDrag(headerEl, isReview) {
         var dragStart = null;
         headerEl.addEventListener("pointerdown", function (event) {
@@ -611,8 +602,9 @@ window.onerror = function (message, source, line) {
             if (dragStart === null) return;
             if ((event.buttons & 1) === 0) { dragStart = null; return; }
             var deltaY = event.clientY - dragStart;
+            if (isReview && Math.abs(deltaY) >= 5) suppressReviewToggle = true;
             var isTop = (isReview && historyOrder === "review-first") || (!isReview && historyOrder === "commits-first");
-            if ((isTop && deltaY >= 22) || (!isTop && deltaY <= -22)) {
+            if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18)) {
                 if (isReview) suppressReviewToggle = true;
                 dragStart = event.clientY;
                 swapHistorySections();

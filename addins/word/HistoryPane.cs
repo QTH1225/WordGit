@@ -86,8 +86,6 @@ namespace WordGit
         private readonly Panel reviewSection = new Panel { Name = "reviewSection", Dock = DockStyle.Fill, Margin = new Padding(0) };
         private readonly TableLayoutPanel reviewToggleBar;
         private readonly TableLayoutPanel commitsHeader;
-        private readonly Button reviewSwapButton = new Button { Name = "swapReviewSection", Text = "⇅", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button commitsSwapButton = new Button { Name = "swapCommitsSection", Text = "⇅", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly TableLayoutPanel commentLayout;
         private readonly Panel commentsFrame;
         private readonly Panel graphFrame;
@@ -342,12 +340,11 @@ namespace WordGit
             reviewToggleBar = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 5, RowCount = 1,
+                ColumnCount = 4, RowCount = 1,
                 Padding = new Padding(10, 4, 10, 4), Margin = new Padding(0), Cursor = Cursors.Hand
             };
             reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             reviewToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             reviewToggleBar.Paint += (sender, args) =>
@@ -369,25 +366,19 @@ namespace WordGit
             reviewFilter.Margin = new Padding(4, 0, 0, 0);
             reviewFilter.DrawItem += (sender, args) => PaintComboItem(reviewFilter, args);
             reviewFilter.SelectedIndexChanged += (sender, args) => { if (!updating) FilterReviewItems(); };
-            StyleCompactButton(reviewSwapButton);
-            reviewSwapButton.Padding = new Padding(4, 0, 4, 0);
-            reviewSwapButton.Margin = new Padding(4, 0, 0, 0);
-            reviewSwapButton.AccessibleName = UiText.PaneSwapSectionsTip;
-            reviewSwapButton.Click += (sender, args) => SwapSections();
             EventHandler toggleReview = (sender, args) => ToggleReviewExpanded();
             reviewToggleBar.Click += toggleReview;
             reviewChevron.Click += toggleReview;
             commentsTitle.Click += toggleReview;
             reviewExpandHint.Click += toggleReview;
-            AttachHeaderDrag(reviewToggleBar, true);
-            AttachHeaderDrag(reviewChevron, true);
-            AttachHeaderDrag(commentsTitle, true);
-            AttachHeaderDrag(reviewExpandHint, true);
+            AttachHeaderDrag(reviewToggleBar, true, Cursors.Hand);
+            AttachHeaderDrag(reviewChevron, true, Cursors.Hand);
+            AttachHeaderDrag(commentsTitle, true, Cursors.Hand);
+            AttachHeaderDrag(reviewExpandHint, true, Cursors.Hand);
             reviewToggleBar.Controls.Add(reviewChevron, 0, 0);
             reviewToggleBar.Controls.Add(commentsTitle, 1, 0);
             reviewToggleBar.Controls.Add(reviewExpandHint, 2, 0);
             reviewToggleBar.Controls.Add(reviewFilter, 3, 0);
-            reviewToggleBar.Controls.Add(reviewSwapButton, 4, 0);
 
             // ---- Split body: collapsible review items & commit graph (reorderable) ----
             bodySplit.Size = new Size(Size.Width, 420);
@@ -474,10 +465,9 @@ namespace WordGit
             commitsHeader = new TableLayoutPanel
             {
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0)
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0)
             };
             commitsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            commitsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             commitsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             commitsHeading.Font = boldFont;
             commitsHeading.Height = Font.Height + 8;
@@ -486,16 +476,10 @@ namespace WordGit
             filter.Margin = new Padding(0);
             filter.DrawItem += (sender, args) => PaintComboItem(filter, args);
             filter.SelectedIndexChanged += (sender, args) => { if (!updating && data != null) LoadGraph(null); };
-            StyleCompactButton(commitsSwapButton);
-            commitsSwapButton.Padding = new Padding(4, 0, 4, 0);
-            commitsSwapButton.Margin = new Padding(4, 0, 0, 0);
-            commitsSwapButton.AccessibleName = UiText.PaneSwapSectionsTip;
-            commitsSwapButton.Click += (sender, args) => SwapSections();
-            AttachHeaderDrag(commitsHeader, false);
-            AttachHeaderDrag(commitsHeading, false);
+            AttachHeaderDrag(commitsHeader, false, Cursors.Default);
+            AttachHeaderDrag(commitsHeading, false, Cursors.SizeNS);
             commitsHeader.Controls.Add(commitsHeading, 0, 0);
             commitsHeader.Controls.Add(filter, 1, 0);
-            commitsHeader.Controls.Add(commitsSwapButton, 2, 0);
             commitLayout.Controls.Add(commitsHeader, 0, 0);
 
             commitSearchBar = new TableLayoutPanel
@@ -646,10 +630,11 @@ namespace WordGit
             hints.SetToolTip(rejectRevision, UiText.PaneRejectTip);
             hints.SetToolTip(preview, UiText.PanePreviewTip);
             hints.SetToolTip(compare, UiText.PaneCompareTip);
-            hints.SetToolTip(reviewToggleBar, UiText.PaneReviewToggleTip);
-            hints.SetToolTip(reviewSwapButton, UiText.PaneSwapSectionsTip);
-            hints.SetToolTip(commitsSwapButton, UiText.PaneSwapSectionsTip);
+            var reviewTip = UiText.PaneReviewToggleTip + " · " + UiText.PaneSwapSectionsTip;
+            hints.SetToolTip(reviewToggleBar, reviewTip);
+            hints.SetToolTip(commentsTitle, reviewTip);
             hints.SetToolTip(commitsHeading, UiText.PaneSwapSectionsTip);
+            hints.SetToolTip(commitsHeader, UiText.PaneSwapSectionsTip);
 
             loadingFrame.ReviewHeight = () => 0;
             loadingFrame.FooterHeight = () => 0;
@@ -732,7 +717,7 @@ namespace WordGit
 
             PaneTheme.ApplyButtonColors(commit, theme, true);
             PaneTheme.ApplyButtonColors(emptyFirstCommit, theme, true);
-            foreach (var button in new[] { refresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare, reviewSwapButton, commitsSwapButton })
+            foreach (var button in new[] { refresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare })
                 PaneTheme.ApplyButtonColors(button, theme, false);
 
             PaneTheme.ApplyMenuTheme(commitMenu, theme);
@@ -827,7 +812,7 @@ namespace WordGit
             var rowHeight = 3 * Font.Height + 21;
             graph.RowTemplate.Height = rowHeight;
             foreach (DataGridViewRow row in graph.Rows) row.Height = rowHeight;
-            foreach (var button in new[] { refresh, linkRemote, acceptRevision, rejectRevision, reviewSwapButton, commitsSwapButton })
+            foreach (var button in new[] { refresh, linkRemote, acceptRevision, rejectRevision })
                 button.MinimumSize = new Size(0, compactHeight);
             emptyFirstCommit.MinimumSize = new Size(0, primaryHeight);
             foreach (var button in new[] { commit, compareLatest, importReview, fetchRemote, pullRemote, pushRemote, preview, compare })
@@ -1096,7 +1081,7 @@ namespace WordGit
             if (persist) SharedSettings.SavePaneLayout(historySplit: historySplit);
         }
 
-        private void AttachHeaderDrag(Control surface, bool isReview)
+        private void AttachHeaderDrag(Control surface, bool isReview, Cursor restingCursor)
         {
             surface.MouseDown += (sender, args) =>
             {
@@ -1112,19 +1097,30 @@ namespace WordGit
                 if ((Control.MouseButtons & MouseButtons.Left) == 0)
                 {
                     draggingSectionHeader = false;
+                    if (surface.Cursor != restingCursor) surface.Cursor = restingCursor;
                     return;
                 }
                 var deltaY = Control.MousePosition.Y - headerDragStartScreen.Y;
+                if (Math.Abs(deltaY) >= 5)
+                {
+                    if (surface.Cursor != Cursors.SizeNS) surface.Cursor = Cursors.SizeNS;
+                    if (draggedSectionIsReview) suppressReviewClickAfterDrag = true;
+                }
                 var isTop = (draggedSectionIsReview && historyOrder == "review-first") ||
                             (!draggedSectionIsReview && historyOrder == "commits-first");
-                if ((isTop && deltaY >= 22) || (!isTop && deltaY <= -22))
+                if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18))
                 {
                     if (draggedSectionIsReview) suppressReviewClickAfterDrag = true;
                     headerDragStartScreen = Control.MousePosition;
                     SwapSections();
+                    try { surface.Capture = true; } catch { }
                 }
             };
-            surface.MouseUp += (sender, args) => { draggingSectionHeader = false; };
+            surface.MouseUp += (sender, args) =>
+            {
+                draggingSectionHeader = false;
+                if (surface.Cursor != restingCursor) surface.Cursor = restingCursor;
+            };
         }
 
         private void SetReviewExpanded(bool expanded)
