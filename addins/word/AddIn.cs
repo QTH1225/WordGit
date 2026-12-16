@@ -173,7 +173,7 @@ namespace WordGit
         public void OnHistory(object control)
         {
             if (context.Panes == null) { versions.OpenHistory(null); return; }
-            context.Guard(historyPanes.ShowActive);
+            context.Guard(historyPanes.ToggleActive);
         }
         public void OnPreview(object control) { versions.OpenHistory(HistoryAction.Preview); }
         public void OnCompare(object control) { versions.OpenHistory(HistoryAction.Compare); }
@@ -191,7 +191,7 @@ namespace WordGit
         public void OnLinkRemote(object control) { context.Guard(remotes.LinkRemote); }
         public void OnCloneRemote(object control) { context.Guard(remotes.CloneRemote); }
         public void OnProject(object control) { context.Guard(remotes.ShowProject); }
-        public void OnWorkspace(object control) { context.Guard(() => { if (context.Workspace != null) context.Workspace.ShowDefault(); }); }
+        public void OnWorkspace(object control) { context.Guard(() => { if (context.Workspace != null) context.Workspace.ToggleDefault(); }); }
         public void OnFetchRemote(object control) { context.Guard(() => remotes.SyncRemote(RemoteSync.Fetch)); }
         public void OnPullRemote(object control) { context.Guard(() => remotes.SyncRemote(RemoteSync.Pull)); }
         public void OnPushRemote(object control) { context.Guard(() => remotes.SyncRemote(RemoteSync.Push)); }

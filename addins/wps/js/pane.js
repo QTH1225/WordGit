@@ -589,6 +589,12 @@ window.onerror = function (message, source, line) {
         }
     }
 
+    function clearHistoryDropCue() {
+        splitter.classList.remove("drop-cue");
+        $("reviewToggleBar").classList.remove("dragging-header", "drop-cue-top", "drop-cue-bottom");
+        $("commitsHeader").classList.remove("dragging-header", "drop-cue-top", "drop-cue-bottom");
+    }
+
     function bindHeaderDrag(headerEl, isReview) {
         var dragStart = null;
         headerEl.addEventListener("pointerdown", function (event) {
@@ -600,18 +606,25 @@ window.onerror = function (message, source, line) {
         });
         headerEl.addEventListener("pointermove", function (event) {
             if (dragStart === null) return;
-            if ((event.buttons & 1) === 0) { dragStart = null; return; }
+            if ((event.buttons & 1) === 0) { dragStart = null; clearHistoryDropCue(); return; }
             var deltaY = event.clientY - dragStart;
             if (isReview && Math.abs(deltaY) >= 5) suppressReviewToggle = true;
             var isTop = (isReview && historyOrder === "review-first") || (!isReview && historyOrder === "commits-first");
+            var towardTarget = (isTop && deltaY >= 4) || (!isTop && deltaY <= -4);
+            headerEl.classList.toggle("dragging-header", Math.abs(deltaY) >= 4);
+            splitter.classList.toggle("drop-cue", towardTarget);
+            var targetHeader = isReview ? $("commitsHeader") : $("reviewToggleBar");
+            targetHeader.classList.toggle("drop-cue-bottom", towardTarget && isTop);
+            targetHeader.classList.toggle("drop-cue-top", towardTarget && !isTop);
             if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18)) {
                 if (isReview) suppressReviewToggle = true;
                 dragStart = event.clientY;
+                clearHistoryDropCue();
                 swapHistorySections();
             }
         });
-        headerEl.addEventListener("pointerup", function () { dragStart = null; });
-        headerEl.addEventListener("pointercancel", function () { dragStart = null; });
+        headerEl.addEventListener("pointerup", function () { dragStart = null; clearHistoryDropCue(); });
+        headerEl.addEventListener("pointercancel", function () { dragStart = null; clearHistoryDropCue(); });
     }
     bindHeaderDrag($("reviewToggleBar"), true);
     bindHeaderDrag($("commitsHeader"), false);

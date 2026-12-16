@@ -177,6 +177,7 @@ namespace WordGit
         internal Action NewDocument;
         internal Action<string> CloseFile;
         internal Action<string> CloseOtherFiles;
+        internal Action<string> CloseAfterFiles;
         internal Action CloseAllFiles;
         internal Func<string, bool> ToggleLockTab;
         internal Func<string, int, bool> ReorderTab;
@@ -389,6 +390,11 @@ namespace WordGit
         private bool adjustingSplitter;
         private bool draggingSectionHeader;
         private bool draggedSectionIsFiles;
+        private bool headerDragDropHint;
+        private bool hoverFilesHeader;
+        private bool hoverTabsHeader;
+        private Control filesToolbarRow;
+        private Control tabsToolbarRow;
         private Point headerDragStartScreen;
         private readonly ImageList icons = WorkspaceIcons.Create();
         private readonly Timer timer = new Timer { Interval = 950 };
@@ -515,13 +521,32 @@ namespace WordGit
             }
         }
 
+        private static readonly System.Reflection.PropertyInfo DoubleBufferedProperty =
+            typeof(Control).GetProperty("DoubleBuffered",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        private static void EnableContainerDoubleBuffer(params Control[] controls)
+        {
+            if (DoubleBufferedProperty == null || controls == null) return;
+            for (var i = 0; i < controls.Length; i++)
+            {
+                if (controls[i] == null) continue;
+                try { DoubleBufferedProperty.SetValue(controls[i], true, null); }
+                catch { }
+            }
+        }
+
         public WorkspacePane()
         {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Font = DialogLayout.UiFont;
             tree.ImageList = icons;
             tree.ItemHeight = Math.Max(Font.Height + 4, icons.ImageSize.Height + 4);
             outside.ItemHeight = Math.Max(26, Font.Height + 10);
             outside.DrawItem += DrawExternal;
+            PaneTheme.ConfigureScrollbars(tree, () => theme);
+            PaneTheme.ConfigureScrollbars(outside, () => theme);
             foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
             {
                 button.Padding = new Padding(6, 0, 6, 0);
@@ -614,6 +639,9 @@ namespace WordGit
             rootLayout.Controls.Add(sectionSplit);
             rootLayout.Controls.Add(status);
             Controls.Add(rootLayout);
+            EnableContainerDoubleBuffer(rootLayout, sectionSplit, sectionSplit.Panel1, sectionSplit.Panel2,
+                filesSection, tabsSection, pathBar, projectBar, pathFrame, pathInset, treeFrame, outsideFrame,
+                filesToolbarRow, tabsToolbarRow);
 
             ApplyLayoutFromSettings(false);
 
@@ -907,20 +935,75 @@ namespace WordGit
             SharedSettings.SavePaneLayout(workspaceSplit: workspaceSplit);
         }
 
+        private static void DrawSixDotGrip(Graphics g, int left, int centerY, Color color)
+        {
+            var saved = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var brush = new SolidBrush(color))
+            {
+                for (var row = -1; row <= 1; row++)
+                {
+                    var y = centerY + row * 4 - 1;
+                    g.FillEllipse(brush, left, y, 2.1f, 2.1f);
+                    g.FillEllipse(brush, left + 3.6f, y, 2.1f, 2.1f);
+                }
+            }
+            g.Restore(saved);
+        }
+
         private void PaintSectionSplitter(object sender, PaintEventArgs args)
         {
             if (sectionSplit.Panel1Collapsed || sectionSplit.Panel2Collapsed) return;
             var rect = sectionSplit.SplitterRectangle;
             if (rect.Width <= 0 || rect.Height <= 0) return;
-            var gripWidth = Math.Min(32, Math.Max(16, rect.Width / 6));
             var y = rect.Y + rect.Height / 2;
+            if (headerDragDropHint)
+            {
+                using (var accentPen = new Pen(theme.Accent, 2f))
+                    args.Graphics.DrawLine(accentPen, rect.X + 2, y, Math.Max(rect.X + 2, rect.Right - 2), y);
+                return;
+            }
+            var gripWidth = Math.Min(32, Math.Max(16, rect.Width / 6));
             var x = rect.X + (rect.Width - gripWidth) / 2;
             using (var pen = new Pen(theme.Border, 1.4f))
                 args.Graphics.DrawLine(pen, x, y, x + gripWidth, y);
         }
 
+        private void SetHeaderHover(bool isFilesSection, bool hovered)
+        {
+            if (isFilesSection)
+            {
+                if (hoverFilesHeader == hovered) return;
+                hoverFilesHeader = hovered;
+            }
+            else
+            {
+                if (hoverTabsHeader == hovered) return;
+                hoverTabsHeader = hovered;
+            }
+            foreach (var lbl in sectionLabels) lbl.Invalidate();
+        }
+
+        private void SetHeaderDropHint(bool active)
+        {
+            if (headerDragDropHint == active) return;
+            headerDragDropHint = active;
+            if (sectionSplit != null) sectionSplit.Invalidate();
+            if (filesToolbarRow != null) filesToolbarRow.Invalidate();
+            if (tabsToolbarRow != null) tabsToolbarRow.Invalidate();
+            foreach (var lbl in sectionLabels) lbl.Invalidate();
+        }
+
         private void AttachHeaderDrag(Control surface, bool isFilesSection, Cursor restingCursor)
         {
+            surface.MouseEnter += (sender, args) =>
+            {
+                if (!tabsHidden) SetHeaderHover(isFilesSection, true);
+            };
+            surface.MouseLeave += (sender, args) =>
+            {
+                if (!draggingSectionHeader) SetHeaderHover(isFilesSection, false);
+            };
             surface.MouseDown += (sender, args) =>
             {
                 if (args.Button != MouseButtons.Left || tabsHidden) return;
@@ -934,18 +1017,22 @@ namespace WordGit
                 if ((Control.MouseButtons & MouseButtons.Left) == 0)
                 {
                     draggingSectionHeader = false;
+                    SetHeaderDropHint(false);
                     var restore = tabsHidden ? Cursors.Default : restingCursor;
                     if (surface.Cursor != restore) surface.Cursor = restore;
                     return;
                 }
                 var deltaY = Control.MousePosition.Y - headerDragStartScreen.Y;
-                if (Math.Abs(deltaY) >= 5 && surface.Cursor != Cursors.SizeNS)
-                    surface.Cursor = Cursors.SizeNS;
                 var isTop = (draggedSectionIsFiles && workspaceOrder == "files-first") ||
                             (!draggedSectionIsFiles && workspaceOrder == "tabs-first");
+                var movingTowardTarget = (isTop && deltaY >= 4) || (!isTop && deltaY <= -4);
+                SetHeaderDropHint(movingTowardTarget);
+                if (Math.Abs(deltaY) >= 5 && surface.Cursor != Cursors.SizeNS)
+                    surface.Cursor = Cursors.SizeNS;
                 if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18))
                 {
                     headerDragStartScreen = Control.MousePosition;
+                    SetHeaderDropHint(false);
                     SwapSections();
                     try { surface.Capture = true; } catch { }
                 }
@@ -953,6 +1040,7 @@ namespace WordGit
             surface.MouseUp += (sender, args) =>
             {
                 draggingSectionHeader = false;
+                SetHeaderDropHint(false);
                 var restore = tabsHidden ? Cursors.Default : restingCursor;
                 if (surface.Cursor != restore) surface.Cursor = restore;
             };
@@ -961,7 +1049,37 @@ namespace WordGit
         private Control Toolbar(string label, bool isFilesSection, params Control[] actions)
         {
             var row = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 2) };
-            var heading = new Label { Text = label, AutoSize = true, ForeColor = theme.Ink, Margin = new Padding(0, 6, 6, 0), Cursor = Cursors.SizeNS };
+            var heading = new Label
+            {
+                Text = label,
+                AutoSize = true,
+                ForeColor = theme.Ink,
+                Padding = new Padding(0, 0, 10, 0),
+                Margin = new Padding(0, 6, 2, 0),
+                Cursor = Cursors.SizeNS
+            };
+            heading.Paint += (sender, args) =>
+            {
+                if (tabsHidden) return;
+                var activeDrag = draggingSectionHeader && draggedSectionIsFiles == isFilesSection;
+                var hovered = isFilesSection ? hoverFilesHeader : hoverTabsHeader;
+                if (!hovered && !activeDrag) return;
+                DrawSixDotGrip(args.Graphics, Math.Max(0, heading.Width - 8), heading.Height / 2,
+                    activeDrag ? theme.Accent : theme.MutedInk);
+            };
+            row.Paint += (sender, args) =>
+            {
+                if (!headerDragDropHint || tabsHidden) return;
+                var targetIsThis = draggedSectionIsFiles != isFilesSection;
+                if (!targetIsThis) return;
+                var thisIsTop = (isFilesSection && workspaceOrder == "files-first") ||
+                                (!isFilesSection && workspaceOrder == "tabs-first");
+                var y = thisIsTop ? 1 : Math.Max(0, row.Height - 2);
+                using (var accentPen = new Pen(theme.Accent, 2f))
+                    args.Graphics.DrawLine(accentPen, 0, y, row.Width, y);
+            };
+            if (isFilesSection) filesToolbarRow = row;
+            else tabsToolbarRow = row;
             tips.SetToolTip(heading, UiText.PaneSwapSectionsTip);
             tips.SetToolTip(row, UiText.PaneSwapSectionsTip);
             sectionLabels.Add(heading);
@@ -1523,7 +1641,9 @@ namespace WordGit
                     closeItem.Enabled = !target.IsLocked;
 
                     var openItems = outside.Items.Cast<WorkspaceTab>().Where(tab => !tab.IsSection && tab.CanClose).ToArray();
+                    var targetIdx = Array.FindIndex(openItems, tab => String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
                     var hasUnlockedOthers = openItems.Any(tab => !tab.IsLocked && !String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
+                    var hasUnlockedBelow = targetIdx >= 0 && openItems.Skip(targetIdx + 1).Any(tab => !tab.IsLocked);
                     var hasUnlockedAny = openItems.Any(tab => !tab.IsLocked);
 
                     var closeOthersItem = tabOptions.Items.Add(UiText.WorkspaceCloseOthers, null, (s, e) =>
@@ -1533,6 +1653,14 @@ namespace WordGit
                     });
                     closeOthersItem.Name = "closeOtherTabs";
                     closeOthersItem.Enabled = hasUnlockedOthers && host != null && host.CloseOtherFiles != null;
+
+                    var closeBelowItem = tabOptions.Items.Add(UiText.WorkspaceCloseBelowTabs, null, (s, e) =>
+                    {
+                        if (host != null && host.CloseAfterFiles != null)
+                            BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseAfterFiles(target.Path); RefreshExternal(); } }));
+                    });
+                    closeBelowItem.Name = "closeBelowTabs";
+                    closeBelowItem.Enabled = hasUnlockedBelow && host != null && host.CloseAfterFiles != null;
 
                     var closeAllItem = tabOptions.Items.Add(UiText.WorkspaceCloseAllTabs, null, (s, e) =>
                     {
@@ -1570,11 +1698,17 @@ namespace WordGit
                 if (!String.IsNullOrEmpty(name))
                     tabOptions.Items.Add(UiText.WorkspaceCopyFileName, null, (s, e) => CopyPath(name, UiText.WorkspaceFileNameCopied)).Name = "copyFileName";
             }
-            var hasHistory = outside.Items.Cast<WorkspaceTab>().Any(tab => tab.History);
-            if (hasHistory && host != null && host.ClearHistory != null)
+            var closedItems = outside.Items.Cast<WorkspaceTab>().Where(tab => tab.History).ToArray();
+            if (closedItems.Length > 0 && host != null)
             {
                 if (tabOptions.Items.Count > 0) tabOptions.Items.Add(new ToolStripSeparator());
-                tabOptions.Items.Add(UiText.WorkspaceClearHistory, null, (s, e) => { host.ClearHistory(); RefreshExternal(); });
+                if (host.OpenFile != null && (target == null || !target.History))
+                {
+                    var latestClosed = closedItems[0];
+                    tabOptions.Items.Add(UiText.WorkspaceReopenLastClosed, null, (s, e) => OpenExternal(latestClosed)).Name = "reopenLastClosed";
+                }
+                if (host.ClearHistory != null)
+                    tabOptions.Items.Add(UiText.WorkspaceClearHistory, null, (s, e) => { host.ClearHistory(); RefreshExternal(); });
             }
             if (WorkspaceClosePreferences.Action != WorkspaceCloseAction.Ask)
             {

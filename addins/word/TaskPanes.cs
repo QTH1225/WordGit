@@ -31,6 +31,7 @@ namespace WordGit
         private readonly ICTPFactory factory;
         private readonly Dictionary<int, Pane> panes = new Dictionary<int, Pane>();
         private readonly Dictionary<int, object> workspaces = new Dictionary<int, object>();
+        private readonly Dictionary<int, WordTopTabBarHost> topTabHosts = new Dictionary<int, WordTopTabBarHost>();
         private readonly Dictionary<int, object> topTabPanes = new Dictionary<int, object>();
 
         private static int WorkspaceDockPosition
@@ -93,23 +94,29 @@ namespace WordGit
         private static void EnsureTopTabsHeight(dynamic native, TopTabsPane control)
         {
             var font = control == null ? null : control.Font;
-            var targetHeight = TopTabsPane.RecommendedDockHeight(font);
+            var targetHeight = TopTabsPane.RecommendedBarHeight(font) + 36;
             try { if ((int)native.Height < targetHeight) native.Height = targetHeight; }
             catch (Exception) { }
-            if (control == null) return;
-            var desiredClient = TopTabsPane.DesiredClientHeight(font);
-            if (control.Height > 0 && control.Height < desiredClient)
-            {
-                var adjusted = Math.Min(140, targetHeight + (desiredClient - control.Height));
-                try { native.Height = adjusted; }
-                catch (Exception) { }
-            }
         }
 
         internal int ShowTopTabs(object window, Action<TopTabsPane> bind)
         {
             Prune();
             var handle = (int)((dynamic)window).Hwnd;
+            var hwndPtr = new IntPtr(handle);
+            WordTopTabBarHost topHost;
+            if (topTabHosts.TryGetValue(handle, out topHost) || WordTopTabBarHost.CanHost(hwndPtr))
+            {
+                if (topHost == null)
+                {
+                    topHost = new WordTopTabBarHost(hwndPtr);
+                    topTabHosts.Add(handle, topHost);
+                }
+                bind(topHost.Control);
+                topHost.Show();
+                return handle;
+            }
+
             object topPane;
             if (!topTabPanes.TryGetValue(handle, out topPane))
             {
@@ -120,7 +127,7 @@ namespace WordGit
                     try { native.Visible = false; } catch (COMException) { }
                     PinDock(topPane, DockTop);
                     var initialControl = native.ContentControl as TopTabsPane;
-                    try { native.Height = TopTabsPane.RecommendedDockHeight(initialControl == null ? null : initialControl.Font); } catch (Exception) { }
+                    try { native.Height = TopTabsPane.RecommendedBarHeight(initialControl == null ? null : initialControl.Font) + 36; } catch (Exception) { }
                     topTabPanes.Add(handle, topPane);
                 }
                 catch
@@ -142,10 +149,66 @@ namespace WordGit
         {
             object workspace;
             if (workspaces.TryGetValue(handle, out workspace)) PinDock(workspace, WorkspaceDockPosition);
+            WordTopTabBarHost topHost;
+            if (topTabHosts.TryGetValue(handle, out topHost)) topHost.EnsureAttachedAndLayout();
             object topPane;
             if (topTabPanes.TryGetValue(handle, out topPane)) PinDock(topPane, DockTop);
             Pane pane;
             if (panes.TryGetValue(handle, out pane)) PinDock((object)pane.Native, HistoryDockPosition);
+        }
+
+        // Forces synchronous layout and painting of all docked surfaces on a destination window while
+        // it is still DWM-cloaked, so the first composited frame already has stable sidebars and tabs.
+        internal void FlushPaint(int handle)
+        {
+            if (handle == 0 || !IsWindow(new IntPtr(handle))) return;
+            object workspace;
+            if (workspaces.TryGetValue(handle, out workspace))
+            {
+                try
+                {
+                    var control = ((dynamic)workspace).ContentControl as WorkspacePane;
+                    if (control != null && !control.IsDisposed)
+                    {
+                        control.PerformLayout();
+                        control.Refresh();
+                        control.Update();
+                    }
+                }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+            }
+            WordTopTabBarHost topHost;
+            if (topTabHosts.TryGetValue(handle, out topHost) && !topHost.Control.IsDisposed)
+            {
+                topHost.EnsureAttachedAndLayout();
+                topHost.Control.PerformLayout();
+                topHost.Control.Refresh();
+                topHost.Control.Update();
+            }
+            object topPane;
+            if (topTabPanes.TryGetValue(handle, out topPane))
+            {
+                try
+                {
+                    var control = ((dynamic)topPane).ContentControl as TopTabsPane;
+                    if (control != null && !control.IsDisposed)
+                    {
+                        control.PerformLayout();
+                        control.Refresh();
+                        control.Update();
+                    }
+                }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+            }
+            Pane pane;
+            if (panes.TryGetValue(handle, out pane) && !pane.Control.IsDisposed)
+            {
+                pane.Control.PerformLayout();
+                pane.Control.Refresh();
+                pane.Control.Update();
+            }
         }
 
         internal void ApplyLayoutSettings()
@@ -174,6 +237,11 @@ namespace WordGit
                 catch (COMException) { }
                 catch (InvalidComObjectException) { }
             }
+            foreach (var topHost in topTabHosts.Values)
+            {
+                if (!topMode) topHost.Hide();
+                else topHost.Show();
+            }
             foreach (var topPane in topTabPanes.Values)
             {
                 try
@@ -189,6 +257,7 @@ namespace WordGit
         private static void ShowDocked(object pane, int position)
         {
             dynamic native = pane;
+            PinDock(pane, position);
             if (!(bool)native.Visible) native.Visible = true;
             // Word can restore a saved pane position when the pane becomes visible.
             PinDock(pane, position);
@@ -213,6 +282,9 @@ namespace WordGit
             object workspace;
             if (workspaces.TryGetValue(handle, out workspace))
                 ((WorkspacePane)((dynamic)workspace).ContentControl).RefreshExternal();
+            WordTopTabBarHost topHost;
+            if (topTabHosts.TryGetValue(handle, out topHost) && !topHost.Control.IsDisposed)
+                topHost.Control.RefreshExternal();
             object topPane;
             if (topTabPanes.TryGetValue(handle, out topPane))
                 ((TopTabsPane)((dynamic)topPane).ContentControl).RefreshExternal();
@@ -234,8 +306,11 @@ namespace WordGit
 
         internal bool IsTopTabsOpen(int handle)
         {
+            if (!IsWindow(new IntPtr(handle))) return false;
+            WordTopTabBarHost topHost;
+            if (topTabHosts.TryGetValue(handle, out topHost) && topHost.IsVisible) return true;
             object topPane;
-            return IsWindow(new IntPtr(handle)) && topTabPanes.TryGetValue(handle, out topPane) && (bool)((dynamic)topPane).Visible;
+            return topTabPanes.TryGetValue(handle, out topPane) && (bool)((dynamic)topPane).Visible;
         }
 
         internal bool WorkspaceVisible(int handle)
@@ -276,6 +351,7 @@ namespace WordGit
         internal void HideTopTabs()
         {
             Prune();
+            foreach (var topHost in topTabHosts.Values) topHost.Hide();
             foreach (var topPane in topTabPanes.Values)
             {
                 try { ((dynamic)topPane).Visible = false; }
@@ -381,6 +457,10 @@ namespace WordGit
                 catch (COMException) { }
                 catch (InvalidComObjectException) { }
             }
+            foreach (var topHost in topTabHosts.Values)
+            {
+                if (!topHost.Control.IsDisposed) topHost.Control.RefreshTheme();
+            }
             foreach (var topPane in topTabPanes.Values)
             {
                 try { ((TopTabsPane)((dynamic)topPane).ContentControl).RefreshTheme(); }
@@ -406,6 +486,8 @@ namespace WordGit
                 WordDocuments.Release(workspace);
             }
             workspaces.Clear();
+            foreach (var topHost in topTabHosts.Values) topHost.Dispose();
+            topTabHosts.Clear();
             foreach (var topPane in topTabPanes.Values)
             {
                 Delete(topPane);
@@ -435,6 +517,8 @@ namespace WordGit
                 WordDocuments.Release(workspace);
             }
             workspaces.Clear();
+            foreach (var topHost in topTabHosts.Values) topHost.Dispose();
+            topTabHosts.Clear();
             foreach (var topPane in topTabPanes.Values)
             {
                 Delete(topPane);
@@ -451,6 +535,12 @@ namespace WordGit
                 workspaces.Remove(handle);
                 Delete(workspace);
                 WordDocuments.Release(workspace);
+            }
+            foreach (var handle in topTabHosts.Keys.Where(handle => !IsWindow(new IntPtr(handle))).ToArray())
+            {
+                var topHost = topTabHosts[handle];
+                topTabHosts.Remove(handle);
+                topHost.Dispose();
             }
             foreach (var handle in topTabPanes.Keys.Where(handle => !IsWindow(new IntPtr(handle))).ToArray())
             {

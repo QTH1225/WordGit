@@ -122,6 +122,9 @@ namespace WordGit
         private int historySplit = AppSettings.DefaultHistorySplit;
         private bool draggingSectionHeader;
         private bool draggedSectionIsReview;
+        private bool headerDragDropHint;
+        private bool hoverReviewHeader;
+        private bool hoverCommitsHeader;
         private bool suppressReviewClickAfterDrag;
         private Point headerDragStartScreen;
         private readonly ThemedComboBox reviewFilter = new ThemedComboBox { Name = "reviewFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed,
@@ -354,6 +357,18 @@ namespace WordGit
                     args.Graphics.DrawLine(pen, 0, 0, reviewToggleBar.Width, 0);
                     args.Graphics.DrawLine(pen, 0, reviewToggleBar.Height - 1, reviewToggleBar.Width, reviewToggleBar.Height - 1);
                 }
+                var activeDrag = draggingSectionHeader && draggedSectionIsReview;
+                if (hoverReviewHeader || activeDrag)
+                {
+                    DrawHeaderGripDots(args.Graphics, 3, reviewToggleBar.Height / 2,
+                        activeDrag ? theme.Accent : theme.MutedInk);
+                }
+                if (headerDragDropHint && !draggedSectionIsReview)
+                {
+                    var y = historyOrder == "review-first" ? 1 : Math.Max(1, reviewToggleBar.Height - 2);
+                    using (var accentPen = new Pen(theme.Accent, 2f))
+                        args.Graphics.DrawLine(accentPen, 0, y, reviewToggleBar.Width, y);
+                }
             };
             reviewChevron.Height = Font.Height + 6;
             reviewChevron.Paint += PaintReviewChevron;
@@ -473,6 +488,22 @@ namespace WordGit
             commitsHeading.Height = Font.Height + 8;
             commitsHeading.Margin = new Padding(0, 0, 6, 0);
             commitsHeading.Cursor = Cursors.SizeNS;
+            commitsHeading.Paint += (sender, args) =>
+            {
+                var activeDrag = draggingSectionHeader && !draggedSectionIsReview;
+                if (!hoverCommitsHeader && !activeDrag) return;
+                var textW = TextRenderer.MeasureText(commitsHeading.Text, commitsHeading.Font).Width;
+                var gx = Math.Min(Math.Max(0, commitsHeading.Width - 8), textW + 4);
+                DrawHeaderGripDots(args.Graphics, gx, commitsHeading.Height / 2,
+                    activeDrag ? theme.Accent : theme.MutedInk);
+            };
+            commitsHeader.Paint += (sender, args) =>
+            {
+                if (!headerDragDropHint || !draggedSectionIsReview) return;
+                var y = historyOrder == "commits-first" ? 1 : Math.Max(1, commitsHeader.Height - 2);
+                using (var accentPen = new Pen(theme.Accent, 2f))
+                    args.Graphics.DrawLine(accentPen, 0, y, commitsHeader.Width, y);
+            };
             filter.Margin = new Padding(0);
             filter.DrawItem += (sender, args) => PaintComboItem(filter, args);
             filter.SelectedIndexChanged += (sender, args) => { if (!updating && data != null) LoadGraph(null); };
@@ -640,6 +671,12 @@ namespace WordGit
             loadingFrame.FooterHeight = () => 0;
             Controls.Add(loadingFrame);
             loadingFrame.BringToFront();
+            PaneTheme.ConfigureScrollbars(comments, () => theme);
+            PaneTheme.ConfigureScrollbars(graph, () => theme);
+            PaneTheme.ConfigureScrollbars(filter, () => theme);
+            PaneTheme.ConfigureScrollbars(reviewFilter, () => theme);
+            PaneTheme.ConfigureScrollbars(commitKindFilter, () => theme);
+            PaneTheme.ConfigureScrollbars(emptyCard, () => theme);
             ApplyTheme(theme);
             DialogLayout.UseCrispText(this);
             ApplyFontMetrics();
@@ -1081,8 +1118,55 @@ namespace WordGit
             if (persist) SharedSettings.SavePaneLayout(historySplit: historySplit);
         }
 
+        private static void DrawHeaderGripDots(Graphics g, int left, int centerY, Color color)
+        {
+            var saved = g.Save();
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var brush = new SolidBrush(color))
+            {
+                for (var row = -1; row <= 1; row++)
+                {
+                    var y = centerY + row * 4 - 1;
+                    g.FillEllipse(brush, left, y, 2.1f, 2.1f);
+                    g.FillEllipse(brush, left + 3.6f, y, 2.1f, 2.1f);
+                }
+            }
+            g.Restore(saved);
+        }
+
+        private void SetHistoryHeaderHover(bool isReview, bool hovered)
+        {
+            if (isReview)
+            {
+                if (hoverReviewHeader == hovered) return;
+                hoverReviewHeader = hovered;
+                reviewToggleBar.Invalidate();
+            }
+            else
+            {
+                if (hoverCommitsHeader == hovered) return;
+                hoverCommitsHeader = hovered;
+                commitsHeading.Invalidate();
+            }
+        }
+
+        private void SetHistoryDropHint(bool active)
+        {
+            if (headerDragDropHint == active) return;
+            headerDragDropHint = active;
+            reviewToggleBar.Invalidate();
+            commitsHeading.Invalidate();
+            commitsHeader.Invalidate();
+            bodySplit.Invalidate();
+        }
+
         private void AttachHeaderDrag(Control surface, bool isReview, Cursor restingCursor)
         {
+            surface.MouseEnter += (sender, args) => SetHistoryHeaderHover(isReview, true);
+            surface.MouseLeave += (sender, args) =>
+            {
+                if (!draggingSectionHeader) SetHistoryHeaderHover(isReview, false);
+            };
             surface.MouseDown += (sender, args) =>
             {
                 if (args.Button != MouseButtons.Left) return;
@@ -1097,21 +1181,24 @@ namespace WordGit
                 if ((Control.MouseButtons & MouseButtons.Left) == 0)
                 {
                     draggingSectionHeader = false;
+                    SetHistoryDropHint(false);
                     if (surface.Cursor != restingCursor) surface.Cursor = restingCursor;
                     return;
                 }
                 var deltaY = Control.MousePosition.Y - headerDragStartScreen.Y;
+                var isTop = (draggedSectionIsReview && historyOrder == "review-first") ||
+                            (!draggedSectionIsReview && historyOrder == "commits-first");
+                SetHistoryDropHint((isTop && deltaY >= 4) || (!isTop && deltaY <= -4));
                 if (Math.Abs(deltaY) >= 5)
                 {
                     if (surface.Cursor != Cursors.SizeNS) surface.Cursor = Cursors.SizeNS;
                     if (draggedSectionIsReview) suppressReviewClickAfterDrag = true;
                 }
-                var isTop = (draggedSectionIsReview && historyOrder == "review-first") ||
-                            (!draggedSectionIsReview && historyOrder == "commits-first");
                 if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18))
                 {
                     if (draggedSectionIsReview) suppressReviewClickAfterDrag = true;
                     headerDragStartScreen = Control.MousePosition;
+                    SetHistoryDropHint(false);
                     SwapSections();
                     try { surface.Capture = true; } catch { }
                 }
@@ -1119,6 +1206,7 @@ namespace WordGit
             surface.MouseUp += (sender, args) =>
             {
                 draggingSectionHeader = false;
+                SetHistoryDropHint(false);
                 if (surface.Cursor != restingCursor) surface.Cursor = restingCursor;
             };
         }
@@ -1209,8 +1297,14 @@ namespace WordGit
             if (bodySplit.Panel1Collapsed || bodySplit.Panel2Collapsed) return;
             var rect = bodySplit.SplitterRectangle;
             if (rect.Width <= 0 || rect.Height <= 0) return;
-            var gripWidth = Math.Min(32, Math.Max(16, rect.Width / 6));
             var y = rect.Y + rect.Height / 2;
+            if (headerDragDropHint)
+            {
+                using (var accentPen = new Pen(theme.Accent, 2f))
+                    args.Graphics.DrawLine(accentPen, rect.X + 2, y, Math.Max(rect.X + 2, rect.Right - 2), y);
+                return;
+            }
+            var gripWidth = Math.Min(32, Math.Max(16, rect.Width / 6));
             var x = rect.X + (rect.Width - gripWidth) / 2;
             using (var pen = new Pen(theme.Border, 1.4f))
                 args.Graphics.DrawLine(pen, x, y, x + gripWidth, y);

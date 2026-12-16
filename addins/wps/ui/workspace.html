@@ -11,13 +11,19 @@ main.tabs-first { grid-template-rows: minmax(76px, calc((100 - var(--ws-split, 6
 main.tabs-top { grid-template-rows: minmax(0, 1fr) auto auto; gap: 6px; }
 section { min-height: 0; display: flex; flex-direction: column; background: white; border: 1px solid #dce2eb; border-radius: 7px; overflow: hidden; }
 section[hidden], .ws-splitter[hidden], .top-recent-bar[hidden] { display: none !important; }
-header { padding: 7px 8px; display: flex; gap: 5px; align-items: center; border-bottom: 1px solid #e3e8f0; flex-wrap: wrap; user-select: none; }
-header strong { flex: 1 1 auto; cursor: ns-resize; }
+header { position: relative; padding: 7px 8px; display: flex; gap: 5px; align-items: center; border-bottom: 1px solid #e3e8f0; flex-wrap: wrap; user-select: none; }
+header strong { flex: 1 1 auto; cursor: ns-resize; display: inline-flex; align-items: center; gap: 5px; }
+header strong::after { content: "⋮⋮"; font-size: 11px; font-weight: 400; letter-spacing: -1.5px; color: #738091; opacity: 0; transition: opacity .14s ease, color .14s ease; }
+main:not(.tabs-top) header:hover strong::after { opacity: 0.72; }
+main:not(.tabs-top) header.dragging-header strong::after { opacity: 1; color: #2563c2; }
 main.tabs-top header strong { cursor: default; }
 header button { margin: 0; padding: 4px 7px; }
 .ws-splitter { position: relative; cursor: row-resize; touch-action: none; border-radius: 3px; display: flex; align-items: center; justify-content: center; }
-.ws-splitter::after { content: ""; width: 28px; height: 2px; border-radius: 2px; background: #cbd5e1; transition: background-color .12s; }
+.ws-splitter::after { content: ""; width: 28px; height: 2px; border-radius: 2px; background: #cbd5e1; transition: background-color .12s, width .12s; }
 .ws-splitter:hover::after, .ws-splitter:focus-visible::after { background: #2563c2; }
+.ws-splitter.drop-cue::after { width: 100%; background: #2563c2; }
+section.drop-cue-top { box-shadow: inset 0 2px 0 #2563c2; }
+section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #2563c2; }
 .top-recent-bar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .top-recent-bar button { width: 100%; margin: 0; padding: 5px 10px; font-size: 12px; border-radius: 6px; text-align: left; display: flex; align-items: center; justify-content: space-between; background: #fff; border: 1px solid #dce2eb; color: #2e3d4f; cursor: pointer; }
 .top-recent-bar button:hover { background: #eaf1ff; border-color: #b7d0f7; }
@@ -127,7 +133,11 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     :root:not([data-theme="light"]) .ctx-menu button:hover:not(:disabled) { background: #2c415e; }
     :root:not([data-theme="light"]) .ctx-sep { background: #404040; }
     :root:not([data-theme="light"]) .ws-splitter::after { background: #4b5563; }
-    :root:not([data-theme="light"]) .ws-splitter:hover::after, :root:not([data-theme="light"]) .ws-splitter:focus-visible::after { background: #64a2f8; }
+    :root:not([data-theme="light"]) .ws-splitter:hover::after, :root:not([data-theme="light"]) .ws-splitter:focus-visible::after, :root:not([data-theme="light"]) .ws-splitter.drop-cue::after { background: #64a2f8; }
+    :root:not([data-theme="light"]) header strong::after { color: #a4aab2; }
+    :root:not([data-theme="light"]) main:not(.tabs-top) header.dragging-header strong::after { color: #64a2f8; }
+    :root:not([data-theme="light"]) section.drop-cue-top { box-shadow: inset 0 2px 0 #64a2f8; }
+    :root:not([data-theme="light"]) section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #64a2f8; }
     :root:not([data-theme="light"]) .top-recent-bar button { background: #1e1e1e; border-color: #444444; color: #ececec; }
     :root:not([data-theme="light"]) .top-recent-bar button:hover { background: #2c415e; border-color: #4d739e; }
 }
@@ -160,7 +170,11 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 :root[data-theme="dark"] .ctx-menu button:hover:not(:disabled) { background: #2c415e; }
 :root[data-theme="dark"] .ctx-sep { background: #404040; }
 :root[data-theme="dark"] .ws-splitter::after { background: #4b5563; }
-:root[data-theme="dark"] .ws-splitter:hover::after, :root[data-theme="dark"] .ws-splitter:focus-visible::after { background: #64a2f8; }
+:root[data-theme="dark"] .ws-splitter:hover::after, :root[data-theme="dark"] .ws-splitter:focus-visible::after, :root[data-theme="dark"] .ws-splitter.drop-cue::after { background: #64a2f8; }
+:root[data-theme="dark"] header strong::after { color: #a4aab2; }
+:root[data-theme="dark"] main:not(.tabs-top) header.dragging-header strong::after { color: #64a2f8; }
+:root[data-theme="dark"] section.drop-cue-top { box-shadow: inset 0 2px 0 #64a2f8; }
+:root[data-theme="dark"] section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #64a2f8; }
 :root[data-theme="dark"] .top-recent-bar button { background: #1e1e1e; border-color: #444444; color: #ececec; }
 :root[data-theme="dark"] .top-recent-bar button:hover { background: #2c415e; border-color: #4d739e; }
 </style>
@@ -629,14 +643,26 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     run: function () { setTabLocked(file.path, !file.locked); shown = ""; refreshExternal(); }
                 });
                 actions.push({ label: WG.T("workspace.closeTab", name), disabled: !!file.locked, run: function () { closeDocTab(file.path); } });
-                var otherUnlocked = (allOpenTabs || []).filter(function (t) { return !t.locked && !WG.samePath(t.path, file.path); });
-                var anyUnlocked = (allOpenTabs || []).filter(function (t) { return !t.locked; });
+                var openList = allOpenTabs || [];
+                var selfIdx = openList.findIndex(function (t) { return WG.samePath(t.path, file.path); });
+                var otherUnlocked = openList.filter(function (t) { return !t.locked && !WG.samePath(t.path, file.path); });
+                var belowUnlocked = selfIdx >= 0 ? openList.slice(selfIdx + 1).filter(function (t) { return !t.locked; }) : [];
+                var anyUnlocked = openList.filter(function (t) { return !t.locked; });
                 actions.push({
                     label: WG.T("workspace.closeOthers"),
                     disabled: !otherUnlocked.length,
                     run: function () {
                         for (var k = 0; k < otherUnlocked.length; k++) {
                             if (!closeDocTab(otherUnlocked[k].path)) break;
+                        }
+                    }
+                });
+                actions.push({
+                    label: WG.T("workspace.closeBelowTabs"),
+                    disabled: !belowUnlocked.length,
+                    run: function () {
+                        for (var k = 0; k < belowUnlocked.length; k++) {
+                            if (!closeDocTab(belowUnlocked[k].path)) break;
                         }
                     }
                 });
@@ -668,6 +694,14 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 actions.push({ label: WG.T("workspace.copyPath"), run: function () { copyPathText(diskPath, WG.T("workspace.filePathCopied")); } });
             }
             actions.push({ label: WG.T("workspace.copyFileName"), run: function () { copyPathText(name, WG.T("workspace.fileNameCopied")); } });
+            if (file.open && history.length > 0) {
+                var latestClosedPath = history[0];
+                actions.push("-");
+                actions.push({
+                    label: WG.T("workspace.reopenLastClosed"),
+                    run: async function () { if (await open(latestClosedPath)) refreshExternal(); }
+                });
+            }
             showTreeMenu(event, actions);
         });
         container.appendChild(row);
@@ -1173,6 +1207,14 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         }
     }
 
+    function clearWorkspaceDropCue() {
+        at("ws-splitter").classList.remove("drop-cue");
+        at("files-header").classList.remove("dragging-header");
+        at("tabs-header").classList.remove("dragging-header");
+        at("files-section").classList.remove("drop-cue-top", "drop-cue-bottom");
+        at("tabs-section").classList.remove("drop-cue-top", "drop-cue-bottom");
+    }
+
     function bindHeaderVerticalDrag(headerEl, isFiles) {
         var dragStart = null;
         headerEl.addEventListener("pointerdown", function (event) {
@@ -1183,16 +1225,23 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         });
         headerEl.addEventListener("pointermove", function (event) {
             if (dragStart === null || tabsPosition === "top") return;
-            if ((event.buttons & 1) === 0) { dragStart = null; return; }
+            if ((event.buttons & 1) === 0) { dragStart = null; clearWorkspaceDropCue(); return; }
             var deltaY = event.clientY - dragStart;
             var isTop = (isFiles && workspaceOrder === "files-first") || (!isFiles && workspaceOrder === "tabs-first");
+            var towardTarget = (isTop && deltaY >= 4) || (!isTop && deltaY <= -4);
+            headerEl.classList.toggle("dragging-header", Math.abs(deltaY) >= 4);
+            at("ws-splitter").classList.toggle("drop-cue", towardTarget);
+            var targetSection = isFiles ? at("tabs-section") : at("files-section");
+            targetSection.classList.toggle("drop-cue-bottom", towardTarget && isTop);
+            targetSection.classList.toggle("drop-cue-top", towardTarget && !isTop);
             if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18)) {
                 dragStart = event.clientY;
+                clearWorkspaceDropCue();
                 swapWorkspaceSections();
             }
         });
-        headerEl.addEventListener("pointerup", function () { dragStart = null; });
-        headerEl.addEventListener("pointercancel", function () { dragStart = null; });
+        headerEl.addEventListener("pointerup", function () { dragStart = null; clearWorkspaceDropCue(); });
+        headerEl.addEventListener("pointercancel", function () { dragStart = null; clearWorkspaceDropCue(); });
     }
     bindHeaderVerticalDrag(at("files-header"), true);
     bindHeaderVerticalDrag(at("tabs-header"), false);

@@ -18,7 +18,7 @@ namespace WordGit
         internal string AuthorName = "", AuthorEmail = "";
         internal string AiBaseUrl = "", AiModel = "", AiStyle = "detailed", AiLanguage = "auto", AiExtraPrompt = "";
         internal bool HasApiKey, BetaUpdates, AutoCheckUpdates = true, ReminderEnabled = true;
-        internal bool AutoOpenWorkspace, AutoOpenHistory;
+        internal bool AutoOpenWorkspace, AutoOpenHistory, HideSingleTopTab;
         internal string WorkspaceDock = "left", HistoryDock = "right", TabsPosition = "sidebar";
         internal string WorkspaceOrder = "files-first", HistoryOrder = "review-first";
         internal int WorkspaceSplit = DefaultWorkspaceSplit, HistorySplit = DefaultHistorySplit;
@@ -97,6 +97,7 @@ namespace WordGit
                 ReminderEnabled = Json.Bool(reminder, "enabled"),
                 AutoOpenWorkspace = Json.Bool(panes, "autoOpenWorkspace"),
                 AutoOpenHistory = Json.Bool(panes, "autoOpenHistory"),
+                HideSingleTopTab = Json.Bool(panes, "hideSingleTopTab"),
                 WorkspaceDock = NormalizeDock(Json.String(panes, "workspaceDock"), "left"),
                 HistoryDock = NormalizeDock(Json.String(panes, "historyDock"), "right"),
                 TabsPosition = NormalizeTabsPosition(Json.String(panes, "tabsPosition")),
@@ -263,6 +264,11 @@ namespace WordGit
             }
         }
 
+        internal static void InvalidateCache()
+        {
+            lock (Gate) cached = null;
+        }
+
         internal static AppSettings Reload()
         {
             try { return Load(); }
@@ -393,6 +399,19 @@ namespace WordGit
                 return AppSettings.NormalizeTabsPosition(Json.String(panes, "tabsPosition"));
             }
             catch (Exception) { return "sidebar"; }
+        }
+
+        internal static bool ReadHideSingleTopTab()
+        {
+            AppSettings snapshot;
+            lock (Gate) snapshot = cached;
+            if (snapshot != null) return snapshot.HideSingleTopTab;
+            try
+            {
+                var panes = Json.Object(ReadSettingsJson(System.IO.Path.Combine(ServiceClient.Root, "settings.json")), "panes");
+                return Json.Bool(panes, "hideSingleTopTab");
+            }
+            catch (Exception) { return false; }
         }
 
         internal static void ReadWorkspaceLayout(out string order, out int split, out bool hideTabs)

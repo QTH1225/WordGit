@@ -211,7 +211,24 @@ body.pane {
     color: var(--pane-muted);
 }
 .pane-review-bar.emphasized { color: var(--pane-ink); }
-.pane-review-bar #reviewTitle { flex: 1; min-width: 0; }
+.pane-review-bar #reviewTitle { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px; }
+.pane-review-bar #reviewTitle::after,
+.pane-commits-header .pane-drag-title::after {
+    content: "⋮⋮";
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: -1.5px;
+    color: var(--pane-muted);
+    opacity: 0;
+    transition: opacity .14s ease, color .14s ease;
+    flex-shrink: 0;
+}
+.pane-review-bar:hover #reviewTitle::after,
+.pane-commits-header:hover .pane-drag-title::after { opacity: 0.72; }
+.pane-review-bar.dragging-header #reviewTitle::after,
+.pane-commits-header.dragging-header .pane-drag-title::after { opacity: 1; color: var(--pane-highlight); }
+.pane-review-bar.drop-cue-top, .pane-commits-header.drop-cue-top { box-shadow: inset 0 2px 0 var(--pane-highlight); }
+.pane-review-bar.drop-cue-bottom, .pane-commits-header.drop-cue-bottom { box-shadow: inset 0 -2px 0 var(--pane-highlight); }
 .pane-chevron { width: 12px; flex-shrink: 0; }
 .pane-expand-hint { font-size: 12px; color: var(--pane-muted); flex-shrink: 0; }
 .pane-review-bar select { width: auto; min-width: 72px; max-width: 118px; padding-inline: 6px 4px; height: 24px; flex-shrink: 0; }
@@ -221,7 +238,7 @@ body.pane {
     flex-direction: column;
     min-height: 0;
 }
-.pane-drag-title { cursor: ns-resize; user-select: none; flex: 1; min-width: 0; }
+.pane-drag-title { cursor: ns-resize; user-select: none; flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px; }
 
 .pane-content {
     display: grid;
@@ -249,8 +266,9 @@ body.pane {
 .pane .review-actions { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .pane .review-actions button { width: auto; min-width: 54px; padding-inline: 10px; height: 25px; flex-shrink: 0; }
 .pane #reviewStatus { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pane-splitter { cursor: row-resize; touch-action: none; background: #e2e8f0; }
+.pane-splitter { cursor: row-resize; touch-action: none; background: #e2e8f0; transition: background-color .12s; }
 .pane-splitter:hover, .pane-splitter:focus-visible { background: #c5d9f4; }
+.pane-splitter.drop-cue { background: var(--pane-highlight) !important; }
 .pane-versions { min-height: 0; display: flex; flex-direction: column; }
 .pane-history {
     display: flex;
@@ -472,6 +490,11 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
     :root:not([data-theme="light"]) .pane-menu button:hover:not(:disabled) { background: #2c415e !important; color: #ececec !important; }
     :root:not([data-theme="light"]) .pane-menu button:disabled { color: #767a80 !important; }
     :root:not([data-theme="light"]) .pane-menu-sep { background: #404040; }
+    :root:not([data-theme="light"]) ::-webkit-scrollbar { width: 10px; height: 10px; background: #1e1e1e; }
+    :root:not([data-theme="light"]) ::-webkit-scrollbar-track { background: #1e1e1e; }
+    :root:not([data-theme="light"]) ::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; border: 2px solid #1e1e1e; }
+    :root:not([data-theme="light"]) ::-webkit-scrollbar-thumb:hover { background: #606060; }
+    :root:not([data-theme="light"]) ::-webkit-scrollbar-corner { background: #1e1e1e; }
 }
 
 /* Explicit dark theme preference (set via Settings -> Appearance Theme). */
@@ -560,3 +583,8 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
 :root[data-theme="dark"] .pane-menu button:hover:not(:disabled) { background: #2c415e !important; color: #ececec !important; }
 :root[data-theme="dark"] .pane-menu button:disabled { color: #767a80 !important; }
 :root[data-theme="dark"] .pane-menu-sep { background: #404040; }
+:root[data-theme="dark"] ::-webkit-scrollbar { width: 10px; height: 10px; background: #1e1e1e; }
+:root[data-theme="dark"] ::-webkit-scrollbar-track { background: #1e1e1e; }
+:root[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 5px; border: 2px solid #1e1e1e; }
+:root[data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: #606060; }
+:root[data-theme="dark"] ::-webkit-scrollbar-corner { background: #1e1e1e; }

@@ -15,12 +15,16 @@
     };
 
     global.OnAction = function (control) {
-        var button = WG.ribbonButtons[control.Id];
-        if (button && typeof WG[button.action] === "function") {
+        var id = control && control.Id;
+        var button = WG.ribbonButtons[id];
+        var actionName = button && button.action;
+        if (id === "WordGitWorkspace" && typeof WG.toggleWorkspacePane === "function") actionName = "toggleWorkspacePane";
+        else if (id === "WordGitHistory" && typeof WG.togglePane === "function") actionName = "togglePane";
+        if (actionName && typeof WG[actionName] === "function") {
             WG.scheduleUpdateCheck();
             // Ribbon callbacks must return immediately; flows run asynchronously.
             setTimeout(function () {
-                Promise.resolve(WG[button.action]()).catch(function (error) { WG.notify(WG.errorText(error)); });
+                Promise.resolve(WG[actionName]()).catch(function (error) { WG.notify(WG.errorText(error)); });
             }, 0);
         }
         return true;

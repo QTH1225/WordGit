@@ -37,7 +37,8 @@ namespace WordGit
             var current = WindowPlacement.Empty();
             Rectangle now;
             if (!GetWindowPlacement(destination, ref current) || !GetWindowRect(destination, out now)) return;
-            if (current.ShowCommand == placement.ShowCommand && now == bounds) return;
+            var currentlyVisible = IsWindowVisible(destination);
+            if (currentlyVisible == visible && current.ShowCommand == placement.ShowCommand && now == bounds) return;
 
             var next = placement;
             next.Flags = 0;
@@ -78,6 +79,9 @@ namespace WordGit
 
         // The RECT returned by Win32 occupies the same fields as Rectangle. Its last two
         // fields are right and bottom edges, so subtract the origin when passing a size.
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr handle);
+
         [DllImport("user32.dll")]
         private static extern bool GetWindowRect(IntPtr handle, out Rectangle bounds);
 

@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -19,40 +20,66 @@ namespace WordGit
 
         private sealed class StripCanvas : Control
         {
+            private const int WmMouseActivate = 0x0021;
+            private const int WmLButtonDown = 0x0201;
+            private const int WmLButtonDblClk = 0x0203;
+            private const int MaActivate = 1;
+            private const int MaNoActivate = 3;
+            private const uint GaRoot = 2;
+
+            internal TopTabsPane Owner;
+
             internal StripCanvas()
             {
                 SetStyle(
                     ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer |
                     ControlStyles.ResizeRedraw |
-                    ControlStyles.UserPaint |
-                    ControlStyles.Selectable,
+                    ControlStyles.UserPaint,
                     true);
+                SetStyle(ControlStyles.Selectable, false);
+                TabStop = false;
             }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WmMouseActivate)
+                {
+                    // Prevent Word's parent _WwF / OpusApp from returning MA_ACTIVATEANDEAT (which swallows
+                    // the first click when focus is in the document canvas or a side task pane).
+                    var root = IsHandleCreated ? GetAncestor(Handle, GaRoot) : IntPtr.Zero;
+                    var fg = GetForegroundWindow();
+                    m.Result = new IntPtr(root != IntPtr.Zero && root == fg ? MaNoActivate : MaActivate);
+                    return;
+                }
+                if (m.Msg == WmLButtonDblClk && Owner != null)
+                {
+                    var raw = unchecked((int)m.LParam.ToInt64());
+                    var pt = new Point((short)(raw & 0xFFFF), (short)((raw >> 16) & 0xFFFF));
+                    if (Owner.HitScrollArrow(pt) != 0 || Owner.HitNewTabButton(pt) || Owner.HitTabIndex(pt) >= 0)
+                    {
+                        m.Msg = WmLButtonDown;
+                        base.WndProc(ref m);
+                        return;
+                    }
+                }
+                base.WndProc(ref m);
+            }
+
+            [DllImport("user32.dll")]
+            private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+            [DllImport("user32.dll")]
+            private static extern IntPtr GetForegroundWindow();
         }
 
+        private const int OverflowZoneWidth = 44; // 22px '‹' + 22px '›' only when tabs overflow
+
         private readonly StripCanvas strip = new StripCanvas { Name = "topTabsStrip", Dock = DockStyle.Fill };
-        private readonly FlowLayoutPanel actionBar = new FlowLayoutPanel
-        {
-            Name = "topTabsActions",
-            Dock = DockStyle.Right,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = false,
-            FlowDirection = FlowDirection.LeftToRight,
-            Padding = new Padding(4, 3, 6, 3),
-            Margin = new Padding(0)
-        };
-        private readonly Button scrollLeft = new Button { Name = "scrollTabsLeft", Text = "‹", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 2, 0), Visible = false };
-        private readonly Button scrollRight = new Button { Name = "scrollTabsRight", Text = "›", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 4, 0), Visible = false };
-        private readonly Button newDoc = new Button { Name = "topNewDocument", Text = "+ " + UiText.WorkspaceNewDoc, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 4, 0) };
-        private readonly Button openDoc = new Button { Name = "topOpenFile", Text = UiText.WorkspaceOpenFile, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 4, 0) };
-        private readonly Button recentBtn = new Button { Name = "topRecentDocs", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0), Visible = false };
         private readonly ImageList icons = WorkspaceIcons.Create();
         private readonly Timer timer = new Timer { Interval = 950 };
         private readonly ToolTip tips = new ToolTip();
         private readonly ContextMenuStrip tabOptions = new ContextMenuStrip();
-        private readonly ContextMenuStrip recentMenu = new ContextMenuStrip();
         private readonly UserPreferenceChangedEventHandler themePreferenceHandler;
 
         private PaneTheme theme = PaneTheme.Current();
@@ -64,67 +91,70 @@ namespace WordGit
         private readonly List<Rectangle> tabRects = new List<Rectangle>();
         private Dictionary<string, string> tabHints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private Font badgeFont;
-        private Font activeFont;
         private int scrollOffset;
         private int totalTabsWidth;
         private int hoverIndex = -1;
         private bool hoverAction;
+        private bool hoverNewButton;
+        private int hoverScrollArrow; // -1 = left '‹', 1 = right '›', 0 = none
         private WorkspaceTab contextTab;
         private WorkspaceTab dragTab;
         private Point dragStartPoint;
         private bool isDraggingTab;
-        private bool suppressClickAfterDrag;
+        private string pressedTabPath;
+        private int pressedTabIndex = -1;
+        private bool pressedOnClose;
+        private bool pressedOnNewButton;
+        private bool hostActive;
+
+        internal Action LayoutTick;
+        internal Action VisibilityRequirementChanged;
+        internal IntPtr NativeParentHwnd;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                if (NativeParentHwnd != IntPtr.Zero)
+                {
+                    cp.Parent = NativeParentHwnd;
+                    cp.Style = (cp.Style & unchecked((int)~0x80000000)) | 0x40000000 | 0x04000000;
+                }
+                return cp;
+            }
+        }
 
         public TopTabsPane()
         {
+            SetStyle(ControlStyles.Selectable, false);
             DoubleBuffered = true;
+            TabStop = false;
             Font = DialogLayout.UiFont;
             Padding = new Padding(0);
 
-            foreach (var button in new[] { scrollLeft, scrollRight, newDoc, openDoc, recentBtn })
-            {
-                button.Padding = new Padding(button == scrollLeft || button == scrollRight ? 4 : 6, 0, button == scrollLeft || button == scrollRight ? 4 : 6, 0);
-                PaneTheme.ConfigureButton(button, false, () => theme);
-            }
-
-            actionBar.Controls.AddRange(new Control[] { scrollLeft, scrollRight, newDoc, openDoc, recentBtn });
-            actionBar.Paint += (sender, args) =>
-            {
-                using (var pen = new Pen(theme.Border))
-                {
-                    args.Graphics.DrawLine(pen, 0, 3, 0, Math.Max(3, actionBar.Height - 4));
-                    args.Graphics.DrawLine(pen, 0, actionBar.Height - 1, actionBar.Width, actionBar.Height - 1);
-                }
-            };
-
+            strip.Owner = this;
             Controls.Add(strip);
-            Controls.Add(actionBar);
 
             strip.AccessibleName = UiText.WorkspaceTopTabsTitle;
             strip.AccessibleDescription = UiText.WorkspaceTabsDescription;
-            scrollLeft.AccessibleName = UiText.WorkspaceScrollLeftTip;
-            scrollRight.AccessibleName = UiText.WorkspaceScrollRightTip;
-            newDoc.AccessibleName = UiText.WorkspaceNewDocTip;
-            tips.SetToolTip(scrollLeft, UiText.WorkspaceScrollLeftTip);
-            tips.SetToolTip(scrollRight, UiText.WorkspaceScrollRightTip);
-            tips.SetToolTip(newDoc, UiText.WorkspaceNewDocTip);
 
             tabOptions.Opening += PopulateTabMenu;
-            strip.ContextMenuStrip = tabOptions;
 
             strip.Paint += PaintStrip;
             strip.Resize += (sender, args) => { RecalculateLayout(); strip.Invalidate(); };
             strip.MouseDown += OnStripMouseDown;
             strip.MouseMove += OnStripMouseMove;
             strip.MouseUp += OnStripMouseUp;
-            strip.MouseClick += OnStripMouseClick;
             strip.MouseDoubleClick += OnStripMouseDoubleClick;
             strip.MouseLeave += (sender, args) =>
             {
-                if (hoverIndex != -1 || hoverAction)
+                if (hoverIndex != -1 || hoverAction || hoverNewButton || hoverScrollArrow != 0)
                 {
                     hoverIndex = -1;
                     hoverAction = false;
+                    hoverNewButton = false;
+                    hoverScrollArrow = 0;
                     strip.Invalidate();
                 }
             };
@@ -135,20 +165,15 @@ namespace WordGit
             };
             strip.MouseCaptureChanged += (sender, args) =>
             {
-                if (!strip.Capture && dragTab != null) ClearTabDrag();
+                if (!strip.Capture && isDraggingTab) ClearTabDrag();
             };
-
-            scrollLeft.Click += (sender, args) => ScrollBy(-Math.Max(120, strip.ClientSize.Width * 2 / 3));
-            scrollRight.Click += (sender, args) => ScrollBy(Math.Max(120, strip.ClientSize.Width * 2 / 3));
-            newDoc.Click += (sender, args) => { if (host != null && host.NewDocument != null) host.NewDocument(); };
-            openDoc.Click += (sender, args) => { if (host != null && host.PickDocument != null) host.PickDocument(); };
-            recentBtn.Click += (sender, args) => ShowRecentDropdown();
 
             ApplyFontMetrics();
             FontChanged += (sender, args) => ApplyFontMetrics();
 
             timer.Tick += (sender, args) =>
             {
+                if (LayoutTick != null) LayoutTick();
                 if (dragTab != null) return;
                 RefreshTheme();
                 RefreshExternal();
@@ -156,7 +181,7 @@ namespace WordGit
             VisibleChanged += (sender, args) =>
             {
                 if (Visible) RefreshTheme();
-                timer.Enabled = Visible && host != null && host.ReadTabs != null;
+                SyncPollingTimer();
                 if (timer.Enabled) RefreshExternal();
             };
             themePreferenceHandler = (sender, args) =>
@@ -171,23 +196,99 @@ namespace WordGit
             DialogLayout.UseCrispText(this);
         }
 
-        internal static int DesiredClientHeight(Font font)
+        internal static int RecommendedBarHeight(Font font)
         {
             var f = font ?? DialogLayout.UiFont;
-            return Math.Max(36, f.Height * 2 + 4);
-        }
-
-        internal static int RecommendedDockHeight(Font font)
-        {
-            var f = font ?? DialogLayout.UiFont;
-            var ratio = Math.Max(1.0, f.Height / 15.0);
-            return Math.Max(74, (int)Math.Round(76 * ratio));
+            return Math.Max(32, f.Height + Math.Max(15, (int)Math.Round(f.Height * 0.88)));
         }
 
         internal WorkspaceTab[] OpenTabItems { get { return openTabs.ToArray(); } }
         internal WorkspaceTab[] ClosedTabItems { get { return closedTabs.ToArray(); } }
         internal int ScrollOffset { get { return scrollOffset; } }
-        internal int MaxScrollOffset { get { return Math.Max(0, totalTabsWidth - Math.Max(0, strip.ClientSize.Width - 8)); } }
+
+        internal bool HostActive
+        {
+            get { return hostActive; }
+            set
+            {
+                if (hostActive == value) return;
+                hostActive = value;
+                SyncPollingTimer();
+            }
+        }
+
+        private void SyncPollingTimer()
+        {
+            timer.Enabled = !IsDisposed && (hostActive || Visible) && host != null && host.ReadTabs != null;
+        }
+
+        internal bool ShouldCollapseForSingleTab
+        {
+            get { return SharedSettings.ReadHideSingleTopTab() && openTabs.Count <= 1; }
+        }
+
+        private bool ShowNewTabButton
+        {
+            get { return host != null && host.NewDocument != null && strip.ClientSize.Width > 68; }
+        }
+
+        private int NewButtonSize
+        {
+            get { return Math.Min(28, Math.Max(22, strip.ClientSize.Height - 8)); }
+        }
+
+        private int TrailingButtonReserve
+        {
+            get { return ShowNewTabButton ? NewButtonSize + 8 : 4; }
+        }
+
+        internal bool HasOverflow
+        {
+            get { return totalTabsWidth > Math.Max(0, strip.ClientSize.Width - TrailingButtonReserve); }
+        }
+
+        private int ViewportWidth
+        {
+            get
+            {
+                var w = strip.ClientSize.Width;
+                if (HasOverflow)
+                    return Math.Max(0, w - OverflowZoneWidth - TrailingButtonReserve);
+                return Math.Max(0, w - TrailingButtonReserve);
+            }
+        }
+
+        internal Rectangle NewTabButtonBounds
+        {
+            get
+            {
+                if (!ShowNewTabButton) return Rectangle.Empty;
+                var size = NewButtonSize;
+                var y = Math.Max(1, (strip.ClientSize.Height - 1 - size) / 2);
+                int x;
+                if (HasOverflow)
+                {
+                    x = strip.ClientSize.Width - OverflowZoneWidth - size - 4;
+                }
+                else
+                {
+                    var afterLast = tabRects.Count > 0 ? (tabRects[tabRects.Count - 1].Right - scrollOffset + 4) : 4;
+                    x = Math.Min(strip.ClientSize.Width - size - 4, Math.Max(4, afterLast));
+                }
+                return x >= 2 ? new Rectangle(x, y, size, size) : Rectangle.Empty;
+            }
+        }
+
+        private bool HitNewTabButton(Point location)
+        {
+            var box = NewTabButtonBounds;
+            return !box.IsEmpty && box.Contains(location);
+        }
+
+        internal int MaxScrollOffset
+        {
+            get { return Math.Max(0, totalTabsWidth - ViewportWidth); }
+        }
 
         internal Rectangle TabBounds(int index)
         {
@@ -202,12 +303,22 @@ namespace WordGit
             return bounds.IsEmpty ? Rectangle.Empty : ActionRect(bounds);
         }
 
+        private Rectangle LeftScrollBounds
+        {
+            get { return HasOverflow ? new Rectangle(strip.ClientSize.Width - OverflowZoneWidth, 0, OverflowZoneWidth / 2, strip.ClientSize.Height - 1) : Rectangle.Empty; }
+        }
+
+        private Rectangle RightScrollBounds
+        {
+            get { return HasOverflow ? new Rectangle(strip.ClientSize.Width - OverflowZoneWidth / 2, 0, OverflowZoneWidth / 2, strip.ClientSize.Height - 1) : Rectangle.Empty; }
+        }
+
         internal void Configure(string folder, WorkspaceHost callbacks, string incomingDocument = null)
         {
             RefreshTheme();
             root = folder;
             host = callbacks;
-            timer.Enabled = Visible && host != null && host.ReadTabs != null;
+            SyncPollingTimer();
             RefreshExternal(incomingDocument);
         }
 
@@ -220,12 +331,7 @@ namespace WordGit
         private void ApplyFontMetrics()
         {
             if (badgeFont != null) badgeFont.Dispose();
-            if (activeFont != null) activeFont.Dispose();
             badgeFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.SizeInPoints - 1.3f), FontStyle.Regular, GraphicsUnit.Point);
-            activeFont = new Font(Font, FontStyle.Bold);
-            var btnHeight = Math.Max(28, Font.Height + 12);
-            foreach (var button in new[] { scrollLeft, scrollRight, newDoc, openDoc, recentBtn })
-                button.MinimumSize = new Size(button == scrollLeft || button == scrollRight ? 24 : 0, btnHeight);
             RecalculateLayout();
         }
 
@@ -236,13 +342,8 @@ namespace WordGit
             ForeColor = theme.Ink;
             strip.BackColor = theme.Canvas;
             strip.ForeColor = theme.Ink;
-            actionBar.BackColor = theme.Canvas;
-            foreach (var button in new[] { scrollLeft, scrollRight, newDoc, openDoc, recentBtn })
-                PaneTheme.ApplyButtonColors(button, theme, false);
             PaneTheme.ApplyMenuTheme(tabOptions, theme);
-            PaneTheme.ApplyMenuTheme(recentMenu, theme);
             strip.Invalidate();
-            actionBar.Invalidate();
             Invalidate(true);
         }
 
@@ -269,14 +370,16 @@ namespace WordGit
             if (activeChanged) activePath = nextActive;
             if (!openMatches || !closedMatches)
             {
+                var prevCount = openTabs.Count;
                 openTabs.Clear();
                 openTabs.AddRange(nextOpen);
                 closedTabs.Clear();
                 closedTabs.AddRange(nextClosed);
                 tabHints = WorkspaceTab.FolderHints(openTabs.Concat(closedTabs));
-                UpdateRecentButton();
                 RecalculateLayout();
                 if (activeChanged) EnsureActiveVisible();
+                if ((prevCount <= 1) != (openTabs.Count <= 1) && VisibilityRequirementChanged != null)
+                    VisibilityRequirementChanged();
                 strip.Invalidate();
                 return;
             }
@@ -287,28 +390,15 @@ namespace WordGit
             }
         }
 
-        private void UpdateRecentButton()
-        {
-            var show = closedTabs.Count > 0;
-            var caption = show ? UiText.Format(UiText.WorkspaceRecentButton, closedTabs.Count) + " ▾" : "";
-            if (recentBtn.Visible != show || recentBtn.Text != caption)
-            {
-                recentBtn.Text = caption;
-                recentBtn.Visible = show;
-                RecalculateLayout();
-            }
-        }
-
         private void RecalculateLayout()
         {
             tabRects.Clear();
-            var stripHeight = Math.Max(34, strip.ClientSize.Height > 0 ? strip.ClientSize.Height : DesiredClientHeight(Font));
-            var tabTop = 3;
-            var tabHeight = Math.Max(28, stripHeight - tabTop - 1);
-            var minWidth = DialogLayout.ScaleWidth(112, Font);
-            var maxWidth = DialogLayout.ScaleWidth(236, Font);
-            var x = 4;
-            var measureFont = activeFont ?? Font;
+            var stripHeight = Math.Max(30, strip.ClientSize.Height > 0 ? strip.ClientSize.Height : RecommendedBarHeight(Font));
+            var tabTop = 2;
+            var tabHeight = Math.Max(26, stripHeight - tabTop);
+            var minWidth = DialogLayout.ScaleWidth(116, Font);
+            var maxWidth = DialogLayout.ScaleWidth(244, Font);
+            var x = 2;
             var pillFont = badgeFont ?? Font;
 
             for (var i = 0; i < openTabs.Count; i++)
@@ -319,7 +409,7 @@ namespace WordGit
                 string hint;
                 if (tabHints.TryGetValue(tab.Path, out hint) && !String.IsNullOrEmpty(hint))
                     text += "  " + hint;
-                var textWidth = TextRenderer.MeasureText(text, measureFont, new Size(int.MaxValue, tabHeight),
+                var textWidth = TextRenderer.MeasureText(text, Font, new Size(int.MaxValue, tabHeight),
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
                 var badgeExtra = 0;
                 var badges = tab.Badges();
@@ -332,28 +422,17 @@ namespace WordGit
                 }
                 var width = Math.Max(minWidth, Math.Min(maxWidth, 28 + textWidth + (tab.IsModified ? 4 : 0) + badgeExtra + 26));
                 tabRects.Add(new Rectangle(x, tabTop, width, tabHeight));
-                x += width + 3;
+                x += width + 1;
             }
-            totalTabsWidth = Math.Max(0, x - 3 + 4);
-            UpdateScrollState();
+            totalTabsWidth = Math.Max(0, x + 2);
+            ClampScrollOffset();
         }
 
-        private void UpdateScrollState()
+        private void ClampScrollOffset()
         {
             var max = MaxScrollOffset;
             if (scrollOffset > max) scrollOffset = max;
             if (scrollOffset < 0) scrollOffset = 0;
-            var overflow = max > 0;
-            if (scrollLeft.Visible != overflow || scrollRight.Visible != overflow)
-            {
-                scrollLeft.Visible = overflow;
-                scrollRight.Visible = overflow;
-                // Re-clamp once actionBar adjusts width.
-                max = MaxScrollOffset;
-                if (scrollOffset > max) scrollOffset = max;
-            }
-            scrollLeft.Enabled = scrollOffset > 0;
-            scrollRight.Enabled = scrollOffset < max;
         }
 
         internal void ScrollBy(int delta)
@@ -361,7 +440,6 @@ namespace WordGit
             var next = Math.Max(0, Math.Min(MaxScrollOffset, scrollOffset + delta));
             if (next == scrollOffset) return;
             scrollOffset = next;
-            UpdateScrollState();
             strip.Invalidate();
         }
 
@@ -371,22 +449,26 @@ namespace WordGit
             var index = openTabs.FindIndex(t => String.Equals(t.Path, activePath, StringComparison.OrdinalIgnoreCase));
             if (index < 0 || index >= tabRects.Count) return;
             var raw = tabRects[index];
-            var viewWidth = Math.Max(60, strip.ClientSize.Width - 6);
-            if (raw.Left - 4 < scrollOffset)
-                scrollOffset = Math.Max(0, raw.Left - 4);
-            else if (raw.Right + 4 > scrollOffset + viewWidth)
-                scrollOffset = Math.Min(MaxScrollOffset, raw.Right + 4 - viewWidth);
-            UpdateScrollState();
+            var viewWidth = Math.Max(60, ViewportWidth);
+            if (raw.Left - 2 < scrollOffset)
+                scrollOffset = Math.Max(0, raw.Left - 2);
+            else if (raw.Right + 2 > scrollOffset + viewWidth)
+                scrollOffset = Math.Min(MaxScrollOffset, raw.Right + 2 - viewWidth);
+            ClampScrollOffset();
         }
 
         private static Rectangle ActionRect(Rectangle tabBounds)
         {
-            var size = Math.Min(20, Math.Max(16, tabBounds.Height - 8));
-            return new Rectangle(tabBounds.Right - size - 4, tabBounds.Y + (tabBounds.Height - size) / 2, size, size);
+            var size = Math.Min(20, Math.Max(16, tabBounds.Height - 10));
+            return new Rectangle(tabBounds.Right - size - 5, tabBounds.Y + (tabBounds.Height - size) / 2, size, size);
         }
 
         private int HitTabIndex(Point location)
         {
+            if (HasOverflow && location.X >= strip.ClientSize.Width - OverflowZoneWidth)
+                return -1;
+            if (HitNewTabButton(location))
+                return -1;
             for (var i = 0; i < tabRects.Count; i++)
             {
                 if (TabBounds(i).Contains(location)) return i;
@@ -397,55 +479,80 @@ namespace WordGit
         private void PaintStrip(object sender, PaintEventArgs args)
         {
             var g = args.Graphics;
-            using (var bg = new SolidBrush(theme.Canvas))
+            var barBg = theme.IsDark ? Color.FromArgb(34, 34, 34) : Color.FromArgb(241, 244, 249);
+            var activeBg = theme.IsDark ? Color.FromArgb(52, 52, 52) : Color.White;
+            var hoverBg = theme.IsDark ? Color.FromArgb(43, 43, 43) : Color.FromArgb(228, 236, 248);
+
+            using (var bg = new SolidBrush(barBg))
                 g.FillRectangle(bg, strip.ClientRectangle);
             using (var bottomPen = new Pen(theme.Border))
                 g.DrawLine(bottomPen, 0, strip.Height - 1, strip.Width, strip.Height - 1);
+
+            var addBounds = NewTabButtonBounds;
+            var clipLimit = HasOverflow
+                ? Math.Max(0, (addBounds.IsEmpty ? strip.Width - OverflowZoneWidth : addBounds.Left - 2))
+                : strip.Width;
+            var prevClip = g.Clip;
+            g.SetClip(new Rectangle(0, 0, clipLimit, strip.Height));
 
             var iconIdx = icons.Images.IndexOfKey("word");
             var pillFont = badgeFont ?? Font;
             const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
 
+            var activeIndex = -1;
+            for (var i = 0; i < openTabs.Count; i++)
+            {
+                if (String.Equals(openTabs[i].Path, activePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    activeIndex = i;
+                    break;
+                }
+            }
+
             for (var i = 0; i < openTabs.Count && i < tabRects.Count; i++)
             {
                 var bounds = TabBounds(i);
-                if (bounds.Right < 0 || bounds.Left > strip.Width) continue;
+                if (bounds.Right < 0 || bounds.Left > clipLimit) continue;
 
                 var item = openTabs[i];
-                var current = String.Equals(item.Path, activePath, StringComparison.OrdinalIgnoreCase);
+                var current = i == activeIndex;
                 var draggingThis = isDraggingTab && dragTab != null &&
                     String.Equals(item.Path, dragTab.Path, StringComparison.OrdinalIgnoreCase);
                 var hovered = i == hoverIndex;
 
-                var fillColor = current
-                    ? theme.Surface
-                    : (hovered || draggingThis ? theme.SelectionBg : theme.StripBg);
-                using (var fill = new SolidBrush(fillColor))
-                    g.FillRectangle(fill, bounds);
-
-                using (var border = new Pen(draggingThis ? theme.Accent : theme.Border))
+                if (current || hovered || draggingThis)
                 {
-                    g.DrawLine(border, bounds.Left, bounds.Top, bounds.Right - 1, bounds.Top);
-                    g.DrawLine(border, bounds.Left, bounds.Top, bounds.Left, bounds.Bottom - 1);
-                    g.DrawLine(border, bounds.Right - 1, bounds.Top, bounds.Right - 1, bounds.Bottom - 1);
-                    if (!current)
-                        g.DrawLine(border, bounds.Left, bounds.Bottom - 1, bounds.Right - 1, bounds.Bottom - 1);
+                    var fillBounds = current ? bounds : new Rectangle(bounds.X, bounds.Y, bounds.Width, Math.Max(0, bounds.Height - 1));
+                    using (var fill = new SolidBrush(current ? activeBg : hoverBg))
+                        g.FillRectangle(fill, fillBounds);
                 }
 
-                if (current)
+                if (current || draggingThis)
                 {
-                    using (var surfaceJoin = new Pen(theme.Surface))
-                        g.DrawLine(surfaceJoin, bounds.Left + 1, bounds.Bottom - 1, bounds.Right - 2, bounds.Bottom - 1);
-                    using (var accent = new SolidBrush(theme.Accent))
-                        g.FillRectangle(accent, bounds.Left, bounds.Top, bounds.Width, 3);
+                    using (var border = new Pen(draggingThis ? theme.Accent : theme.Border))
+                    {
+                        g.DrawLine(border, bounds.Left, bounds.Top, bounds.Right - 1, bounds.Top);
+                        g.DrawLine(border, bounds.Left, bounds.Top, bounds.Left, bounds.Bottom - 1);
+                        g.DrawLine(border, bounds.Right - 1, bounds.Top, bounds.Right - 1, bounds.Bottom - 1);
+                    }
+                    if (current)
+                    {
+                        using (var accent = new SolidBrush(theme.Accent))
+                            g.FillRectangle(accent, bounds.Left, bounds.Top, bounds.Width, 2);
+                    }
+                }
+                else if (i + 1 != activeIndex && i + 1 != hoverIndex)
+                {
+                    using (var sep = new Pen(theme.Border))
+                        g.DrawLine(sep, bounds.Right, bounds.Top + 6, bounds.Right, bounds.Bottom - 6);
                 }
 
                 if (iconIdx >= 0)
-                    icons.Draw(g, bounds.X + 7, bounds.Y + (bounds.Height - icons.ImageSize.Height) / 2, iconIdx);
+                    icons.Draw(g, bounds.X + 8, bounds.Y + (bounds.Height - icons.ImageSize.Height) / 2, iconIdx);
 
                 var action = ActionRect(bounds);
-                var contentLeft = bounds.X + 26;
-                var contentRight = action.Left - 3;
+                var contentLeft = bounds.X + 28;
+                var contentRight = action.Left - 4;
                 var badges = item.Badges();
                 if (badges.Length > 0 && contentRight - contentLeft > 74)
                 {
@@ -453,7 +560,7 @@ namespace WordGit
                     var measured = TextRenderer.MeasureText(g, badge.Text, pillFont, new Size(160, bounds.Height),
                         TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
                     var pillWidth = measured.Width + 8;
-                    var pillHeight = Math.Min(bounds.Height - 6, Math.Max(14, measured.Height + 2));
+                    var pillHeight = Math.Min(bounds.Height - 8, Math.Max(14, measured.Height + 2));
                     if (contentRight - pillWidth - 4 >= contentLeft + 52)
                     {
                         var pillRect = new Rectangle(contentRight - pillWidth, bounds.Y + (bounds.Height - pillHeight) / 2, pillWidth, pillHeight);
@@ -462,35 +569,72 @@ namespace WordGit
                     }
                 }
 
-                var textRect = new Rectangle(contentLeft, bounds.Y + 1, Math.Max(0, contentRight - contentLeft), bounds.Height - 1);
-                var labelFont = current && activeFont != null ? activeFont : Font;
+                var textRect = new Rectangle(contentLeft, bounds.Y, Math.Max(0, contentRight - contentLeft), bounds.Height);
                 if (item.IsModified && textRect.Width > 12)
                 {
-                    var starW = TextRenderer.MeasureText(g, "* ", labelFont, textRect.Size, flags | TextFormatFlags.NoPadding).Width;
-                    TextRenderer.DrawText(g, "*", labelFont, new Rectangle(textRect.X, textRect.Y, Math.Min(textRect.Width, starW + 2), textRect.Height), theme.DirtyInk, flags);
+                    var starW = TextRenderer.MeasureText(g, "* ", Font, textRect.Size, flags | TextFormatFlags.NoPadding).Width;
+                    TextRenderer.DrawText(g, "*", Font, new Rectangle(textRect.X, textRect.Y, Math.Min(textRect.Width, starW + 2), textRect.Height), theme.DirtyInk, flags);
                     textRect = new Rectangle(textRect.X + starW, textRect.Y, Math.Max(0, textRect.Width - starW), textRect.Height);
                 }
                 var name = String.IsNullOrEmpty(item.DisplayName) ? Path.GetFileName(item.Path) : item.DisplayName;
+                var textInk = current ? theme.Ink : (hovered ? theme.Ink : theme.MutedInk);
                 string hint;
                 if (tabHints.TryGetValue(item.Path, out hint) && !String.IsNullOrEmpty(hint))
                 {
-                    var nameWidth = Math.Min(textRect.Width, TextRenderer.MeasureText(g, name, labelFont, textRect.Size, flags).Width);
-                    TextRenderer.DrawText(g, name, labelFont, new Rectangle(textRect.X, textRect.Y, nameWidth, textRect.Height), theme.Ink, flags | TextFormatFlags.EndEllipsis);
+                    var nameWidth = Math.Min(textRect.Width, TextRenderer.MeasureText(g, name, Font, textRect.Size, flags).Width);
+                    TextRenderer.DrawText(g, name, Font, new Rectangle(textRect.X, textRect.Y, nameWidth, textRect.Height), textInk, flags | TextFormatFlags.EndEllipsis);
                     var hintX = textRect.X + nameWidth + 4;
                     if (textRect.Right - hintX > 10)
                         TextRenderer.DrawText(g, hint, Font, new Rectangle(hintX, textRect.Y, textRect.Right - hintX, textRect.Height), theme.MutedInk, flags | TextFormatFlags.EndEllipsis);
                 }
                 else
                 {
-                    TextRenderer.DrawText(g, name, labelFont, textRect, current ? theme.Ink : (hovered ? theme.Ink : theme.MutedInk), flags | TextFormatFlags.EndEllipsis);
+                    TextRenderer.DrawText(g, name, Font, textRect, textInk, flags | TextFormatFlags.EndEllipsis);
                 }
 
                 if (hovered && hoverAction)
                 {
-                    using (var btnBg = new SolidBrush(theme.IsDark ? Color.FromArgb(55, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0)))
+                    using (var btnBg = new SolidBrush(theme.IsDark ? Color.FromArgb(60, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0)))
                         g.FillRectangle(btnBg, action);
                 }
                 DrawTabAction(g, action, item.IsLocked, current || hovered);
+            }
+
+            g.Clip = prevClip;
+
+            if (!addBounds.IsEmpty)
+            {
+                if (HasOverflow)
+                {
+                    using (var bg = new SolidBrush(barBg))
+                        g.FillRectangle(bg, addBounds.X - 2, 0, addBounds.Width + 4, strip.Height - 1);
+                }
+                if (hoverNewButton)
+                {
+                    using (var h = new SolidBrush(hoverBg))
+                        g.FillRectangle(h, addBounds);
+                }
+                DrawNewTabPlus(g, addBounds, hoverNewButton ? theme.Ink : theme.MutedInk);
+            }
+
+            if (HasOverflow)
+            {
+                var leftBox = LeftScrollBounds;
+                var rightBox = RightScrollBounds;
+                using (var bg = new SolidBrush(barBg))
+                    g.FillRectangle(bg, leftBox.X, 0, OverflowZoneWidth, strip.Height - 1);
+                using (var sep = new Pen(theme.Border))
+                    g.DrawLine(sep, leftBox.X, 4, leftBox.X, strip.Height - 5);
+
+                if (hoverScrollArrow == -1 && scrollOffset > 0)
+                    using (var h = new SolidBrush(hoverBg)) g.FillRectangle(h, leftBox);
+                if (hoverScrollArrow == 1 && scrollOffset < MaxScrollOffset)
+                    using (var h = new SolidBrush(hoverBg)) g.FillRectangle(h, rightBox);
+
+                TextRenderer.DrawText(g, "‹", Font, leftBox, scrollOffset > 0 ? theme.Ink : theme.MutedInk,
+                    TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, "›", Font, rightBox, scrollOffset < MaxScrollOffset ? theme.Ink : theme.MutedInk,
+                    TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
         }
 
@@ -558,6 +702,22 @@ namespace WordGit
             graphics.Restore(saved);
         }
 
+        private static void DrawNewTabPlus(Graphics graphics, Rectangle bounds, Color color)
+        {
+            var cx = bounds.X + bounds.Width / 2;
+            var cy = bounds.Y + bounds.Height / 2;
+            var arm = Math.Max(4, Math.Min(6, bounds.Height / 4));
+            var saved = graphics.Save();
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pen = new Pen(color, 1.45f))
+            {
+                pen.StartCap = pen.EndCap = LineCap.Round;
+                graphics.DrawLine(pen, cx - arm, cy, cx + arm, cy);
+                graphics.DrawLine(pen, cx, cy - arm, cx, cy + arm);
+            }
+            graphics.Restore(saved);
+        }
+
         private void ClearTabDrag()
         {
             var redraw = isDraggingTab;
@@ -567,28 +727,86 @@ namespace WordGit
             if (redraw) strip.Invalidate();
         }
 
+        private int HitScrollArrow(Point location)
+        {
+            if (!HasOverflow) return 0;
+            if (LeftScrollBounds.Contains(location)) return -1;
+            if (RightScrollBounds.Contains(location)) return 1;
+            return 0;
+        }
+
+        internal void SimulateSingleClickAt(Point point)
+        {
+            OnStripMouseDown(strip, new MouseEventArgs(MouseButtons.Left, 1, point.X, point.Y, 0));
+            OnStripMouseUp(strip, new MouseEventArgs(MouseButtons.Left, 1, point.X, point.Y, 0));
+        }
+
+        private int DragThreshold
+        {
+            get { return Math.Max(8, DialogLayout.ScaleWidth(8, Font)); }
+        }
+
+        private void ResetPressState()
+        {
+            pressedTabPath = null;
+            pressedTabIndex = -1;
+            pressedOnClose = false;
+            pressedOnNewButton = false;
+        }
+
         private void OnStripMouseDown(object sender, MouseEventArgs args)
         {
-            if (strip.CanFocus && !strip.Focused) strip.Focus();
+            var arrow = HitScrollArrow(args.Location);
+            if (arrow != 0)
+            {
+                if (args.Button == MouseButtons.Left)
+                {
+                    ResetPressState();
+                    ClearTabDrag();
+                    if (arrow == -1) ScrollBy(-Math.Max(120, ViewportWidth * 2 / 3));
+                    else if (arrow == 1) ScrollBy(Math.Max(120, ViewportWidth * 2 / 3));
+                }
+                return;
+            }
+
+            if (HitNewTabButton(args.Location))
+            {
+                ResetPressState();
+                ClearTabDrag();
+                if (args.Button == MouseButtons.Left) pressedOnNewButton = true;
+                else if (args.Button == MouseButtons.Right) contextTab = null;
+                return;
+            }
+
             var hit = HitTabIndex(args.Location);
             if (args.Button == MouseButtons.Left)
             {
-                suppressClickAfterDrag = false;
-                if (host != null && host.ReorderTab != null && openTabs.Count >= 2 && hit >= 0 &&
-                    !TabCloseBounds(hit).Contains(args.Location))
+                if (hit >= 0)
                 {
-                    dragTab = openTabs[hit];
-                    dragStartPoint = args.Location;
-                    isDraggingTab = false;
-                    strip.Capture = true;
-                    tips.Hide(strip);
+                    var tab = openTabs[hit];
+                    var onClose = TabCloseBounds(hit).Contains(args.Location);
+                    pressedTabIndex = hit;
+                    pressedTabPath = tab.Path;
+                    pressedOnClose = onClose;
+                    if (!onClose && host != null && host.ReorderTab != null && openTabs.Count >= 2)
+                    {
+                        dragTab = tab;
+                        dragStartPoint = args.Location;
+                        isDraggingTab = false;
+                    }
+                    else
+                    {
+                        ClearTabDrag();
+                    }
                     return;
                 }
+                ResetPressState();
                 ClearTabDrag();
                 return;
             }
             if (args.Button == MouseButtons.Right)
             {
+                ResetPressState();
                 ClearTabDrag();
                 contextTab = hit >= 0 ? openTabs[hit] : null;
             }
@@ -611,17 +829,19 @@ namespace WordGit
                     }
                     else
                     {
-                        if (!isDraggingTab && Math.Abs(args.X - dragStartPoint.X) >= 5)
+                        if (!isDraggingTab && Math.Abs(args.X - dragStartPoint.X) >= DragThreshold)
                         {
                             isDraggingTab = true;
-                            suppressClickAfterDrag = true;
+                            ResetPressState();
+                            if (!strip.Capture) strip.Capture = true;
+                            tips.Hide(strip);
                             strip.Cursor = Cursors.SizeWE;
                             strip.Invalidate();
                         }
                         if (isDraggingTab)
                         {
                             if (args.X < 14 && scrollOffset > 0) ScrollBy(-24);
-                            else if (args.X > strip.ClientSize.Width - 14 && scrollOffset < MaxScrollOffset) ScrollBy(24);
+                            else if (args.X > ViewportWidth - 14 && scrollOffset < MaxScrollOffset) ScrollBy(24);
 
                             var target = currentIndex;
                             while (target > 0)
@@ -646,23 +866,30 @@ namespace WordGit
                                 RecalculateLayout();
                                 strip.Invalidate();
                             }
+                            return;
                         }
-                        return;
                     }
                 }
             }
 
-            var hit = HitTabIndex(args.Location);
+            var arrow = HitScrollArrow(args.Location);
+            var overNew = arrow == 0 && HitNewTabButton(args.Location);
+            var hit = (arrow == 0 && !overNew) ? HitTabIndex(args.Location) : -1;
             var overAction = hit >= 0 && TabCloseBounds(hit).Contains(args.Location);
-            if (hit != hoverIndex || overAction != hoverAction)
+            if (hit != hoverIndex || overAction != hoverAction || overNew != hoverNewButton || arrow != hoverScrollArrow)
             {
                 hoverIndex = hit;
                 hoverAction = overAction;
+                hoverNewButton = overNew;
+                hoverScrollArrow = arrow;
                 strip.Invalidate();
             }
 
             var tooltip = "";
-            if (hit >= 0)
+            if (arrow == -1) tooltip = UiText.WorkspaceScrollLeftTip;
+            else if (arrow == 1) tooltip = UiText.WorkspaceScrollRightTip;
+            else if (overNew) tooltip = UiText.WorkspaceNewDocTip;
+            else if (hit >= 0)
             {
                 var item = openTabs[hit];
                 var name = String.IsNullOrEmpty(item.DisplayName) ? Path.GetFileName(item.Path) : item.DisplayName;
@@ -687,56 +914,114 @@ namespace WordGit
 
         private void OnStripMouseUp(object sender, MouseEventArgs args)
         {
-            if (args.Button == MouseButtons.Left && dragTab != null)
+            if (args.Button == MouseButtons.Left)
             {
                 var wasDragging = isDraggingTab;
+                var targetPath = pressedTabPath;
+                var targetIndex = pressedTabIndex;
+                var wasOnClose = pressedOnClose;
+                var wasOnNew = pressedOnNewButton;
+                ResetPressState();
                 if (strip.Capture) strip.Capture = false;
                 ClearTabDrag();
-                if (wasDragging) RefreshExternal();
+                if (wasDragging)
+                {
+                    RefreshExternal();
+                    return;
+                }
+                if (wasOnNew)
+                {
+                    if (HitNewTabButton(args.Location) && host != null && host.NewDocument != null)
+                    {
+                        if (IsHandleCreated)
+                            BeginInvoke(new Action(() => { if (!IsDisposed && host != null && host.NewDocument != null) host.NewDocument(); }));
+                        else
+                            host.NewDocument();
+                    }
+                    return;
+                }
+                if (HitScrollArrow(args.Location) != 0 || HitNewTabButton(args.Location)) return;
+
+                var hit = HitTabIndex(args.Location);
+                WorkspaceTab item = null;
+                if (hit >= 0)
+                {
+                    item = openTabs[hit];
+                }
+                else if (targetIndex >= 0 && targetIndex < openTabs.Count &&
+                         String.Equals(openTabs[targetIndex].Path, targetPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    var grace = TabBounds(targetIndex);
+                    grace.Inflate(6, 6);
+                    if (grace.Contains(args.Location))
+                    {
+                        hit = targetIndex;
+                        item = openTabs[targetIndex];
+                    }
+                }
+                if (item == null) return;
+
+                if (wasOnClose)
+                {
+                    if (hit >= 0 && TabCloseBounds(hit).Contains(args.Location) &&
+                        String.Equals(item.Path, targetPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (item.IsLocked)
+                        {
+                            if (host != null && host.ToggleLockTab != null)
+                            {
+                                host.ToggleLockTab(item.Path);
+                                RefreshExternal();
+                            }
+                        }
+                        else CloseTab(item);
+                    }
+                    return;
+                }
+
+                if (!String.IsNullOrEmpty(targetPath) &&
+                    !String.Equals(item.Path, targetPath, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (host != null && host.OpenFile != null)
+                {
+                    var activatePath = item.Path;
+                    if (IsHandleCreated)
+                        BeginInvoke(new Action(() => { if (!IsDisposed && host != null && host.OpenFile != null) host.OpenFile(activatePath, root); }));
+                    else
+                        host.OpenFile(activatePath, root);
+                }
+                return;
+            }
+            if (args.Button == MouseButtons.Right)
+            {
+                ResetPressState();
+                var hit = HitTabIndex(args.Location);
+                contextTab = hit >= 0 ? openTabs[hit] : null;
+                var cancel = new System.ComponentModel.CancelEventArgs();
+                PopulateTabMenu(tabOptions, cancel);
+                if (!cancel.Cancel) tabOptions.Show(strip, args.Location);
                 return;
             }
             if (args.Button != MouseButtons.Middle) return;
-            var hit = HitTabIndex(args.Location);
-            if (hit < 0) return;
-            var item = openTabs[hit];
-            if (!item.IsLocked) CloseTab(item);
-        }
-
-        private void OnStripMouseClick(object sender, MouseEventArgs args)
-        {
-            if (args.Button != MouseButtons.Left) return;
-            if (isDraggingTab || suppressClickAfterDrag)
-            {
-                suppressClickAfterDrag = false;
-                return;
-            }
-            var hit = HitTabIndex(args.Location);
-            if (hit < 0) return;
-            var item = openTabs[hit];
-            if (TabCloseBounds(hit).Contains(args.Location))
-            {
-                if (item.IsLocked)
-                {
-                    if (host != null && host.ToggleLockTab != null)
-                    {
-                        host.ToggleLockTab(item.Path);
-                        RefreshExternal();
-                    }
-                }
-                else CloseTab(item);
-            }
-            else if (host != null && host.OpenFile != null)
-            {
-                host.OpenFile(item.Path, root);
-            }
+            var midHit = HitTabIndex(args.Location);
+            if (midHit < 0) return;
+            var midItem = openTabs[midHit];
+            if (!midItem.IsLocked) CloseTab(midItem);
         }
 
         private void OnStripMouseDoubleClick(object sender, MouseEventArgs args)
         {
             if (args.Button != MouseButtons.Left) return;
+            ResetPressState();
             ClearTabDrag();
-            if (HitTabIndex(args.Location) < 0 && host != null && host.NewDocument != null)
-                host.NewDocument();
+            if (HitScrollArrow(args.Location) == 0 && !HitNewTabButton(args.Location) && HitTabIndex(args.Location) < 0 && host != null && host.NewDocument != null)
+            {
+                if (IsHandleCreated)
+                    BeginInvoke(new Action(() => { if (!IsDisposed && host != null && host.NewDocument != null) host.NewDocument(); }));
+                else
+                    host.NewDocument();
+            }
         }
 
         private void CloseTab(WorkspaceTab item)
@@ -758,37 +1043,6 @@ namespace WordGit
             }
         }
 
-        private void ShowRecentDropdown()
-        {
-            if (closedTabs.Count == 0) return;
-            recentMenu.Items.Clear();
-            foreach (var closed in closedTabs)
-            {
-                var target = closed;
-                var name = String.IsNullOrEmpty(target.DisplayName) ? Path.GetFileName(target.Path) : target.DisplayName;
-                string hint;
-                var label = tabHints.TryGetValue(target.Path, out hint) && !String.IsNullOrEmpty(hint)
-                    ? name + "  (" + hint + ")"
-                    : name;
-                var item = recentMenu.Items.Add(label, null, (s, e) =>
-                {
-                    if (host != null && host.OpenFile != null) host.OpenFile(target.Path, root);
-                });
-                item.ToolTipText = target.FullPath ?? target.Path;
-            }
-            if (host != null && host.ClearHistory != null)
-            {
-                recentMenu.Items.Add(new ToolStripSeparator());
-                recentMenu.Items.Add(UiText.WorkspaceClearHistory, null, (s, e) =>
-                {
-                    host.ClearHistory();
-                    RefreshExternal();
-                }).Name = "clearRecentHistory";
-            }
-            PaneTheme.ApplyMenuTheme(recentMenu, theme);
-            recentMenu.Show(recentBtn, new Point(0, recentBtn.Height));
-        }
-
         internal ContextMenuStrip TabMenuFor(WorkspaceTab tab, System.ComponentModel.CancelEventArgs args)
         {
             contextTab = tab;
@@ -801,6 +1055,40 @@ namespace WordGit
             if (String.IsNullOrEmpty(text)) return;
             try { Clipboard.SetText(text); }
             catch (ExternalException) { }
+        }
+
+        private void AppendRecentSubmenu()
+        {
+            if (closedTabs.Count == 0) return;
+            var recentRoot = new ToolStripMenuItem(UiText.Format(UiText.WorkspaceRecentButton, closedTabs.Count)) { Name = "recentSubmenu" };
+            foreach (var closed in closedTabs)
+            {
+                var target = closed;
+                var name = String.IsNullOrEmpty(target.DisplayName) ? Path.GetFileName(target.Path) : target.DisplayName;
+                string hint;
+                var label = tabHints.TryGetValue(target.Path, out hint) && !String.IsNullOrEmpty(hint)
+                    ? name + "  (" + hint + ")"
+                    : name;
+                var sub = recentRoot.DropDownItems.Add(label, null, (s, e) =>
+                {
+                    if (host == null || host.OpenFile == null) return;
+                    if (IsHandleCreated)
+                        BeginInvoke(new Action(() => { if (!IsDisposed && host != null && host.OpenFile != null) host.OpenFile(target.Path, root); }));
+                    else
+                        host.OpenFile(target.Path, root);
+                });
+                sub.ToolTipText = target.FullPath ?? target.Path;
+            }
+            if (host != null && host.ClearHistory != null)
+            {
+                recentRoot.DropDownItems.Add(new ToolStripSeparator());
+                recentRoot.DropDownItems.Add(UiText.WorkspaceClearHistory, null, (s, e) =>
+                {
+                    host.ClearHistory();
+                    RefreshExternal();
+                }).Name = "clearRecentHistory";
+            }
+            tabOptions.Items.Add(recentRoot);
         }
 
         private void PopulateTabMenu(object sender, System.ComponentModel.CancelEventArgs args)
@@ -869,7 +1157,9 @@ namespace WordGit
                     closeItem.Name = "closeTab";
                     closeItem.Enabled = !target.IsLocked;
 
+                    var targetIndex = openTabs.FindIndex(tab => String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
                     var hasUnlockedOthers = openTabs.Any(tab => !tab.IsLocked && !String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
+                    var hasUnlockedRight = targetIndex >= 0 && openTabs.Skip(targetIndex + 1).Any(tab => !tab.IsLocked);
                     var hasUnlockedAny = openTabs.Any(tab => !tab.IsLocked);
 
                     var closeOthersItem = tabOptions.Items.Add(UiText.WorkspaceCloseOthers, null, (s, e) =>
@@ -882,6 +1172,17 @@ namespace WordGit
                     });
                     closeOthersItem.Name = "closeOtherTabs";
                     closeOthersItem.Enabled = hasUnlockedOthers && host != null && host.CloseOtherFiles != null;
+
+                    var closeRightItem = tabOptions.Items.Add(UiText.WorkspaceCloseRightTabs, null, (s, e) =>
+                    {
+                        if (host != null && host.CloseAfterFiles != null)
+                        {
+                            if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseAfterFiles(target.Path); RefreshExternal(); } }));
+                            else { host.CloseAfterFiles(target.Path); RefreshExternal(); }
+                        }
+                    });
+                    closeRightItem.Name = "closeRightTabs";
+                    closeRightItem.Enabled = hasUnlockedRight && host != null && host.CloseAfterFiles != null;
 
                     var closeAllItem = tabOptions.Items.Add(UiText.WorkspaceCloseAllTabs, null, (s, e) =>
                     {
@@ -917,11 +1218,37 @@ namespace WordGit
                     tabOptions.Items.Add(UiText.WorkspaceCopyFileName, null, (s, e) => CopyText(name)).Name = "copyFileName";
             }
 
-            if (closedTabs.Count > 0 && host != null && host.ClearHistory != null)
+            if (host != null && (host.NewDocument != null || host.PickDocument != null || closedTabs.Count > 0))
             {
                 if (tabOptions.Items.Count > 0) tabOptions.Items.Add(new ToolStripSeparator());
-                tabOptions.Items.Add(UiText.WorkspaceClearHistory, null, (s, e) => { host.ClearHistory(); RefreshExternal(); });
+                if (host.NewDocument != null)
+                {
+                    tabOptions.Items.Add(UiText.WorkspaceNewDoc, null, (s, e) =>
+                    {
+                        if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed && host != null && host.NewDocument != null) host.NewDocument(); }));
+                        else host.NewDocument();
+                    }).Name = "newDocMenu";
+                }
+                if (host.PickDocument != null)
+                {
+                    tabOptions.Items.Add(UiText.WorkspaceOpenFile, null, (s, e) =>
+                    {
+                        if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed && host != null && host.PickDocument != null) host.PickDocument(); }));
+                        else host.PickDocument();
+                    }).Name = "openFileMenu";
+                }
+                if (closedTabs.Count > 0 && host.OpenFile != null)
+                {
+                    var lastClosed = closedTabs[0];
+                    tabOptions.Items.Add(UiText.WorkspaceReopenLastClosed, null, (s, e) =>
+                    {
+                        if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed && host != null && host.OpenFile != null) host.OpenFile(lastClosed.Path, root); }));
+                        else host.OpenFile(lastClosed.Path, root);
+                    }).Name = "reopenLastClosed";
+                }
+                AppendRecentSubmenu();
             }
+
             if (WorkspaceClosePreferences.Action != WorkspaceCloseAction.Ask)
             {
                 if (tabOptions.Items.Count > 0) tabOptions.Items.Add(new ToolStripSeparator());
@@ -938,14 +1265,481 @@ namespace WordGit
             {
                 SystemEvents.UserPreferenceChanged -= themePreferenceHandler;
                 if (badgeFont != null) { badgeFont.Dispose(); badgeFont = null; }
-                if (activeFont != null) { activeFont.Dispose(); activeFont = null; }
                 timer.Dispose();
                 tips.Dispose();
                 tabOptions.Dispose();
-                recentMenu.Dispose();
                 icons.Dispose();
             }
             base.Dispose(disposing);
         }
+    }
+
+    // Hosts TopTabsPane directly inside Word's _WwF workspace frame above _WwB (identical to OfficeTab),
+    // eliminating Office CustomTaskPane's mandatory title bar, dropdown button, and close button.
+    internal sealed class WordTopTabBarHost : IDisposable
+    {
+        private const int GwlStyle = -16;
+        private const int WsChild = 0x40000000;
+        private const int WsPopup = unchecked((int)0x80000000);
+        private const int WsClipSiblings = 0x04000000;
+
+        private const int WmDestroy = 0x0002;
+        private const int WmSize = 0x0005;
+        private const int WmWindowPosChanging = 0x0046;
+        private const int WmWindowPosChanged = 0x0047;
+        private const int WmNcDestroy = 0x0082;
+        private const int WmParentNotify = 0x0210;
+
+        private const uint SwpNoSize = 0x0001;
+        private const uint SwpNoMove = 0x0002;
+        private const uint SwpNoZOrder = 0x0004;
+        private const uint SwpNoActivate = 0x0010;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINDOWPOS
+        {
+            public IntPtr hwnd;
+            public IntPtr hwndInsertAfter;
+            public int x;
+            public int y;
+            public int cx;
+            public int cy;
+            public uint flags;
+        }
+
+        private sealed class WwfHook : NativeWindow
+        {
+            private readonly WordTopTabBarHost owner;
+            internal WwfHook(WordTopTabBarHost owner, IntPtr handle)
+            {
+                this.owner = owner;
+                AssignHandle(handle);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                base.WndProc(ref m);
+                if (m.Msg == WmSize || m.Msg == WmWindowPosChanged || m.Msg == WmParentNotify)
+                    owner.ApplyLayout();
+                else if (m.Msg == WmDestroy || m.Msg == WmNcDestroy)
+                    ReleaseHandle();
+            }
+        }
+
+        private sealed class WwbHook : NativeWindow
+        {
+            private readonly WordTopTabBarHost owner;
+            internal WwbHook(WordTopTabBarHost owner, IntPtr handle)
+            {
+                this.owner = owner;
+                AssignHandle(handle);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WmWindowPosChanging && owner.IsEffectiveBarVisible && !owner.inLayout &&
+                    owner.wwfHwnd != IntPtr.Zero && IsWindow(owner.wwfHwnd))
+                {
+                    RECT client;
+                    if (GetClientRect(owner.wwfHwnd, out client))
+                    {
+                        var wwfH = client.Bottom - client.Top;
+                        var barH = owner.BarHeight;
+                        if (wwfH > barH + 32)
+                        {
+                            var wp = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
+                            RECT curScreen;
+                            GetWindowRect(Handle, out curScreen);
+                            var origin = FrameClientOrigin(owner.wwfHwnd);
+                            var targetX = (wp.flags & SwpNoMove) != 0 ? (curScreen.Left - origin.X) : wp.x;
+                            var targetY = (wp.flags & SwpNoMove) != 0 ? (curScreen.Top - origin.Y) : wp.y;
+                            var targetCx = (wp.flags & SwpNoSize) != 0 ? (curScreen.Right - curScreen.Left) : wp.cx;
+                            var targetCy = (wp.flags & SwpNoSize) != 0 ? (curScreen.Bottom - curScreen.Top) : wp.cy;
+                            if (targetY < barH)
+                            {
+                                var bottom = targetY + targetCy;
+                                if (owner.wwbHooks.Count <= 1 && bottom <= barH + 20) bottom = wwfH;
+                                wp.x = targetX;
+                                wp.y = barH;
+                                wp.cx = targetCx;
+                                wp.cy = Math.Max(16, bottom - barH);
+                                wp.flags &= ~(SwpNoMove | SwpNoSize);
+                                Marshal.StructureToPtr(wp, m.LParam, false);
+                            }
+                        }
+                    }
+                }
+                base.WndProc(ref m);
+                if (m.Msg == WmDestroy || m.Msg == WmNcDestroy)
+                    ReleaseHandle();
+            }
+        }
+
+        private readonly IntPtr opusHwnd;
+        private readonly string frameClass;
+        private readonly string viewClass;
+        private IntPtr wwfHwnd;
+        private WwfHook wwfHook;
+        private readonly Dictionary<IntPtr, WwbHook> wwbHooks = new Dictionary<IntPtr, WwbHook>();
+        private bool barVisible;
+        private bool inLayout;
+        private bool disposed;
+
+        internal readonly TopTabsPane Control = new TopTabsPane();
+
+        internal WordTopTabBarHost(IntPtr opusWindow, string frameClassName = "_WwF", string viewClassName = "_WwB")
+        {
+            opusHwnd = opusWindow;
+            frameClass = frameClassName;
+            viewClass = viewClassName;
+            Control.LayoutTick = () =>
+            {
+                if (!disposed && barVisible) EnsureAttachedAndLayout();
+            };
+            Control.VisibilityRequirementChanged = () =>
+            {
+                if (!disposed && barVisible) ApplyLayout();
+            };
+            Control.HandleCreated += (sender, args) =>
+            {
+                if (!disposed && barVisible && wwfHwnd != IntPtr.Zero && IsWindow(wwfHwnd))
+                {
+                    BindControlParent();
+                    ApplyLayout();
+                }
+            };
+        }
+
+        private static POINT FrameClientOrigin(IntPtr frameHwnd)
+        {
+            var pt = new POINT { X = 0, Y = 0 };
+            if (!ClientToScreen(frameHwnd, ref pt))
+            {
+                RECT rc;
+                if (GetWindowRect(frameHwnd, out rc)) { pt.X = rc.Left; pt.Y = rc.Top; }
+            }
+            return pt;
+        }
+
+        internal static string WindowClassOf(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return "";
+            var sb = new StringBuilder(128);
+            var len = GetClassName(hwnd, sb, sb.Capacity);
+            return len > 0 ? sb.ToString(0, len) : "";
+        }
+
+        internal static bool CanHost(IntPtr opusWindow, string frameClassName = "_WwF")
+        {
+            if (opusWindow == IntPtr.Zero || !IsWindow(opusWindow)) return false;
+            if (String.Equals(WindowClassOf(opusWindow), "OpusApp", StringComparison.Ordinal)) return true;
+            return HasWorkspaceFrame(opusWindow, frameClassName);
+        }
+
+        internal int BarHeight
+        {
+            get { return TopTabsPane.RecommendedBarHeight(Control.IsDisposed ? null : Control.Font); }
+        }
+
+        internal bool IsVisible
+        {
+            get { return !disposed && barVisible && !Control.IsDisposed && IsWindow(opusHwnd); }
+        }
+
+        internal bool IsEffectiveBarVisible
+        {
+            get { return !disposed && barVisible && !Control.IsDisposed && !Control.ShouldCollapseForSingleTab; }
+        }
+
+        internal bool IsBarCollapsed
+        {
+            get { return barVisible && Control.ShouldCollapseForSingleTab; }
+        }
+
+        private static IntPtr FindWorkspaceFrame(IntPtr opusWindow, string frameClassName, string viewClassName)
+        {
+            if (opusWindow == IntPtr.Zero || !IsWindow(opusWindow)) return IntPtr.Zero;
+            IntPtr fallback = IntPtr.Zero;
+            IntPtr visibleFallback = IntPtr.Zero;
+            IntPtr withView = IntPtr.Zero;
+            var child = IntPtr.Zero;
+            while (true)
+            {
+                child = FindWindowEx(opusWindow, child, frameClassName, null);
+                if (child == IntPtr.Zero) break;
+                if (fallback == IntPtr.Zero) fallback = child;
+                var vis = IsWindowVisible(child);
+                if (vis && visibleFallback == IntPtr.Zero) visibleFallback = child;
+                var hasView = !String.IsNullOrEmpty(viewClassName) && FindWindowEx(child, IntPtr.Zero, viewClassName, null) != IntPtr.Zero;
+                if (hasView)
+                {
+                    if (vis) return child;
+                    if (withView == IntPtr.Zero) withView = child;
+                }
+            }
+            if (withView != IntPtr.Zero) return withView;
+            if (visibleFallback != IntPtr.Zero) return visibleFallback;
+            return fallback;
+        }
+
+        internal static bool HasWorkspaceFrame(IntPtr opusWindow, string frameClassName = "_WwF")
+        {
+            return FindWorkspaceFrame(opusWindow, frameClassName, null) != IntPtr.Zero;
+        }
+
+        internal void Show()
+        {
+            if (disposed) return;
+            barVisible = true;
+            Control.HostActive = true;
+            EnsureAttached();
+            ApplyLayout();
+            if (IsEffectiveBarVisible) Control.Refresh();
+        }
+
+        internal void Hide()
+        {
+            if (disposed || !barVisible) return;
+            barVisible = false;
+            Control.HostActive = false;
+            ApplyLayout();
+        }
+
+        internal void EnsureAttachedAndLayout()
+        {
+            if (disposed || !barVisible) return;
+            EnsureAttached();
+            ApplyLayout();
+        }
+
+        private void EnsureAttached()
+        {
+            if (disposed || Control.IsDisposed || !IsWindow(opusHwnd)) return;
+            var foundFrame = FindWorkspaceFrame(opusHwnd, frameClass, viewClass);
+            if (foundFrame == IntPtr.Zero) return;
+
+            if (wwfHwnd != foundFrame)
+            {
+                ReleaseHooks();
+                wwfHwnd = foundFrame;
+                wwfHook = new WwfHook(this, wwfHwnd);
+            }
+
+            Control.NativeParentHwnd = wwfHwnd;
+            if (!Control.IsHandleCreated)
+            {
+                Control.CreateControl();
+                var forceHandle = Control.Handle;
+                foreach (Control child in Control.Controls)
+                {
+                    var childHandle = child.Handle;
+                }
+            }
+            BindControlParent();
+            SyncWwbHooks();
+        }
+
+        private void BindControlParent()
+        {
+            if (disposed || Control.IsDisposed || !Control.IsHandleCreated || wwfHwnd == IntPtr.Zero || !IsWindow(wwfHwnd)) return;
+            var ctrlHwnd = Control.Handle;
+            if (GetParent(ctrlHwnd) != wwfHwnd)
+            {
+                var style = GetWindowLong(ctrlHwnd, GwlStyle);
+                style = (style & ~WsPopup) | WsChild | WsClipSiblings;
+                SetWindowLong(ctrlHwnd, GwlStyle, style);
+                SetParent(ctrlHwnd, wwfHwnd);
+            }
+        }
+
+        private List<IntPtr> SyncWwbHooks()
+        {
+            var views = new List<IntPtr>();
+            if (wwfHwnd == IntPtr.Zero || !IsWindow(wwfHwnd)) return views;
+
+            var child = IntPtr.Zero;
+            while (true)
+            {
+                child = FindWindowEx(wwfHwnd, child, viewClass, null);
+                if (child == IntPtr.Zero) break;
+                views.Add(child);
+                if (!wwbHooks.ContainsKey(child))
+                    wwbHooks[child] = new WwbHook(this, child);
+            }
+
+            foreach (var stale in wwbHooks.Keys.Where(k => !views.Contains(k) || !IsWindow(k)).ToArray())
+            {
+                try { wwbHooks[stale].ReleaseHandle(); } catch { }
+                wwbHooks.Remove(stale);
+            }
+            return views;
+        }
+
+        internal void ApplyLayout()
+        {
+            if (inLayout || disposed || Control.IsDisposed || wwfHwnd == IntPtr.Zero || !IsWindow(wwfHwnd)) return;
+            inLayout = true;
+            try
+            {
+                var views = SyncWwbHooks();
+                RECT rc;
+                if (!GetClientRect(wwfHwnd, out rc)) return;
+                var w = Math.Max(0, rc.Right - rc.Left);
+                var h = Math.Max(0, rc.Bottom - rc.Top);
+
+                var origin = FrameClientOrigin(wwfHwnd);
+
+                if (!IsEffectiveBarVisible)
+                {
+                    if (!barVisible && Control.Visible) Control.Visible = false;
+                    if (Control.IsHandleCreated) ShowWindow(Control.Handle, 0);
+                    if (w > 0 && h > 0)
+                    {
+                        if (views.Count == 1)
+                        {
+                            SetWindowPos(views[0], IntPtr.Zero, 0, 0, w, h, SwpNoZOrder | SwpNoActivate);
+                        }
+                        else
+                        {
+                            foreach (var view in views)
+                            {
+                                RECT vs;
+                                GetWindowRect(view, out vs);
+                                var curY = vs.Top - origin.Y;
+                                var curH = vs.Bottom - vs.Top;
+                                if (curY > 0 && curY <= BarHeight + 4)
+                                    SetWindowPos(view, IntPtr.Zero, 0, 0, w, curY + curH, SwpNoZOrder | SwpNoActivate);
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                var barH = Math.Min(BarHeight, Math.Max(0, h));
+                if (!Control.Visible) Control.Visible = true;
+                ShowWindow(Control.Handle, 5); // SW_SHOW
+
+                RECT ctrlRect;
+                GetWindowRect(Control.Handle, out ctrlRect);
+                if ((ctrlRect.Left - origin.X) != 0 || (ctrlRect.Top - origin.Y) != 0 ||
+                    (ctrlRect.Right - ctrlRect.Left) != w || (ctrlRect.Bottom - ctrlRect.Top) != barH)
+                {
+                    SetWindowPos(Control.Handle, IntPtr.Zero, 0, 0, w, barH, SwpNoActivate);
+                }
+
+                if (h <= barH + 32 || views.Count == 0) return;
+
+                if (views.Count == 1)
+                {
+                    RECT vs;
+                    GetWindowRect(views[0], out vs);
+                    var curX = vs.Left - origin.X;
+                    var curY = vs.Top - origin.Y;
+                    var curW = vs.Right - vs.Left;
+                    var curH = vs.Bottom - vs.Top;
+                    var wantH = h - barH;
+                    if (curX != 0 || curY != barH || curW != w || curH != wantH)
+                        SetWindowPos(views[0], Control.Handle, 0, barH, w, wantH, SwpNoActivate);
+                }
+                else
+                {
+                    foreach (var view in views)
+                    {
+                        RECT vs;
+                        GetWindowRect(view, out vs);
+                        var curY = vs.Top - origin.Y;
+                        var curH = vs.Bottom - vs.Top;
+                        var curW = vs.Right - vs.Left;
+                        if (curY < barH)
+                        {
+                            var bottom = curY + curH;
+                            var wantH = Math.Max(16, bottom - barH);
+                            SetWindowPos(view, Control.Handle, 0, barH, curW > 0 ? curW : w, wantH, SwpNoActivate);
+                        }
+                    }
+                }
+            }
+            finally { inLayout = false; }
+        }
+
+        private void ReleaseHooks()
+        {
+            if (wwfHook != null)
+            {
+                try { wwfHook.ReleaseHandle(); } catch { }
+                wwfHook = null;
+            }
+            foreach (var hook in wwbHooks.Values)
+            {
+                try { hook.ReleaseHandle(); } catch { }
+            }
+            wwbHooks.Clear();
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            if (barVisible)
+            {
+                barVisible = false;
+                try { ApplyLayout(); } catch { }
+            }
+            disposed = true;
+            ReleaseHooks();
+            try
+            {
+                if (!Control.IsDisposed)
+                {
+                    if (Control.IsHandleCreated) SetParent(Control.Handle, IntPtr.Zero);
+                    Control.Dispose();
+                }
+            }
+            catch { }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr parentHandle, IntPtr childAfter, string className, string windowTitle);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetParent(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
     }
 }

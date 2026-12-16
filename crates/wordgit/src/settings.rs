@@ -81,6 +81,7 @@ pub struct Panes {
     pub history_dock: String,
     #[serde(default = "default_tabs_position")]
     pub tabs_position: String,
+    pub hide_single_top_tab: bool,
     #[serde(default = "default_workspace_order")]
     pub workspace_order: String,
     #[serde(default = "default_workspace_split")]
@@ -100,6 +101,7 @@ impl Default for Panes {
             workspace_dock: default_workspace_dock(),
             history_dock: default_history_dock(),
             tabs_position: default_tabs_position(),
+            hide_single_top_tab: false,
             workspace_order: default_workspace_order(),
             workspace_split: DEFAULT_WORKSPACE_SPLIT,
             history_order: default_history_order(),
@@ -212,6 +214,7 @@ pub struct PanesPatch {
     pub workspace_dock: Option<String>,
     pub history_dock: Option<String>,
     pub tabs_position: Option<String>,
+    pub hide_single_top_tab: Option<bool>,
     pub workspace_order: Option<String>,
     pub workspace_split: Option<u32>,
     pub history_order: Option<String>,
@@ -417,6 +420,9 @@ impl SettingsStore {
                 }
                 next.panes.tabs_position = normalized;
             }
+            if let Some(hide_single) = panes.hide_single_top_tab {
+                next.panes.hide_single_top_tab = hide_single;
+            }
             if let Some(order) = &panes.workspace_order {
                 let normalized = order.trim().to_ascii_lowercase();
                 if normalized != "files-first" && normalized != "tabs-first" {
@@ -517,6 +523,7 @@ fn view(settings: &Settings) -> Value {
             "workspaceDock": settings.panes.workspace_dock,
             "historyDock": settings.panes.history_dock,
             "tabsPosition": settings.panes.tabs_position,
+            "hideSingleTopTab": settings.panes.hide_single_top_tab,
             "workspaceOrder": settings.panes.workspace_order,
             "workspaceSplit": settings.panes.workspace_split,
             "historyOrder": settings.panes.history_order,
@@ -629,6 +636,7 @@ mod tests {
                 "workspaceDock": "right",
                 "historyDock": "left",
                 "tabsPosition": "top",
+                "hideSingleTopTab": true,
                 "workspaceOrder": "tabs-first",
                 "workspaceSplit": 40,
                 "historyOrder": "commits-first",
@@ -638,6 +646,7 @@ mod tests {
         assert_eq!(store.view()["panes"]["workspaceDock"], "right");
         assert_eq!(store.view()["panes"]["historyDock"], "left");
         assert_eq!(store.view()["panes"]["tabsPosition"], "top");
+        assert_eq!(store.view()["panes"]["hideSingleTopTab"], true);
         assert_eq!(store.view()["panes"]["workspaceOrder"], "tabs-first");
         assert_eq!(store.view()["panes"]["workspaceSplit"], 40);
         assert_eq!(store.view()["panes"]["historyOrder"], "commits-first");
@@ -656,6 +665,7 @@ mod tests {
         assert_eq!(reset["panes"]["workspaceDock"], "left");
         assert_eq!(reset["panes"]["historyDock"], "right");
         assert_eq!(reset["panes"]["tabsPosition"], "sidebar");
+        assert_eq!(reset["panes"]["hideSingleTopTab"], false);
         assert_eq!(reset["panes"]["workspaceOrder"], "files-first");
         assert_eq!(reset["panes"]["workspaceSplit"], DEFAULT_WORKSPACE_SPLIT);
         assert_eq!(reset["panes"]["historyOrder"], "review-first");

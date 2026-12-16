@@ -94,6 +94,7 @@ namespace WordGit
         private readonly ComboBox workspaceDockPicker = new ThemedComboBox { Name = "workspaceDock", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly ComboBox historyDockPicker = new ThemedComboBox { Name = "historyDock", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly ComboBox tabsPositionPicker = new ThemedComboBox { Name = "tabsPosition", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly CheckBox hideSingleTopTab = new CheckBox { Name = "hideSingleTopTab", AutoSize = true, Margin = new Padding(0, 4, 0, 2) };
         private readonly ComboBox recentClosedLimit = new ThemedComboBox { Name = "recentClosedLimit", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly TextBox authorName = new TextBox { Name = "authorName", Dock = DockStyle.Top, MaxLength = 120 };
         private readonly TextBox authorEmail = new TextBox { Name = "authorEmail", Dock = DockStyle.Top, MaxLength = 200 };
@@ -709,6 +710,15 @@ namespace WordGit
             tabsPositionPicker.Items.Add(new Choice("top", UiText.SettingsTabsTop));
             tabsPositionPicker.SelectedIndex = Math.Max(0, IndexOf(tabsPositionPicker, AppSettings.NormalizeTabsPosition(current.TabsPosition)));
             Add(layout, tabsPositionPicker);
+            hideSingleTopTab.Text = UiText.SettingsHideSingleTopTab;
+            hideSingleTopTab.Checked = current.HideSingleTopTab;
+            hideSingleTopTab.Enabled = tabsPositionPicker.SelectedIndex == 1;
+            tabsPositionPicker.SelectedIndexChanged += (sender, args) =>
+            {
+                var picked = tabsPositionPicker.SelectedItem as Choice;
+                hideSingleTopTab.Enabled = picked != null && picked.Value == "top";
+            };
+            Add(layout, hideSingleTopTab);
             Add(layout, Note(UiText.SettingsPaneLayoutNote));
 
             Add(layout, Field(UiText.SettingsRecentClosedLimit));
@@ -1487,6 +1497,8 @@ namespace WordGit
             workspaceDockPicker.SelectedIndex = Math.Max(0, IndexOf(workspaceDockPicker, AppSettings.NormalizeDock(current.WorkspaceDock, "left")));
             historyDockPicker.SelectedIndex = Math.Max(0, IndexOf(historyDockPicker, AppSettings.NormalizeDock(current.HistoryDock, "right")));
             tabsPositionPicker.SelectedIndex = Math.Max(0, IndexOf(tabsPositionPicker, AppSettings.NormalizeTabsPosition(current.TabsPosition)));
+            hideSingleTopTab.Checked = current.HideSingleTopTab;
+            hideSingleTopTab.Enabled = tabsPositionPicker.SelectedIndex == 1;
             PopulateRecentClosedChoices();
             authorName.Text = current.AuthorName ?? "";
             authorEmail.Text = current.AuthorEmail ?? "";
@@ -1594,7 +1606,8 @@ namespace WordGit
                 "autoOpenHistory", autoOpenHistory.Checked,
                 "workspaceDock", workspaceDock == null ? "left" : workspaceDock.Value,
                 "historyDock", historyDock == null ? "right" : historyDock.Value,
-                "tabsPosition", tabsPosition == null ? "sidebar" : tabsPosition.Value);
+                "tabsPosition", tabsPosition == null ? "sidebar" : tabsPosition.Value,
+                "hideSingleTopTab", hideSingleTopTab.Checked);
             if (recentClosed != null) panes["recentClosedLimit"] = Int32.Parse(recentClosed.Value, System.Globalization.CultureInfo.InvariantCulture);
             return ServiceClient.Args(
                 "language", language == null ? "auto" : language.Value,

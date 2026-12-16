@@ -184,6 +184,9 @@
         var tabsPos = src.tabsPosition || fallback.tabsPosition;
         var wsOrder = src.workspaceOrder || fallback.workspaceOrder;
         var histOrder = src.historyOrder || fallback.historyOrder;
+        var hideSingle = typeof src.hideSingleTopTab === "boolean"
+            ? src.hideSingleTopTab
+            : !!fallback.hideSingleTopTab;
         var rawWsSplit = typeof src.workspaceSplit === "number" && isFinite(src.workspaceSplit)
             ? Math.round(src.workspaceSplit)
             : (typeof fallback.workspaceSplit === "number" && isFinite(fallback.workspaceSplit) ? Math.round(fallback.workspaceSplit) : DEFAULT_WORKSPACE_SPLIT);
@@ -194,6 +197,7 @@
             workspaceDock: wsDock === "right" ? "right" : "left",
             historyDock: histDock === "left" ? "left" : "right",
             tabsPosition: tabsPos === "top" ? "top" : "sidebar",
+            hideSingleTopTab: hideSingle,
             workspaceOrder: wsOrder === "tabs-first" ? "tabs-first" : "files-first",
             workspaceSplit: Math.max(MIN_PANE_SPLIT, Math.min(MAX_PANE_SPLIT, rawWsSplit)),
             historyOrder: histOrder === "commits-first" ? "commits-first" : "review-first",

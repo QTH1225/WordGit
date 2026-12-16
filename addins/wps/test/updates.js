@@ -282,6 +282,7 @@ async function run() {
             workspaceDock: "right",
             historyDock: "left",
             tabsPosition: "top",
+            hideSingleTopTab: false,
             workspaceOrder: "tabs-first",
             workspaceSplit: 85,
             historyOrder: "commits-first",
@@ -318,6 +319,16 @@ async function run() {
     assert.equal(recreatedWs.Visible, true);
     assert.equal(recreatedHp.DockPosition, 2);
     assert.equal(recreatedHp.Visible, true);
+
+    // Ribbon toggleWorkspacePane / togglePane collapse when visible and reopen when clicked again
+    dockCtx.WordGit.toggleWorkspacePane();
+    assert.equal(recreatedWs.Visible, false, "toggleWorkspacePane hides visible Workspace pane");
+    dockCtx.WordGit.toggleWorkspacePane();
+    assert.equal(recreatedWs.Visible, true, "toggleWorkspacePane reopens hidden Workspace pane");
+    dockCtx.WordGit.togglePane();
+    assert.equal(recreatedHp.Visible, false, "togglePane hides visible History pane");
+    dockCtx.WordGit.togglePane();
+    assert.equal(recreatedHp.Visible, true, "togglePane reopens hidden History pane");
 
     console.log("PASS: WPS stable/Beta ordering, kernel Beta setting and its migration, downloads, later and ignore choices, higher releases and manual checks");
 }

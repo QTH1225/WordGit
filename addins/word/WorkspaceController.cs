@@ -286,6 +286,8 @@ namespace WordGit
         // Word's ApplicationEvents3 connection point avoids requiring an Office PIA at build time.
         private static readonly Guid WordEvents = new Guid("00020A00-0000-0000-C000-000000000046");
         private const int DocumentOpen = 4;
+        private const int NewDocumentDispId = 9;
+        private const int WindowActivateDispId = 10;
         private static readonly string[] WordExtensions = { ".docx", ".doc", ".docm", ".rtf", ".odt" };
         private static readonly string[] ReferenceExtensions = { ".xlsx", ".xls", ".pptx", ".ppt", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".txt", ".md", ".csv" };
 
@@ -314,7 +316,10 @@ namespace WordGit
         private Dictionary<string, WorkspaceListing> entries = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
         private HashSet<string> expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private System.Windows.Forms.Timer followTimer;
+        private bool followQueued;
         private Action<object> documentOpened;
+        private Action<object> newDocumentCreated;
+        private Action<object, object> windowActivated;
 
         internal WorkspaceController(object application, WordDocuments word, Func<TaskPanes> panesProvider,
             OperationTracker operations, Action<Action> guard, Action<object, int?> showHistory,
@@ -408,19 +413,75 @@ namespace WordGit
             closeTrigger = new WorkspaceCloseTrigger(QueueWindowClose);
             followTimer = new System.Windows.Forms.Timer { Interval = 120 };
             followTimer.Tick += Follow;
-            documentOpened = document =>
-            {
-                var panes = Panes;
-                if (workspaceWindow == 0 || panes == null) return;
-                try
-                {
-                    if (panes.AnyTabSurfaceVisible(workspaceWindow))
-                        tabTracker.RecordOpened((string)((dynamic)document).FullName);
-                }
-                catch (COMException error) { AppPaths.LogError("record workspace document: " + error); }
-            };
+            documentOpened = OnExternalDocumentArrived;
+            newDocumentCreated = OnExternalDocumentArrived;
+            windowActivated = OnExternalWindowActivated;
             try { ComEventsHelper.Combine((object)application, WordEvents, DocumentOpen, documentOpened); }
             catch (COMException error) { AppPaths.LogError("subscribe workspace open: " + error); documentOpened = null; }
+            try { ComEventsHelper.Combine((object)application, WordEvents, NewDocumentDispId, newDocumentCreated); }
+            catch (COMException error) { AppPaths.LogError("subscribe workspace new doc: " + error); newDocumentCreated = null; }
+            try { ComEventsHelper.Combine((object)application, WordEvents, WindowActivateDispId, windowActivated); }
+            catch (COMException error) { AppPaths.LogError("subscribe workspace activate: " + error); windowActivated = null; }
+        }
+
+        private void OnExternalDocumentArrived(object document)
+        {
+            var panes = Panes;
+            if (workspaceWindow == 0 || panes == null) return;
+            try
+            {
+                if (!panes.AnyTabSurfaceVisible(workspaceWindow)) return;
+                if (operations.Count == 0)
+                    tabTracker.RecordOpened(DocumentTabKey(document));
+                if (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0) return;
+                object targetWindow = null;
+                try
+                {
+                    targetWindow = DocumentWindow(document);
+                    if (targetWindow == null) return;
+                    var nextHwnd = (int)((dynamic)targetWindow).Hwnd;
+                    if (nextHwnd != 0 && nextHwnd != workspaceWindow)
+                    {
+                        windows.DisableTransitionsPendingSwitch(workspaceWindow, nextHwnd);
+                        windows.CloakPendingSwitch(nextHwnd);
+                    }
+                }
+                finally { WordDocuments.Release(targetWindow); }
+            }
+            catch (COMException error) { AppPaths.LogError("record workspace document: " + error); }
+        }
+
+        private void OnExternalWindowActivated(object document, object window)
+        {
+            if (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0 || workspaceWindow == 0 || window == null)
+                return;
+            try
+            {
+                var panes = Panes;
+                if (panes == null || !panes.AnyTabSurfaceVisible(workspaceWindow)) return;
+                var nextHwnd = (int)((dynamic)window).Hwnd;
+                if (nextHwnd == 0 || nextHwnd == workspaceWindow) return;
+                windows.DisableTransitionsPendingSwitch(workspaceWindow, nextHwnd);
+                windows.CloakPendingSwitch(nextHwnd);
+                QueueImmediateFollow();
+            }
+            catch (COMException) { }
+        }
+
+        private void QueueImmediateFollow()
+        {
+            if (followQueued) return;
+            UiThread.EnsureContext();
+            var context = SynchronizationContext.Current;
+            if (context == null) return;
+            followQueued = true;
+            // Posted messages run ahead of WM_PAINT and WM_TIMER in Win32, allowing task panes and
+            // placement to attach to a newly activated Word window before its first naked frame paints.
+            context.Post(_ =>
+            {
+                followQueued = false;
+                Follow(null, EventArgs.Empty);
+            }, null);
         }
 
         internal void Detach()
@@ -431,6 +492,18 @@ namespace WordGit
                 try { ComEventsHelper.Remove((object)application, WordEvents, DocumentOpen, documentOpened); }
                 catch (COMException) { }
                 documentOpened = null;
+            }
+            if (newDocumentCreated != null)
+            {
+                try { ComEventsHelper.Remove((object)application, WordEvents, NewDocumentDispId, newDocumentCreated); }
+                catch (COMException) { }
+                newDocumentCreated = null;
+            }
+            if (windowActivated != null)
+            {
+                try { ComEventsHelper.Remove((object)application, WordEvents, WindowActivateDispId, windowActivated); }
+                catch (COMException) { }
+                windowActivated = null;
             }
             if (followTimer != null) { followTimer.Dispose(); followTimer = null; }
         }
@@ -449,6 +522,24 @@ namespace WordGit
         internal void ShowDefault()
         {
             Show(workspaceFolder ?? InitialWorkspace());
+        }
+
+        internal void ToggleDefault()
+        {
+            var panes = Panes;
+            if (IsVisible && panes != null)
+            {
+                if (SharedSettings.ReadTabsPosition() == "top")
+                {
+                    sidebarWanted = false;
+                    panes.HideWorkspace(workspaceWindow);
+                    return;
+                }
+                panes.HideWorkspaces();
+                Stop();
+                return;
+            }
+            ShowDefault();
         }
 
         internal void CaptureHistoryWidth()
@@ -529,22 +620,36 @@ namespace WordGit
                     sidebarWanted = panes.IsWorkspaceOpen(workspaceWindow);
                 if (!String.IsNullOrEmpty(TryActiveProtectedViewKey())) return;
                 int next;
-                if (!TryActiveWindowHwnd(out next)) return;
+                bool nextVisible;
+                if (!TryActiveWindowHwnd(out next, out nextVisible)) return;
                 if (next == workspaceWindow)
                 {
-                    historyWidth = panes.VisibleHistoryWidth(next);
-                    placement = WorkspacePlacement.Capture(next) ?? placement;
+                    if (nextVisible)
+                    {
+                        historyWidth = panes.VisibleHistoryWidth(next);
+                        placement = WorkspacePlacement.Capture(next) ?? placement;
+                    }
                     return;
                 }
                 var path = SafeActiveFile();
                 if (operations.Count != 0 || !WorkspaceTabTracker.IsWorkspaceDocument(path)) return;
+                if (!nextVisible)
+                {
+                    // Word has created the incoming document window and set ActiveWindow, but has not
+                    // mapped it onto the screen yet (add-ins' DocumentOpen handlers are still running).
+                    // Pre-suppress DWM animations and cloak the incoming window so its initial floating
+                    // frame and TaskPane docking relayouts never appear on screen.
+                    windows.DisableTransitionsPendingSwitch(workspaceWindow, next);
+                    windows.CloakPendingSwitch(next);
+                    return;
+                }
                 workspaceSwitching = true;
                 var previousHwnd = workspaceWindow;
                 var keepSidebar = sidebarWanted;
                 try
                 {
-                    WorkspaceWindows.SetTransitionsDisabled(previousHwnd, true);
-                    WorkspaceWindows.SetTransitionsDisabled(next, true);
+                    windows.DisableTransitionsPendingSwitch(previousHwnd, next);
+                    windows.CloakPendingSwitch(next);
                     var targetHistory = panes.VisibleHistoryWidth(next);
                     if (!historyWidth.HasValue && targetHistory.HasValue)
                         historyWidth = targetHistory;
@@ -553,7 +658,8 @@ namespace WordGit
                 }
                 finally
                 {
-                    WorkspaceWindows.RestoreTransitionsSoon(previousHwnd, next);
+                    windows.UncloakAll();
+                    windows.CompleteSwitchTransitions(previousHwnd, next);
                     workspaceSwitching = false;
                 }
             }
@@ -564,16 +670,19 @@ namespace WordGit
             }
         }
 
-        private bool TryActiveWindowHwnd(out int hwnd)
+        private bool TryActiveWindowHwnd(out int hwnd, out bool visible)
         {
             hwnd = 0;
+            visible = false;
             object active = null;
             try
             {
                 active = application.ActiveWindow;
                 if (active == null) return false;
                 hwnd = (int)((dynamic)active).Hwnd;
-                return hwnd != 0;
+                if (hwnd == 0) return false;
+                visible = (bool)((dynamic)active).Visible && WorkspaceWindows.IsVisibleOnScreen(hwnd);
+                return true;
             }
             catch (COMException) { return false; }
             finally { WordDocuments.Release(active); }
@@ -726,6 +835,7 @@ namespace WordGit
                 NewDocument = () => guard(NewDocument),
                 CloseFile = path => guard(() => CloseFile(path)),
                 CloseOtherFiles = path => guard(() => CloseOtherFiles(path)),
+                CloseAfterFiles = path => guard(() => CloseAfterFiles(path)),
                 CloseAllFiles = () => guard(CloseAllFiles),
                 ToggleLockTab = path => tabTracker.ToggleLock(path),
                 ReorderTab = (path, index) => tabTracker.MoveOpenTab(path, index),
@@ -764,7 +874,13 @@ namespace WordGit
             var panes = Panes;
             // Word can apply the destination window's layout again on activation.
             panes.RestoreDocking(workspaceWindow);
-            if (switching) WorkspaceWindows.PaintReadyWindow(workspaceWindow);
+            if (switching)
+            {
+                panes.FlushPaint(workspaceWindow);
+                WorkspaceWindows.PaintReadyWindow(workspaceWindow);
+                WorkspaceWindows.FlushCompositor();
+            }
+            windows.Uncloak(workspaceWindow);
             windows.Display((object)application, workspaceWindow);
             if (switching)
             {
@@ -953,8 +1069,11 @@ namespace WordGit
             try
             {
                 var panes = Panes;
-                if (panes != null && WorkspaceWindows.IsAlive(workspaceWindow))
-                    historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
+                if (WorkspaceWindows.IsAlive(workspaceWindow))
+                {
+                    windows.DisableTransitionsPendingSwitch(workspaceWindow);
+                    if (panes != null) historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
+                }
                 created = application.Documents.Add(Visible: false);
                 var key = DocumentTabKey(created);
                 if (WorkspaceWindows.IsAlive(workspaceWindow))
@@ -1016,8 +1135,11 @@ namespace WordGit
             try
             {
                 var panes = Panes;
-                if (panes != null && WorkspaceWindows.IsAlive(workspaceWindow))
-                    historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
+                if (WorkspaceWindows.IsAlive(workspaceWindow))
+                {
+                    windows.DisableTransitionsPendingSwitch(workspaceWindow);
+                    if (panes != null) historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
+                }
                 if (selected == null)
                 {
                     // Open hidden before covering the screen so any Word prompt (password, recovery)
@@ -1058,25 +1180,27 @@ namespace WordGit
             try
             {
                 hwnd = (int)((dynamic)targetWindow).Hwnd;
-                WorkspaceWindows.SetTransitionsDisabled(previousHwnd, true);
-                WorkspaceWindows.SetTransitionsDisabled(hwnd, true);
+                windows.DisableTransitionsPendingSwitch(previousHwnd, hwnd);
+                if (hwnd != previousHwnd)
+                    windows.CloakPendingSwitch(hwnd);
                 if (!(bool)((dynamic)targetWindow).Visible)
                 {
                     // A newly opened document was hidden by Documents.Open / Documents.Add, not by Display.
                     windows.TrackHiddenTarget(targetWindow);
                     if (currentPlacement != null) currentPlacement.Apply(hwnd, false);
                 }
-                Bind(folder, targetWindow, path, showSidebar);
-                ApplyHistory(targetWindow);
                 if (currentPlacement != null) currentPlacement.Apply(hwnd, true);
                 windows.Reveal(targetWindow);
                 word.ActivateIfNeeded(document);
                 if (currentPlacement != null) currentPlacement.Apply(hwnd, true);
+                Bind(folder, targetWindow, path, showSidebar);
+                ApplyHistory(targetWindow);
                 UpdateWindows(true);
             }
             finally
             {
-                WorkspaceWindows.RestoreTransitionsSoon(previousHwnd, hwnd);
+                windows.UncloakAll();
+                windows.CompleteSwitchTransitions(previousHwnd, hwnd);
                 WordDocuments.Release(targetWindow);
             }
         }
@@ -1338,6 +1462,37 @@ namespace WordGit
                         OpenFile(keepKey, workspaceFolder);
                 }
                 finally { WordDocuments.Release(keepDoc); }
+            }
+            foreach (var key in targets)
+                if (!CloseFile(key)) return;
+        }
+
+        private void CloseAfterFiles(string pivotKey)
+        {
+            if (String.IsNullOrEmpty(pivotKey)) return;
+            var ordered = tabTracker.Sync(EnumerateOpenDocuments(), ActiveTabKey())
+                .Where(tab => tab != null && !tab.IsSection && !tab.History && tab.CanClose)
+                .ToList();
+            var pivotIndex = ordered.FindIndex(tab => String.Equals(tab.Path, pivotKey, StringComparison.OrdinalIgnoreCase));
+            if (pivotIndex < 0) return;
+            var targets = ordered.Skip(pivotIndex + 1)
+                .Where(tab => !tab.IsLocked)
+                .Select(tab => tab.Path)
+                .ToList();
+            if (targets.Count == 0) return;
+
+            var active = ActiveTabKey();
+            if (!String.IsNullOrEmpty(active) &&
+                targets.Any(key => String.Equals(key, active, StringComparison.OrdinalIgnoreCase)) &&
+                !WorkspaceOpenDoc.IsProtectedKey(pivotKey))
+            {
+                var pivotDoc = FindDocument(pivotKey);
+                try
+                {
+                    if (pivotDoc != null && !IsCurrentWorkspaceWindow(pivotDoc))
+                        OpenFile(pivotKey, workspaceFolder);
+                }
+                finally { WordDocuments.Release(pivotDoc); }
             }
             foreach (var key in targets)
                 if (!CloseFile(key)) return;

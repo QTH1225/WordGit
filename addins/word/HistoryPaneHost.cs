@@ -22,7 +22,31 @@ namespace WordGit
 
         private WordDocuments Word { get { return context.Word; } }
 
-        // Ribbon「提交图」: the pane of the active window.
+        // Ribbon「提交图」: toggles the pane of the active window open or closed.
+        internal void ToggleActive()
+        {
+            if (context.App != null && context.Panes != null && (int)context.App.Windows.Count > 0)
+            {
+                object activeWindow = null;
+                try
+                {
+                    activeWindow = (object)context.App.ActiveWindow;
+                    if (activeWindow != null)
+                    {
+                        var handle = (int)((dynamic)activeWindow).Hwnd;
+                        if (context.Panes.VisibleHistoryWidth(handle).HasValue)
+                        {
+                            context.Panes.HideHistory(handle);
+                            if (context.Workspace != null) context.Workspace.CaptureHistoryWidth();
+                            return;
+                        }
+                    }
+                }
+                finally { WordDocuments.Release(activeWindow); }
+            }
+            ShowActive();
+        }
+
         internal void ShowActive()
         {
             Word.Current();

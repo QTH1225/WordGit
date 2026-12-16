@@ -763,16 +763,49 @@
         } catch (e) { /* host pane unavailable */ }
     };
 
+    function isTaskPaneVisible(storageKey) {
+        try {
+            var app = WG.app();
+            var id = app && app.PluginStorage && app.PluginStorage.getItem(storageKey);
+            var pane = id ? app.GetTaskPane(id) : null;
+            return !!(pane && pane.Visible);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function hideTaskPane(storageKey) {
+        try {
+            var app = WG.app();
+            var id = app && app.PluginStorage && app.PluginStorage.getItem(storageKey);
+            var pane = id ? app.GetTaskPane(id) : null;
+            if (pane && pane.Visible) pane.Visible = false;
+            return pane;
+        } catch (e) {
+            return null;
+        }
+    }
+
     WG.showWorkspacePane = function () {
         var layout = typeof WG.readStoredPaneLayout === "function" ? WG.readStoredPaneLayout() : {};
         return ensureTaskPane("wordgit.workspace", "ui/workspace.html", "workspace.title", 340,
             dockCode(layout.workspaceDock, false), true);
     };
 
+    WG.toggleWorkspacePane = function () {
+        if (isTaskPaneVisible("wordgit.workspace")) return hideTaskPane("wordgit.workspace");
+        return WG.showWorkspacePane();
+    };
+
     WG.showPane = function () {
         var layout = typeof WG.readStoredPaneLayout === "function" ? WG.readStoredPaneLayout() : {};
         return ensureTaskPane("wordgit.pane", "ui/pane.html", "pane.title", 420,
             dockCode(layout.historyDock, true), true);
+    };
+
+    WG.togglePane = function () {
+        if (isTaskPaneVisible("wordgit.pane")) return hideTaskPane("wordgit.pane");
+        return WG.showPane();
     };
 
     WG.about = function () {

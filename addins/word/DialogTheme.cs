@@ -327,6 +327,24 @@ namespace WordGit
                 return;
             }
 
+            var treeView = control as TreeView;
+            if (treeView != null)
+            {
+                treeView.BackColor = theme.Surface;
+                treeView.ForeColor = theme.Ink;
+                treeView.LineColor = theme.Border;
+                if (treeView.BorderStyle != BorderStyle.None) EnsureBorderHook(treeView, state);
+                EnsureScrollbarTheme(treeView, state, firstVisit);
+                return;
+            }
+
+            var scrollBar = control as ScrollBar;
+            if (scrollBar != null)
+            {
+                EnsureScrollbarTheme(scrollBar, state, firstVisit);
+                return;
+            }
+
             var progress = control as ThemedProgressBar;
             if (progress != null)
             {
@@ -376,7 +394,7 @@ namespace WordGit
         private static void EnsureScrollbarTheme(Control control, FormState state, bool firstVisit)
         {
             if (firstVisit)
-                control.HandleCreated += (sender, args) => PaneTheme.ApplyScrollbarTheme(control, state.Theme.IsDark);
+                PaneTheme.ConfigureScrollbars(control, () => state.Theme);
             PaneTheme.ApplyScrollbarTheme(control, state.Theme.IsDark);
         }
 

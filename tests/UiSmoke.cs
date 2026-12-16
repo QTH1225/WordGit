@@ -13,6 +13,9 @@ namespace WordGit
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll")]
+        private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+
         private static IntPtr MakeMouseLParam(int x, int y)
         {
             return (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
@@ -84,6 +87,8 @@ namespace WordGit
                 VerifyPaneReuse(graph);
                 VerifyPaneDocking();
                 VerifyFlexiblePanesAndTopTabs(args[0]);
+                VerifyDarkScrollbars(args[0]);
+                VerifySeamlessWindowSwitch();
                 VerifyMergeDraftPane(args[0], one, three);
                 using (var compare = new HistoryDialog("论文独创性声明.docx", graph, true, one, command: HistoryAction.Compare))
                 {
@@ -125,6 +130,7 @@ namespace WordGit
                 Console.Error.WriteLine(error.GetType().Name + ": " + error.Message);
                 Environment.ExitCode = 1;
             }
+            Environment.Exit(Environment.ExitCode);
         }
 
         private static void VerifyWorkspaceCloseDialog(string output)
@@ -1018,17 +1024,19 @@ namespace WordGit
                     {
                         File.WriteAllText(settingsFile,
                             "{\"panes\":{\"workspaceDock\":\"right\",\"historyDock\":\"left\",\"tabsPosition\":\"top\"}}");
+                        SharedSettings.InvalidateCache();
                         panes.ApplyLayoutSettings();
                         panes.ShowTopTabs(window, top => { });
                         if (factory.Workspace.DockPosition != 2 || factory.Workspace.DockPositionRestrict != 1 ||
                             factory.Pane.DockPosition != 0 || factory.Pane.DockPositionRestrict != 1 ||
                             factory.TopTabs == null || factory.TopTabs.DockPosition != 1 || factory.TopTabs.DockPositionRestrict != 1 ||
-                            factory.TopTabs.Height < 74 || !String.IsNullOrWhiteSpace(factory.LastTopTabsTitle))
+                            factory.TopTabs.Height < 64 || !String.IsNullOrWhiteSpace(factory.LastTopTabsTitle))
                             throw new InvalidOperationException("Live dock swap or TopTabsPane top docking failed");
                     }
                     finally
                     {
                         if (File.Exists(settingsFile)) File.Delete(settingsFile);
+                        SharedSettings.InvalidateCache();
                         panes.ApplyLayoutSettings();
                     }
                 }
@@ -1048,6 +1056,7 @@ namespace WordGit
                 initial.WorkspaceDock = "right";
                 initial.HistoryDock = "left";
                 initial.TabsPosition = "top";
+                initial.HideSingleTopTab = true;
                 using (var dlg = new SettingsDialog(initial, SettingsPage.General))
                 {
                     dlg.Show();
@@ -1055,14 +1064,17 @@ namespace WordGit
                     var wsDock = Named<ComboBox>(dlg, "workspaceDock");
                     var histDock = Named<ComboBox>(dlg, "historyDock");
                     var tabsPos = Named<ComboBox>(dlg, "tabsPosition");
-                    if (wsDock.SelectedIndex != 1 || histDock.SelectedIndex != 1 || tabsPos.SelectedIndex != 1)
-                        throw new InvalidOperationException("SettingsDialog did not select saved dock sides and tabsPosition");
+                    var hideSingle = Named<CheckBox>(dlg, "hideSingleTopTab");
+                    if (wsDock.SelectedIndex != 1 || histDock.SelectedIndex != 1 || tabsPos.SelectedIndex != 1 ||
+                        !hideSingle.Checked || !hideSingle.Enabled)
+                        throw new InvalidOperationException("SettingsDialog did not select saved dock sides, tabsPosition, and hideSingleTopTab");
                     var patch = dlg.BuildPatch();
                     var panesPatch = Json.Object(patch, "panes");
                     if (Json.String(panesPatch, "workspaceDock") != "right" ||
                         Json.String(panesPatch, "historyDock") != "left" ||
-                        Json.String(panesPatch, "tabsPosition") != "top")
-                        throw new InvalidOperationException("SettingsDialog.BuildPatch did not serialize pane dock & tabsPosition fields");
+                        Json.String(panesPatch, "tabsPosition") != "top" ||
+                        !Json.Bool(panesPatch, "hideSingleTopTab"))
+                        throw new InvalidOperationException("SettingsDialog.BuildPatch did not serialize pane dock, tabsPosition & hideSingleTopTab fields");
                 }
 
                 // 2. WorkspacePane section swapping, splitter ratio persistence, and tabsPosition == "top" collapse
@@ -1087,11 +1099,13 @@ namespace WordGit
 
                     File.WriteAllText(settingsFile,
                         "{\"panes\":{\"tabsPosition\":\"top\",\"workspaceOrder\":\"tabs-first\",\"workspaceSplit\":38}}");
+                    SharedSettings.InvalidateCache();
                     wsPane.ApplyLayoutFromSettings(true);
                     var split = Named<SplitContainer>(wsPane, "workspaceSectionSplit");
                     if (!wsPane.TabsHidden || !split.Panel1Collapsed || split.Panel2Collapsed)
                         throw new InvalidOperationException("WorkspacePane did not collapse tabs panel when tabsPosition is top");
                     File.Delete(settingsFile);
+                    SharedSettings.InvalidateCache();
                     wsPane.ApplyLayoutFromSettings(true);
                 }
 
@@ -1140,8 +1154,10 @@ namespace WordGit
                 };
                 var activatedTab = "";
                 var closedTab = "";
+                var closedAfterTab = "";
                 var unlockedTab = "";
-                using (var topHost = new Form { ClientSize = new Size(760, 42), ShowInTaskbar = false })
+                var newDocCount = 0;
+                using (var topHost = new Form { ClientSize = new Size(760, 34), ShowInTaskbar = false })
                 using (var bar = new TopTabsPane { Dock = DockStyle.Fill })
                 {
                     topHost.Controls.Add(bar);
@@ -1151,9 +1167,10 @@ namespace WordGit
                         ActiveFile = () => @"C:\稿件\第一章.docx",
                         OpenFile = (p, r) => activatedTab = p,
                         CloseFile = p => closedTab = p,
+                        CloseAfterFiles = p => closedAfterTab = p,
                         ToggleLockTab = p => { unlockedTab = p; return false; },
                         ReorderTab = (key, idx) => true,
-                        NewDocument = () => { },
+                        NewDocument = () => newDocCount++,
                         PickDocument = () => { },
                         ClearHistory = () => { },
                     };
@@ -1162,8 +1179,9 @@ namespace WordGit
                     topHost.Show();
                     Application.DoEvents();
                     if (bar.OpenTabItems.Length != 3 || bar.ClosedTabItems.Length != 1 ||
-                        !Named<Button>(bar, "topRecentDocs").Visible)
-                        throw new InvalidOperationException("TopTabsPane did not partition open tabs and recently closed dropdown");
+                        bar.NewTabButtonBounds.IsEmpty ||
+                        Descendants(bar).OfType<Button>().Any())
+                        throw new InvalidOperationException("TopTabsPane should be a buttonless OfficeTab strip with an inline + icon");
 
                     PaneTheme.Override = PaneTheme.Dark;
                     try
@@ -1175,18 +1193,113 @@ namespace WordGit
 
                     var cancel = new System.ComponentModel.CancelEventArgs();
                     var menu = bar.TabMenuFor(bar.OpenTabItems[0], cancel);
-                    if (cancel.Cancel || menu.Items.Cast<ToolStripItem>().All(i => i.Name != "lockTab"))
-                        throw new InvalidOperationException("TopTabsPane context menu missing tab actions");
+                    if (cancel.Cancel ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "lockTab") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "closeRightTabs") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "newDocMenu") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "openFileMenu") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "reopenLastClosed") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "recentSubmenu"))
+                        throw new InvalidOperationException("TopTabsPane context menu missing closeRightTabs, reopenLastClosed, or recentSubmenu");
 
-                    // Narrow host triggers horizontal overflow scroll buttons
-                    topHost.ClientSize = new Size(360, 42);
+                    menu.Items.Cast<ToolStripItem>().First(i => i.Name == "closeRightTabs").PerformClick();
+                    Application.DoEvents();
+                    if (closedAfterTab != @"C:\稿件\第一章.docx")
+                        throw new InvalidOperationException("closeRightTabs did not pass clicked tab pivot to CloseAfterFiles");
+
+                    var emptyCancel = new System.ComponentModel.CancelEventArgs();
+                    var emptyMenu = bar.TabMenuFor(null, emptyCancel);
+                    if (emptyCancel.Cancel ||
+                        emptyMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "newDocMenu") ||
+                        emptyMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "reopenLastClosed") ||
+                        emptyMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "recentSubmenu"))
+                        throw new InvalidOperationException("TopTabsPane blank-area context menu missing new/reopen/recent actions");
+
+                    // Single-click on inline '+' icon immediately creates a new document.
+                    var plusRect = bar.NewTabButtonBounds;
+                    bar.SimulateSingleClickAt(new Point(plusRect.Left + plusRect.Width / 2, plusRect.Top + plusRect.Height / 2));
+                    Application.DoEvents();
+                    if (newDocCount != 1)
+                        throw new InvalidOperationException("Single-clicking inline + icon on TopTabsPane did not trigger NewDocument");
+
+                    // Single-click on an inactive tab switches documents immediately (no double-click required).
+                    var secondBounds = bar.TabBounds(1);
+                    var secondBody = new Point(secondBounds.Left + 24, secondBounds.Top + secondBounds.Height / 2);
+                    bar.SimulateSingleClickAt(secondBody);
+                    Application.DoEvents();
+                    if (activatedTab != @"C:\稿件\第二章-版本对比.docx")
+                        throw new InvalidOperationException("Single-clicking an inactive tab in TopTabsPane did not switch documents");
+                    activatedTab = "";
+
+                    // Narrow host triggers borderless horizontal overflow scroll arrows
+                    topHost.ClientSize = new Size(320, 34);
                     topHost.Show();
                     Application.DoEvents();
-                    if (bar.MaxScrollOffset <= 0 || !Named<Button>(bar, "scrollTabsRight").Visible)
-                        throw new InvalidOperationException("TopTabsPane did not show horizontal overflow scroll controls when narrow");
+                    if (!bar.HasOverflow || bar.MaxScrollOffset <= 0)
+                        throw new InvalidOperationException("TopTabsPane did not detect horizontal overflow when narrow");
                     bar.ScrollBy(100);
                     if (bar.ScrollOffset <= 0 || activatedTab.Length != 0 || closedTab.Length != 0 || unlockedTab.Length != 0)
                         throw new InvalidOperationException("TopTabsPane ScrollBy did not advance horizontal scroll offset");
+                }
+
+                // 5. WordTopTabBarHost native _WwF / _WwB child injection, WM_WINDOWPOSCHANGING offset & clean restore
+                using (var opusMock = new Form { ClientSize = new Size(640, 420), Opacity = 0, ShowInTaskbar = false })
+                using (var frameMock = new Panel { Bounds = new Rectangle(0, 0, 640, 400) })
+                using (var viewMock = new TextBox { Multiline = true, BorderStyle = BorderStyle.None, Bounds = new Rectangle(0, 0, 640, 400) })
+                {
+                    frameMock.Controls.Add(viewMock);
+                    opusMock.Controls.Add(frameMock);
+                    opusMock.Show();
+                    Application.DoEvents();
+
+                    var frameClass = WordTopTabBarHost.WindowClassOf(frameMock.Handle);
+                    var viewClass = WordTopTabBarHost.WindowClassOf(viewMock.Handle);
+                    if (String.IsNullOrEmpty(frameClass) || String.IsNullOrEmpty(viewClass) ||
+                        String.Equals(frameClass, viewClass, StringComparison.Ordinal))
+                        throw new InvalidOperationException("Mock frame and view Win32 classes must be distinct");
+
+                    using (var barHost = new WordTopTabBarHost(opusMock.Handle, frameClass, viewClass))
+                    {
+                        barHost.Show();
+                        Application.DoEvents();
+                        var expectedBarH = barHost.BarHeight;
+                        if (!barHost.IsVisible || barHost.Control.Width != 640 || barHost.Control.Height != expectedBarH ||
+                            viewMock.Top != expectedBarH || viewMock.Height != 400 - expectedBarH)
+                            throw new InvalidOperationException("WordTopTabBarHost did not attach inside frame and offset view");
+
+                        // Simulate Word attempting to reset _WwB back to y = 0 on layout/resize.
+                        viewMock.SetBounds(0, 0, 640, 400);
+                        Application.DoEvents();
+                        if (viewMock.Top != expectedBarH || viewMock.Height != 400 - expectedBarH)
+                            throw new InvalidOperationException("WordTopTabBarHost WwbHook did not intercept WM_WINDOWPOSCHANGING");
+
+                        // Single-tab auto-hide (hideSingleTopTab): collapses view to y=0 with 1 tab, expands with 2 tabs.
+                        var dynamicTabs = new List<WorkspaceTab> { topTabs[0] };
+                        barHost.Control.Configure(@"C:\稿件", new WorkspaceHost
+                        {
+                            ReadTabs = () => dynamicTabs.ToArray(),
+                            ActiveFile = () => @"C:\稿件\第一章.docx"
+                        }, null);
+                        File.WriteAllText(settingsFile, "{\"panes\":{\"tabsPosition\":\"top\",\"hideSingleTopTab\":true}}");
+                        SharedSettings.InvalidateCache();
+                        barHost.ApplyLayout();
+                        Application.DoEvents();
+                        if (!barHost.IsVisible || !barHost.IsBarCollapsed || viewMock.Top != 0 || viewMock.Height != 400)
+                            throw new InvalidOperationException("WordTopTabBarHost did not auto-hide for 1 open tab when hideSingleTopTab is enabled");
+
+                        dynamicTabs.Add(topTabs[2]);
+                        barHost.Control.RefreshExternal();
+                        Application.DoEvents();
+                        if (barHost.IsBarCollapsed || viewMock.Top != expectedBarH || viewMock.Height != 400 - expectedBarH)
+                            throw new InvalidOperationException("WordTopTabBarHost did not auto-expand when a 2nd document opened");
+                        File.Delete(settingsFile);
+                        SharedSettings.InvalidateCache();
+
+                        barHost.Hide();
+                        Application.DoEvents();
+                        if (barHost.IsVisible || viewMock.Top != 0 || viewMock.Height != 400)
+                            throw new InvalidOperationException("WordTopTabBarHost.Hide did not restore view back to (0, 0, w, h)");
+                    }
                 }
                 Console.WriteLine("PASS: configurable left/right pane docking, vertical section reordering, splitter ratio persistence, and TopTabsPane.");
             }
@@ -1195,6 +1308,198 @@ namespace WordGit
                 SharedSettings.PersistPaneLayoutOverride = null;
                 if (File.Exists(settingsFile)) File.Delete(settingsFile);
             }
+        }
+
+        private static Bitmap CaptureWindow(Control control)
+        {
+            var bmp = new Bitmap(control.Width, control.Height);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                var hdc = g.GetHdc();
+                try { PrintWindow(control.Handle, hdc, 2); }
+                finally { g.ReleaseHdc(hdc); }
+            }
+            return bmp;
+        }
+
+        private static bool IsDarkPixel(Color c)
+        {
+            return c.R < 90 && c.G < 90 && c.B < 90;
+        }
+
+        private static int WindowsBuildNumber()
+        {
+            try
+            {
+                var val = Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                    "CurrentBuildNumber", null) as string;
+                int build;
+                if (!String.IsNullOrEmpty(val) && int.TryParse(val, out build)) return build;
+            }
+            catch { }
+            return 0;
+        }
+
+        private static void VerifyDarkScrollbars(string output)
+        {
+            if (WindowsBuildNumber() < 18362) return;
+            var savedOverride = PaneTheme.Override;
+            PaneTheme.Override = PaneTheme.Dark;
+            try
+            {
+                // 1. WorkspacePane instantiated directly in Dark Mode (handles created AFTER constructor ApplyTheme).
+                var rootDir = Path.Combine(Path.GetTempPath(), "唐诗月亮阅读项目_表述优化版_文献材料_长路径滚动条测试_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(rootDir);
+                try
+                {
+                    var fakeEntries = Enumerable.Range(1, 24).Select(i => new WorkspaceEntry
+                    {
+                        Name = String.Format("{0:D2}_非常长的课题汇报材料与开题报告表名称用于触发横向和纵向双滚动条.docx", i),
+                        Path = Path.Combine(rootDir, i + ".docx"),
+                        Directory = false
+                    }).ToArray();
+                    var listing = new WorkspaceListing { Entries = fakeEntries, Limit = 200, Total = fakeEntries.Length };
+                    var tabs = Enumerable.Range(1, 18).Select(i =>
+                        new WorkspaceTab(new WorkspaceOpenDoc
+                        {
+                            Key = @"C:\稿件\" + i + ".docx",
+                            DisplayName = "测试文档_" + i + ".docx",
+                            FullPath = @"C:\稿件\" + i + ".docx",
+                            Kind = WorkspaceDocKind.Normal
+                        }, false)).ToArray();
+
+                    using (var host = new Form { ClientSize = new Size(250, 480), StartPosition = FormStartPosition.Manual, Location = new Point(40, 40), ShowInTaskbar = false })
+                    using (var ws = new WorkspacePane { Dock = DockStyle.Fill })
+                    {
+                        host.Controls.Add(ws);
+                        host.Show();
+                        var cache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                        cache[rootDir] = listing;
+                        ws.Configure(rootDir, new HashSet<string>(StringComparer.OrdinalIgnoreCase), cache, new WorkspaceHost
+                        {
+                            ReadFolder = p => listing,
+                            ReadTabs = () => tabs,
+                            ActiveFile = () => tabs[0].Path
+                        }, tabs[0].Path);
+                        Application.DoEvents();
+
+                        var tree = Descendants(ws).OfType<TreeView>().Single();
+                        using (var hostBmp = CaptureWindow(host))
+                            hostBmp.Save(Path.Combine(output, "workspace-pane-dark.png"));
+                        using (var treeBmp = CaptureWindow(tree))
+                        {
+                            var hTrack = treeBmp.GetPixel(10, tree.Height - 5);
+                            var vTrack = treeBmp.GetPixel(tree.Width - 5, 10);
+                            var corner = treeBmp.GetPixel(tree.Width - 4, tree.Height - 4);
+                            if (!IsDarkPixel(hTrack) || !IsDarkPixel(vTrack) || !IsDarkPixel(corner))
+                                throw new InvalidOperationException(
+                                    "WorkspacePane TreeView scrollbar or corner remained light in Dark Mode: H=" +
+                                    hTrack + " V=" + vTrack + " Corner=" + corner);
+                        }
+                    }
+                }
+                finally
+                {
+                    try { if (Directory.Exists(rootDir)) Directory.Delete(rootDir, true); } catch { }
+                }
+
+                // 2. DataGridView where rows arrive AFTER initial Show() so VScrollBar creates its HWND lazily.
+                using (var dlg = new Form { ClientSize = new Size(240, 180), StartPosition = FormStartPosition.Manual, Location = new Point(40, 40), ShowInTaskbar = false })
+                using (var dgv = new DataGridView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Both })
+                {
+                    dgv.Columns.Add("c1", "Col1");
+                    dgv.Columns[0].Width = 420;
+                    dlg.Controls.Add(dgv);
+                    DialogTheme.Apply(dlg);
+                    dlg.Show();
+                    Application.DoEvents();
+                    for (var i = 0; i < 20; i++) dgv.Rows.Add("Commit " + i);
+                    Application.DoEvents();
+                    using (var dgvBmp = CaptureWindow(dgv))
+                    {
+                        var hTrack = dgvBmp.GetPixel(24, dgv.Height - 5);
+                        var vTrack = dgvBmp.GetPixel(dgv.Width - 5, 36);
+                        var corner = dgvBmp.GetPixel(dgv.Width - 4, dgv.Height - 4);
+                        if (!IsDarkPixel(hTrack) || !IsDarkPixel(vTrack) || !IsDarkPixel(corner))
+                            throw new InvalidOperationException(
+                                "DataGridView lazy scrollbar or corner remained light in Dark Mode: H=" +
+                                hTrack + " V=" + vTrack + " Corner=" + corner);
+                    }
+                }
+                Console.WriteLine("PASS: dark-mode scrollbars and dual-scrollbar corners on TreeView and DataGridView.");
+            }
+            finally
+            {
+                PaneTheme.Override = savedOverride;
+            }
+        }
+
+        private static void VerifySeamlessWindowSwitch()
+        {
+            // 1. WorkspacePlacement.Apply(hwnd, true) must unhide a hidden maximized window even when
+            // GetWindowPlacement already reports ShowCommand == Maximized and matching screen bounds.
+            using (var source = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(60, 60, 500, 360), ShowInTaskbar = false, Opacity = 0 })
+            using (var target = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(60, 60, 500, 360), WindowState = FormWindowState.Maximized, ShowInTaskbar = false, Opacity = 0 })
+            {
+                source.WindowState = FormWindowState.Maximized;
+                source.Show();
+                Application.DoEvents();
+                var srcHwnd = (int)source.Handle.ToInt64();
+                var dstHwnd = (int)target.Handle.ToInt64();
+                var captured = WorkspacePlacement.Capture(srcHwnd);
+                if (captured == null)
+                    throw new InvalidOperationException("WorkspacePlacement.Capture failed on visible maximized window");
+                if (WorkspaceWindows.IsVisibleOnScreen(dstHwnd))
+                    throw new InvalidOperationException("Unshown target window should start hidden");
+                captured.Apply(dstHwnd, true);
+                Application.DoEvents();
+                if (!WorkspaceWindows.IsVisibleOnScreen(dstHwnd))
+                    throw new InvalidOperationException("WorkspacePlacement.Apply(hwnd, true) failed to reveal hidden maximized window");
+            }
+
+            // 2. WorkspaceWindows.Display must NEVER hide the existing visible window while an incoming
+            // target window is still unmapped on screen (preventing the bare-desktop "crash-and-reopen" gap),
+            // and must hide the old window immediately once the incoming window is actually visible.
+            using (var formA = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(80, 80, 420, 300), ShowInTaskbar = false, Opacity = 0 })
+            using (var formB = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(80, 80, 420, 300), ShowInTaskbar = false, Opacity = 0 })
+            {
+                var winA = new MockWordWindow(formA, @"C:\test\旧文档.docx", true);
+                var winB = new MockWordWindow(formB, @"C:\test\新打开文档.docx", false) { AllowShowOnVisibleSet = false };
+                var app = new MockWordApp { Windows = new MockWordWindowsCollection(new List<MockWordWindow> { winA, winB }) };
+                var mgr = new WorkspaceWindows();
+
+                // Simulate mid-Documents.Open where Word has not mapped formB to the screen yet:
+                mgr.Display(app, winB.Hwnd);
+                if (!winA.Visible || !WorkspaceWindows.IsVisibleOnScreen(winA.Hwnd))
+                    throw new InvalidOperationException("WorkspaceWindows.Display hid the previous window before the incoming window was visible on screen");
+
+                // Pre-cloak formB before Word maps it so floating/wrong-side TaskPane layout never flashes:
+                mgr.CloakPendingSwitch(winB.Hwnd);
+                if (WindowsBuildNumber() >= 10240 && !WorkspaceWindows.IsCloaked(winB.Hwnd))
+                    throw new InvalidOperationException("CloakPendingSwitch did not cloak incoming window at DWM level");
+
+                // Once Word maps formB onto the screen (still cloaked to DWM), Win32 visibility is true:
+                winB.AllowShowOnVisibleSet = true;
+                formB.Show();
+                Application.DoEvents();
+                if (!WorkspaceWindows.IsVisibleOnScreen(winB.Hwnd))
+                    throw new InvalidOperationException("Cloaked incoming window must remain Win32-visible for TaskPane layout");
+                if (WindowsBuildNumber() >= 10240 && !WorkspaceWindows.IsCloaked(winB.Hwnd))
+                    throw new InvalidOperationException("Incoming window lost DWM cloak prematurely on Show()");
+
+                mgr.Uncloak(winB.Hwnd);
+                if (WindowsBuildNumber() >= 10240 && WorkspaceWindows.IsCloaked(winB.Hwnd))
+                    throw new InvalidOperationException("Uncloak did not clear DWM cloak before revealing destination window");
+
+                mgr.Display(app, winB.Hwnd);
+                if (winA.Visible || !mgr.IsHiddenByWorkspace(winA.Hwnd) || !WorkspaceWindows.IsVisibleOnScreen(winB.Hwnd))
+                    throw new InvalidOperationException("WorkspaceWindows.Display did not hide previous window after incoming window became visible");
+                mgr.Restore(app);
+                if (!winA.Visible)
+                    throw new InvalidOperationException("WorkspaceWindows.Restore did not reveal hidden window");
+            }
+            Console.WriteLine("PASS: seamless window switch cloaks incoming window layout and preserves visible window until mapped.");
         }
 
         private static void VerifyMergeDraftPane(string output, string head, string sourceTip)
@@ -2981,5 +3286,49 @@ namespace WordGit
 
         internal void RestoreHostDock(int position) { dockPosition = position; }
         public void Delete() { control.Dispose(); }
+    }
+
+    internal sealed class MockWordWindowsCollection
+    {
+        private readonly List<MockWordWindow> items;
+        internal MockWordWindowsCollection(List<MockWordWindow> items) { this.items = items; }
+        public int Count { get { return items.Count; } }
+        public object Item(int oneBased) { return items[oneBased - 1]; }
+    }
+
+    internal sealed class MockWordApp
+    {
+        public MockWordWindowsCollection Windows { get; set; }
+    }
+
+    internal sealed class MockWordDoc
+    {
+        public string FullName { get; set; }
+    }
+
+    internal sealed class MockWordWindow
+    {
+        private readonly Form form;
+        private bool comVisible;
+        internal MockWordWindow(Form form, string fullName, bool visible)
+        {
+            this.form = form;
+            Document = new MockWordDoc { FullName = fullName };
+            comVisible = visible;
+            if (visible) form.Show();
+        }
+        public int Hwnd { get { return (int)form.Handle.ToInt64(); } }
+        public object Document { get; private set; }
+        public bool AllowShowOnVisibleSet = true;
+        public bool Visible
+        {
+            get { return comVisible; }
+            set
+            {
+                comVisible = value;
+                if (value && AllowShowOnVisibleSet) form.Show();
+                else if (!value) form.Hide();
+            }
+        }
     }
 }
