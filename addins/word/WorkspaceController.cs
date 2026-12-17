@@ -458,7 +458,7 @@ namespace WordGit
 
         private void Follow(object sender, EventArgs args)
         {
-            if (workspaceSwitching) return;
+            if (workspaceSwitching || UiThread.IsModalDialogOpen()) return;
             try
             {
                 var panes = Panes;

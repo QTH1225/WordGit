@@ -569,16 +569,16 @@ namespace WordGit
             var message = (initial ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
             var newline = branchName ? -1 : message.IndexOf('\n');
             var input = new TextBox { Text = newline < 0 ? message : message.Substring(0, newline),
-                Dock = DockStyle.Top, MaxLength = branchName ? 150 : 200, AccessibleName = caption };
-            layout.Controls.Add(input, 0, 2);
+                MaxLength = branchName ? 150 : 200, AccessibleName = caption };
+            layout.Controls.Add(new ThemedInputFrame(input, false), 0, 2);
             TextBox body = null;
             if (!branchName)
             {
                 layout.Controls.Add(DialogLayout.Label(UiText.CommitDetailLabel), 0, 3);
                 body = new TextBox { Text = newline < 0 ? "" : message.Substring(newline + 1).TrimStart(),
-                    Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical,
+                    Multiline = true, ScrollBars = ScrollBars.Vertical,
                     MaxLength = 32000, AcceptsReturn = true, AccessibleName = UiText.CommitDetailName };
-                layout.Controls.Add(body, 0, 4);
+                layout.Controls.Add(new ThemedInputFrame(body, true), 0, 4);
                 input.KeyDown += (sender, args) => {
                     if (args.KeyCode == Keys.Enter && !args.Control) { args.SuppressKeyPress = true; body.Focus(); }
                 };
@@ -703,7 +703,10 @@ namespace WordGit
             using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate, accept, captionOverride, tipOverride, windowTitle))
             {
                 owner = DialogPlacement.Prepare(dialog, owner);
-                if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
+                using (UiThread.EnterModalScope())
+                {
+                    if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
+                }
                 return branchName ? subject.Text.Trim() : ComposeMessage(subject.Text, details.Text);
             }
         }
