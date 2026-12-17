@@ -173,8 +173,8 @@ namespace WordGit
 
             timer.Tick += (sender, args) =>
             {
+                if (dragTab != null || UiThread.IsModalDialogOpen()) return;
                 if (LayoutTick != null) LayoutTick();
-                if (dragTab != null) return;
                 RefreshTheme();
                 RefreshExternal();
             };
