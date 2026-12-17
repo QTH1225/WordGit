@@ -2816,6 +2816,74 @@ namespace WordGit
                     VerifyDarkSurface(dialog, "CommitForm");
                     if (Named<Button>(dialog, "commitAccept").BackColor != PaneTheme.Dark.PrimaryBg)
                         throw new InvalidOperationException("Dark commit dialog missing primary button color");
+                    if (subject.BorderStyle != BorderStyle.None || body.BorderStyle != BorderStyle.None ||
+                        !(subject.Parent is ThemedInputFrame) || !(body.Parent is ThemedInputFrame))
+                        throw new InvalidOperationException("CommitForm inputs must be hosted in borderless ThemedInputFrame to eliminate uxtheme white-border flicker");
+
+                    dialog.Show();
+                    Application.DoEvents();
+                    subject.Focus();
+                    Application.DoEvents();
+                    VerifyNoWhiteFramePixels((Panel)subject.Parent, "CommitForm.Subject(focused)");
+                    VerifyNoWhiteFramePixels((Panel)body.Parent, "CommitForm.Body(unfocused)");
+                    body.Focus();
+                    Application.DoEvents();
+                    VerifyNoWhiteFramePixels((Panel)subject.Parent, "CommitForm.Subject(unfocused)");
+                    VerifyNoWhiteFramePixels((Panel)body.Parent, "CommitForm.Body(focused)");
+
+                    // Verify modal dialog scope suppresses background sidebar polling and preserves sequential caret index.
+                    if (UiThread.IsModalDialogOpen())
+                        throw new InvalidOperationException("IsModalDialogOpen should be false when only modeless test form is open");
+                    var backgroundReads = 0;
+                    using (var wsHost = new Form { ClientSize = new Size(340, 560), Opacity = 0, ShowInTaskbar = false })
+                    {
+                        var ws = new WorkspacePane { Dock = DockStyle.Fill };
+                        wsHost.Controls.Add(ws);
+                        wsHost.Show();
+                        ws.Configure(output, new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                            new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase),
+                            new WorkspaceHost
+                            {
+                                ReadFolder = p => new WorkspaceListing(),
+                                ReadTabs = () => { backgroundReads++; return new WorkspaceTab[0]; },
+                                ActiveFile = () => null
+                            }, null);
+                        Application.DoEvents();
+                        var baselineReads = backgroundReads;
+                        using (UiThread.EnterModalScope())
+                        {
+                            if (!UiThread.IsModalDialogOpen())
+                                throw new InvalidOperationException("EnterModalScope did not report IsModalDialogOpen == true");
+                            subject.Text = "";
+                            body.Text = "";
+                            subject.Focus();
+                            var deadline = Environment.TickCount + 1150;
+                            var digits = new[] { "1", "2", "3", "4" };
+                            for (var d = 0; d < digits.Length; d++)
+                            {
+                                var pos = subject.SelectionStart;
+                                subject.SelectedText = digits[d];
+                                if (subject.SelectionStart != pos + 1)
+                                    throw new InvalidOperationException("Subject caret jumped unexpectedly during typing");
+                                var bpos = body.SelectionStart;
+                                body.SelectedText = digits[d];
+                                if (body.SelectionStart != bpos + 1)
+                                    throw new InvalidOperationException("Body caret jumped unexpectedly during typing");
+                                while (Environment.TickCount < deadline - (3 - d) * 260)
+                                {
+                                    Application.DoEvents();
+                                    System.Threading.Thread.Sleep(20);
+                                }
+                            }
+                            if (subject.Text != "1234" || body.Text != "1234")
+                                throw new InvalidOperationException("Sequential input produced '" + subject.Text + "' / '" + body.Text + "' instead of '1234'");
+                            if (backgroundReads != baselineReads)
+                                throw new InvalidOperationException("Background WorkspacePane timer polled ReadTabs while modal CommitForm scope was active");
+                        }
+                        if (UiThread.IsModalDialogOpen())
+                            throw new InvalidOperationException("IsModalDialogOpen stayed true after modal scope disposed");
+                    }
+                    dialog.Hide();
                 }
 
                 using (var dialog = new RemoteDialog(true, "https://github.com/QTH1225/WordGit.git", "main"))
@@ -2915,6 +2983,31 @@ namespace WordGit
             }
             finally { PaneTheme.Override = PaneTheme.Light; }
             Console.WriteLine("PASS: adaptive dark & light dialog themes, live refresh, and themed message boxes.");
+        }
+
+        private static void VerifyNoWhiteFramePixels(Panel frame, string label)
+        {
+            if (frame.Width < 4 || frame.Height < 4) return;
+            using (var bmp = new Bitmap(frame.Width, frame.Height))
+            {
+                frame.DrawToBitmap(bmp, new Rectangle(0, 0, frame.Width, frame.Height));
+                var cornersAndEdges = new[]
+                {
+                    new Point(0, 0),
+                    new Point(frame.Width - 1, 0),
+                    new Point(0, frame.Height - 1),
+                    new Point(frame.Width - 1, frame.Height - 1),
+                    new Point(frame.Width / 2, 0),
+                    new Point(frame.Width / 2, frame.Height - 1),
+                    new Point(0, frame.Height / 2)
+                };
+                for (var i = 0; i < cornersAndEdges.Length; i++)
+                {
+                    var px = bmp.GetPixel(cornersAndEdges[i].X, cornersAndEdges[i].Y);
+                    if (px.R > 190 && px.G > 190 && px.B > 190)
+                        throw new InvalidOperationException(label + " painted a bright white border pixel: " + px);
+                }
+            }
         }
 
         private static void VerifyDarkSurface(Form dialog, string name)

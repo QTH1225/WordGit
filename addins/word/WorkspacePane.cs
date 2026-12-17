@@ -704,7 +704,7 @@ namespace WordGit
                 if (host != null && host.OpenProject != null && currentProject != null)
                     host.OpenProject(currentProject.Root, true);
             };
-            timer.Tick += (sender, args) => { if (dragTab != null) return; RefreshTheme(); RefreshExternal(); };
+            timer.Tick += (sender, args) => { if (dragTab != null || UiThread.IsModalDialogOpen()) return; RefreshTheme(); RefreshExternal(); };
             watchDebounce.Tick += (sender, args) => {
                 watchDebounce.Stop();
                 if (!IsDisposed && Visible && !String.IsNullOrEmpty(root)) ReloadTreeInPlace();

@@ -13,6 +13,7 @@ namespace WordGit
     internal static class UiThread
     {
         [ThreadStatic] private static WindowsFormsSynchronizationContext context;
+        [ThreadStatic] private static int modalScopeDepth;
 
         internal static void EnsureContext()
         {
@@ -21,6 +22,38 @@ namespace WordGit
             if (SynchronizationContext.Current is WindowsFormsSynchronizationContext) return;
             if (context == null) context = new WindowsFormsSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(context);
+        }
+
+        // True while any modal WinForms dialog (such as CommitForm) is open on Word's UI thread,
+        // so background sidebar COM polling and ToolTip updates pause and never disturb TSF/IME input.
+        internal static bool IsModalDialogOpen()
+        {
+            if (modalScopeDepth > 0) return true;
+            var forms = Application.OpenForms;
+            for (var i = 0; i < forms.Count; i++)
+            {
+                var form = forms[i];
+                if (form != null && !form.IsDisposed && form.Visible && form.Modal)
+                    return true;
+            }
+            return false;
+        }
+
+        internal static IDisposable EnterModalScope()
+        {
+            modalScopeDepth++;
+            return new ModalScopeToken();
+        }
+
+        private sealed class ModalScopeToken : IDisposable
+        {
+            private bool disposed;
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                if (modalScopeDepth > 0) modalScopeDepth--;
+            }
         }
     }
 

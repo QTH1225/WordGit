@@ -39,6 +39,8 @@ namespace WordGit
             internal bool IsMutedLabel;
             internal bool IsCardSurface;
             internal bool IsSidebarSurface;
+            internal bool IsFramedInput;
+            internal bool IsInputFrameSurface;
         }
 
         private static readonly ConditionalWeakTable<Form, FormState> Forms = new ConditionalWeakTable<Form, FormState>();
@@ -85,6 +87,16 @@ namespace WordGit
         internal static void MarkSidebar(Control control)
         {
             if (control != null) MetaFor(control).IsSidebarSurface = true;
+        }
+
+        internal static void MarkFramedInput(TextBoxBase textBox)
+        {
+            if (textBox != null) MetaFor(textBox).IsFramedInput = true;
+        }
+
+        internal static void MarkInputFrame(Panel frame)
+        {
+            if (frame != null) MetaFor(frame).IsInputFrameSurface = true;
         }
 
         internal static void SetItemTone(ListViewItem item, string tone)
@@ -264,11 +276,15 @@ namespace WordGit
             var textBox = control as TextBoxBase;
             if (textBox != null)
             {
+                var framedInput = meta != null && meta.IsFramedInput;
+                if (!framedInput && textBox.BorderStyle == BorderStyle.Fixed3D && !textBox.IsHandleCreated)
+                    textBox.BorderStyle = BorderStyle.FixedSingle;
                 var borderless = textBox.BorderStyle == BorderStyle.None;
-                textBox.BackColor = borderless ? theme.Canvas : theme.Surface;
+                textBox.BackColor = (borderless && !framedInput) ? theme.Canvas : theme.Surface;
                 textBox.ForeColor = theme.Ink;
                 if (!borderless) EnsureBorderHook(textBox, state);
-                EnsureScrollbarTheme(textBox, state, firstVisit);
+                if (TextBoxUsesScrollbars(textBox))
+                    EnsureScrollbarTheme(textBox, state, firstVisit);
                 return;
             }
 
@@ -366,10 +382,22 @@ namespace WordGit
             {
                 if (firstVisit) EnableDoubleBuffer(panel);
                 panel.BackColor = meta != null && meta.IsSidebarSurface ? theme.StripBg
-                    : (meta != null && meta.IsCardSurface ? theme.CardBg : theme.Canvas);
+                    : (meta != null && meta.IsInputFrameSurface ? theme.Surface
+                    : (meta != null && meta.IsCardSurface ? theme.CardBg : theme.Canvas));
                 panel.ForeColor = theme.Ink;
                 if (panel.AutoScroll) EnsureScrollbarTheme(panel, state, firstVisit);
+                if (meta != null && meta.IsInputFrameSurface) panel.Invalidate();
             }
+        }
+
+        private static bool TextBoxUsesScrollbars(TextBoxBase textBox)
+        {
+            if (textBox == null || !textBox.Multiline) return false;
+            var tb = textBox as TextBox;
+            if (tb != null) return tb.ScrollBars != ScrollBars.None;
+            var rtb = textBox as RichTextBox;
+            if (rtb != null) return rtb.ScrollBars != RichTextBoxScrollBars.None;
+            return true;
         }
 
         private static bool ResolvePrimary(Form form, Button button, ControlMeta meta)
@@ -724,16 +752,110 @@ namespace WordGit
         private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
     }
 
+    internal sealed class ThemedInputFrame : Panel
+    {
+        private readonly TextBox inner;
+        private readonly bool multiline;
+
+        internal ThemedInputFrame(TextBox inner, bool multiline)
+        {
+            this.inner = inner;
+            this.multiline = multiline;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            TabStop = false;
+            Cursor = Cursors.IBeam;
+            Margin = inner.Margin;
+            inner.Margin = new Padding(0);
+            inner.BorderStyle = BorderStyle.None;
+            DialogTheme.MarkInputFrame(this);
+            DialogTheme.MarkFramedInput(inner);
+            if (multiline)
+            {
+                Dock = DockStyle.Fill;
+                Padding = new Padding(7, 6, 1, 1);
+                inner.Dock = DockStyle.Fill;
+            }
+            else
+            {
+                Dock = DockStyle.Top;
+                Padding = new Padding(7, 5, 7, 5);
+                inner.Dock = DockStyle.Top;
+                SyncSingleLineHeight();
+            }
+            Controls.Add(inner);
+            inner.GotFocus += (sender, args) => Invalidate();
+            inner.LostFocus += (sender, args) => Invalidate();
+            inner.EnabledChanged += (sender, args) => Invalidate();
+            inner.FontChanged += (sender, args) =>
+            {
+                if (!multiline) SyncSingleLineHeight();
+                Invalidate();
+            };
+            MouseDown += (sender, args) =>
+            {
+                if (inner.CanFocus && !inner.Focused) inner.Focus();
+            };
+        }
+
+        private void SyncSingleLineHeight()
+        {
+            var fontHeight = (inner.Font ?? DialogLayout.UiFont).Height;
+            var textHeight = inner.PreferredHeight > 0 ? inner.PreferredHeight : fontHeight;
+            Height = textHeight + Padding.Vertical;
+        }
+
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            if (!multiline) SyncSingleLineHeight();
+        }
+
+        protected override void OnLayout(LayoutEventArgs levent)
+        {
+            if (!multiline)
+            {
+                var fontHeight = (inner.Font ?? DialogLayout.UiFont).Height;
+                var textHeight = inner.PreferredHeight > 0 ? inner.PreferredHeight : fontHeight;
+                var want = textHeight + Padding.Vertical;
+                if (Height != want) Height = want;
+            }
+            base.OnLayout(levent);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var theme = PaneTheme.Current();
+            var fill = inner.Enabled ? theme.Surface : theme.BtnDisabledBg;
+            using (var bg = new SolidBrush(fill))
+                e.Graphics.FillRectangle(bg, ClientRectangle);
+            if (Width >= 2 && Height >= 2)
+            {
+                var borderColor = (inner.Focused && inner.Enabled) ? theme.Accent : theme.Border;
+                using (var pen = new Pen(borderColor, 1f))
+                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+        }
+    }
+
     internal sealed class ThemedBorderHook : NativeWindow
     {
+        private const int GwlStyle = -16;
+        private const int WsVScroll = 0x00200000;
+        private const int WsHScroll = 0x00100000;
+        private const int WmSetFocus = 0x0007;
+        private const int WmKillFocus = 0x0008;
         private const int WmNcPaint = 0x0085;
+        private const int WmNcMouseMove = 0x00A0;
+        private const int WmMouseMove = 0x0200;
+        private const int WmNcMouseLeave = 0x02A2;
+        private const int WmMouseLeave = 0x02A3;
         private const int WmPrint = 0x0317;
-        private const uint RdwInvalidate = 0x0001;
-        private const uint RdwFrame = 0x0400;
 
         private readonly Control control;
         private readonly Func<PaneTheme> getTheme;
         private bool detached;
+        private bool mouseInside;
 
         internal ThemedBorderHook(Control control, Func<PaneTheme> getTheme)
         {
@@ -764,7 +886,27 @@ namespace WordGit
         internal void RefreshBorder()
         {
             if (detached || control.IsDisposed || !control.IsHandleCreated) return;
-            RedrawWindow(control.Handle, IntPtr.Zero, IntPtr.Zero, RdwFrame | RdwInvalidate);
+            PaintWindowFrame(control.Handle);
+        }
+
+        private void PaintWindowFrame(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            var hdc = GetWindowDC(hwnd);
+            if (hdc == IntPtr.Zero) return;
+            try
+            {
+                using (var graphics = Graphics.FromHdc(hdc))
+                    PaintFrame(graphics);
+            }
+            finally { ReleaseDC(hwnd, hdc); }
+        }
+
+        private bool CanSkipDefaultNcPaint(IntPtr hwnd)
+        {
+            if (!(control is TextBoxBase)) return false;
+            var style = GetWindowLong(hwnd, GwlStyle);
+            return (style & (WsVScroll | WsHScroll)) == 0;
         }
 
         private void OnHandleCreated(object sender, EventArgs args)
@@ -785,18 +927,30 @@ namespace WordGit
 
         protected override void WndProc(ref Message m)
         {
+            if (!detached && !control.IsDisposed && m.Msg == WmNcPaint && CanSkipDefaultNcPaint(m.HWnd))
+            {
+                PaintWindowFrame(m.HWnd);
+                m.Result = IntPtr.Zero;
+                return;
+            }
             base.WndProc(ref m);
             if (detached || control.IsDisposed) return;
             if (m.Msg == WmNcPaint)
             {
-                var hdc = GetWindowDC(m.HWnd);
-                if (hdc == IntPtr.Zero) return;
-                try
+                PaintWindowFrame(m.HWnd);
+            }
+            else if (m.Msg == WmSetFocus || m.Msg == WmKillFocus || m.Msg == WmMouseLeave || m.Msg == WmNcMouseLeave)
+            {
+                if (m.Msg == WmMouseLeave || m.Msg == WmNcMouseLeave) mouseInside = false;
+                if (control is TextBoxBase) PaintWindowFrame(m.HWnd);
+            }
+            else if ((m.Msg == WmMouseMove || m.Msg == WmNcMouseMove) && control is TextBoxBase)
+            {
+                if (!mouseInside)
                 {
-                    using (var graphics = Graphics.FromHdc(hdc))
-                        PaintFrame(graphics);
+                    mouseInside = true;
+                    PaintWindowFrame(m.HWnd);
                 }
-                finally { ReleaseDC(m.HWnd, hdc); }
             }
             else if (m.Msg == WmPrint && m.WParam != IntPtr.Zero)
             {
@@ -835,7 +989,7 @@ namespace WordGit
         private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
         [DllImport("user32.dll")]
-        private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     }
 
     internal sealed class ThemedProgressBar : ProgressBar

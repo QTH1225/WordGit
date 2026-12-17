@@ -635,7 +635,7 @@ namespace WordGit
 
             workingTimer.Tick += (sender, args) =>
             {
-                if (!Visible || resolvingRevision || loading) return;
+                if (!Visible || resolvingRevision || loading || UiThread.IsModalDialogOpen()) return;
                 RefreshTheme();
                 UpdateWorkingState();
                 PollReviewItems();
@@ -1879,12 +1879,21 @@ namespace WordGit
             args.DrawFocusRectangle();
         }
 
+        private void SetTipIfChanged(Control target, string tip)
+        {
+            var normalized = tip ?? "";
+            if (hints.GetToolTip(target) != normalized)
+                hints.SetToolTip(target, normalized);
+        }
+
         private void SetWorkingState(string text, string tone, string tooltip)
         {
             workingTone = tone;
-            working.Text = text;
-            working.ForeColor = theme.ToneInk(tone);
-            hints.SetToolTip(working, tooltip ?? text);
+            var nextText = text ?? "";
+            if (working.Text != nextText) working.Text = nextText;
+            var nextColor = theme.ToneInk(tone);
+            if (working.ForeColor != nextColor) working.ForeColor = nextColor;
+            SetTipIfChanged(working, tooltip ?? nextText);
         }
 
         // The kernel's uncommitted-work reminder under the document name; null hides it.
@@ -1898,8 +1907,9 @@ namespace WordGit
             }
             reminderTone = line.Tone ?? "warning";
             if (reminder.Text != line.Label) reminder.Text = line.Label;
-            reminder.ForeColor = theme.ToneInk(reminderTone);
-            hints.SetToolTip(reminder, line.Tooltip ?? line.Label);
+            var nextColor = theme.ToneInk(reminderTone);
+            if (reminder.ForeColor != nextColor) reminder.ForeColor = nextColor;
+            SetTipIfChanged(reminder, line.Tooltip ?? line.Label);
             if (!reminder.Visible) reminder.Visible = true;
         }
 
@@ -1907,9 +1917,11 @@ namespace WordGit
         private string ShowLine(Label label, ViewLine line, string fallbackTone)
         {
             var tone = line == null ? fallbackTone ?? "normal" : line.Tone;
-            label.Text = line == null ? "" : line.Label;
-            label.ForeColor = theme.ToneInk(tone);
-            hints.SetToolTip(label, line == null ? "" : line.Tooltip ?? line.Label);
+            var nextText = line == null ? "" : (line.Label ?? "");
+            if (label.Text != nextText) label.Text = nextText;
+            var nextColor = theme.ToneInk(tone);
+            if (label.ForeColor != nextColor) label.ForeColor = nextColor;
+            SetTipIfChanged(label, line == null ? "" : (line.Tooltip ?? nextText));
             return tone;
         }
 
