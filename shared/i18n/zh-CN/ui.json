@@ -387,7 +387,7 @@
   "settings.dockRight": "右侧",
   "settings.tabsPosition": "文档标签显示位置",
   "settings.tabsSidebar": "项目管理侧栏内（默认）",
-  "settings.tabsTop": "窗口顶部横排（类 OfficeTab）",
+  "settings.tabsTop": "窗口顶部横排",
   "settings.hideSingleTopTab": "仅打开 1 份文档时自动隐藏顶部标签栏",
   "settings.paneLayoutNote": "侧栏内可上下拖动栏头调整区块位置，拖动分隔条调整高度比例并自动记忆。",
   "settings.recentClosedLimit": "最近关闭文档显示数目",

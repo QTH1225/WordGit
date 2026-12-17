@@ -44,12 +44,33 @@ namespace WordGit
             get { return SharedSettings.ReadHistoryDock() == "left" ? DockLeft : DockRight; }
         }
 
+        private static bool IsUsableCtp(object ctp)
+        {
+            if (ctp == null) return false;
+            try
+            {
+                var ctrl = ((dynamic)ctp).ContentControl as System.Windows.Forms.Control;
+                if (ctrl != null && ctrl.IsDisposed) return false;
+                var ignored = (bool)((dynamic)ctp).Visible;
+                return true;
+            }
+            catch (COMException) { return false; }
+            catch (InvalidComObjectException) { return false; }
+        }
+
         internal int ShowWorkspace(object window, int previous, Action<WorkspacePane> bind)
         {
             Prune();
             var dock = WorkspaceDockPosition;
             var handle = (int)((dynamic)window).Hwnd;
             object workspace;
+            if (workspaces.TryGetValue(handle, out workspace) && !IsUsableCtp(workspace))
+            {
+                workspaces.Remove(handle);
+                Delete(workspace);
+                WordDocuments.Release(workspace);
+                workspace = null;
+            }
             if (!workspaces.TryGetValue(handle, out workspace))
             {
                 workspace = factory.CreateCTP(WorkspacePane.ProgId, UiText.WorkspaceTitle, window);
@@ -118,6 +139,13 @@ namespace WordGit
             }
 
             object topPane;
+            if (topTabPanes.TryGetValue(handle, out topPane) && !IsUsableCtp(topPane))
+            {
+                topTabPanes.Remove(handle);
+                Delete(topPane);
+                WordDocuments.Release(topPane);
+                topPane = null;
+            }
             if (!topTabPanes.TryGetValue(handle, out topPane))
             {
                 topPane = CreateTopTabsCtp(window);
@@ -375,6 +403,14 @@ namespace WordGit
             var dock = HistoryDockPosition;
             var handle = (int)((dynamic)window).Hwnd;
             Pane pane;
+            if (panes.TryGetValue(handle, out pane) && !IsUsableCtp((object)pane.Native))
+            {
+                panes.Remove(handle);
+                if (!pane.Control.IsDisposed) pane.Control.Detach();
+                Delete((object)pane.Native);
+                WordDocuments.Release((object)pane.Native);
+                pane = null;
+            }
             if (!panes.TryGetValue(handle, out pane))
             {
                 dynamic native = factory.CreateCTP(HistoryPane.ProgId, UiText.PaneTitle, window);

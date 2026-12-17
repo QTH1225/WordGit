@@ -385,7 +385,7 @@
   "settings.dockRight": "Right",
   "settings.tabsPosition": "Document tabs placement",
   "settings.tabsSidebar": "Inside Project Panel (default)",
-  "settings.tabsTop": "Top horizontal bar (OfficeTab style)",
+  "settings.tabsTop": "Top horizontal bar",
   "settings.hideSingleTopTab": "Auto-hide top tab bar when only 1 document is open",
   "settings.paneLayoutNote": "Drag section headers vertically inside a side pane to reorder sections, and drag splitters to adjust and remember heights.",
   "settings.recentClosedLimit": "Recently closed documents to show",

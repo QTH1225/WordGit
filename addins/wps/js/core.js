@@ -266,6 +266,43 @@
 
     WG.applyTheme(WG.readStoredTheme(), false);
 
+    // Prevent mouse wheel from accidentally changing <select> or <input type=number> values
+    // while scrolling a settings/dialog page; forward the wheel delta to the enclosing scroller.
+    WG.handleOptionWheel = function (event) {
+        if (!event) return;
+        var target = event.target;
+        var control = target && typeof target.closest === "function"
+            ? target.closest("select, input[type=number]")
+            : null;
+        if (!control && target && (target.tagName === "SELECT" || (target.tagName === "INPUT" && target.type === "number"))) {
+            control = target;
+        }
+        if (!control) return;
+        if (typeof event.preventDefault === "function") event.preventDefault();
+        var view = (control.ownerDocument && control.ownerDocument.defaultView) || global;
+        var getStyle = view && typeof view.getComputedStyle === "function" ? view.getComputedStyle.bind(view) : null;
+        var node = (target && target.parentElement) || control.parentElement;
+        while (node && node.tagName !== "HTML") {
+            var style = getStyle ? getStyle(node) : (node.style || {});
+            var canY = (style.overflowY === "auto" || style.overflowY === "scroll" || style.overflow === "auto" || style.overflow === "scroll") &&
+                node.scrollHeight > node.clientHeight;
+            var canX = (style.overflowX === "auto" || style.overflowX === "scroll" || style.overflow === "auto" || style.overflow === "scroll") &&
+                node.scrollWidth > node.clientWidth;
+            if (canY || canX) {
+                var factorY = event.deltaMode === 1 ? 20 : (event.deltaMode === 2 ? node.clientHeight : 1);
+                var factorX = event.deltaMode === 1 ? 20 : (event.deltaMode === 2 ? node.clientWidth : 1);
+                if (canY && event.deltaY) node.scrollTop += event.deltaY * factorY;
+                if (canX && event.deltaX) node.scrollLeft += event.deltaX * factorX;
+                return;
+            }
+            node = node.parentElement;
+        }
+    };
+
+    if (global.document && typeof global.document.addEventListener === "function") {
+        global.document.addEventListener("wheel", WG.handleOptionWheel, { capture: true, passive: false });
+    }
+
     // The kernel's settings, after moving settings that older versions kept locally (the AI
     // configuration here, the Beta flag in updates.js). `migrated` is true when the AI
     // configuration moved during this call.

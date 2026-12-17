@@ -487,22 +487,28 @@ namespace WordGit
             }
         }
 
-        private static void ApplyComboListScrollbarTheme(ComboBox combo, ScrollbarState state, bool dark)
+        internal static IntPtr TryGetComboListHwnd(IntPtr comboHwnd)
         {
-            if (combo == null || combo.IsDisposed || !combo.IsHandleCreated) return;
+            if (comboHwnd == IntPtr.Zero) return IntPtr.Zero;
             try
             {
                 var info = new ComboBoxInfo { cbSize = Marshal.SizeOf(typeof(ComboBoxInfo)) };
-                if (GetComboBoxInfo(combo.Handle, ref info) && info.hwndList != IntPtr.Zero)
-                {
-                    var changed = state.LastComboListHwnd != info.hwndList ||
-                        !state.LastComboListDark.HasValue || state.LastComboListDark.Value != dark;
-                    ApplyNativeWindowScrollbarTheme(info.hwndList, dark, changed);
-                    state.LastComboListHwnd = info.hwndList;
-                    state.LastComboListDark = dark;
-                }
+                if (GetComboBoxInfo(comboHwnd, ref info)) return info.hwndList;
             }
             catch { }
+            return IntPtr.Zero;
+        }
+
+        private static void ApplyComboListScrollbarTheme(ComboBox combo, ScrollbarState state, bool dark)
+        {
+            if (combo == null || combo.IsDisposed || !combo.IsHandleCreated) return;
+            var listHwnd = TryGetComboListHwnd(combo.Handle);
+            if (listHwnd == IntPtr.Zero) return;
+            var changed = state.LastComboListHwnd != listHwnd ||
+                !state.LastComboListDark.HasValue || state.LastComboListDark.Value != dark;
+            ApplyNativeWindowScrollbarTheme(listHwnd, dark, changed);
+            state.LastComboListHwnd = listHwnd;
+            state.LastComboListDark = dark;
         }
 
         private static void ApplyNativeWindowScrollbarTheme(IntPtr hwnd, bool dark, bool refreshFrame)
@@ -699,9 +705,17 @@ namespace WordGit
     internal sealed class ThemedComboBox : ComboBox
     {
         private const int WM_PAINT = 0x000F;
+        private const int WM_VSCROLL = 0x0115;
+        private const int WM_MOUSEWHEEL = 0x020A;
+        private const int WM_MOUSEHWHEEL = 0x020E;
         private const int WM_PRINT = 0x0317;
         private const int WM_PRINTCLIENT = 0x0318;
+        private const int GWL_STYLE = -16;
+        private const int WS_VSCROLL = 0x00200000;
+        private const int SB_LINEUP = 0;
+        private const int SB_LINEDOWN = 1;
         private PaneTheme theme = PaneTheme.Light;
+        private bool forwardingWheel;
 
         internal void ApplyTheme(PaneTheme next)
         {
@@ -713,6 +727,28 @@ namespace WordGit
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_MOUSEWHEEL || m.Msg == WM_MOUSEHWHEEL)
+            {
+                if (m.Msg == WM_MOUSEWHEEL && DroppedDown)
+                {
+                    ScrollDroppedDownList(m.WParam);
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+                if (!forwardingWheel)
+                {
+                    var parent = Parent;
+                    if (parent != null && !parent.IsDisposed && parent.IsHandleCreated)
+                    {
+                        forwardingWheel = true;
+                        try { m.Result = SendMessage(parent.Handle, m.Msg, m.WParam, m.LParam); }
+                        finally { forwardingWheel = false; }
+                        return;
+                    }
+                }
+                m.Result = IntPtr.Zero;
+                return;
+            }
             base.WndProc(ref m);
             if (!theme.IsDark) return;
             if (m.Msg == WM_PAINT)
@@ -756,5 +792,27 @@ namespace WordGit
                     new PointF(cx + 3.5f, cy - 1.5f)
                 });
         }
+
+        private void ScrollDroppedDownList(IntPtr wParam)
+        {
+            if (!IsHandleCreated) return;
+            var listHwnd = PaneTheme.TryGetComboListHwnd(Handle);
+            if (listHwnd == IntPtr.Zero || (GetWindowLong(listHwnd, GWL_STYLE) & WS_VSCROLL) == 0)
+                return;
+            var delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+            if (delta == 0) return;
+            var notches = Math.Max(1, Math.Abs((int)delta) / 120);
+            var stepLines = SystemInformation.MouseWheelScrollLines > 0 ? SystemInformation.MouseWheelScrollLines : 3;
+            var totalLines = notches * stepLines;
+            var command = (IntPtr)(delta > 0 ? SB_LINEUP : SB_LINEDOWN);
+            for (var i = 0; i < totalLines; i++)
+                SendMessage(listHwnd, WM_VSCROLL, command, IntPtr.Zero);
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     }
 }

@@ -1068,6 +1068,25 @@ namespace WordGit
                     if (wsDock.SelectedIndex != 1 || histDock.SelectedIndex != 1 || tabsPos.SelectedIndex != 1 ||
                         !hideSingle.Checked || !hideSingle.Enabled)
                         throw new InvalidOperationException("SettingsDialog did not select saved dock sides, tabsPosition, and hideSingleTopTab");
+                    if (tabsPos.Items[1].ToString() != "窗口顶部横排")
+                        throw new InvalidOperationException("tabsPosition top label still contains OfficeTab suffix: " + tabsPos.Items[1]);
+
+                    // Mouse wheel over focused/hovered settings dropdowns must scroll the page instead of flipping options.
+                    dlg.ClientSize = new Size(dlg.ClientSize.Width, 430);
+                    Application.DoEvents();
+                    var generalPage = Named<Panel>(dlg, "settingsGeneral");
+                    tabsPos.Focus();
+                    Application.DoEvents();
+                    SendMessage(tabsPos.Handle, 0x020A, (IntPtr)unchecked((int)((-240) << 16)), IntPtr.Zero);
+                    Application.DoEvents();
+                    if (tabsPos.SelectedIndex != 1)
+                        throw new InvalidOperationException("Mouse wheel down accidentally changed tabsPosition selection");
+                    if (generalPage.VerticalScroll.Visible && generalPage.VerticalScroll.Value <= 0)
+                        throw new InvalidOperationException("Mouse wheel over dropdown did not forward scroll to settings page");
+                    SendMessage(tabsPos.Handle, 0x020A, (IntPtr)(120 << 16), IntPtr.Zero);
+                    Application.DoEvents();
+                    if (tabsPos.SelectedIndex != 1)
+                        throw new InvalidOperationException("Mouse wheel up accidentally changed tabsPosition selection");
                     var patch = dlg.BuildPatch();
                     var panesPatch = Json.Object(patch, "panes");
                     if (Json.String(panesPatch, "workspaceDock") != "right" ||
@@ -1498,6 +1517,91 @@ namespace WordGit
                 mgr.Restore(app);
                 if (!winA.Visible)
                     throw new InvalidOperationException("WorkspaceWindows.Restore did not reveal hidden window");
+            }
+
+            // 3. Clicking '+' on TopTabsPane (Documents.Add(Visible: false)) must transition the hidden
+            // window through Word COM Window.Visible = true BEFORE Win32 SetWindowPlacement(SW_SHOWMAXIMIZED),
+            // otherwise Word skips mounting the Ribbon, Status Bar, and _WwB document canvas ("white-bar freeze").
+            var settingsFile = Path.Combine(ServiceClient.Root, "settings.json");
+            Directory.CreateDirectory(ServiceClient.Root);
+            var createdForms = new List<Form>();
+            try
+            {
+                File.WriteAllText(settingsFile, "{\"panes\":{\"tabsPosition\":\"top\"}}");
+                SharedSettings.InvalidateCache();
+                using (var hostCtp = new Form { ClientSize = new Size(800, 80), Opacity = 0, ShowInTaskbar = false })
+                using (var form1 = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(60, 60, 640, 480), WindowState = FormWindowState.Maximized, ShowInTaskbar = false, Opacity = 0 })
+                {
+                    hostCtp.Show();
+                    var win1 = new MockWordWindow(form1, @"C:\test\陈祖煜-李光伟.docx", true);
+                    var app = new MockWordApp(win1, createdForms);
+                    var factory = new PaneTestFactory(hostCtp);
+                    using (var panes = new TaskPanes(factory))
+                    {
+                        var controller = new WorkspaceController(app, new WordDocuments(app), () => panes,
+                            new OperationTracker(), action => action(), (w, width) => { }, (f, p) => { });
+                        controller.Attach();
+                        try
+                        {
+                            controller.ShowTopTabsOnly();
+                            Application.DoEvents();
+                            if (factory.TopTabs == null)
+                                throw new InvalidOperationException("ShowTopTabsOnly did not create TopTabsPane");
+                            var topBar = (TopTabsPane)factory.TopTabs.ContentControl;
+                            topBar.Width = 760;
+                            topBar.Height = TopTabsPane.RecommendedBarHeight(topBar.Font);
+                            topBar.PerformLayout();
+                            Application.DoEvents();
+                            if (topBar.OpenTabItems.Length != 1)
+                                throw new InvalidOperationException("Initial TopTabsPane should show 1 open tab");
+                            var plus = topBar.NewTabButtonBounds;
+                            if (plus.IsEmpty)
+                                throw new InvalidOperationException("TopTabsPane '+' new-document button bounds were empty");
+
+                            topBar.SimulateSingleClickAt(new Point(plus.X + plus.Width / 2, plus.Y + plus.Height / 2));
+                            Application.DoEvents();
+
+                            if (app.CreatedWindows.Count != 1)
+                                throw new InvalidOperationException("Clicking '+' on TopTabsPane did not create a new document");
+                            var createdWin = app.CreatedWindows[0];
+                            if (!createdWin.ChromeInitialized)
+                                throw new InvalidOperationException("ActivateDocument applied Win32 SetWindowPlacement(SW_SHOW*) before Word COM Window.Visible = true, leaving an uninitialized frozen Word shell");
+                            if (win1.Visible || !createdWin.Visible)
+                                throw new InvalidOperationException("New document switch did not cleanly transition visibility from previous window to new window");
+                            var activeTopBar = (TopTabsPane)factory.TopTabs.ContentControl;
+                            if (activeTopBar.OpenTabItems.Length != 2)
+                                throw new InvalidOperationException("TopTabsPane after '+' click should list both open tabs, got " + activeTopBar.OpenTabItems.Length);
+
+                            // 4. Closing the active window externally (e.g. Ctrl+W / File -> Close) activates
+                            // a window that WorkspaceWindows itself hid; Follow must reveal and uncloak it
+                            // rather than trapping it invisible behind !nextVisible.
+                            app.CloseWindowExternally(createdWin, win1);
+                            var deadline = Environment.TickCount + 900;
+                            while (!win1.Visible && Environment.TickCount < deadline)
+                            {
+                                Application.DoEvents();
+                                System.Threading.Thread.Sleep(25);
+                            }
+                            Application.DoEvents();
+                            if (!win1.Visible || !WorkspaceWindows.IsVisibleOnScreen(win1.Hwnd))
+                                throw new InvalidOperationException("Follow left hidden workspace window invisible after foreground window closed");
+                            if (WindowsBuildNumber() >= 10240 && WorkspaceWindows.IsCloaked(win1.Hwnd))
+                                throw new InvalidOperationException("Follow left recovered workspace window DWM-cloaked");
+                            if (topBar.OpenTabItems.Length != 1)
+                                throw new InvalidOperationException("Recovered TopTabsPane should show remaining 1 open tab, got " + topBar.OpenTabItems.Length);
+                        }
+                        finally
+                        {
+                            controller.Detach();
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var f in createdForms) { try { f.Dispose(); } catch { } }
+                if (File.Exists(settingsFile)) File.Delete(settingsFile);
+                SharedSettings.InvalidateCache();
             }
             Console.WriteLine("PASS: seamless window switch cloaks incoming window layout and preserves visible window until mapped.");
         }
@@ -3296,38 +3400,193 @@ namespace WordGit
         public object Item(int oneBased) { return items[oneBased - 1]; }
     }
 
+    internal sealed class MockWordDocumentsCollection
+    {
+        private readonly MockWordApp app;
+        internal readonly List<MockWordDoc> Docs = new List<MockWordDoc>();
+        private int nextBlank = 1;
+
+        internal MockWordDocumentsCollection(MockWordApp app) { this.app = app; }
+        public int Count { get { return Docs.Count; } }
+        public object Item(int oneBased) { return Docs[oneBased - 1]; }
+
+        public object Add(bool Visible = true)
+        {
+            var form = new Form
+            {
+                StartPosition = FormStartPosition.Manual,
+                Bounds = new Rectangle(60, 60, 640, 480),
+                WindowState = FormWindowState.Maximized,
+                ShowInTaskbar = false,
+                Opacity = 0
+            };
+            var forceHwnd = form.Handle;
+            app.TrackCreatedForm(form);
+            var title = "文档" + (nextBlank++);
+            var win = new MockWordWindow(form, title, Visible, unsavedNew: true, ownerApp: app);
+            app.RegisterDocument(win, mountWindow: Visible, activate: Visible);
+            return win.Document;
+        }
+    }
+
     internal sealed class MockWordApp
     {
+        private readonly List<MockWordWindow> windowList = new List<MockWordWindow>();
+        private readonly List<Form> ownedForms;
+        internal readonly List<MockWordWindow> CreatedWindows = new List<MockWordWindow>();
+
         public MockWordWindowsCollection Windows { get; set; }
+        public MockWordDocumentsCollection Documents { get; private set; }
+        public object ActiveWindow { get; set; }
+        public object ActiveDocument { get; set; }
+        public string Version { get { return "16.0"; } }
+        public object ProtectedViewWindows { get { return null; } }
+        public object ActiveProtectedViewWindow { get { return null; } }
+
+        internal MockWordApp() { }
+
+        internal MockWordApp(MockWordWindow initial, List<Form> formSink)
+        {
+            ownedForms = formSink;
+            Documents = new MockWordDocumentsCollection(this);
+            Windows = new MockWordWindowsCollection(windowList);
+            initial.BindOwnerApp(this);
+            windowList.Add(initial);
+            Documents.Docs.Add((MockWordDoc)initial.Document);
+            ActiveWindow = initial;
+            ActiveDocument = initial.Document;
+        }
+
+        internal void TrackCreatedForm(Form form)
+        {
+            if (ownedForms != null) ownedForms.Add(form);
+        }
+
+        internal void EnsureWindowListed(MockWordWindow win)
+        {
+            if (!windowList.Contains(win)) windowList.Add(win);
+        }
+
+        internal void RegisterDocument(MockWordWindow win, bool mountWindow, bool activate)
+        {
+            if (mountWindow) EnsureWindowListed(win);
+            CreatedWindows.Add(win);
+            var doc = (MockWordDoc)win.Document;
+            doc.OwnerApp = this;
+            Documents.Docs.Add(doc);
+            if (activate)
+            {
+                ActiveWindow = win;
+                ActiveDocument = doc;
+            }
+        }
+
+        internal void CloseWindowExternally(MockWordWindow closing, MockWordWindow nextActive)
+        {
+            windowList.Remove(closing);
+            Documents.Docs.Remove((MockWordDoc)closing.Document);
+            closing.CloseFormShell();
+            ActiveWindow = nextActive;
+            ActiveDocument = nextActive == null ? null : nextActive.Document;
+        }
     }
 
     internal sealed class MockWordDoc
     {
+        internal MockWordApp OwnerApp;
+        internal MockWordWindow Window;
+        internal readonly List<MockWordWindow> MountedWindows = new List<MockWordWindow>();
         public string FullName { get; set; }
+        public string Name { get; set; }
+        public string Path { get; set; }
+        public bool Saved { get; set; }
+        public bool ReadOnly { get { return false; } }
+        public int CompatibilityMode { get { return 15; } }
+        public object ActiveWindow { get { return Window; } }
+        public MockWordWindowsCollection Windows { get; set; }
+
+        public void Activate()
+        {
+            if (OwnerApp != null)
+            {
+                OwnerApp.ActiveDocument = this;
+                if (Window != null) OwnerApp.ActiveWindow = Window;
+            }
+        }
     }
 
     internal sealed class MockWordWindow
     {
         private readonly Form form;
+        private MockWordApp ownerApp;
         private bool comVisible;
-        internal MockWordWindow(Form form, string fullName, bool visible)
+        internal bool ChromeInitialized;
+
+        internal MockWordWindow(Form form, string fullName, bool visible, bool unsavedNew = false, MockWordApp ownerApp = null)
         {
             this.form = form;
-            Document = new MockWordDoc { FullName = fullName };
+            this.ownerApp = ownerApp;
+            var doc = new MockWordDoc
+            {
+                OwnerApp = ownerApp,
+                FullName = fullName,
+                Name = unsavedNew ? fullName : System.IO.Path.GetFileName(fullName),
+                Path = unsavedNew ? "" : System.IO.Path.GetDirectoryName(fullName),
+                Saved = !unsavedNew,
+                Window = this
+            };
+            doc.Windows = new MockWordWindowsCollection(doc.MountedWindows);
+            if (visible) doc.MountedWindows.Add(this);
+            Document = doc;
             comVisible = visible;
+            ChromeInitialized = visible;
             if (visible) form.Show();
         }
+
+        internal void BindOwnerApp(MockWordApp app)
+        {
+            ownerApp = app;
+            ((MockWordDoc)Document).OwnerApp = app;
+        }
+
+        internal void CloseFormShell()
+        {
+            comVisible = false;
+            form.Hide();
+        }
+
         public int Hwnd { get { return (int)form.Handle.ToInt64(); } }
         public object Document { get; private set; }
         public bool AllowShowOnVisibleSet = true;
         public bool Visible
         {
-            get { return comVisible; }
+            get
+            {
+                // Matches real Word: flipping Win32 WS_VISIBLE via SetWindowPlacement causes
+                // Window.Visible to read true even when doc.Windows.Count is still 0.
+                return comVisible || (AllowShowOnVisibleSet && WorkspaceWindows.IsVisibleOnScreen(Hwnd));
+            }
             set
             {
-                comVisible = value;
-                if (value && AllowShowOnVisibleSet) form.Show();
-                else if (!value) form.Hide();
+                if (value)
+                {
+                    // Matches real Word CWindow::FSetVisible(TRUE): only mounts doc.Windows / app.Windows
+                    // and initializes Ribbon/_WwB chrome if Win32 WS_VISIBLE was not already set behind Word's back.
+                    if (!comVisible && !WorkspaceWindows.IsVisibleOnScreen(Hwnd) && AllowShowOnVisibleSet)
+                    {
+                        ChromeInitialized = true;
+                        var doc = (MockWordDoc)Document;
+                        if (!doc.MountedWindows.Contains(this)) doc.MountedWindows.Add(this);
+                        if (ownerApp != null) ownerApp.EnsureWindowListed(this);
+                    }
+                    comVisible = true;
+                    if (AllowShowOnVisibleSet) form.Show();
+                }
+                else
+                {
+                    comVisible = false;
+                    form.Hide();
+                }
             }
         }
     }

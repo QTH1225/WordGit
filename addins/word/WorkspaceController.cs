@@ -416,12 +416,21 @@ namespace WordGit
             documentOpened = OnExternalDocumentArrived;
             newDocumentCreated = OnExternalDocumentArrived;
             windowActivated = OnExternalWindowActivated;
-            try { ComEventsHelper.Combine((object)application, WordEvents, DocumentOpen, documentOpened); }
-            catch (COMException error) { AppPaths.LogError("subscribe workspace open: " + error); documentOpened = null; }
-            try { ComEventsHelper.Combine((object)application, WordEvents, NewDocumentDispId, newDocumentCreated); }
-            catch (COMException error) { AppPaths.LogError("subscribe workspace new doc: " + error); newDocumentCreated = null; }
-            try { ComEventsHelper.Combine((object)application, WordEvents, WindowActivateDispId, windowActivated); }
-            catch (COMException error) { AppPaths.LogError("subscribe workspace activate: " + error); windowActivated = null; }
+            if (application != null && Marshal.IsComObject((object)application))
+            {
+                try { ComEventsHelper.Combine((object)application, WordEvents, DocumentOpen, documentOpened); }
+                catch (COMException error) { AppPaths.LogError("subscribe workspace open: " + error); documentOpened = null; }
+                try { ComEventsHelper.Combine((object)application, WordEvents, NewDocumentDispId, newDocumentCreated); }
+                catch (COMException error) { AppPaths.LogError("subscribe workspace new doc: " + error); newDocumentCreated = null; }
+                try { ComEventsHelper.Combine((object)application, WordEvents, WindowActivateDispId, windowActivated); }
+                catch (COMException error) { AppPaths.LogError("subscribe workspace activate: " + error); windowActivated = null; }
+            }
+            else
+            {
+                documentOpened = null;
+                newDocumentCreated = null;
+                windowActivated = null;
+            }
         }
 
         private void OnExternalDocumentArrived(object document)
@@ -440,7 +449,7 @@ namespace WordGit
                     targetWindow = DocumentWindow(document);
                     if (targetWindow == null) return;
                     var nextHwnd = (int)((dynamic)targetWindow).Hwnd;
-                    if (nextHwnd != 0 && nextHwnd != workspaceWindow)
+                    if (nextHwnd != 0 && nextHwnd != workspaceWindow && !windows.IsHiddenByWorkspace(nextHwnd))
                     {
                         windows.DisableTransitionsPendingSwitch(workspaceWindow, nextHwnd);
                         windows.CloakPendingSwitch(nextHwnd);
@@ -633,7 +642,7 @@ namespace WordGit
                 }
                 var path = SafeActiveFile();
                 if (operations.Count != 0 || !WorkspaceTabTracker.IsWorkspaceDocument(path)) return;
-                if (!nextVisible)
+                if (!nextVisible && !windows.IsHiddenByWorkspace(next) && WorkspaceWindows.IsVisibleOnScreen(workspaceWindow))
                 {
                     // Word has created the incoming document window and set ActiveWindow, but has not
                     // mapped it onto the screen yet (add-ins' DocumentOpen handlers are still running).
@@ -650,6 +659,23 @@ namespace WordGit
                 {
                     windows.DisableTransitionsPendingSwitch(previousHwnd, next);
                     windows.CloakPendingSwitch(next);
+                    object activeWindow = null;
+                    object activeDocument = null;
+                    try
+                    {
+                        activeWindow = application.ActiveWindow;
+                        if (activeWindow != null && (int)((dynamic)activeWindow).Hwnd == next)
+                        {
+                            try { activeDocument = ((dynamic)activeWindow).Document; }
+                            catch (COMException) { }
+                            EnsureDocumentWindowMounted(activeDocument, activeWindow, previousHwnd, next);
+                        }
+                    }
+                    finally
+                    {
+                        WordDocuments.Release(activeDocument);
+                        WordDocuments.Release(activeWindow);
+                    }
                     var targetHistory = panes.VisibleHistoryWidth(next);
                     if (!historyWidth.HasValue && targetHistory.HasValue)
                         historyWidth = targetHistory;
@@ -1179,20 +1205,38 @@ namespace WordGit
             var hwnd = 0;
             try
             {
+                if (targetWindow == null)
+                {
+                    word.ActivateIfNeeded(document);
+                    targetWindow = DocumentWindow(document);
+                }
                 hwnd = (int)((dynamic)targetWindow).Hwnd;
                 windows.DisableTransitionsPendingSwitch(previousHwnd, hwnd);
                 if (hwnd != previousHwnd)
                     windows.CloakPendingSwitch(hwnd);
-                if (!(bool)((dynamic)targetWindow).Visible)
+                EnsureDocumentWindowMounted(document, targetWindow, previousHwnd, hwnd);
+                word.ActivateIfNeeded(document);
+                object activeTarget = DocumentWindow(document);
+                if (activeTarget != null)
                 {
-                    // A newly opened document was hidden by Documents.Open / Documents.Add, not by Display.
-                    windows.TrackHiddenTarget(targetWindow);
-                    if (currentPlacement != null) currentPlacement.Apply(hwnd, false);
+                    var activeHwnd = 0;
+                    try { activeHwnd = (int)((dynamic)activeTarget).Hwnd; }
+                    catch (COMException) { }
+                    if (activeHwnd != 0 && activeHwnd != hwnd)
+                    {
+                        WordDocuments.Release(targetWindow);
+                        targetWindow = activeTarget;
+                        activeTarget = null;
+                        hwnd = activeHwnd;
+                        windows.DisableTransitionsPendingSwitch(previousHwnd, hwnd);
+                        if (hwnd != previousHwnd)
+                            windows.CloakPendingSwitch(hwnd);
+                        EnsureDocumentWindowMounted(document, targetWindow, previousHwnd, hwnd);
+                    }
+                    WordDocuments.Release(activeTarget);
                 }
                 if (currentPlacement != null) currentPlacement.Apply(hwnd, true);
-                windows.Reveal(targetWindow);
-                word.ActivateIfNeeded(document);
-                if (currentPlacement != null) currentPlacement.Apply(hwnd, true);
+                tabTracker.RecordOpened(path);
                 Bind(folder, targetWindow, path, showSidebar);
                 ApplyHistory(targetWindow);
                 UpdateWindows(true);
@@ -1202,6 +1246,43 @@ namespace WordGit
                 windows.UncloakAll();
                 windows.CompleteSwitchTransitions(previousHwnd, hwnd);
                 WordDocuments.Release(targetWindow);
+            }
+        }
+
+        private static bool HasMountedDocumentWindow(object document)
+        {
+            if (document == null) return false;
+            dynamic docWindows = null;
+            try
+            {
+                docWindows = ((dynamic)document).Windows;
+                return docWindows != null && (int)docWindows.Count > 0;
+            }
+            catch (Exception) { return true; }
+            finally { WordDocuments.Release((object)docWindows); }
+        }
+
+        private void EnsureDocumentWindowMounted(object document, object targetWindow, int previousHwnd, int hwnd)
+        {
+            if (targetWindow == null) return;
+            if (!(bool)((dynamic)targetWindow).Visible)
+            {
+                // A newly opened document was hidden by Documents.Open / Documents.Add, not by Display.
+                // Reveal it through Word's COM Window.Visible = true FIRST (while DWM-cloaked) so Word
+                // mounts its Ribbon, Status Bar, _WwB canvas, and Document.Windows entry; calling Win32
+                // SetWindowPlacement(SW_SHOW*) beforehand flips WS_VISIBLE behind Word's back and causes
+                // Word to short-circuit Window.Visible = true, leaving a frozen blank 'Word' shell.
+                windows.TrackHiddenTarget(targetWindow);
+                windows.Reveal(targetWindow);
+                if (hwnd != 0 && hwnd != previousHwnd)
+                    windows.CloakPendingSwitch(hwnd);
+            }
+            if (document != null && Marshal.IsComObject(document) && !HasMountedDocumentWindow(document))
+            {
+                WorkspaceWindows.ResetNativeVisibilityForComMount(hwnd);
+                ((dynamic)targetWindow).Visible = true;
+                if (hwnd != 0 && hwnd != previousHwnd)
+                    windows.CloakPendingSwitch(hwnd);
             }
         }
 

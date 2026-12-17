@@ -330,6 +330,38 @@ async function run() {
     dockCtx.WordGit.togglePane();
     assert.equal(recreatedHp.Visible, true, "togglePane reopens hidden History pane");
 
+    // Settings option label & wheel guard: no OfficeTab suffix, and wheel over <select>/<input type=number> scrolls container
+    wg.setLanguage("en");
+    assert.equal(wg.T("settings.tabsTop"), "Top horizontal bar");
+    wg.setLanguage("zh-CN");
+    assert.equal(wg.T("settings.tabsTop"), "窗口顶部横排");
+    const scroller = {
+        tagName: "DIV",
+        style: {overflowY: "auto"},
+        scrollHeight: 600,
+        clientHeight: 240,
+        scrollWidth: 300,
+        clientWidth: 300,
+        scrollTop: 0,
+        scrollLeft: 0,
+        parentElement: {tagName: "HTML"}
+    };
+    for (const ctrl of [
+        {tagName: "SELECT", parentElement: scroller},
+        {tagName: "INPUT", type: "number", parentElement: scroller}
+    ]) {
+        let prevented = false;
+        dockCtx.WordGit.handleOptionWheel({
+            target: ctrl,
+            deltaMode: 0,
+            deltaY: 48,
+            deltaX: 0,
+            preventDefault: () => { prevented = true; }
+        });
+        assert.equal(prevented, true, "Wheel on option control must call preventDefault()");
+    }
+    assert.equal(scroller.scrollTop, 96, "Wheel over option controls forwards vertical delta to scroll container");
+
     console.log("PASS: WPS stable/Beta ordering, kernel Beta setting and its migration, downloads, later and ignore choices, higher releases and manual checks");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -322,6 +322,17 @@ namespace WordGit
         private static extern bool IsIconic(IntPtr handle);
 
         [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr handle, int command);
+
+        internal static void ResetNativeVisibilityForComMount(int handle)
+        {
+            if (handle == 0) return;
+            var ptr = new IntPtr(handle);
+            if (IsWindow(ptr) && IsWindowVisible(ptr))
+                ShowWindow(ptr, 0);
+        }
+
+        [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
 
         [DllImport("dwmapi.dll")]
@@ -353,6 +364,7 @@ namespace WordGit
         internal void Display(object application, int active)
         {
             hidden.RemoveWhere(handle => !IsWindow(new IntPtr(handle)));
+            var activeReady = false;
             // Pass 1: reveal the active destination window (and any non-document helper windows) FIRST
             // so Word never drops to zero visible windows on screen during a switch.
             Visit(application, window =>
@@ -363,6 +375,7 @@ namespace WordGit
                 {
                     if (!(bool)editor.Visible) editor.Visible = true;
                     hidden.Remove(handle);
+                    activeReady = (bool)editor.Visible && IsDocumentWindow(window);
                 }
                 else if (!IsDocumentWindow(window))
                 {
@@ -374,7 +387,7 @@ namespace WordGit
             // has not yet been mapped onto the screen (e.g., while Word and add-ins are still inside
             // Documents.Open), which would otherwise expose the bare desktop ("crash-and-reopen" flash).
             var activePtr = new IntPtr(active);
-            if (active == 0 || !IsWindow(activePtr) || !IsWindowVisible(activePtr)) return;
+            if (!activeReady || active == 0 || !IsWindow(activePtr) || !IsWindowVisible(activePtr)) return;
 
             var newlyHidden = new List<int>();
             Visit(application, window =>
@@ -448,7 +461,9 @@ namespace WordGit
                 document = ((dynamic)window).Document;
                 if (document == null) return false;
                 var path = (string)((dynamic)document).FullName;
-                return !String.IsNullOrEmpty(path);
+                if (!String.IsNullOrEmpty(path)) return true;
+                var name = (string)((dynamic)document).Name;
+                return !String.IsNullOrEmpty(name);
             }
             catch (COMException) { return false; }
             finally { WordDocuments.Release(document); }
