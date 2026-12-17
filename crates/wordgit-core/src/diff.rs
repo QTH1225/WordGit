@@ -17,6 +17,8 @@ const MAX_AUX_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_FLAT_OPC_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DIFF_TEXT_CHARS: usize = 4800;
 const MAX_PARAGRAPH_SNIPPET_CHARS: usize = 240;
+const MAX_UI_DIFF_BLOCKS: usize = 240;
+const MAX_BLOCK_PARAGRAPH_CHARS: usize = 1200;
 const MAX_SECTIONS_REPORTED: usize = 6;
 const MAX_SECTION_STATS: usize = 12;
 const MAX_COMMENTS_REPORTED: usize = 20;
@@ -66,6 +68,35 @@ pub struct SectionChange {
     pub modified: usize,
 }
 
+/// One inline text run inside a [`DiffBlock`]: unchanged (`"eq"`), deleted (`"del"`) or inserted (`"ins"`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffSpan {
+    pub op: &'static str,
+    pub text: String,
+}
+
+/// One visual change entry for the rich diff summary viewer in Word and WPS.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffBlock {
+    /// `"modified"`, `"added"`, `"removed"`, `"commentAdded"`, `"commentResolved"`, `"commentRemoved"`, or `"note"`.
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    pub spans: Vec<DiffSpan>,
+}
+
+impl DiffBlock {
+    fn single(kind: &'static str, section: Option<String>, op: &'static str, text: String) -> Self {
+        Self { kind, section, spans: vec![DiffSpan { op, text }] }
+    }
+
+    fn note(text: String) -> Self {
+        Self::single("note", None, "eq", text)
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffSummary {
@@ -87,6 +118,9 @@ pub struct DiffSummary {
     pub comments_added: Vec<CommentChange>,
     pub comments_removed: Vec<CommentChange>,
     pub comments_resolved: Vec<CommentChange>,
+    /// Rich inline-diff blocks for colorized viewing and live search (at most [`MAX_UI_DIFF_BLOCKS`]).
+    pub blocks: Vec<DiffBlock>,
+    pub omitted_blocks: usize,
     pub diff_text: String,
     pub suggested_subject: String,
     pub suggested_body: String,
@@ -95,6 +129,7 @@ pub struct DiffSummary {
 impl DiffSummary {
     /// Fast-path result when the working file checksum matches `HEAD`.
     pub fn unchanged_from_head() -> Self {
+        let msg = t!("diff.unchanged");
         Self {
             has_head: true,
             unchanged: true,
@@ -113,7 +148,9 @@ impl DiffSummary {
             comments_added: Vec::new(),
             comments_removed: Vec::new(),
             comments_resolved: Vec::new(),
-            diff_text: t!("diff.unchanged"),
+            blocks: vec![DiffBlock::note(msg.clone())],
+            omitted_blocks: 0,
+            diff_text: msg,
             suggested_subject: String::new(),
             suggested_body: String::new(),
         }
@@ -947,6 +984,8 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         )
     };
 
+    let (blocks, omitted_blocks) = build_diff_blocks(&hunks, &comment_changes, &stats_line, format_only);
+
     DiffSummary {
         has_head: true,
         unchanged: false,
@@ -965,6 +1004,8 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         comments_added: comment_changes.added,
         comments_removed: comment_changes.removed,
         comments_resolved: comment_changes.resolved,
+        blocks,
+        omitted_blocks,
         diff_text,
         suggested_subject,
         suggested_body,
@@ -1112,6 +1153,8 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         body_parts.push(t!("diff.overview", counts = counts.join(&list_separator)));
     }
 
+    let (blocks, omitted_blocks) = build_initial_blocks(doc);
+
     DiffSummary {
         has_head: false,
         unchanged: false,
@@ -1130,6 +1173,8 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         comments_added: doc.comments.iter().take(MAX_COMMENTS_REPORTED).map(comment_change).collect(),
         comments_removed: Vec::new(),
         comments_resolved: Vec::new(),
+        blocks,
+        omitted_blocks,
         diff_text: diff_text.trim_end().to_string(),
         suggested_subject,
         suggested_body: body_parts.join("\n"),
@@ -1362,9 +1407,354 @@ fn build_local_suggestion(
     (truncate_chars(&subject, 52), body.join("\n"))
 }
 
+// ---- Rich inline-diff blocks for UI rendering & search ---------------------------------------
+
+fn build_initial_blocks(doc: &DocContent) -> (Vec<DiffBlock>, usize) {
+    let sections = assign_sections(&doc.paragraphs);
+    let mut blocks = Vec::new();
+    for (idx, para) in doc.paragraphs.iter().enumerate() {
+        if para.heading {
+            let next_is_body = doc.paragraphs.get(idx + 1).is_some_and(|next| !next.heading);
+            if next_is_body {
+                continue;
+            }
+        }
+        blocks.push(DiffBlock::single(
+            "added",
+            sections[idx].clone(),
+            "ins",
+            truncate_chars(&para.text, MAX_BLOCK_PARAGRAPH_CHARS),
+        ));
+    }
+    if !doc.comments.is_empty() {
+        let comment_sec = Some(t!("diff.commentsHeading"));
+        let anonymous = t!("diff.anonymous");
+        for c in &doc.comments {
+            let author = if c.author.is_empty() { anonymous.as_str() } else { c.author.as_str() };
+            let text = format!("{author}：{}", truncate_chars(&c.text, MAX_COMMENT_SNIPPET_CHARS));
+            blocks.push(DiffBlock::single("commentAdded", comment_sec.clone(), "ins", text));
+        }
+    }
+    if blocks.is_empty() {
+        blocks.push(DiffBlock::note(t!("diff.glanceInitialBlank")));
+    }
+    let omitted = blocks.len().saturating_sub(MAX_UI_DIFF_BLOCKS);
+    blocks.truncate(MAX_UI_DIFF_BLOCKS);
+    (blocks, omitted)
+}
+
+fn build_diff_blocks(
+    hunks: &[(Option<String>, Vec<&str>, Vec<&str>)],
+    comments: &CommentChanges,
+    stats_line: &str,
+    format_only: bool,
+) -> (Vec<DiffBlock>, usize) {
+    if format_only {
+        return (vec![DiffBlock::note(t!("diff.formatOnly"))], 0);
+    }
+    let mut blocks = Vec::new();
+    for (section, dels, ins) in hunks {
+        pair_hunk_into_blocks(section, dels, ins, &mut blocks);
+    }
+    if !comments.is_empty() {
+        let comment_sec = Some(t!("diff.commentsHeading"));
+        let anonymous = t!("diff.anonymous");
+        for (kind, op, list) in [
+            ("commentAdded", "ins", &comments.added),
+            ("commentResolved", "eq", &comments.resolved),
+            ("commentRemoved", "del", &comments.removed),
+        ] {
+            for c in list {
+                let author = if c.author.is_empty() { anonymous.as_str() } else { c.author.as_str() };
+                blocks.push(DiffBlock::single(kind, comment_sec.clone(), op, format!("{author}：{}", c.text)));
+            }
+        }
+    }
+    if blocks.is_empty() && !stats_line.is_empty() {
+        blocks.push(DiffBlock::note(stats_line.to_string()));
+    }
+    let omitted = blocks.len().saturating_sub(MAX_UI_DIFF_BLOCKS);
+    blocks.truncate(MAX_UI_DIFF_BLOCKS);
+    (blocks, omitted)
+}
+
+fn pair_hunk_into_blocks(
+    section: &Option<String>,
+    dels: &[&str],
+    ins: &[&str],
+    out: &mut Vec<DiffBlock>,
+) {
+    let m = dels.len();
+    let n = ins.len();
+    if m == 0 {
+        for &line in ins {
+            out.push(DiffBlock::single("added", section.clone(), "ins", truncate_chars(line, MAX_BLOCK_PARAGRAPH_CHARS)));
+        }
+        return;
+    }
+    if n == 0 {
+        for &line in dels {
+            out.push(DiffBlock::single("removed", section.clone(), "del", truncate_chars(line, MAX_BLOCK_PARAGRAPH_CHARS)));
+        }
+        return;
+    }
+    if m == 1 && n == 1 {
+        out.push(DiffBlock {
+            kind: "modified",
+            section: section.clone(),
+            spans: inline_diff_spans(dels[0], ins[0]),
+        });
+        return;
+    }
+
+    // Order-preserving similarity alignment within multi-paragraph hunks so consecutive modified
+    // paragraphs pair 1-to-1 even when a brand-new paragraph was inserted or deleted nearby.
+    if m.saturating_mul(n) <= 64 {
+        let mut sims = vec![0.0f32; m * n];
+        for i in 0..m {
+            for j in 0..n {
+                sims[i * n + j] = paragraph_similarity(dels[i], ins[j]);
+            }
+        }
+        let stride = n + 1;
+        let mut dp = vec![0.0f32; (m + 1) * stride];
+        for i in (0..m).rev() {
+            for j in (0..n).rev() {
+                let mut best = dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)]);
+                let s = sims[i * n + j];
+                if s >= 0.30 {
+                    best = best.max(s + dp[(i + 1) * stride + (j + 1)]);
+                }
+                dp[i * stride + j] = best;
+            }
+        }
+        let mut i = 0usize;
+        let mut j = 0usize;
+        while i < m && j < n {
+            let s = sims[i * n + j];
+            if s >= 0.30 && (s + dp[(i + 1) * stride + (j + 1)] + 1e-5 >= dp[i * stride + j]) {
+                out.push(DiffBlock {
+                    kind: "modified",
+                    section: section.clone(),
+                    spans: inline_diff_spans(dels[i], ins[j]),
+                });
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
+                out.push(DiffBlock::single("removed", section.clone(), "del", truncate_chars(dels[i], MAX_BLOCK_PARAGRAPH_CHARS)));
+                i += 1;
+            } else {
+                out.push(DiffBlock::single("added", section.clone(), "ins", truncate_chars(ins[j], MAX_BLOCK_PARAGRAPH_CHARS)));
+                j += 1;
+            }
+        }
+        while i < m {
+            out.push(DiffBlock::single("removed", section.clone(), "del", truncate_chars(dels[i], MAX_BLOCK_PARAGRAPH_CHARS)));
+            i += 1;
+        }
+        while j < n {
+            out.push(DiffBlock::single("added", section.clone(), "ins", truncate_chars(ins[j], MAX_BLOCK_PARAGRAPH_CHARS)));
+            j += 1;
+        }
+        return;
+    }
+
+    // Large hunk fallback: pair positionally up to min(m, n), then emit trailing additions/removals.
+    let paired = m.min(n);
+    for k in 0..paired {
+        out.push(DiffBlock {
+            kind: "modified",
+            section: section.clone(),
+            spans: inline_diff_spans(dels[k], ins[k]),
+        });
+    }
+    for &line in &dels[paired..] {
+        out.push(DiffBlock::single("removed", section.clone(), "del", truncate_chars(line, MAX_BLOCK_PARAGRAPH_CHARS)));
+    }
+    for &line in &ins[paired..] {
+        out.push(DiffBlock::single("added", section.clone(), "ins", truncate_chars(line, MAX_BLOCK_PARAGRAPH_CHARS)));
+    }
+}
+
+fn paragraph_similarity(old_text: &str, new_text: &str) -> f32 {
+    let old_trunc = truncate_chars(old_text, 400);
+    let new_trunc = truncate_chars(new_text, 400);
+    let old_chars: Vec<char> = old_trunc.chars().collect();
+    let new_chars: Vec<char> = new_trunc.chars().collect();
+    let total = old_chars.len() + new_chars.len();
+    if total == 0 {
+        return 1.0;
+    }
+    let ops = diff_lines(&old_chars, &new_chars);
+    let equal = ops.iter().filter(|op| matches!(op, DiffOp::Equal(_, _))).count();
+    (2.0 * equal as f32) / (total as f32)
+}
+
+/// Computes inline character-level `eq` / `del` / `ins` spans so shared text is written only once.
+/// Falls back to a clean `[del(old), ins(new)]` replacement pair when the two paragraphs share
+/// less than 30% of their characters.
+pub fn inline_diff_spans(old_text: &str, new_text: &str) -> Vec<DiffSpan> {
+    let old_trunc = truncate_chars(old_text, MAX_BLOCK_PARAGRAPH_CHARS);
+    let new_trunc = truncate_chars(new_text, MAX_BLOCK_PARAGRAPH_CHARS);
+    if old_trunc == new_trunc {
+        return vec![DiffSpan { op: "eq", text: new_trunc }];
+    }
+    let old_chars: Vec<char> = old_trunc.chars().collect();
+    let new_chars: Vec<char> = new_trunc.chars().collect();
+    let total = old_chars.len() + new_chars.len();
+    let ops = diff_lines(&old_chars, &new_chars);
+
+    let mut raw: Vec<DiffSpan> = Vec::new();
+    let mut equal_chars = 0usize;
+    let mut idx = 0usize;
+    while idx < ops.len() {
+        if let DiffOp::Equal(oi, _) = ops[idx] {
+            let mut eq = String::new();
+            eq.push(old_chars[oi]);
+            equal_chars += 1;
+            idx += 1;
+            while idx < ops.len() {
+                if let DiffOp::Equal(next_oi, _) = ops[idx] {
+                    eq.push(old_chars[next_oi]);
+                    equal_chars += 1;
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            raw.push(DiffSpan { op: "eq", text: eq });
+        } else {
+            let mut del = String::new();
+            let mut ins = String::new();
+            while idx < ops.len() && !matches!(ops[idx], DiffOp::Equal(_, _)) {
+                match ops[idx] {
+                    DiffOp::Delete(oi) => del.push(old_chars[oi]),
+                    DiffOp::Insert(ni) => ins.push(new_chars[ni]),
+                    DiffOp::Equal(_, _) => unreachable!(),
+                }
+                idx += 1;
+            }
+            if !del.is_empty() {
+                raw.push(DiffSpan { op: "del", text: del });
+            }
+            if !ins.is_empty() {
+                raw.push(DiffSpan { op: "ins", text: ins });
+            }
+        }
+    }
+
+    let sim = if total == 0 { 1.0 } else { (2.0 * equal_chars as f32) / (total as f32) };
+    if sim < 0.30 && !(equal_chars >= 2 && total <= 14) {
+        let mut fallback = Vec::new();
+        if !old_trunc.is_empty() {
+            fallback.push(DiffSpan { op: "del", text: old_trunc });
+        }
+        if !new_trunc.is_empty() {
+            fallback.push(DiffSpan { op: "ins", text: new_trunc });
+        }
+        return fallback;
+    }
+
+    coalesce_tiny_equal_islands(raw, &old_trunc, &new_trunc)
+}
+
+fn coalesce_tiny_equal_islands(mut spans: Vec<DiffSpan>, old_full: &str, new_full: &str) -> Vec<DiffSpan> {
+    loop {
+        let mut absorb_index: Option<usize> = None;
+        for i in 1..spans.len().saturating_sub(1) {
+            if spans[i].op != "eq" {
+                continue;
+            }
+            let eq_chars: Vec<char> = spans[i].text.chars().collect();
+            let len = eq_chars.len();
+            let ascii_alnum = eq_chars.iter().all(|c| c.is_ascii_alphanumeric());
+            if len > 2 || (len == 2 && !ascii_alnum) {
+                continue;
+            }
+            // Inspect contiguous edit runs immediately before and after this tiny equal island.
+            let mut l = i;
+            let mut left_del = 0usize;
+            let mut left_ins = 0usize;
+            while l > 0 && spans[l - 1].op != "eq" {
+                l -= 1;
+                if spans[l].op == "del" {
+                    left_del += spans[l].text.chars().count();
+                } else {
+                    left_ins += spans[l].text.chars().count();
+                }
+            }
+            let mut r = i + 1;
+            let mut right_del = 0usize;
+            let mut right_ins = 0usize;
+            while r < spans.len() && spans[r].op != "eq" {
+                if spans[r].op == "del" {
+                    right_del += spans[r].text.chars().count();
+                } else {
+                    right_ins += spans[r].text.chars().count();
+                }
+                r += 1;
+            }
+            let left_edits = left_del + left_ins;
+            let right_edits = right_del + right_ins;
+            if left_edits == 0 || right_edits == 0 {
+                continue;
+            }
+            let both_replacements = left_del > 0 && left_ins > 0 && right_del > 0 && right_ins > 0;
+            if ascii_alnum || (len == 1 && both_replacements && left_edits + right_edits >= 4) {
+                absorb_index = Some(i);
+                break;
+            }
+        }
+
+        let Some(idx) = absorb_index else {
+            break;
+        };
+        let mut l = idx;
+        while l > 0 && spans[l - 1].op != "eq" {
+            l -= 1;
+        }
+        let mut r = idx + 1;
+        while r < spans.len() && spans[r].op != "eq" {
+            r += 1;
+        }
+        let mut del_merged = String::new();
+        let mut ins_merged = String::new();
+        for item in &spans[l..r] {
+            match item.op {
+                "del" => del_merged.push_str(&item.text),
+                "ins" => ins_merged.push_str(&item.text),
+                _ => {
+                    del_merged.push_str(&item.text);
+                    ins_merged.push_str(&item.text);
+                }
+            }
+        }
+        let mut replacement = Vec::new();
+        if !del_merged.is_empty() {
+            replacement.push(DiffSpan { op: "del", text: del_merged });
+        }
+        if !ins_merged.is_empty() {
+            replacement.push(DiffSpan { op: "ins", text: ins_merged });
+        }
+        spans.splice(l..r, replacement);
+    }
+
+    if spans.iter().all(|s| s.op != "eq") {
+        let mut fallback = Vec::new();
+        if !old_full.is_empty() {
+            fallback.push(DiffSpan { op: "del", text: old_full.to_string() });
+        }
+        if !new_full.is_empty() {
+            fallback.push(DiffSpan { op: "ins", text: new_full.to_string() });
+        }
+        return fallback;
+    }
+    spans
+}
+
 // ---- Bounded LCS / anchor diff ---------------------------------------------------------------
 
-fn diff_lines(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
+fn diff_lines<T: Eq + std::hash::Hash + Copy>(old: &[T], new: &[T]) -> Vec<DiffOp> {
     let mut prefix = 0usize;
     while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
         prefix += 1;
@@ -1392,7 +1782,7 @@ fn diff_lines(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
     ops
 }
 
-fn diff_middle(old: &[&str], new: &[&str], old_offset: usize, new_offset: usize, out: &mut Vec<DiffOp>) {
+fn diff_middle<T: Eq + std::hash::Hash + Copy>(old: &[T], new: &[T], old_offset: usize, new_offset: usize, out: &mut Vec<DiffOp>) {
     if old.is_empty() {
         for j in 0..new.len() {
             out.push(DiffOp::Insert(new_offset + j));
@@ -1410,7 +1800,7 @@ fn diff_middle(old: &[&str], new: &[&str], old_offset: usize, new_offset: usize,
         return;
     }
 
-    // Large rewrite fallback: anchor on unique matching lines (patience-style), then diff gaps.
+    // Large rewrite fallback: anchor on unique matching items (patience-style), then diff gaps.
     let anchors = unique_lcs_anchors(old, new);
     if anchors.is_empty() {
         for i in 0..old.len() {
@@ -1454,7 +1844,7 @@ fn diff_middle(old: &[&str], new: &[&str], old_offset: usize, new_offset: usize,
     }
 }
 
-fn lcs_diff(old: &[&str], new: &[&str], old_offset: usize, new_offset: usize, out: &mut Vec<DiffOp>) {
+fn lcs_diff<T: Eq>(old: &[T], new: &[T], old_offset: usize, new_offset: usize, out: &mut Vec<DiffOp>) {
     let m = old.len();
     let n = new.len();
     let stride = n + 1;
@@ -1493,19 +1883,19 @@ fn lcs_diff(old: &[&str], new: &[&str], old_offset: usize, new_offset: usize, ou
     }
 }
 
-fn unique_lcs_anchors(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
-    let mut old_pos: HashMap<&str, Option<usize>> = HashMap::new();
-    for (i, &line) in old.iter().enumerate() {
-        old_pos.entry(line).and_modify(|slot| *slot = None).or_insert(Some(i));
+fn unique_lcs_anchors<T: Eq + std::hash::Hash + Copy>(old: &[T], new: &[T]) -> Vec<(usize, usize)> {
+    let mut old_pos: HashMap<T, Option<usize>> = HashMap::new();
+    for (i, &item) in old.iter().enumerate() {
+        old_pos.entry(item).and_modify(|slot| *slot = None).or_insert(Some(i));
     }
-    let mut new_pos: HashMap<&str, Option<usize>> = HashMap::new();
-    for (j, &line) in new.iter().enumerate() {
-        new_pos.entry(line).and_modify(|slot| *slot = None).or_insert(Some(j));
+    let mut new_pos: HashMap<T, Option<usize>> = HashMap::new();
+    for (j, &item) in new.iter().enumerate() {
+        new_pos.entry(item).and_modify(|slot| *slot = None).or_insert(Some(j));
     }
     let mut pairs: Vec<(usize, usize)> = Vec::new();
-    for (i, &line) in old.iter().enumerate() {
-        if matches!(old_pos.get(line), Some(Some(oi)) if *oi == i) {
-            if let Some(Some(j)) = new_pos.get(line) {
+    for (i, &item) in old.iter().enumerate() {
+        if matches!(old_pos.get(&item), Some(Some(oi)) if *oi == i) {
+            if let Some(Some(j)) = new_pos.get(&item) {
                 pairs.push((i, *j));
             }
         }
@@ -1760,5 +2150,52 @@ mod tests {
         assert!(!summary.format_only);
         assert_eq!(summary.comments_delta, 0);
         assert_eq!(summary.suggested_subject, "处理批注（新增 1 条，删除 1 条）");
+    }
+
+    #[test]
+    fn inline_diff_writes_shared_text_once_and_pairs_multi_paragraph_hunks() {
+        let spans = inline_diff_spans(
+            "（3）2026年11月在成都召开的第二十三次中国岩石力学与工程学术年会（CHINA ROCK 2026）上，顾问专家委员会主任委员陈祖煜院士担任大会顾问委员会委员。",
+            "（3）2026年11月在成都召开的第二十三次中国岩石力学与工程学术年会（CHIN222A ROCK 2026）上，顾问专家委员会主任委员222陈祖煜院士担任大会顾问委员会委员。",
+        );
+        assert_eq!(
+            spans,
+            vec![
+                DiffSpan { op: "eq", text: "（3）2026年11月在成都召开的第二十三次中国岩石力学与工程学术年会（CHIN".into() },
+                DiffSpan { op: "ins", text: "222".into() },
+                DiffSpan { op: "eq", text: "A ROCK 2026）上，顾问专家委员会主任委员".into() },
+                DiffSpan { op: "ins", text: "222".into() },
+                DiffSpan { op: "eq", text: "陈祖煜院士担任大会顾问委员会委员。".into() },
+            ]
+        );
+
+        let v1 = build_docx(
+            r#"<w:document><w:body>
+                <w:p><w:r><w:t>2026年9月，顾问专家杨卫院士主编的教材荣获第二届全国教材建设奖（高等教育类），并在全国教材工作会议上作为获奖代表发言。</w:t></w:r></w:p>
+                <w:p><w:r><w:t>链接：https://www.jfdaily.com/sgh/detail?id=4054894</w:t></w:r></w:p>
+            </w:body></w:document>"#,
+            None,
+            None,
+            &[],
+        );
+        let v2 = build_docx(
+            r#"<w:document><w:body>
+                <w:p><w:r><w:t>2026年9月，顾问专家杨卫院士主编的教材荣获第二届全国教材建设奖（高等教育类22），并在全国教材工作会议上作为获奖代表发言。</w:t></w:r></w:p>
+                <w:p><w:r><w:t>链接：https://www.jfdaily.com/sgh/det22ail?id=4054894</w:t></w:r></w:p>
+            </w:body></w:document>"#,
+            None,
+            None,
+            &[],
+        );
+        let summary = summarize(
+            Some(&extract_from_bytes(&v1).unwrap()),
+            &extract_from_bytes(&v2).unwrap(),
+            false,
+        );
+        assert_eq!(summary.blocks.len(), 2);
+        assert_eq!(summary.blocks[0].kind, "modified");
+        assert!(summary.blocks[0].spans.iter().any(|s| s.op == "ins" && s.text == "22"));
+        assert_eq!(summary.blocks[1].kind, "modified");
+        assert!(summary.blocks[1].spans.iter().any(|s| s.op == "ins" && s.text == "22"));
     }
 }

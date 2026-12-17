@@ -1270,6 +1270,253 @@
         });
     };
 
+    // ---- rich inline-colored diff viewer (summary.html & ask.html) ---------------------------
+
+    function badgeKeyForDiffKind(kind) {
+        if (kind === "modified") return "summary.badgeModified";
+        if (kind === "added") return "summary.badgeAdded";
+        if (kind === "removed") return "summary.badgeRemoved";
+        if (kind === "commentAdded") return "summary.badgeCommentAdded";
+        if (kind === "commentResolved") return "summary.badgeCommentResolved";
+        if (kind === "commentRemoved") return "summary.badgeCommentRemoved";
+        return "";
+    }
+
+    function markSubstringHits(haystack, needle, indexMap, hits) {
+        if (!haystack || !needle) return;
+        var lowerHay = haystack.toLowerCase(), lowerNeedle = needle.toLowerCase();
+        var pos = 0, step = Math.max(1, lowerNeedle.length);
+        while (pos <= lowerHay.length - lowerNeedle.length) {
+            var found = lowerHay.indexOf(lowerNeedle, pos);
+            if (found < 0) break;
+            for (var k = 0; k < lowerNeedle.length; k++) {
+                hits[indexMap ? indexMap[found + k] : (found + k)] = true;
+            }
+            pos = found + step;
+        }
+    }
+
+    function renderHighlightedText(text, query) {
+        if (!text) return "";
+        if (!query) return WG.escape(text);
+        var hits = new Array(text.length);
+        markSubstringHits(text, query, null, hits);
+        var out = "", i = 0;
+        while (i < text.length) {
+            var flag = !!hits[i], end = i + 1;
+            while (end < text.length && !!hits[end] === flag) end++;
+            var slice = WG.escape(text.substring(i, end));
+            out += flag ? '<mark class="diff-hit">' + slice + "</mark>" : slice;
+            i = end;
+        }
+        return out;
+    }
+
+    function renderDiffSpansHtml(spans, blockKind, query) {
+        spans = Array.isArray(spans) ? spans : [];
+        var total = 0;
+        spans.forEach(function (s) { if (s && s.text) total += s.text.length; });
+        if (!total) return "";
+
+        var hits = query ? new Array(total) : null;
+        if (query) {
+            var full = "", oldText = "", newText = "", oldMap = [], newMap = [], g = 0;
+            spans.forEach(function (s) {
+                if (!s || !s.text) return;
+                var op = s.op || "eq";
+                for (var c = 0; c < s.text.length; c++) {
+                    var ch = s.text.charAt(c);
+                    full += ch;
+                    if (op !== "ins") { oldText += ch; oldMap.push(g); }
+                    if (op !== "del") { newText += ch; newMap.push(g); }
+                    g++;
+                }
+            });
+            markSubstringHits(full, query, null, hits);
+            markSubstringHits(oldText, query, oldMap, hits);
+            markSubstringHits(newText, query, newMap, hits);
+        }
+
+        var html = "", cursor = 0;
+        spans.forEach(function (s) {
+            if (!s || !s.text) return;
+            var op = s.op || "eq", text = s.text, inner = "";
+            if (!hits) {
+                inner = WG.escape(text);
+            } else {
+                var i = 0;
+                while (i < text.length) {
+                    var flag = !!hits[cursor + i], end = i + 1;
+                    while (end < text.length && !!hits[cursor + end] === flag) end++;
+                    var chunk = WG.escape(text.substring(i, end));
+                    inner += flag ? '<mark class="diff-hit">' + chunk + "</mark>" : chunk;
+                    i = end;
+                }
+                cursor += text.length;
+            }
+            if (op === "del") {
+                html += blockKind === "modified"
+                    ? '<del class="diff-span-del">' + inner + "</del>"
+                    : '<span class="diff-line-del">' + inner + "</span>";
+            } else if (op === "ins" && blockKind === "modified") {
+                html += '<ins class="diff-span-ins">' + inner + "</ins>";
+            } else {
+                html += inner;
+            }
+        });
+        return html;
+    }
+
+    function diffBlockMatches(block, query, kind) {
+        if (!block) return false;
+        if (kind && kind !== "all") {
+            if (kind === "comment") {
+                if (String(block.kind || "").indexOf("comment") !== 0) return false;
+            } else if (block.kind !== kind) {
+                return false;
+            }
+        }
+        if (!query) return true;
+        var q = query.toLowerCase();
+        if (block.section && String(block.section).toLowerCase().indexOf(q) >= 0) return true;
+        var full = "", oldText = "", newText = "";
+        (block.spans || []).forEach(function (s) {
+            if (!s || !s.text) return;
+            full += s.text;
+            if (s.op !== "ins") oldText += s.text;
+            if (s.op !== "del") newText += s.text;
+        });
+        return full.toLowerCase().indexOf(q) >= 0 ||
+            oldText.toLowerCase().indexOf(q) >= 0 ||
+            newText.toLowerCase().indexOf(q) >= 0;
+    }
+
+    WG.mountDiffViewer = function (host, options) {
+        options = options || {};
+        var allBlocks = Array.isArray(options.blocks) && options.blocks.length
+            ? options.blocks
+            : [{ kind: "note", spans: [{ op: "eq", text: String(options.text || "") }] }];
+        var omitted = Number(options.omittedBlocks) || 0;
+        var rawPlainText = String(options.text || "");
+        var headingText = String(options.heading || "");
+
+        host.innerHTML =
+            '<div class="diff-toolbar">' +
+                '<div class="pane-search-box diff-search-box">' +
+                    '<input type="text" class="diff-search-input" placeholder="' + WG.escape(WG.T("summary.searchPlaceholder")) + '" aria-label="' + WG.escape(WG.T("summary.searchName")) + '">' +
+                    '<button type="button" class="pane-search-clear diff-search-clear" title="' + WG.escape(WG.T("pane.clearSearch")) + '" hidden>×</button>' +
+                "</div>" +
+                '<select class="diff-kind-select" aria-label="' + WG.escape(WG.T("summary.filterName")) + '">' +
+                    '<option value="all">' + WG.escape(WG.T("summary.filterAll")) + "</option>" +
+                    '<option value="modified">' + WG.escape(WG.T("summary.filterModified")) + "</option>" +
+                    '<option value="added">' + WG.escape(WG.T("summary.filterAdded")) + "</option>" +
+                    '<option value="removed">' + WG.escape(WG.T("summary.filterRemoved")) + "</option>" +
+                    '<option value="comment">' + WG.escape(WG.T("summary.filterComment")) + "</option>" +
+                "</select>" +
+            "</div>" +
+            '<div class="diff-blocks-scroll" role="region" aria-label="' + WG.escape(WG.T("summary.contentName")) + '"></div>';
+
+        var input = host.querySelector(".diff-search-input");
+        var clearBtn = host.querySelector(".diff-search-clear");
+        var select = host.querySelector(".diff-kind-select");
+        var list = host.querySelector(".diff-blocks-scroll");
+        if (options.compact) list.classList.add("compact");
+        var visibleBlocks = allBlocks.slice();
+
+        function countable(items) {
+            return items.filter(function (b) { return b && b.kind !== "note"; }).length;
+        }
+
+        function render() {
+            var query = (input.value || "").trim();
+            var kind = select.value || "all";
+            clearBtn.hidden = !input.value;
+            visibleBlocks = allBlocks.filter(function (b) { return diffBlockMatches(b, query, kind); });
+
+            if (!visibleBlocks.length) {
+                list.innerHTML = '<div class="diff-empty">' + WG.escape(WG.T("summary.noMatches")) + "</div>";
+            } else {
+                var html = "", lastSection = null;
+                visibleBlocks.forEach(function (b) {
+                    if (b.section && b.section !== lastSection) {
+                        lastSection = b.section;
+                        html += '<div class="diff-section-title">' + renderHighlightedText(b.section, query) + "</div>";
+                    }
+                    var kindClass = String(b.kind || "note").indexOf("comment") === 0 ? "comment" : (b.kind || "note");
+                    var badgeKey = badgeKeyForDiffKind(b.kind);
+                    var badgeHtml = badgeKey ? '<span class="diff-badge badge-' + kindClass + '">' + WG.escape(WG.T(badgeKey)) + "</span>" : "";
+                    html += '<div class="diff-card kind-' + kindClass + '">' + badgeHtml +
+                        '<span class="diff-card-body">' + renderDiffSpansHtml(b.spans, b.kind, query) + "</span></div>";
+                });
+                if (omitted > 0 && !query && kind === "all") {
+                    html += '<div class="diff-card kind-note"><span class="diff-card-body">' +
+                        WG.escape(WG.T("summary.omitted", omitted)) + "</span></div>";
+                }
+                list.innerHTML = html;
+            }
+            list.scrollTop = 0;
+
+            var total = countable(allBlocks);
+            var matched = countable(visibleBlocks);
+            var filtered = !!(query || kind !== "all");
+            var statusText = total === 0 ? "" : (filtered ? WG.T("summary.matchCount", matched, total) : WG.T("summary.totalCount", total));
+            if (options.onStatus) options.onStatus(statusText, filtered);
+        }
+
+        input.oninput = render;
+        select.onchange = render;
+        clearBtn.onclick = function () {
+            input.value = "";
+            input.focus();
+            render();
+        };
+        input.onkeydown = function (e) {
+            if (e.key === "Escape" && (input.value || select.value !== "all")) {
+                e.preventDefault();
+                e.stopPropagation();
+                input.value = "";
+                select.value = "all";
+                render();
+            }
+        };
+
+        render();
+
+        return {
+            focusSearch: function () { input.focus(); input.select(); },
+            clearFilterIfActive: function () {
+                if (input.value || select.value !== "all") {
+                    input.value = "";
+                    select.value = "all";
+                    render();
+                    return true;
+                }
+                return false;
+            },
+            getCopyText: function () {
+                var query = (input.value || "").trim(), kind = select.value || "all";
+                if (!query && kind === "all" && rawPlainText) return rawPlainText;
+                var lines = [], lastSec = null;
+                if (headingText) lines.push(headingText);
+                visibleBlocks.forEach(function (b) {
+                    if (b.section && b.section !== lastSec) {
+                        lines.push("", "## " + b.section);
+                        lastSec = b.section;
+                    }
+                    var row = "";
+                    (b.spans || []).forEach(function (s) {
+                        if (!s || !s.text) return;
+                        if (b.kind === "modified" && s.op === "del") row += "[-" + s.text + "]";
+                        else if (b.kind === "modified" && s.op === "ins") row += "[+" + s.text + "]";
+                        else row += s.text;
+                    });
+                    lines.push(row);
+                });
+                return lines.join("\n").trim();
+            }
+        };
+    };
+
     // Broadcast to task panes that history or the document changed.
     WG.touch = function () {
         try { WG.app().PluginStorage.setItem("wordgit.changed", String(Date.now())); } catch (e) { /* ignore */ }

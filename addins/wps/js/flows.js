@@ -172,24 +172,31 @@
         });
     };
 
-    // Shown in a dialog with 「复制摘要」, like Word's DiffSummaryDialog; the kernel's `view` holds
-    // the window title, heading, suggested-subject line and text.
+    // Shown in a dialog with inline colored diff cards, search and 「复制摘要」, matching Word's DiffSummaryDialog.
     WG.diffSummary = function (revision) {
         return WG.run(WG.T("action.summary"), async function () {
             var ctx = await currentStatus(false);
             if (revision) requireHead(ctx.status);
             var snapshot = revision ? null : await captureUnsavedSnapshot(ctx.doc);
-            var view;
+            var summary;
             try {
-                view = (await WG.call("version/diff-summary", {
+                summary = await WG.call("version/diff-summary", {
                     document: ctx.path,
                     revision: revision || null,
                     currentSnapshot: snapshot
-                })).view;
+                });
             } finally {
                 if (snapshot) WG.removeComparisonSnapshot(snapshot);
             }
-            await WG.dialog("summary", view.title, 640, 440, { title: view.heading, subtitle: view.subtitle, text: view.text });
+            var view = summary.view || {};
+            await WG.dialog("summary", view.title, 690, 510, {
+                title: view.heading,
+                subtitle: view.subtitle,
+                glance: view.glance,
+                text: view.text,
+                blocks: summary.blocks || [],
+                omittedBlocks: summary.omittedBlocks || 0
+            });
             return null;
         });
     };

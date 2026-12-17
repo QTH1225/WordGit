@@ -454,24 +454,103 @@ namespace WordGit
             var summary = new DiffSummary
             {
                 HasHead = true,
-                ModifiedParagraphs = 2,
+                ModifiedParagraphs = 3,
                 AddedParagraphs = 1,
-                ChangedSections = new[] { "2 实验方法" },
-                SuggestedSubject = "更新「2 实验方法」",
-                DiffText = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述",
+                RemovedParagraphs = 1,
+                ChangedSections = new[] { "（二）专委会成员承办或参加的重要学术活动情况", "2 实验方法" },
+                SuggestedSubject = "更新「2 实验方法」等 2 节",
+                Glance = "修改 3 段，新增 1 段，删除 1 段 · 涉及「（二）专委会成员承办或参加的重要学术活动情况」「2 实验方法」",
+                Blocks = new[]
+                {
+                    new DiffBlock
+                    {
+                        Kind = "modified",
+                        Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                        Spans = new[]
+                        {
+                            new DiffSpan { Op = "eq", Text = "（3）2026年11月在成都召开的第二十三次中国岩石力学与工程学术年会（CHIN" },
+                            new DiffSpan { Op = "ins", Text = "222" },
+                            new DiffSpan { Op = "eq", Text = "A ROCK 2026）上，顾问专家委员会主任委员" },
+                            new DiffSpan { Op = "ins", Text = "222" },
+                            new DiffSpan { Op = "eq", Text = "陈祖煜院士担任大会顾问委员会委员。" }
+                        }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "modified",
+                        Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                        Spans = new[]
+                        {
+                            new DiffSpan { Op = "eq", Text = "2026年9月，顾问专家杨卫院士主编的教材荣获第二届全国教材建设奖（高等教育类" },
+                            new DiffSpan { Op = "ins", Text = "22" },
+                            new DiffSpan { Op = "eq", Text = "），并在全国教材工作会议上作为获奖代表发言。" }
+                        }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "modified",
+                        Section = "2 实验方法",
+                        Spans = new[]
+                        {
+                            new DiffSpan { Op = "eq", Text = "采用" },
+                            new DiffSpan { Op = "del", Text = "标准" },
+                            new DiffSpan { Op = "ins", Text = "改进型复合" },
+                            new DiffSpan { Op = "eq", Text = "试件进行三轴压缩试验。" }
+                        }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "added",
+                        Section = "2 实验方法",
+                        Spans = new[] { new DiffSpan { Op = "ins", Text = "补充了恒温湿热养护 28 天的对照数据。" } }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "removed",
+                        Section = "2 实验方法",
+                        Spans = new[] { new DiffSpan { Op = "del", Text = "旧版临时备注段落已移除。" } }
+                    }
+                },
+                DiffText = "改动统计：修改 3 段，新增 1 段，删除 1 段",
                 Title = "WordGit · 变更摘要",
-                Heading = "论文.docx · 提交 1a2b3c4d",
-                Subtitle = "建议标题：更新「2 实验方法」",
-                Text = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述"
+                Heading = "论文.docx · 当前稿",
+                Subtitle = "建议标题：更新「2 实验方法」等 2 节",
+                Text = "改动统计：修改 3 段，新增 1 段，删除 1 段"
             };
             using (var diffDialog = new DiffSummaryDialog(summary))
             {
                 Render(diffDialog, Path.Combine(output, "diff-summary-dialog.png"));
                 VerifyNoOverlap(diffDialog);
-                if (diffDialog.Text != summary.Title || Named<Label>(diffDialog, "summaryHeading").Text != summary.Heading ||
-                    Named<Label>(diffDialog, "summarySubtitle").Text != summary.Subtitle ||
-                    Named<TextBox>(diffDialog, "summaryText").Text != summary.Text.Replace("\n", Environment.NewLine))
-                    throw new InvalidOperationException("Change summary dialog did not render the kernel view");
+                if (diffDialog.Text != summary.Title ||
+                    Named<Label>(diffDialog, "summaryHeading").Text != summary.Heading ||
+                    !Named<Label>(diffDialog, "summarySubtitle").Text.Contains(summary.Subtitle) ||
+                    diffDialog.VisibleBlockCount != 5 ||
+                    Named<Label>(diffDialog, "summaryMatchCount").Text != "共 5 处变更")
+                    throw new InvalidOperationException("Change summary dialog did not render inline diff blocks and count");
+
+                diffDialog.Show();
+                Application.DoEvents();
+                var searchBox = Named<TextBox>(diffDialog, "summarySearch");
+                var clearBtn = Named<Label>(diffDialog, "clearSummarySearch");
+                var kindBox = Named<ComboBox>(diffDialog, "summaryKindFilter");
+                searchBox.Text = "岩石力学";
+                Application.DoEvents();
+                if (!clearBtn.Visible || diffDialog.VisibleBlockCount != 1 ||
+                    Named<Label>(diffDialog, "summaryMatchCount").Text != "匹配 1 / 5 处")
+                    throw new InvalidOperationException("Searching diff summary did not filter blocks or update match count");
+                Render(diffDialog, Path.Combine(output, "diff-summary-dialog-search.png"));
+                VerifyNoOverlap(diffDialog);
+
+                clearBtn.Focus();
+                searchBox.Text = "";
+                kindBox.SelectedIndex = 2; // 仅新增
+                Application.DoEvents();
+                if (diffDialog.VisibleBlockCount != 1 || diffDialog.VisibleBlocks[0].Kind != "added")
+                    throw new InvalidOperationException("Kind filter did not isolate added blocks");
+                kindBox.SelectedIndex = 0;
+                Application.DoEvents();
+                if (diffDialog.VisibleBlockCount != 5)
+                    throw new InvalidOperationException("Resetting kind filter did not restore all diff blocks");
             }
         }
 
@@ -2957,6 +3036,60 @@ namespace WordGit
                     Render(dialog, Path.Combine(output, "about-dialog-dark.png"));
                     VerifyNoOverlap(dialog);
                     VerifyDarkSurface(dialog, "AboutDialog");
+                }
+
+                using (var dialog = new DiffSummaryDialog( new DiffSummary
+                {
+                    HasHead = true,
+                    Title = "WordGit · 变更摘要",
+                    Heading = "专委会年度报告.docx · 当前稿",
+                    Glance = "修改 3 段",
+                    Subtitle = "建议标题：更新正文（修改 3 段）",
+                    Text = "改动统计：修改 3 段",
+                    Blocks = new[]
+                    {
+                        new DiffBlock
+                        {
+                            Kind = "modified",
+                            Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                            Spans = new[]
+                            {
+                                new DiffSpan { Op = "eq", Text = "（3）2026年11月在成都召开的第二十三次中国岩石力学与工程学术年会（CHIN" },
+                                new DiffSpan { Op = "ins", Text = "222" },
+                                new DiffSpan { Op = "eq", Text = "A ROCK 2026）上，顾问专家委员会主任委员" },
+                                new DiffSpan { Op = "ins", Text = "222" },
+                                new DiffSpan { Op = "eq", Text = "陈祖煜院士担任大会顾问委员会委员。" }
+                            }
+                        },
+                        new DiffBlock
+                        {
+                            Kind = "modified",
+                            Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                            Spans = new[]
+                            {
+                                new DiffSpan { Op = "eq", Text = "2026年9月，顾问专家杨卫院士主编的教材荣获第二届全国教材建设奖（高等教育类" },
+                                new DiffSpan { Op = "ins", Text = "22" },
+                                new DiffSpan { Op = "eq", Text = "），并在全国教材工作会议上作为获奖代表发言。" }
+                            }
+                        },
+                        new DiffBlock
+                        {
+                            Kind = "modified",
+                            Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                            Spans = new[]
+                            {
+                                new DiffSpan { Op = "eq", Text = "链接：https://www.jfdaily.com/sgh/det" },
+                                new DiffSpan { Op = "del", Text = "old" },
+                                new DiffSpan { Op = "ins", Text = "22" },
+                                new DiffSpan { Op = "eq", Text = "ail?id=4054894" }
+                            }
+                        }
+                    }
+                }))
+                {
+                    Render(dialog, Path.Combine(output, "diff-summary-dialog-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "DiffSummaryDialog");
                 }
 
                 using (var dialog = new DataDirectoryDialog(@"F:\试验文档\WordGit 提交历史", true))

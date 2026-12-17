@@ -13,8 +13,9 @@
             <button id="diffToggle" type="button" class="small" disabled data-text="commit.diffDetails"></button>
         </div>
         <div id="diffPanel" class="diff-panel" style="display:none">
-            <textarea id="diffDetailText" readonly data-text-aria="summary.contentName"></textarea>
-            <div class="row end" style="margin-top:6px">
+            <div id="diffViewerHost"></div>
+            <div class="row" style="justify-content:space-between; margin-top:6px">
+                <span id="diffMatchCount" class="muted" style="font-size:12px"></span>
                 <button id="diffCopy" type="button" class="small" data-text="summary.copy"></button>
             </div>
         </div>
@@ -88,8 +89,10 @@
             var diffGlance = document.getElementById("diffGlance");
             var diffToggle = document.getElementById("diffToggle");
             var diffPanel = document.getElementById("diffPanel");
-            var diffDetailText = document.getElementById("diffDetailText");
+            var diffViewerHost = document.getElementById("diffViewerHost");
+            var diffMatchCount = document.getElementById("diffMatchCount");
             var diffCopy = document.getElementById("diffCopy");
+            var inlineViewer = null;
             var diffPromise = null;
             diffBar.style.display = "flex";
 
@@ -119,6 +122,19 @@
             function toggleDiffDetails() {
                 if (!cachedDiff) return;
                 var open = diffPanel.style.display === "none";
+                if (open && !inlineViewer) {
+                    inlineViewer = WordGit.mountDiffViewer(diffViewerHost, {
+                        compact: true,
+                        heading: (cachedDiff.view && cachedDiff.view.heading) || "",
+                        text: (cachedDiff.view && cachedDiff.view.text) || cachedDiff.diffText || "",
+                        blocks: cachedDiff.blocks || [],
+                        omittedBlocks: cachedDiff.omittedBlocks || 0,
+                        onStatus: function (statusText) {
+                            diffMatchCount.textContent = statusText;
+                            diffCopy.textContent = WordGit.T("summary.copy");
+                        }
+                    });
+                }
                 diffPanel.style.display = open ? "block" : "none";
                 diffToggle.textContent = WordGit.T(open ? "commit.diffHideDetails" : "commit.diffDetails");
                 if (open) diffCopy.textContent = WordGit.T("summary.copy");
@@ -127,18 +143,20 @@
             diffToggle.onclick = toggleDiffDetails;
             diffGlance.onclick = function () { if (cachedDiff) toggleDiffDetails(); };
             diffCopy.onclick = async function () {
-                var text = diffDetailText.value;
+                var text = inlineViewer ? inlineViewer.getCopyText() : ((cachedDiff && cachedDiff.view && cachedDiff.view.text) || "");
                 try {
                     if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
                     else {
-                        diffDetailText.select();
-                        if (!document.execCommand("copy")) throw new Error("copy");
+                        var tmp = document.createElement("textarea");
+                        tmp.value = text;
+                        document.body.appendChild(tmp);
+                        tmp.select();
+                        var ok = document.execCommand("copy");
+                        document.body.removeChild(tmp);
+                        if (!ok) throw new Error("copy");
                     }
                     diffCopy.textContent = WordGit.T("summary.copied");
-                } catch (e) {
-                    diffDetailText.focus();
-                    diffDetailText.select();
-                }
+                } catch (e) { /* clipboard blocked */ }
             };
 
             void loadDiffOnce().then(function (diff) {
@@ -146,7 +164,6 @@
                 diffGlance.textContent = diffGlance.title = glance;
                 diffGlance.classList.toggle("muted", !!diff.unchanged);
                 diffGlance.classList.add("clickable");
-                diffDetailText.value = (diff.view && diff.view.text) || diff.diffText || "";
                 diffToggle.disabled = false;
             }).catch(function (err) {
                 return WordGit.formatError(err).then(function (msg) {

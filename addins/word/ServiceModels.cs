@@ -774,6 +774,19 @@ namespace WordGit
         }
     }
 
+    internal sealed class DiffSpan
+    {
+        public string Op;
+        public string Text;
+    }
+
+    internal sealed class DiffBlock
+    {
+        public string Kind;
+        public string Section;
+        public DiffSpan[] Spans;
+    }
+
     internal sealed class DiffSummary
     {
         public bool HasHead, Unchanged, FormatOnly;
@@ -781,6 +794,8 @@ namespace WordGit
         public int MediaAdded, MediaRemoved, MediaModified;
         public int TablesDelta, CommentsDelta, EquationsDelta;
         public string[] ChangedSections;
+        public DiffBlock[] Blocks;
+        public int OmittedBlocks;
         public string DiffText, SuggestedSubject, SuggestedBody;
         // The kernel's `view`: window title, heading ("<文件> · 提交 <短号>"), the suggested-subject line, glance line and text.
         public string Title, Heading, Subtitle, Text, Glance;
@@ -789,6 +804,34 @@ namespace WordGit
         {
             if (value == null) throw new InvalidOperationException(UiText.ServiceNoSummary);
             var view = Json.Object(value, "view") ?? new Dictionary<string, object>();
+            var rawBlocks = Json.Array(value, "blocks");
+            var blocks = new DiffBlock[rawBlocks.Length];
+            for (var i = 0; i < rawBlocks.Length; i++)
+            {
+                var blockObj = rawBlocks[i] as Dictionary<string, object>;
+                if (blockObj == null)
+                {
+                    blocks[i] = new DiffBlock { Kind = "note", Spans = new DiffSpan[0] };
+                    continue;
+                }
+                var rawSpans = Json.Array(blockObj, "spans");
+                var spans = new DiffSpan[rawSpans.Length];
+                for (var j = 0; j < rawSpans.Length; j++)
+                {
+                    var spanObj = rawSpans[j] as Dictionary<string, object>;
+                    spans[j] = new DiffSpan
+                    {
+                        Op = Json.String(spanObj, "op") ?? "eq",
+                        Text = Json.String(spanObj, "text") ?? ""
+                    };
+                }
+                blocks[i] = new DiffBlock
+                {
+                    Kind = Json.String(blockObj, "kind") ?? "note",
+                    Section = Json.String(blockObj, "section"),
+                    Spans = spans
+                };
+            }
             return new DiffSummary
             {
                 Title = Json.String(view, "title") ?? "WordGit",
@@ -809,6 +852,8 @@ namespace WordGit
                 CommentsDelta = Json.Int(value, "commentsDelta"),
                 EquationsDelta = Json.Int(value, "equationsDelta"),
                 ChangedSections = Json.Strings(value, "changedSections"),
+                Blocks = blocks,
+                OmittedBlocks = Json.Int(value, "omittedBlocks"),
                 DiffText = Json.String(value, "diffText") ?? "",
                 SuggestedSubject = Json.String(value, "suggestedSubject") ?? "",
                 SuggestedBody = Json.String(value, "suggestedBody") ?? "",

@@ -6,45 +6,79 @@
     <script src="../js/strings.js"></script>
     <script src="../js/core.js"></script>
     <style>
-        #title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        #text { flex: 1; min-height: 0; resize: none; margin-top: 4px; }
+        #title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
+        .summary-subrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+        #subtitle { margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #viewerHost { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        .summary-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; }
+        .summary-footer .buttons { margin-top: 0; }
     </style>
 </head>
 <body class="dialog">
     <h3 id="title"></h3>
-    <p id="subtitle" class="hint"></p>
-    <textarea id="text" readonly data-text-aria="summary.contentName"></textarea>
-    <div class="buttons">
-        <button id="close" data-text="common.close"></button>
-        <button id="copy" class="primary" data-text="summary.copy"></button>
+    <div class="summary-subrow">
+        <p id="subtitle" class="hint"></p>
+        <div class="diff-legend" aria-hidden="true">
+            <span class="diff-span-del" data-text="summary.legendDelete"></span>
+            <span class="diff-span-ins" data-text="summary.legendInsert"></span>
+        </div>
+    </div>
+    <div id="viewerHost"></div>
+    <div class="summary-footer">
+        <span id="matchCount" class="muted" style="font-size:12px"></span>
+        <div class="buttons">
+            <button id="close" data-text="common.close"></button>
+            <button id="copy" class="primary" data-text="summary.copy"></button>
+        </div>
     </div>
     <script>
-        // Mirrors Word's DiffSummaryDialog: heading, suggested subject and the read-only summary.
+        // Mirrors Word's DiffSummaryDialog: heading, inline colored diff blocks, live search/filter and Copy Summary.
         WordGit.applyText();
         var data = WordGit.dialogData(), $ = function (id) { return document.getElementById(id); };
         $("title").textContent = $("title").title = data.title || "";
-        $("subtitle").textContent = data.subtitle || "";
-        $("text").value = data.text || "";
+        var subText = data.glance && data.subtitle ? (data.glance + "  ·  " + data.subtitle) : (data.subtitle || data.glance || "");
+        $("subtitle").textContent = $("subtitle").title = subText;
+        var viewer = WordGit.mountDiffViewer($("viewerHost"), {
+            heading: data.title || "",
+            text: data.text || "",
+            blocks: data.blocks || [],
+            omittedBlocks: data.omittedBlocks || 0,
+            onStatus: function (statusText) {
+                $("matchCount").textContent = statusText;
+                $("copy").textContent = WordGit.T("summary.copy");
+            }
+        });
         $("copy").onclick = async function () {
-            var text = $("text").value;
+            var text = viewer.getCopyText();
             try {
                 if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
                 else {
-                    $("text").select();
-                    if (!document.execCommand("copy")) throw new Error("copy");
+                    var tmp = document.createElement("textarea");
+                    tmp.value = text;
+                    document.body.appendChild(tmp);
+                    tmp.select();
+                    var ok = document.execCommand("copy");
+                    document.body.removeChild(tmp);
+                    if (!ok) throw new Error("copy");
                 }
                 $("copy").textContent = WordGit.T("summary.copied");
             } catch (e) {
-                $("text").focus();
-                $("text").select();
                 $("subtitle").textContent = WordGit.T("summary.copyFailed", WordGit.modKey);
             }
         };
         $("close").onclick = function () { WordGit.finishDialog(null); };
         document.addEventListener("keydown", function (e) {
-            if (e.key === "Escape") WordGit.finishDialog(null);
+            if ((e.ctrlKey || e.metaKey) && (e.key === "f" || e.key === "F")) {
+                e.preventDefault();
+                viewer.focusSearch();
+                return;
+            }
+            if (e.key === "Escape") {
+                if (viewer.clearFilterIfActive()) { e.preventDefault(); return; }
+                WordGit.finishDialog(null);
+            }
         });
-        $("close").focus();
+        viewer.focusSearch();
     </script>
 </body>
 </html>
