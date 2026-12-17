@@ -120,6 +120,7 @@
   "pane.empty": "提交版本后，历史会显示在这里。",
   "pane.count": "{0} 条提交 · 双击预览 · 右键更多",
   "pane.noCommitToCompare": "尚无提交版本可对比。",
+  "pane.workingSummaryTip": "{0} · 点击查看变更摘要",
 
   "workspace.title": "项目管理",
   "workspace.files": "项目文件",
@@ -277,6 +278,12 @@
   "commit.aiCleared": "已清除 AI 配置，将使用本地改动摘要。",
   "commit.generating": "生成中…",
   "commit.analyzing": "正在分析与上次提交的改动…",
+  "commit.diffBarName": "本次改动摘要",
+  "commit.diffLoading": "正在统计本次改动…",
+  "commit.diffPrefix": "本次改动：{0}",
+  "commit.diffDetails": "查看详情",
+  "commit.diffHideDetails": "收起详情",
+  "commit.diffUnavailable": "未能读取改动摘要：{0}",
 
   "ai.preset": "服务预设",
   "ai.baseUrl": "接口地址",

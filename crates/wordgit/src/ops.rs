@@ -1236,7 +1236,8 @@ impl Context {
         let opened = self.open(&request.document)?;
         let document_name = views::folder_name(&opened.history_path);
         let with_view = |summary: diff::DiffSummary, revision: Option<&str>| -> Result<Value> {
-            let view = views::diff_summary(&document_name, revision, &summary.suggested_subject, &summary.diff_text);
+            let glance = summary.glance_summary();
+            let view = views::diff_summary(&document_name, revision, &summary.suggested_subject, &summary.diff_text, &glance);
             let mut value = serde_json::to_value(summary).map_err(|_| Error::data(t!("ops.summaryUnserializable")))?;
             value["view"] = view;
             Ok(value)
@@ -2372,6 +2373,7 @@ mod tests {
         assert_eq!(initial["suggestedSubject"], json!("文档初始化"));
         assert!(initial["suggestedBody"].as_str().unwrap().contains("引言"));
         assert!(initial["suggestedBody"].as_str().unwrap().contains("第一版内容"));
+        assert_eq!(initial["view"]["glance"], "首次提交 · 2 个段落 · 含「引言」");
 
         // Commit v1
         let c1 = ctx
@@ -2407,6 +2409,7 @@ mod tests {
         assert_eq!(dirty["modifiedParagraphs"], json!(1));
         assert_eq!(dirty["addedParagraphs"], json!(1));
         assert_eq!(dirty["changedSections"], json!(["引言"]));
+        assert_eq!(dirty["view"]["glance"], "修改 1 段，新增 1 段 · 涉及「引言」");
 
         // Commit v2 and inspect historical commit diff
         let c2 = ctx

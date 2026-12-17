@@ -133,7 +133,7 @@ namespace WordGit
                     versions.CompareVersions(document, path, revision, other);
                     return;
                 case HistoryAction.DiffSummary:
-                    versions.ShowDiffSummary(path, revision);
+                    versions.ShowDiffSummary(path, revision, String.IsNullOrEmpty(revision) ? document : null);
                     return;
                 case HistoryAction.Export:
                     versions.ExportVersion(path, revision);

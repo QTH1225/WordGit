@@ -178,12 +178,24 @@ namespace WordGit
             else Word.Open(file, true);
         }
 
-        internal void ShowDiffSummary(string path, string revision)
+        internal void ShowDiffSummary(string path, string revision, object document = null)
         {
+            var snapshot = String.IsNullOrEmpty(revision) ? AddInContext.TryCaptureUnsavedSnapshot(document) : null;
             DiffSummary summary;
-            using (AddInContext.Busy()) summary = Kernel.DiffSummary(path, revision);
+            try
+            {
+                using (AddInContext.Busy()) summary = Kernel.DiffSummary(path, revision, snapshot);
+            }
+            finally
+            {
+                if (snapshot != null) AddInContext.DiscardReviewOutput(snapshot);
+            }
             using (var dialog = new DiffSummaryDialog(summary))
-                dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
+            {
+                var owner = DialogPlacement.Prepare(dialog, Word.Owner);
+                using (UiThread.EnterModalScope())
+                    dialog.ShowDialog(owner);
+            }
         }
 
         // Word compares the chosen version with the current draft (other == null) or with a second version.

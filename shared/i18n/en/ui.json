@@ -118,6 +118,7 @@
   "pane.empty": "Commit a version and its history appears here.",
   "pane.count": "{0} commits · double-click to preview · right-click for more",
   "pane.noCommitToCompare": "There is no commit to compare with yet.",
+  "pane.workingSummaryTip": "{0} · Click to view change summary",
 
   "workspace.title": "Project",
   "workspace.files": "Project Files",
@@ -275,6 +276,12 @@
   "commit.aiCleared": "AI settings cleared. The local change summary will be used.",
   "commit.generating": "Generating…",
   "commit.analyzing": "Analyzing changes since the last commit…",
+  "commit.diffBarName": "Current change summary",
+  "commit.diffLoading": "Summarizing current changes…",
+  "commit.diffPrefix": "Changes: {0}",
+  "commit.diffDetails": "Details",
+  "commit.diffHideDetails": "Hide details",
+  "commit.diffUnavailable": "Could not load change summary: {0}",
 
   "ai.preset": "Service preset",
   "ai.baseUrl": "Base URL",

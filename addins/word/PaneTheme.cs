@@ -408,11 +408,36 @@ namespace WordGit
                 var grid = control as DataGridView;
                 if (grid != null)
                 {
+                    Action<ScrollBar> hookGridBar = bar =>
+                    {
+                        ConfigureScrollbars(bar, state.GetTheme ?? getTheme);
+                        EventHandler invalidateCorner = (s, e) =>
+                        {
+                            if (grid.IsDisposed || !grid.IsHandleCreated) return;
+                            var hs = grid.Controls.OfType<HScrollBar>().FirstOrDefault();
+                            var vs = grid.Controls.OfType<VScrollBar>().FirstOrDefault();
+                            if (hs != null && vs != null)
+                            {
+                                grid.Invalidate(new Rectangle(
+                                    vs.Left,
+                                    hs.Top,
+                                    Math.Max(1, grid.ClientSize.Width - vs.Left),
+                                    Math.Max(1, grid.ClientSize.Height - hs.Top)));
+                            }
+                        };
+                        bar.VisibleChanged += invalidateCorner;
+                        bar.LocationChanged += invalidateCorner;
+                        bar.SizeChanged += invalidateCorner;
+                    };
                     foreach (Control child in grid.Controls)
-                        if (child is ScrollBar) ConfigureScrollbars(child, getTheme);
+                    {
+                        var bar = child as ScrollBar;
+                        if (bar != null) hookGridBar(bar);
+                    }
                     grid.ControlAdded += (sender, args) =>
                     {
-                        if (args.Control is ScrollBar) ConfigureScrollbars(args.Control, state.GetTheme ?? getTheme);
+                        var bar = args.Control as ScrollBar;
+                        if (bar != null) hookGridBar(bar);
                     };
                     grid.Paint += (sender, args) =>
                     {
@@ -423,7 +448,9 @@ namespace WordGit
                         if (hs != null && vs != null && hs.Visible && vs.Visible)
                         {
                             using (var fill = new SolidBrush(DarkScrollTrack))
-                                args.Graphics.FillRectangle(fill, vs.Left, hs.Top, vs.Width, hs.Height);
+                                args.Graphics.FillRectangle(fill, vs.Left, hs.Top,
+                                    Math.Max(vs.Width, grid.ClientSize.Width - vs.Left),
+                                    Math.Max(hs.Height, grid.ClientSize.Height - hs.Top));
                         }
                     };
                 }

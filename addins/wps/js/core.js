@@ -1229,7 +1229,7 @@
     };
 
     WG.ask = function (title, options) {
-        var height = options && options.diffDocument ? 450 : (options && options.multiline ? 360 : 250);
+        var height = options && options.diffDocument ? 490 : (options && options.multiline ? 360 : 250);
         return WG.dialog("ask", title, 540, height, options || {});
     };
 

@@ -123,35 +123,47 @@
 
     // ---- commit ---------------------------------------------------------------------------------
 
+    async function captureUnsavedSnapshot(doc) {
+        if (!doc || doc.Saved) return null;
+        try {
+            var info = await WG.call("info", {});
+            if (info && info.sessions) {
+                var candidate = String(info.sessions).replace(/[\\/]+$/, "") + "/diff-" + WG.newOperationId() + ".xml";
+                WG.writeComparisonSnapshot(doc, candidate);
+                return candidate;
+            }
+        } catch (e) { /* fall back to disk copy */ }
+        return null;
+    }
+
+    async function askCommitWithSummary(ctx, title, defaultMessage, okLabel) {
+        var target = (ctx.status && ctx.status.historyPath ? ctx.status.historyPath : ctx.path).replace(/^.*[\\/]/, "");
+        var snapshot = await captureUnsavedSnapshot(ctx.doc);
+        try {
+            return await WG.ask(title, {
+                label: WG.T("commit.subjectLabel"),
+                detailLabel: WG.T("commit.detailLabel"),
+                value: defaultMessage || "",
+                multiline: true,
+                ok: okLabel,
+                diffDocument: ctx.path,
+                diffSnapshot: snapshot,
+                documentName: target
+            });
+        } finally {
+            if (snapshot) WG.removeComparisonSnapshot(snapshot);
+        }
+    }
+
     WG.commit = function () {
         return WG.run(WG.T("pane.commit"), async function () {
             var ctx = await currentStatus(true);
             var review = ctx.status.review;
             if (review && (review.source_branch || review.apply_to_original)) return WG.finishMerge();
-            var target = ctx.status.historyPath.replace(/^.*[\\/]/, "");
             var finishing = review && review.record_only_merge;
             if (finishing && ctx.doc.Revisions.Count > 0) throw new Error(WG.T("merge.unresolved"));
-            var snapshot = null;
-            if (!ctx.doc.Saved) {
-                try {
-                    var info = await WG.call("info", {});
-                    if (info && info.sessions) {
-                        var candidate = String(info.sessions).replace(/[\\/]+$/, "") + "/diff-" + WG.newOperationId() + ".xml";
-                        WG.writeComparisonSnapshot(ctx.doc, candidate);
-                        snapshot = candidate;
-                    }
-                } catch (e) { snapshot = null; }
-            }
-            var answer;
             var dialog = ctx.status.view.commitDialog; // title, default message and button from the kernel
-            try {
-                answer = await WG.ask(dialog.title, {
-                    label: WG.T("commit.subjectLabel"), detailLabel: WG.T("commit.detailLabel"), value: dialog.defaultMessage || "", multiline: true,
-                    ok: dialog.ok, diffDocument: ctx.path, diffSnapshot: snapshot, documentName: target
-                });
-            } finally {
-                if (snapshot) WG.removeComparisonSnapshot(snapshot);
-            }
+            var answer = await askCommitWithSummary(ctx, dialog.title, dialog.defaultMessage || "", dialog.ok);
             if (!answer) return null;
             WG.saveDocument(ctx.doc);
             var message = answer.detail ? answer.value + "\n\n" + answer.detail : answer.value;
@@ -165,8 +177,18 @@
     WG.diffSummary = function (revision) {
         return WG.run(WG.T("action.summary"), async function () {
             var ctx = await currentStatus(false);
-            requireHead(ctx.status);
-            var view = (await WG.call("version/diff-summary", { document: ctx.path, revision: revision || null })).view;
+            if (revision) requireHead(ctx.status);
+            var snapshot = revision ? null : await captureUnsavedSnapshot(ctx.doc);
+            var view;
+            try {
+                view = (await WG.call("version/diff-summary", {
+                    document: ctx.path,
+                    revision: revision || null,
+                    currentSnapshot: snapshot
+                })).view;
+            } finally {
+                if (snapshot) WG.removeComparisonSnapshot(snapshot);
+            }
             await WG.dialog("summary", view.title, 640, 440, { title: view.heading, subtitle: view.subtitle, text: view.text });
             return null;
         });
@@ -277,9 +299,9 @@
             if (!ctx.doc.Saved || ctx.status.workingState === "changed") {
                 var ask = ctx.status.view.switchDialog; // question, title and default message from the kernel
                 if (!await WG.confirm(ask.confirm, "WordGit · " + WG.T("action.switchBranch"), WG.T("branch.commitAndSwitch"))) return null;
-                var answer = await WG.ask(ask.title, { label: WG.T("commit.subjectLabel"), value: ask.defaultMessage, ok: ask.ok });
+                var answer = await askCommitWithSummary(ctx, ask.title, ask.defaultMessage, ask.ok);
                 if (!answer) return null;
-                message = answer.value;
+                message = answer.detail ? answer.value + "\n\n" + answer.detail : answer.value;
                 WG.saveDocument(ctx.doc);
             }
             var prepared = await WG.call("branch/switch", { document: ctx.path, name: target, message: message, author: WG.userName() });
@@ -450,9 +472,7 @@
                     throw new Error(WG.T("import.changed"));
                 }
                 if (!ctx.doc.Saved || current.workingState !== "clean") {
-                    var answer = await WG.ask(WG.T("import.commitFirstTitle"), {
-                        label: WG.T("commit.subjectLabel"), detailLabel: WG.T("commit.detailLabel"), multiline: true, ok: WG.T("import.commitContinue")
-                    });
+                    var answer = await askCommitWithSummary(ctx, WG.T("import.commitFirstTitle"), "", WG.T("import.commitContinue"));
                     if (!answer) return null;
                     if (!WG.samePath(WG.localPath(ctx.doc, false), ctx.path)) throw new Error(WG.T("import.pathChanged"));
                     WG.saveDocument(ctx.doc);

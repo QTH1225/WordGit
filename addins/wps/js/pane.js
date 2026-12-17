@@ -326,9 +326,12 @@ window.onerror = function (message, source, line) {
         else if (loading) text = WG.T("pane.checking");
         else { text = WG.T("pane.statusFailed"); tone = "error"; }
         if (line) tone = line.tone;
+        var inspectable = !!(view.doc && !view.error && status && !status.session && !pendingMerge() && tone === "dirty");
+        var baseTip = line ? line.tooltip : text;
         working.textContent = line ? line.label : text;
-        working.className = "pane-state pane-ellipsis" + (STATE_CLASSES[tone] ? " " + STATE_CLASSES[tone] : "");
-        working.title = line ? line.tooltip : text;
+        working.className = "pane-state pane-ellipsis" + (STATE_CLASSES[tone] ? " " + STATE_CLASSES[tone] : "") +
+            (inspectable ? " clickable" : "");
+        working.title = inspectable && baseTip ? WG.T("pane.workingSummaryTip", baseTip) : baseTip;
 
         // "N since last commit · consider committing" (`status.reminder`, null when not due).
         var reminder = view.doc && !view.error && status && !status.session && status.reminder || null;
@@ -546,6 +549,9 @@ window.onerror = function (message, source, line) {
         if (status && !status.session && view.key === currentKey) fetchGraph(view, graphView ? graphView.selected() : []);
     };
     $("refresh").onclick = load;
+    $("state").onclick = function () {
+        if ($("state").classList.contains("clickable")) run(function () { return WG.diffSummary(null); });
+    };
     $("commit").onclick = function () { run(WG.commit, true); };
     $("compareLatest").onclick = function () { run(WG.compareLatest); };
     $("importReview").onclick = function () { run(WG.importReview, true); };

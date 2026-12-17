@@ -172,39 +172,50 @@ namespace WordGit
             catch (UnauthorizedAccessException) { }
         }
 
-        // The commit message dialog, with the kernel's change summary behind its suggestion button.
+        internal static string TryCaptureUnsavedSnapshot(object document)
+        {
+            if (document == null) return null;
+            try
+            {
+                if (!(bool)((dynamic)document).Saved)
+                {
+                    var folder = Directory.CreateDirectory(
+                        Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
+                    return WordDocuments.CaptureComparisonSource(document, folder);
+                }
+            }
+            catch (Exception error)
+            {
+                AppPaths.LogError("capture diff snapshot: " + error.Message);
+            }
+            return null;
+        }
+
+        // The commit message dialog, with the kernel's change summary behind its glance bar and suggestion button.
         // accept names the confirm button (the kernel's commitDialog.ok); null keeps "提交".
         internal string AskCommitMessage(object document, string path, string title, string initial, string accept = null)
         {
-            string snapshot = null;
-            if (document != null)
-            {
-                try
-                {
-                    if (!(bool)((dynamic)document).Saved)
-                    {
-                        var folder = Directory.CreateDirectory(
-                            Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
-                        snapshot = WordDocuments.CaptureComparisonSource(document, folder);
-                    }
-                }
-                catch (Exception error)
-                {
-                    AppPaths.LogError("capture diff snapshot: " + error.Message);
-                    snapshot = null;
-                }
-            }
+            var snapshot = TryCaptureUnsavedSnapshot(document);
             var docName = Path.GetFileName(path);
             var client = Kernel;
-            DiffSummary cached = null;
+            var gate = new object();
+            Task<DiffSummary> pendingSummary = null;
+            Func<CancellationToken, Task<DiffSummary>> loadSummary = token =>
+            {
+                lock (gate)
+                {
+                    if (pendingSummary == null || pendingSummary.IsFaulted || pendingSummary.IsCanceled)
+                        pendingSummary = Task.Run(() => client.DiffSummary(path, null, snapshot), token);
+                    return pendingSummary;
+                }
+            };
             try
             {
                 return Dialogs.Ask(Word.Owner, title, initial, false, async token =>
                 {
-                    if (cached == null)
-                        cached = await Task.Run(() => client.DiffSummary(path, null, snapshot), token);
-                    return await CommitAssistant.GenerateAsync(cached, docName, token);
-                }, accept);
+                    var summary = await loadSummary(token);
+                    return await CommitAssistant.GenerateAsync(summary, docName, token);
+                }, accept, null, null, null, loadSummary);
             }
             finally
             {

@@ -782,8 +782,8 @@ namespace WordGit
         public int TablesDelta, CommentsDelta, EquationsDelta;
         public string[] ChangedSections;
         public string DiffText, SuggestedSubject, SuggestedBody;
-        // The kernel's `view`: window title, heading ("<文件> · 提交 <短号>"), the suggested-subject line and the text.
-        public string Title, Heading, Subtitle, Text;
+        // The kernel's `view`: window title, heading ("<文件> · 提交 <短号>"), the suggested-subject line, glance line and text.
+        public string Title, Heading, Subtitle, Text, Glance;
 
         internal static DiffSummary From(Dictionary<string, object> value)
         {
@@ -795,6 +795,7 @@ namespace WordGit
                 Heading = Json.String(view, "heading") ?? "",
                 Subtitle = Json.String(view, "subtitle") ?? "",
                 Text = Json.String(view, "text") ?? "",
+                Glance = Json.String(view, "glance") ?? "",
                 HasHead = Json.Bool(value, "hasHead"),
                 Unchanged = Json.Bool(value, "unchanged"),
                 FormatOnly = Json.Bool(value, "formatOnly"),

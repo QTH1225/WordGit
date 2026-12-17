@@ -259,6 +259,11 @@
   "diff.bodyStats": "- 变更概览：{stats}",
   "diff.bodyCommentAdded": "- 新增批注：{text}",
   "diff.bodyCommentResolved": "- 已解决批注：{text}",
+  "diff.glanceInitialBlank": "首次提交 · 空白文档",
+  "diff.glanceInitial": "首次提交 · {counts}",
+  "diff.glanceInitialSections": "首次提交 · {counts} · 含{sections}",
+  "diff.glanceFormatOnly": "仅调整格式、样式或排版（正文与图表未变）",
+  "diff.glanceChangedSections": "{stats} · 涉及{sections}",
 
   "ops.useOriginal": "请在原文档中{action}。",
   "ops.actionCreateBranch": "新建分支",

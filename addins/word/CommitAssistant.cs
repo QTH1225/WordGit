@@ -546,13 +546,12 @@ namespace WordGit
                 WordWrap = true,
                 ScrollBars = ScrollBars.Vertical,
                 TabStop = false,
-                Dock = DockStyle.Fill,
                 BackColor = SystemColors.Window,
                 ForeColor = SystemColors.WindowText,
                 Text = summary.Text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine),
                 AccessibleName = UiText.SummaryContentName
             };
-            layout.Controls.Add(content, 0, 2);
+            layout.Controls.Add(new ThemedInputFrame(content, true), 0, 2);
 
             var actions = DialogLayout.Buttons(true);
             var close = DialogLayout.Button(UiText.CommonClose);

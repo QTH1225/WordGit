@@ -46,6 +46,7 @@ namespace WordGit
         private PaneTheme theme = PaneTheme.Current();
         // Kernel tones (PaneTheme.ToneInk) of the working-copy and remote lines.
         private string workingTone = "muted";
+        private bool workingHovered;
         private string remoteTone = "muted";
         private bool statusIsError;
         private bool remoteLinked;
@@ -244,6 +245,27 @@ namespace WordGit
             filename.Margin = new Padding(0);
             working.MinimumSize = new Size(0, Font.Height + 4);
             working.Margin = new Padding(8, 0, 0, 0);
+            working.MouseEnter += (sender, args) =>
+            {
+                if (CanInspectWorkingDiff && !workingHovered) { workingHovered = true; working.Invalidate(); }
+            };
+            working.MouseLeave += (sender, args) =>
+            {
+                if (workingHovered) { workingHovered = false; working.Invalidate(); }
+            };
+            working.Paint += (sender, args) =>
+            {
+                if (workingHovered && CanInspectWorkingDiff)
+                {
+                    using (var pen = new Pen(working.ForeColor))
+                        args.Graphics.DrawLine(pen, 0, Math.Max(0, working.Height - 2), Math.Max(0, working.Width - 1), Math.Max(0, working.Height - 2));
+                }
+            };
+            working.Click += (sender, args) =>
+            {
+                if (CanInspectWorkingDiff && openVersion != null)
+                    openVersion(DocumentPath, HistoryAction.DiffSummary, null, null);
+            };
             metaRow.Controls.Add(filename, 0, 0);
             metaRow.Controls.Add(working, 1, 0);
             reminder.Height = Font.Height + 4;
@@ -1886,6 +1908,16 @@ namespace WordGit
                 hints.SetToolTip(target, normalized);
         }
 
+        private bool CanInspectWorkingDiff
+        {
+            get
+            {
+                return !loading && data != null && !data.PendingMerge &&
+                    !String.IsNullOrEmpty(data.DocumentPath) &&
+                    String.Equals(workingTone, "dirty", StringComparison.Ordinal);
+            }
+        }
+
         private void SetWorkingState(string text, string tone, string tooltip)
         {
             workingTone = tone;
@@ -1893,7 +1925,17 @@ namespace WordGit
             if (working.Text != nextText) working.Text = nextText;
             var nextColor = theme.ToneInk(tone);
             if (working.ForeColor != nextColor) working.ForeColor = nextColor;
-            SetTipIfChanged(working, tooltip ?? nextText);
+            var inspectable = CanInspectWorkingDiff;
+            var nextCursor = inspectable ? Cursors.Hand : Cursors.Default;
+            if (working.Cursor != nextCursor) working.Cursor = nextCursor;
+            if (!inspectable && workingHovered)
+            {
+                workingHovered = false;
+                working.Invalidate();
+            }
+            var baseTip = String.IsNullOrEmpty(tooltip) ? nextText : tooltip;
+            SetTipIfChanged(working, inspectable && !String.IsNullOrEmpty(baseTip)
+                ? UiText.Format(UiText.PaneWorkingSummaryTip, baseTip) : baseTip);
         }
 
         // The kernel's uncommitted-work reminder under the document name; null hides it.

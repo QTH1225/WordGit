@@ -285,6 +285,42 @@ namespace WordGit
                 Render(form, Path.Combine(output, "commit-dialog-ai-min.png"));
                 VerifyNoOverlap(form);
             }
+            var pendingDiff = new System.Threading.Tasks.TaskCompletionSource<DiffSummary>();
+            using (var form = Dialogs.CommitForm("提交到「论文独创性声明.docx」 · main", "", out subject, out body, false,
+                null, null, null, null, null, token => pendingDiff.Task))
+            {
+                form.Show();
+                Application.DoEvents();
+                var diffText = Named<Label>(form, "commitDiffText");
+                var diffBtn = Named<Button>(form, "commitDiffDetails");
+                if (diffText.Text != UiText.CommitDiffLoading || diffBtn.Enabled)
+                    throw new InvalidOperationException("Pre-commit mini diff bar did not start in loading state");
+                subject.Focus();
+                subject.Text = "";
+                subject.SelectedText = "初";
+                subject.SelectedText = "稿";
+                if (subject.SelectionStart != 2)
+                    throw new InvalidOperationException("Subject caret moved before async diff loaded");
+                pendingDiff.SetResult(new DiffSummary
+                {
+                    HasHead = true,
+                    ModifiedParagraphs = 2,
+                    AddedParagraphs = 1,
+                    ChangedSections = new[] { "2 实验方法" },
+                    Glance = "修改 2 段，新增 1 段 · 涉及「2 实验方法」",
+                    Title = "WordGit · 变更摘要",
+                    Heading = "论文独创性声明.docx · 当前稿",
+                    Subtitle = "建议标题：更新「2 实验方法」",
+                    Text = "改动统计：修改 2 段，新增 1 段"
+                });
+                PumpUntil(() => diffBtn.Enabled);
+                if (diffText.Text != "本次改动：修改 2 段，新增 1 段 · 涉及「2 实验方法」")
+                    throw new InvalidOperationException("Pre-commit mini diff bar did not render glance text: " + diffText.Text);
+                if (subject.Text != "初稿" || subject.SelectionStart != 2)
+                    throw new InvalidOperationException("Async diff completion disturbed user typing or caret position");
+                Render(form, Path.Combine(output, "commit-dialog-glance.png"));
+                VerifyNoOverlap(form);
+            }
         }
 
         private static AppSettings DemoSettings()
@@ -604,15 +640,21 @@ namespace WordGit
                     throw new InvalidOperationException("Pane review import did not target its document");
                 // The kernel's working lines are shown verbatim; Word's saved flag picks one of the two.
                 PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "与最新提交一致"; });
-                if (workingLabel.ForeColor != PaneTheme.Light.CleanInk)
-                    throw new InvalidOperationException("The clean tone was not mapped to the clean ink");
+                if (workingLabel.ForeColor != PaneTheme.Light.CleanInk || workingLabel.Cursor != Cursors.Default)
+                    throw new InvalidOperationException("The clean tone was not mapped to the clean ink with default cursor");
                 saved = false;
                 PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "有未保存修改"; });
-                if (workingLabel.ForeColor != PaneTheme.Light.DirtyInk)
-                    throw new InvalidOperationException("Unsaved status was not displayed with the dirty ink");
+                if (workingLabel.ForeColor != PaneTheme.Light.DirtyInk || workingLabel.Cursor != Cursors.Hand)
+                    throw new InvalidOperationException("Unsaved status was not displayed with dirty ink and hand cursor");
                 saved = true;
                 state = ChangedCopy;
                 PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "有未提交修改"; });
+                if (workingLabel.Cursor != Cursors.Hand)
+                    throw new InvalidOperationException("Dirty working state should show clickable hand cursor");
+                typeof(Control).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(workingLabel, new object[] { EventArgs.Empty });
+                if (selected.Last() != "DiffSummary::")
+                    throw new InvalidOperationException("Clicking dirty working state label did not open current-draft diff summary");
                 current = "review";
                 pane.Reload();
                 if (SelectedBranchValue(filterBox) != "review" || branchLabel.Text != "当前分支  review")
@@ -2809,7 +2851,17 @@ namespace WordGit
 
                 TextBox subject, body;
                 using (var dialog = Dialogs.CommitForm("提交到「毕业论文.docx」 · main", "完善第 3 章实验分析", out subject, out body, false,
-                    token => System.Threading.Tasks.Task.FromResult(new CommitSuggestion { Subject = "更新", Body = "" })))
+                    token => System.Threading.Tasks.Task.FromResult(new CommitSuggestion { Subject = "更新", Body = "" }),
+                    null, null, null, null,
+                    token => System.Threading.Tasks.Task.FromResult(new DiffSummary
+                    {
+                        HasHead = true,
+                        Glance = "修改 2 段 · 涉及「第 3 章」",
+                        Title = "WordGit · 变更摘要",
+                        Heading = "毕业论文.docx · 当前稿",
+                        Subtitle = "建议标题：更新「第 3 章」",
+                        Text = "改动统计：修改 2 段"
+                    })))
                 {
                     Render(dialog, Path.Combine(output, "commit-dialog-dark.png"));
                     VerifyNoOverlap(dialog);

@@ -258,6 +258,11 @@
   "diff.bodyStats": "- Changes: {stats}",
   "diff.bodyCommentAdded": "- New comment: {text}",
   "diff.bodyCommentResolved": "- Resolved comment: {text}",
+  "diff.glanceInitialBlank": "First commit · blank document",
+  "diff.glanceInitial": "First commit · {counts}",
+  "diff.glanceInitialSections": "First commit · {counts} · sections {sections}",
+  "diff.glanceFormatOnly": "Formatting, styles or layout only (text and figures unchanged)",
+  "diff.glanceChangedSections": "{stats} · in {sections}",
 
   "ops.useOriginal": "Open the original document to {action}.",
   "ops.actionCreateBranch": "create a branch",

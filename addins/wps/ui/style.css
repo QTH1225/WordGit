@@ -33,6 +33,13 @@ input[type=text], input[type=password], input[type=number], textarea, select { w
 .ai-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
 .ai-bar .ai-actions { display: flex; gap: 6px; }
 .ai-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.diff-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 8px 6px 10px;
+    border: 1px solid var(--line); border-radius: 5px; background: var(--soft); }
+.diff-glance { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.diff-glance.clickable { cursor: pointer; }
+.diff-glance.clickable:hover { color: var(--accent); }
+.diff-panel { margin: -4px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); }
+.diff-panel textarea { min-height: 110px; max-height: 165px; font-size: 12px; line-height: 1.45; }
 textarea { resize: vertical; min-height: 90px; }
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
 button { padding: 5px 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--btn-bg); color: var(--fg);
@@ -99,6 +106,8 @@ body.pane {
 .pane-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-width: 0; }
 .pane-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
 .pane-state { flex-shrink: 0; color: var(--pane-muted); }
+.pane-state.clickable { cursor: pointer; }
+.pane-state.clickable:hover { text-decoration: underline; }
 .pane-state.state-clean { color: #227d48; }
 .pane-state.state-dirty { color: #b06a0e; }
 .pane-state.state-error { color: #b9322d; }

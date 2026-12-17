@@ -118,6 +118,82 @@ impl DiffSummary {
             suggested_body: String::new(),
         }
     }
+
+    /// Single-line at-a-glance summary of what changed (or what an initial commit contains),
+    /// shown at the top of the commit dialog before the author types a commit message.
+    pub fn glance_summary(&self) -> String {
+        if self.unchanged {
+            return t!("diff.unchanged");
+        }
+        if !self.has_head {
+            let mut counts = Vec::new();
+            if self.added_paragraphs > 0 {
+                counts.push(t!("diff.countParagraphs", n = self.added_paragraphs));
+            }
+            if self.media_added > 0 {
+                counts.push(t!("diff.countPictures", n = self.media_added));
+            }
+            if self.tables_delta > 0 {
+                counts.push(t!("diff.countTables", n = self.tables_delta));
+            }
+            if self.equations_delta > 0 {
+                counts.push(t!("diff.countEquations", n = self.equations_delta));
+            }
+            if !self.comments_added.is_empty() {
+                counts.push(t!("diff.countComments", n = self.comments_added.len()));
+            }
+            if counts.is_empty() {
+                return t!("diff.glanceInitialBlank");
+            }
+            let counts_str = counts.join(&t!("diff.listSeparator"));
+            let sections = format_glance_sections(&self.changed_sections);
+            if sections.is_empty() {
+                return t!("diff.glanceInitial", counts = counts_str);
+            }
+            return t!("diff.glanceInitialSections", counts = counts_str, sections = sections);
+        }
+        if self.format_only {
+            return t!("diff.glanceFormatOnly");
+        }
+        let comments = CommentChanges {
+            added: self.comments_added.clone(),
+            removed: self.comments_removed.clone(),
+            resolved: self.comments_resolved.clone(),
+        };
+        let stats = format_stats_line(
+            self.modified_paragraphs,
+            self.added_paragraphs,
+            self.removed_paragraphs,
+            self.media_added,
+            self.media_removed,
+            self.media_modified,
+            self.tables_delta,
+            self.equations_delta,
+            &comments,
+        );
+        let sections = format_glance_sections(&self.changed_sections);
+        if stats.is_empty() {
+            return if sections.is_empty() { t!("diff.glanceFormatOnly") } else { sections };
+        }
+        if sections.is_empty() {
+            stats
+        } else {
+            t!("diff.glanceChangedSections", stats = stats, sections = sections)
+        }
+    }
+}
+
+fn format_glance_sections(sections: &[String]) -> String {
+    let shown = match sections {
+        [only] => t!("diff.oneSection", name = truncate_chars(only, 16)),
+        [first, second, ..] => t!("diff.twoSections", first = truncate_chars(first, 16), second = truncate_chars(second, 16)),
+        [] => return String::new(),
+    };
+    if sections.len() > 2 {
+        format!("{shown}{}", t!("diff.moreSections", n = sections.len()))
+    } else {
+        shown
+    }
 }
 
 /// Computes a semantic diff summary between an optional base document and a revised document.
