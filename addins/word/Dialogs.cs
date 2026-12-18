@@ -787,7 +787,17 @@ namespace WordGit
                 };
             }
             dialog.CancelButton = cancel;
-            if (branchName) dialog.AcceptButton = commit;
+            if (branchName)
+            {
+                dialog.AcceptButton = commit;
+                dialog.Shown += (sender, args) =>
+                {
+                    if (input.IsDisposed) return;
+                    var dot = input.Text.LastIndexOf('.');
+                    if (dot > 0) input.Select(0, dot);
+                    else input.SelectAll();
+                };
+            }
             dialog.ActiveControl = input;
             DialogLayout.UseCrispText(dialog);
             if (branchName)

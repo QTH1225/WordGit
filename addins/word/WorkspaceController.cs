@@ -979,6 +979,36 @@ namespace WordGit
                 SaveFileAs = path => guard(() => SaveFileAs(path)),
                 EnableEditing = path => guard(() => EnableProtectedEditing(path)),
                 RenameFile = path => guard(() => RenameFile(path)),
+                CreateDocInFolder = targetDir =>
+                {
+                    string created = null;
+                    guard(() => { created = CreateDocInFolder(targetDir); });
+                    return created;
+                },
+                CreateFolderInFolder = targetDir =>
+                {
+                    string created = null;
+                    guard(() => { created = CreateFolderInFolder(targetDir); });
+                    return created;
+                },
+                DuplicateTreeFile = sourcePath =>
+                {
+                    string copied = null;
+                    guard(() => { copied = DuplicateTreeFile(sourcePath); });
+                    return copied;
+                },
+                RenameTreeItem = (itemPath, isDir) =>
+                {
+                    string renamed = null;
+                    guard(() => { renamed = RenameTreeItem(itemPath, isDir); });
+                    return renamed;
+                },
+                DeleteTreeItem = (itemPath, isDir) =>
+                {
+                    var deleted = false;
+                    guard(() => { deleted = DeleteTreeItem(itemPath, isDir); });
+                    return deleted;
+                },
                 RevealInExplorer = RevealInExplorer,
                 RemoveHistory = tabTracker.RemoveHistory,
                 ClearHistory = tabTracker.ClearHistory,
@@ -1591,56 +1621,252 @@ namespace WordGit
             if (document == null) return;
             try
             {
-                if ((bool)((dynamic)document).ReadOnly) return;
-                var directory = Path.GetDirectoryName(key);
-                var oldName = Path.GetFileName(key);
-                var oldExt = Path.GetExtension(key);
-                if (String.IsNullOrEmpty(directory) || String.IsNullOrEmpty(oldName)) return;
-                var input = Dialogs.Ask(word.Owner, oldName, oldName, true, null,
-                    UiText.CommonOk, UiText.WorkspaceRenamePrompt, key, UiText.WorkspaceRenameTitle);
-                if (String.IsNullOrWhiteSpace(input)) return;
-                var newName = input.Trim();
-                if (newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-                    throw new ArgumentException(UiText.WorkspaceUnsupported);
-                if (String.IsNullOrEmpty(Path.GetExtension(newName)) && !String.IsNullOrEmpty(oldExt))
-                    newName += oldExt;
-                var newPath = Path.Combine(directory, newName);
-                if (String.Equals(key, newPath, StringComparison.Ordinal)) return;
-                var caseOnly = String.Equals(key, newPath, StringComparison.OrdinalIgnoreCase);
-                if (!caseOnly && File.Exists(newPath))
-                    throw new InvalidOperationException(UiText.Format(UiText.WorkspaceRenameExists, newName));
-                if (caseOnly)
-                {
-                    var staging = Path.Combine(directory, "~wordgit-rename-" + Guid.NewGuid().ToString("N").Substring(0, 8) + oldExt);
-                    ((dynamic)document).SaveAs2(FileName: staging, AddToRecentFiles: false);
-                    try { File.Delete(key); } catch (IOException) { }
-                    ((dynamic)document).SaveAs2(FileName: newPath, AddToRecentFiles: true);
-                    try { File.Delete(staging); } catch (IOException) { }
-                }
-                else
-                {
-                    ((dynamic)document).SaveAs2(FileName: newPath, AddToRecentFiles: true);
-                    try { File.Delete(key); }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
-                }
-                tabTracker.ReplaceOpenKey(key, newPath);
-                RefreshTabsInPlace();
-                RefreshTreeInPlace();
-                var panes = Panes;
-                if (panes != null && application.Windows.Count > 0)
-                {
-                    object activeWin = null;
-                    try
-                    {
-                        activeWin = application.ActiveWindow;
-                        panes.Refresh(activeWin);
-                    }
-                    catch (COMException) { }
-                    finally { WordDocuments.Release(activeWin); }
-                }
+                RenameOpenDocumentCore(document, key);
             }
             finally { WordDocuments.Release(document); }
+        }
+
+        private string RenameOpenDocumentCore(object document, string key)
+        {
+            if ((bool)((dynamic)document).ReadOnly) return null;
+            var directory = Path.GetDirectoryName(key);
+            var oldName = Path.GetFileName(key);
+            var oldExt = Path.GetExtension(key);
+            if (String.IsNullOrEmpty(directory) || String.IsNullOrEmpty(oldName)) return null;
+            var input = Dialogs.Ask(word.Owner, oldName, oldName, true, null,
+                UiText.CommonOk, UiText.WorkspaceRenamePrompt, key, UiText.WorkspaceRenameTitle);
+            if (String.IsNullOrWhiteSpace(input)) return null;
+            var newName = input.Trim();
+            if (newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                throw new ArgumentException(UiText.WorkspaceUnsupported);
+            if (String.IsNullOrEmpty(Path.GetExtension(newName)) && !String.IsNullOrEmpty(oldExt))
+                newName += oldExt;
+            var newPath = Path.Combine(directory, newName);
+            if (String.Equals(key, newPath, StringComparison.Ordinal)) return newPath;
+            var caseOnly = String.Equals(key, newPath, StringComparison.OrdinalIgnoreCase);
+            if (!caseOnly && File.Exists(newPath))
+                throw new InvalidOperationException(UiText.Format(UiText.WorkspaceRenameExists, newName));
+            if (caseOnly)
+            {
+                var staging = Path.Combine(directory, "~wordgit-rename-" + Guid.NewGuid().ToString("N").Substring(0, 8) + oldExt);
+                ((dynamic)document).SaveAs2(FileName: staging, AddToRecentFiles: false);
+                try { File.Delete(key); } catch (IOException) { }
+                ((dynamic)document).SaveAs2(FileName: newPath, AddToRecentFiles: true);
+                try { File.Delete(staging); } catch (IOException) { }
+            }
+            else
+            {
+                ((dynamic)document).SaveAs2(FileName: newPath, AddToRecentFiles: true);
+                try { File.Delete(key); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            try { ServiceClient.Connect().WorkspaceMigrateHistory(key, newPath); }
+            catch (Exception error) { AppPaths.LogError("migrate history on open doc rename: " + error.Message); }
+            tabTracker.ReplaceOpenKey(key, newPath);
+            lastObservedActivePath = ActiveTabKey();
+            RefreshTabsInPlace();
+            RefreshTreeInPlace();
+            var panes = Panes;
+            if (panes != null && application.Windows.Count > 0)
+            {
+                object activeWin = null;
+                try
+                {
+                    activeWin = application.ActiveWindow;
+                    panes.Refresh(activeWin);
+                }
+                catch (COMException) { }
+                finally { WordDocuments.Release(activeWin); }
+            }
+            return newPath;
+        }
+
+        private string CreateDocInFolder(string targetFolder)
+        {
+            if (String.IsNullOrEmpty(targetFolder) || !Directory.Exists(targetFolder)) return null;
+            var defaultName = UiText.WorkspaceNewDocDefaultName;
+            var input = Dialogs.Ask(word.Owner, defaultName, defaultName, true, null,
+                UiText.CommonOk, UiText.WorkspaceNewDocHerePrompt, targetFolder, UiText.WorkspaceNewDocHereTitle);
+            if (String.IsNullOrWhiteSpace(input)) return null;
+            var createdPath = ServiceClient.Connect().WorkspaceCreateDoc(targetFolder, input.Trim());
+            if (!String.IsNullOrEmpty(createdPath))
+            {
+                if (expandedFolders != null && !String.Equals(targetFolder, workspaceFolder, StringComparison.OrdinalIgnoreCase))
+                    expandedFolders.Add(targetFolder);
+                RefreshTreeInPlace();
+                OpenFile(createdPath, workspaceFolder);
+            }
+            return createdPath;
+        }
+
+        private string CreateFolderInFolder(string targetFolder)
+        {
+            if (String.IsNullOrEmpty(targetFolder) || !Directory.Exists(targetFolder)) return null;
+            var defaultName = UiText.WorkspaceNewFolderDefaultName;
+            var input = Dialogs.Ask(word.Owner, defaultName, defaultName, true, null,
+                UiText.CommonOk, UiText.WorkspaceNewFolderPrompt, targetFolder, UiText.WorkspaceNewFolderTitle);
+            if (String.IsNullOrWhiteSpace(input)) return null;
+            var createdFolder = ServiceClient.Connect().WorkspaceCreateFolder(targetFolder, input.Trim());
+            if (!String.IsNullOrEmpty(createdFolder))
+            {
+                if (expandedFolders != null && !String.Equals(targetFolder, workspaceFolder, StringComparison.OrdinalIgnoreCase))
+                    expandedFolders.Add(targetFolder);
+                RefreshTreeInPlace();
+            }
+            return createdFolder;
+        }
+
+        private string DuplicateTreeFile(string sourcePath)
+        {
+            if (String.IsNullOrEmpty(sourcePath) || sourcePath.Contains("://") || !Path.IsPathRooted(sourcePath))
+                return null;
+            var copiedPath = ServiceClient.Connect().WorkspaceDuplicate(sourcePath);
+            if (!String.IsNullOrEmpty(copiedPath))
+                RefreshTreeInPlace();
+            return copiedPath;
+        }
+
+        private string RenameTreeItem(string itemPath, bool isDirectory)
+        {
+            if (String.IsNullOrEmpty(itemPath) || itemPath.Contains("://") || !Path.IsPathRooted(itemPath) || AppPaths.IsSessionFile(itemPath))
+                return null;
+            if (!isDirectory)
+            {
+                var openDoc = FindDocument(itemPath);
+                if (openDoc != null)
+                {
+                    try
+                    {
+                        if (!(bool)((dynamic)openDoc).ReadOnly)
+                            return RenameOpenDocumentCore(openDoc, itemPath);
+                    }
+                    finally { WordDocuments.Release(openDoc); }
+                }
+                var oldFileName = Path.GetFileName(itemPath);
+                if (String.IsNullOrEmpty(oldFileName)) return null;
+                var inputName = Dialogs.Ask(word.Owner, oldFileName, oldFileName, true, null,
+                    UiText.CommonOk, UiText.WorkspaceRenamePrompt, itemPath, UiText.WorkspaceRenameTitle);
+                if (String.IsNullOrWhiteSpace(inputName)) return null;
+
+                // Close any ReadOnly or Protected View window holding the file before renaming on disk.
+                var matchingOpen = EnumerateOpenDocuments()
+                    .Where(doc => !String.IsNullOrEmpty(doc.FullPath) && String.Equals(doc.FullPath, itemPath, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                var reopenReadOnly = matchingOpen.Count > 0;
+                foreach (var doc in matchingOpen)
+                    if (!CloseFile(doc.Key)) return null;
+
+                var renamedFile = ServiceClient.Connect().WorkspaceRename(itemPath, inputName.Trim());
+                if (!String.IsNullOrEmpty(renamedFile))
+                {
+                    tabTracker.RemoveHistory(itemPath);
+                    RefreshTreeInPlace();
+                    RefreshTabsInPlace();
+                    if (reopenReadOnly && IsWordFile(renamedFile))
+                        OpenFile(renamedFile, workspaceFolder, true);
+                }
+                return renamedFile;
+            }
+
+            var trimmedFolder = itemPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var oldFolderName = Path.GetFileName(trimmedFolder);
+            if (String.IsNullOrEmpty(oldFolderName)) return null;
+            var folderInput = Dialogs.Ask(word.Owner, oldFolderName, oldFolderName, true, null,
+                UiText.CommonOk, UiText.WorkspaceRenameFolderPrompt, trimmedFolder, UiText.WorkspaceRenameFolderTitle);
+            if (String.IsNullOrWhiteSpace(folderInput)) return null;
+
+            var openInside = EnumerateOpenDocuments()
+                .Where(doc => !String.IsNullOrEmpty(doc.FullPath) && IsPathInsideFolder(doc.FullPath, trimmedFolder))
+                .ToList();
+            var activeBefore = WorkspaceOpenDoc.UnwrapProtectedPath(ActiveTabKey());
+            foreach (var doc in openInside)
+                if (!CloseFile(doc.Key)) return null;
+
+            var renamedFolder = ServiceClient.Connect().WorkspaceRename(trimmedFolder, folderInput.Trim());
+            if (!String.IsNullOrEmpty(renamedFolder))
+            {
+                RemapExpandedFolders(trimmedFolder, renamedFolder);
+                foreach (var doc in openInside)
+                {
+                    var mapped = RemapSubPath(doc.FullPath, trimmedFolder, renamedFolder);
+                    tabTracker.RemoveHistory(doc.FullPath);
+                    if (!String.IsNullOrEmpty(mapped) && File.Exists(mapped) && IsWordFile(mapped))
+                        OpenFile(mapped, workspaceFolder, doc.IsReadOnly && !doc.IsProtectedView);
+                }
+                if (!String.IsNullOrEmpty(activeBefore) && IsPathInsideFolder(activeBefore, trimmedFolder))
+                {
+                    var mappedActive = RemapSubPath(activeBefore, trimmedFolder, renamedFolder);
+                    if (!String.IsNullOrEmpty(mappedActive) && File.Exists(mappedActive) && IsWordFile(mappedActive))
+                        OpenFile(mappedActive, workspaceFolder);
+                }
+                RefreshTreeInPlace();
+                RefreshTabsInPlace();
+            }
+            return renamedFolder;
+        }
+
+        private bool DeleteTreeItem(string itemPath, bool isDirectory)
+        {
+            if (String.IsNullOrEmpty(itemPath) || itemPath.Contains("://") || !Path.IsPathRooted(itemPath) || AppPaths.IsSessionFile(itemPath))
+                return false;
+            var trimmed = itemPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!String.IsNullOrEmpty(workspaceFolder) &&
+                String.Equals(trimmed, workspaceFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                return false;
+            var displayName = Path.GetFileName(trimmed);
+            if (String.IsNullOrEmpty(displayName)) return false;
+            var prompt = isDirectory
+                ? UiText.Format(UiText.WorkspaceDeleteFolderConfirm, displayName)
+                : UiText.Format(UiText.WorkspaceDeleteFileConfirm, displayName);
+            if (ThemedMessageBox.Show(word.Owner, prompt, UiText.WorkspaceDeleteTitle,
+                MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
+                return false;
+
+            var affectedOpen = EnumerateOpenDocuments()
+                .Where(doc => !String.IsNullOrEmpty(doc.FullPath) &&
+                    (isDirectory ? IsPathInsideFolder(doc.FullPath, trimmed) : String.Equals(doc.FullPath, trimmed, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            foreach (var doc in affectedOpen)
+                if (!CloseFile(doc.Key)) return false;
+
+            ServiceClient.Connect().WorkspaceTrash(trimmed);
+            if (isDirectory && expandedFolders != null)
+            {
+                var stale = expandedFolders.Where(f => IsPathInsideFolder(f, trimmed)).ToList();
+                foreach (var folder in stale) expandedFolders.Remove(folder);
+            }
+            if (!isDirectory) tabTracker.RemoveHistory(trimmed);
+            foreach (var doc in affectedOpen)
+                if (!String.IsNullOrEmpty(doc.FullPath)) tabTracker.RemoveHistory(doc.FullPath);
+            RefreshTreeInPlace();
+            RefreshTabsInPlace();
+            return true;
+        }
+
+        private void RemapExpandedFolders(string oldPrefix, string newPrefix)
+        {
+            if (expandedFolders == null) return;
+            var matching = expandedFolders.Where(f => IsPathInsideFolder(f, oldPrefix)).ToList();
+            foreach (var oldDir in matching)
+            {
+                expandedFolders.Remove(oldDir);
+                var mapped = RemapSubPath(oldDir, oldPrefix, newPrefix);
+                if (!String.IsNullOrEmpty(mapped)) expandedFolders.Add(mapped);
+            }
+        }
+
+        private static string RemapSubPath(string fullPath, string oldFolder, string newFolder)
+        {
+            if (String.IsNullOrEmpty(fullPath)) return null;
+            var cleanOld = oldFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var cleanNew = newFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (String.Equals(fullPath, cleanOld, StringComparison.OrdinalIgnoreCase)) return cleanNew;
+            if (fullPath.Length > cleanOld.Length &&
+                fullPath.StartsWith(cleanOld, StringComparison.OrdinalIgnoreCase) &&
+                (fullPath[cleanOld.Length] == Path.DirectorySeparatorChar || fullPath[cleanOld.Length] == Path.AltDirectorySeparatorChar))
+                return cleanNew + fullPath.Substring(cleanOld.Length);
+            return fullPath;
         }
 
         private static void RevealInExplorer(string path)

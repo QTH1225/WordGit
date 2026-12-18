@@ -2357,11 +2357,17 @@ namespace WordGit
                 };
                 var openedTabs = new List<string>();
                 var activeFile = @"C:\稿件\毕业设计\论文.docx";
+                var treeOps = new List<string>();
                 var callbacks = new WorkspaceHost
                 {
                     ReadFolder = folder => folder == @"C:\稿件\毕业设计\附录" ? appendix : top(),
                     ReadTabs = () => tabs,
                     ActiveFile = () => activeFile,
+                    CreateDocInFolder = dir => { treeOps.Add("newDoc:" + dir); return Path.Combine(dir, "草稿.docx"); },
+                    CreateFolderInFolder = dir => { treeOps.Add("newFolder:" + dir); return Path.Combine(dir, "附录"); },
+                    DuplicateTreeFile = p => { treeOps.Add("dup:" + p); return @"C:\稿件\毕业设计\草稿.docx"; },
+                    RenameTreeItem = (p, isDir) => { treeOps.Add("ren:" + isDir + ":" + p); return p; },
+                    DeleteTreeItem = (p, isDir) => { treeOps.Add("del:" + isDir + ":" + p); return true; },
                     OpenFile = (p, r) => openedTabs.Add(p),
                     ReorderTab = (key, targetIndex) =>
                     {
@@ -2512,11 +2518,43 @@ namespace WordGit
                 PumpUntil(() => subFolderNode.IsExpanded && tree.SelectedNode == subFolderNode.Nodes[0]);
                 activeFile = @"C:\稿件\毕业设计\论文.docx";
                 pane.RefreshExternal();
-                // Right-click menu on a subfolder offers entering it.
+                // Right-click menus on subfolder, file, and root folder offer complete file operations while guarding root against deletion.
                 var cancelArgs = new System.ComponentModel.CancelEventArgs();
                 var contextMenu = pane.TreeMenuFor(subFolderNode, cancelArgs);
-                if (cancelArgs.Cancel || contextMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "enterFolder"))
-                    throw new InvalidOperationException("Subfolder context menu did not include enter-folder item");
+                var subMenuNames = contextMenu.Items.Cast<ToolStripItem>().Select(i => i.Name ?? "").ToArray();
+                foreach (var expectedSub in new[] { "enterFolder", "toggleFolder", "newDocHere", "newFolderHere", "renameTreeItem", "deleteTreeItem", "revealTreeExplorer", "copyTreePath" })
+                    if (cancelArgs.Cancel || !subMenuNames.Contains(expectedSub))
+                        throw new InvalidOperationException("Subfolder context menu missing item: " + expectedSub);
+
+                var fileCancel = new System.ComponentModel.CancelEventArgs();
+                var fileMenu = pane.TreeMenuFor(paper, fileCancel);
+                var fileMenuNames = fileMenu.Items.Cast<ToolStripItem>().Select(i => i.Name ?? "").ToArray();
+                foreach (var expectedFile in new[] { "openTreeFile", "duplicateTreeFile", "renameTreeItem", "deleteTreeItem", "newDocHere", "newFolderHere", "revealTreeExplorer", "copyTreePath", "copyTreeFileName" })
+                    if (fileCancel.Cancel || !fileMenuNames.Contains(expectedFile))
+                        throw new InvalidOperationException("File context menu missing item: " + expectedFile);
+                fileMenu.Items.Cast<ToolStripItem>().Single(i => i.Name == "duplicateTreeFile").PerformClick();
+                if (!treeOps.Contains(@"dup:C:\稿件\毕业设计\论文.docx"))
+                    throw new InvalidOperationException("Clicking duplicateTreeFile did not invoke DuplicateTreeFile");
+
+                var rootCancel = new System.ComponentModel.CancelEventArgs();
+                var rootMenu = pane.TreeMenuFor(tree.Nodes[0], rootCancel);
+                var rootMenuNames = rootMenu.Items.Cast<ToolStripItem>().Select(i => i.Name ?? "").ToArray();
+                if (rootCancel.Cancel || !rootMenuNames.Contains("newDocHere") || !rootMenuNames.Contains("newFolderHere") ||
+                    !rootMenuNames.Contains("refreshFolder") || rootMenuNames.Contains("deleteTreeItem") || rootMenuNames.Contains("renameTreeItem"))
+                    throw new InvalidOperationException("Root folder context menu had wrong items: " + String.Join(",", rootMenuNames));
+
+                // F2 and Delete keyboard shortcuts on selected tree item invoke RenameTreeItem and DeleteTreeItem; root ignores both.
+                tree.SelectedNode = tree.Nodes[0];
+                SendMessage(tree.Handle, 0x0100, (IntPtr)Keys.F2, IntPtr.Zero);
+                SendMessage(tree.Handle, 0x0100, (IntPtr)Keys.Delete, IntPtr.Zero);
+                if (treeOps.Any(op => op.StartsWith("ren:") || op.StartsWith("del:")))
+                    throw new InvalidOperationException("Root tree node should ignore F2 rename and Delete");
+                tree.SelectedNode = paper;
+                SendMessage(tree.Handle, 0x0100, (IntPtr)Keys.F2, IntPtr.Zero);
+                SendMessage(tree.Handle, 0x0100, (IntPtr)Keys.Delete, IntPtr.Zero);
+                if (!treeOps.Contains(@"ren:False:C:\稿件\毕业设计\论文.docx") || !treeOps.Contains(@"del:False:C:\稿件\毕业设计\论文.docx"))
+                    throw new InvalidOperationException("Tree F2 / Delete shortcuts did not trigger rename and delete: " + String.Join("; ", treeOps));
+                tree.SelectedNode = subFolderNode.Nodes[0];
                 Render(host, Path.Combine(output, "workspace-pane.png"));
 
                 // Switch live to dark theme and verify workspace pane dark rendering.

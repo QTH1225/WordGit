@@ -185,6 +185,11 @@ namespace WordGit
         internal Action<string> SaveFileAs;
         internal Action<string> EnableEditing;
         internal Action<string> RenameFile;
+        internal Func<string, string> CreateDocInFolder;
+        internal Func<string, string> CreateFolderInFolder;
+        internal Func<string, string> DuplicateTreeFile;
+        internal Func<string, bool, string> RenameTreeItem;
+        internal Func<string, bool, bool> DeleteTreeItem;
         internal Action<string> RevealInExplorer;
         internal Action<string> RemoveHistory;
         internal Action ClearHistory;
@@ -679,7 +684,7 @@ namespace WordGit
             tree.MouseUp += (sender, args) => { suppressNativeDoubleClickToggle = false; };
             tree.NodeMouseClick += HandleTreeNodeClick;
             tree.NodeMouseDoubleClick += HandleTreeNodeDoubleClick;
-            tree.KeyDown += (sender, args) => { if (args.KeyCode == Keys.Enter) { Activate(tree.SelectedNode); args.Handled = true; args.SuppressKeyPress = true; } };
+            tree.KeyDown += HandleTreeKeyDown;
             outside.MouseDown += RememberContextTab;
             outside.MouseClick += ClickExternal;
             outside.MouseUp += ReleaseExternal;
@@ -1259,7 +1264,7 @@ namespace WordGit
                 {
                     var item = child.Tag as WorkspaceEntry;
                     if (item == null || item.ParentLink) continue;
-                    if (!item.Directory && String.Equals(item.Path, target, StringComparison.OrdinalIgnoreCase))
+                    if (String.Equals(item.Path, target, StringComparison.OrdinalIgnoreCase))
                     {
                         pendingRevealPath = null;
                         tree.SelectedNode = child;
@@ -1316,7 +1321,7 @@ namespace WordGit
             if (args.Button == MouseButtons.Right)
             {
                 CancelPendingToggle();
-                contextTreeNode = hit.Node;
+                contextTreeNode = hit.Node ?? (tree.Nodes.Count > 0 ? tree.Nodes[0] : null);
                 if (hit.Node != null) tree.SelectedNode = hit.Node;
                 return;
             }
@@ -1377,30 +1382,199 @@ namespace WordGit
             OnClickToggleTick(null, EventArgs.Empty);
         }
 
+        private void HandleTreeKeyDown(object sender, KeyEventArgs args)
+        {
+            var selected = tree.SelectedNode;
+            if (selected == null) return;
+            if (args.KeyCode == Keys.Enter)
+            {
+                Activate(selected);
+                args.Handled = true;
+                args.SuppressKeyPress = true;
+                return;
+            }
+            var entry = selected.Tag as WorkspaceEntry;
+            if (entry == null || entry.ParentLink || selected.Parent == null) return;
+            if (args.KeyCode == Keys.F2)
+            {
+                TriggerTreeRename(entry);
+                args.Handled = true;
+                args.SuppressKeyPress = true;
+            }
+            else if (args.KeyCode == Keys.Delete)
+            {
+                TriggerTreeDelete(entry);
+                args.Handled = true;
+                args.SuppressKeyPress = true;
+            }
+        }
+
+        private void TriggerCreateDocInTree(string targetFolder)
+        {
+            if (host == null || host.CreateDocInFolder == null || String.IsNullOrEmpty(targetFolder)) return;
+            var created = host.CreateDocInFolder(targetFolder);
+            if (!String.IsNullOrEmpty(created)) RevealFileInTree(created);
+        }
+
+        private void TriggerCreateFolderInTree(string targetFolder)
+        {
+            if (host == null || host.CreateFolderInFolder == null || String.IsNullOrEmpty(targetFolder)) return;
+            var created = host.CreateFolderInFolder(targetFolder);
+            if (!String.IsNullOrEmpty(created)) RevealFileInTree(created);
+        }
+
+        private void TriggerTreeDuplicate(WorkspaceEntry item)
+        {
+            if (host == null || host.DuplicateTreeFile == null || item == null || item.Directory) return;
+            var copied = host.DuplicateTreeFile(item.Path);
+            if (!String.IsNullOrEmpty(copied))
+            {
+                RevealFileInTree(copied);
+                status.Text = UiText.Format(UiText.WorkspaceDuplicateDone, Path.GetFileName(copied));
+            }
+        }
+
+        private void TriggerTreeRename(WorkspaceEntry item)
+        {
+            if (host == null || host.RenameTreeItem == null || item == null || item.ParentLink) return;
+            var renamed = host.RenameTreeItem(item.Path, item.Directory);
+            if (!String.IsNullOrEmpty(renamed)) RevealFileInTree(renamed);
+        }
+
+        private void TriggerTreeDelete(WorkspaceEntry item)
+        {
+            if (host == null || host.DeleteTreeItem == null || item == null || item.ParentLink) return;
+            var displayName = String.IsNullOrEmpty(item.Name) ? Path.GetFileName(item.Path) : item.Name;
+            if (host.DeleteTreeItem(item.Path, item.Directory))
+                status.Text = UiText.Format(UiText.WorkspaceDeletedNotice, displayName);
+        }
+
         private void PopulateTreeMenu(object sender, System.ComponentModel.CancelEventArgs args)
         {
             treeOptions.Items.Clear();
-            var node = contextTreeNode ?? tree.SelectedNode;
+            var node = contextTreeNode ?? tree.SelectedNode ?? (tree.Nodes.Count > 0 ? tree.Nodes[0] : null);
+            contextTreeNode = null;
             var item = node == null ? null : node.Tag as WorkspaceEntry;
             if (item == null || host == null) { args.Cancel = true; return; }
             if (item.ParentLink)
             {
-                treeOptions.Items.Add(UiText.WorkspaceUp, null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); });
+                treeOptions.Items.Add(UiText.WorkspaceUp, null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); }).Name = "upFolder";
+                PaneTheme.ApplyMenuTheme(treeOptions, theme);
                 return;
             }
             if (item.Directory)
             {
-                if (node.Parent != null)
+                var isSubfolder = node.Parent != null;
+                if (isSubfolder)
                 {
                     treeOptions.Items.Add(UiText.WorkspaceEnter, null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); }).Name = "enterFolder";
-                    treeOptions.Items.Add(node.IsExpanded ? UiText.WorkspaceCollapse : UiText.WorkspaceExpand, null, (s, e) => { if (node.TreeView == tree) node.Toggle(); });
+                    treeOptions.Items.Add(node.IsExpanded ? UiText.WorkspaceCollapse : UiText.WorkspaceExpand, null, (s, e) => { if (node.TreeView == tree) node.Toggle(); }).Name = "toggleFolder";
                     treeOptions.Items.Add(new ToolStripSeparator());
                 }
-                treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFolderCopied));
+                var newDocInDir = new ToolStripMenuItem(UiText.WorkspaceNewDocHere, null, (s, e) => TriggerCreateDocInTree(item.Path))
+                {
+                    Name = "newDocHere",
+                    Enabled = host.CreateDocInFolder != null
+                };
+                var newFolderInDir = new ToolStripMenuItem(UiText.WorkspaceNewFolderHere, null, (s, e) => TriggerCreateFolderInTree(item.Path))
+                {
+                    Name = "newFolderHere",
+                    Enabled = host.CreateFolderInFolder != null
+                };
+                treeOptions.Items.Add(newDocInDir);
+                treeOptions.Items.Add(newFolderInDir);
+
+                if (isSubfolder)
+                {
+                    treeOptions.Items.Add(new ToolStripSeparator());
+                    var renameDirItem = new ToolStripMenuItem(UiText.WorkspaceRenameDoc, null, (s, e) => TriggerTreeRename(item))
+                    {
+                        Name = "renameTreeItem",
+                        ShortcutKeyDisplayString = "F2",
+                        Enabled = host.RenameTreeItem != null
+                    };
+                    var deleteDirItem = new ToolStripMenuItem(UiText.WorkspaceDeleteItem, null, (s, e) => TriggerTreeDelete(item))
+                    {
+                        Name = "deleteTreeItem",
+                        ShortcutKeyDisplayString = "Del",
+                        Enabled = host.DeleteTreeItem != null
+                    };
+                    treeOptions.Items.Add(renameDirItem);
+                    treeOptions.Items.Add(deleteDirItem);
+                }
+                else
+                {
+                    treeOptions.Items.Add(new ToolStripSeparator());
+                    treeOptions.Items.Add(UiText.CommonRefresh, null, (s, e) =>
+                    {
+                        if (host.RefreshTree != null) host.RefreshTree();
+                        else ReloadTreeInPlace();
+                    }).Name = "refreshFolder";
+                }
+
+                treeOptions.Items.Add(new ToolStripSeparator());
+                if (host.RevealInExplorer != null)
+                    treeOptions.Items.Add(UiText.WorkspaceRevealExplorer, null, (s, e) => host.RevealInExplorer(item.Path)).Name = "revealTreeExplorer";
+                treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFolderCopied)).Name = "copyTreePath";
+                PaneTheme.ApplyMenuTheme(treeOptions, theme);
                 return;
             }
-            treeOptions.Items.Add(UiText.WorkspaceOpenFileItem, null, (s, e) => { if (host.OpenFile != null) host.OpenFile(item.Path, root); });
-            treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFilePathCopied));
+
+            var parentFolder = Path.GetDirectoryName(item.Path);
+            if (String.IsNullOrEmpty(parentFolder)) parentFolder = root;
+            var fileName = String.IsNullOrEmpty(item.Name) ? Path.GetFileName(item.Path) : item.Name;
+
+            var openFileItem = new ToolStripMenuItem(UiText.WorkspaceOpenFileItem, null, (s, e) => { if (host.OpenFile != null) host.OpenFile(item.Path, root); })
+            {
+                Name = "openTreeFile",
+                ShortcutKeyDisplayString = "Enter",
+                Enabled = host.OpenFile != null
+            };
+            treeOptions.Items.Add(openFileItem);
+            treeOptions.Items.Add(new ToolStripSeparator());
+
+            var duplicateItem = new ToolStripMenuItem(UiText.WorkspaceDuplicateFile, null, (s, e) => TriggerTreeDuplicate(item))
+            {
+                Name = "duplicateTreeFile",
+                Enabled = host.DuplicateTreeFile != null
+            };
+            var renameFileItem = new ToolStripMenuItem(UiText.WorkspaceRenameDoc, null, (s, e) => TriggerTreeRename(item))
+            {
+                Name = "renameTreeItem",
+                ShortcutKeyDisplayString = "F2",
+                Enabled = host.RenameTreeItem != null
+            };
+            var deleteFileItem = new ToolStripMenuItem(UiText.WorkspaceDeleteItem, null, (s, e) => TriggerTreeDelete(item))
+            {
+                Name = "deleteTreeItem",
+                ShortcutKeyDisplayString = "Del",
+                Enabled = host.DeleteTreeItem != null
+            };
+            treeOptions.Items.Add(duplicateItem);
+            treeOptions.Items.Add(renameFileItem);
+            treeOptions.Items.Add(deleteFileItem);
+
+            treeOptions.Items.Add(new ToolStripSeparator());
+            var newDocNearFile = new ToolStripMenuItem(UiText.WorkspaceNewDocHere, null, (s, e) => TriggerCreateDocInTree(parentFolder))
+            {
+                Name = "newDocHere",
+                Enabled = host.CreateDocInFolder != null && !String.IsNullOrEmpty(parentFolder)
+            };
+            var newFolderNearFile = new ToolStripMenuItem(UiText.WorkspaceNewFolderHere, null, (s, e) => TriggerCreateFolderInTree(parentFolder))
+            {
+                Name = "newFolderHere",
+                Enabled = host.CreateFolderInFolder != null && !String.IsNullOrEmpty(parentFolder)
+            };
+            treeOptions.Items.Add(newDocNearFile);
+            treeOptions.Items.Add(newFolderNearFile);
+
+            treeOptions.Items.Add(new ToolStripSeparator());
+            if (host.RevealInExplorer != null)
+                treeOptions.Items.Add(UiText.WorkspaceRevealExplorer, null, (s, e) => host.RevealInExplorer(item.Path)).Name = "revealTreeExplorer";
+            treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFilePathCopied)).Name = "copyTreePath";
+            if (!String.IsNullOrEmpty(fileName))
+                treeOptions.Items.Add(UiText.WorkspaceCopyFileName, null, (s, e) => CopyPath(fileName, UiText.WorkspaceFileNameCopied)).Name = "copyTreeFileName";
+            PaneTheme.ApplyMenuTheme(treeOptions, theme);
         }
 
         private static string ParentFolder(string path)

@@ -47,7 +47,8 @@ section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #2563c2; }
 .folder-children[hidden] { display: none; }
 .ctx-menu { position: fixed; z-index: 100; min-width: 136px; background: #fff; border: 1px solid #c6d0df; border-radius: 4px; box-shadow: 0 4px 14px rgba(15, 23, 42, .14); padding: 4px; display: flex; flex-direction: column; }
 .ctx-menu[hidden] { display: none; }
-.ctx-menu button { height: 27px; width: 100%; margin: 0; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; text-align: left; color: #172333; cursor: pointer; }
+.ctx-menu button { height: 27px; width: 100%; margin: 0; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; text-align: left; color: #172333; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.ctx-key { color: #738091; font-size: 11px; flex: 0 0 auto; }
 .ctx-menu button:hover:not(:disabled) { background: #eaf1ff; }
 .ctx-menu button:disabled { opacity: 0.45; cursor: default; }
 .ctx-sep { height: 1px; background: #e6ebf2; margin: 3px 4px; }
@@ -71,10 +72,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 .modal-card { width: 100%; max-width: 310px; background: #fff; border: 1px solid #c6d0df; border-radius: 6px; box-shadow: 0 8px 24px rgba(15, 23, 42, .2); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .modal-card strong { font-size: 13px; }
 .modal-card label { font-size: 12px; color: #53657a; }
+.modal-msg { margin: 0; font-size: 12.5px; line-height: 1.55; color: #2e3d4f; white-space: pre-wrap; word-break: break-word; }
 .modal-card input { width: 100%; box-sizing: border-box; border: 1px solid #c6d0df; border-radius: 4px; padding: 5px 7px; font-size: 12px; color: #172333; background: #fff; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
 .modal-actions button { margin: 0; padding: 4px 10px; }
 .modal-actions button.primary { background: #2563c2; border-color: #1d52a5; color: #fff; }
+.modal-actions button.danger-solid { background: #c9352b; border-color: #a82820; color: #fff; }
+.modal-actions button.danger-solid:hover:not(:disabled) { filter: brightness(1.07); color: #fff; }
 .tab.current .row:hover { background: transparent; }
 .tab.history-tab { color: #6c7a8c; }
 .tab-divider { display: flex; align-items: center; gap: 6px; margin: 6px 2px 3px; padding-top: 5px; border-top: 1px solid #dce2eb; color: #6e7e92; font-size: 11px; }
@@ -121,7 +125,8 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     :root:not([data-theme="light"]) .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
     :root:not([data-theme="light"]) .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
     :root:not([data-theme="light"]) .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
-    :root:not([data-theme="light"]) .modal-card label { color: #a4aab2; }
+    :root:not([data-theme="light"]) .modal-card label, :root:not([data-theme="light"]) .ctx-key { color: #a4aab2; }
+    :root:not([data-theme="light"]) .modal-msg { color: #e2e6ec; }
     :root:not([data-theme="light"]) .modal-card input { background: #1e1e1e; border-color: #525252; color: #ececec; }
     :root:not([data-theme="light"]) .modal-actions button:not(.primary) { background: #363636; border-color: #525252; color: #ececec; }
     :root:not([data-theme="light"]) .tab-divider { border-top-color: #3a3a3a; }
@@ -159,7 +164,8 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 :root[data-theme="dark"] .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
 :root[data-theme="dark"] .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
 :root[data-theme="dark"] .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
-:root[data-theme="dark"] .modal-card label { color: #a4aab2; }
+:root[data-theme="dark"] .modal-card label, :root[data-theme="dark"] .ctx-key { color: #a4aab2; }
+:root[data-theme="dark"] .modal-msg { color: #e2e6ec; }
 :root[data-theme="dark"] .modal-card input { background: #1e1e1e; border-color: #525252; color: #ececec; }
 :root[data-theme="dark"] .modal-actions button:not(.primary) { background: #363636; border-color: #525252; color: #ececec; }
 :root[data-theme="dark"] .tab-divider { border-top-color: #3a3a3a; }
@@ -206,7 +212,8 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 <div id="rename-backdrop" class="modal-backdrop" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rename-title">
     <strong id="rename-title" data-text="workspace.renameTitle"></strong>
-    <label for="rename-input" data-text="workspace.renamePrompt"></label>
+    <label id="rename-label" for="rename-input" data-text="workspace.renamePrompt"></label>
+    <p id="modal-message" class="modal-msg" hidden></p>
     <input id="rename-input" type="text">
     <div class="modal-actions">
       <button id="rename-cancel" type="button" data-text="common.cancel"></button>
@@ -232,7 +239,8 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     var lockedTabs = {};
     var tabDrag = null;
     var suppressTabClick = false;
-    var renameTargetFile = null;
+    var activeModalResolver = null;
+    var activeModalMode = "input";
     var history = [];
     var latestHistoryTabs = [];
     var latestHints = {};
@@ -529,72 +537,296 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         openOrder.splice(clamped, 0, moved);
         return true;
     }
-    function closeRenameModal() {
-        renameTargetFile = null;
+    function closeModal(result) {
+        var resolve = activeModalResolver;
+        activeModalResolver = null;
         at("rename-backdrop").hidden = true;
+        if (resolve) resolve(result);
     }
-    function promptRenameTab(file) {
-        note("");
-        renameTargetFile = file;
-        var currentName = file.name || leaf(file.fullPath || file.path);
+    function showInputModal(opts) {
+        if (activeModalResolver) closeModal(null);
+        activeModalMode = "input";
+        at("rename-title").textContent = opts.title || "";
+        at("rename-label").textContent = opts.prompt || "";
+        at("rename-label").hidden = false;
+        at("modal-message").hidden = true;
         var input = at("rename-input");
-        input.value = currentName;
+        var initial = String(opts.initial || "");
+        input.hidden = false;
+        input.value = initial;
+        var okBtn = at("rename-ok");
+        okBtn.textContent = opts.okText || WG.T("common.ok");
+        okBtn.className = "primary";
         at("rename-backdrop").hidden = false;
         setTimeout(function () {
             input.focus();
-            var dot = currentName.lastIndexOf(".");
+            var dot = opts.selectStem ? initial.lastIndexOf(".") : -1;
             if (dot > 0) input.setSelectionRange(0, dot);
             else input.select();
         }, 10);
+        return new Promise(function (resolve) { activeModalResolver = resolve; });
     }
-    function commitRenameTab() {
-        var file = renameTargetFile;
-        if (!file) return;
-        var raw = String(at("rename-input").value || "").trim();
-        if (!raw) return;
-        if (/[\\/:*?"<>|]/.test(raw)) {
-            closeRenameModal();
-            note(WG.T("workspace.unsupported"));
+    function showConfirmModal(opts) {
+        if (activeModalResolver) closeModal(false);
+        activeModalMode = "confirm";
+        at("rename-title").textContent = opts.title || "";
+        at("rename-label").hidden = true;
+        var msg = at("modal-message");
+        msg.textContent = opts.message || "";
+        msg.hidden = false;
+        at("rename-input").hidden = true;
+        var okBtn = at("rename-ok");
+        okBtn.textContent = opts.okText || WG.T("common.ok");
+        okBtn.className = opts.danger ? "danger-solid" : "primary";
+        at("rename-backdrop").hidden = false;
+        setTimeout(function () { okBtn.focus(); }, 10);
+        return new Promise(function (resolve) { activeModalResolver = resolve; });
+    }
+    function submitActiveModal() {
+        if (!activeModalResolver) return;
+        if (activeModalMode === "confirm") {
+            closeModal(true);
             return;
         }
-        var oldPath = file.fullPath || file.path;
+        var raw = String(at("rename-input").value || "").trim();
+        if (!raw) return;
+        closeModal(raw);
+    }
+    async function renameOpenDocInPlace(doc, oldKey, oldPath, raw) {
+        if (/[\\/:*?"<>|]/.test(raw)) {
+            note(WG.T("workspace.unsupported"));
+            return "";
+        }
         var oldName = leaf(oldPath);
         var oldExt = extension(oldName);
         var newName = raw;
         if (newName.indexOf(".") < 0 && oldExt) newName += "." + oldExt;
         var sep = oldPath.indexOf("\\") >= 0 ? "\\" : "/";
         var dir = parentFolder(oldPath);
-        if (!dir) { closeRenameModal(); return; }
+        if (!dir) return "";
         var newPath = /[\\/]$/.test(dir) ? (dir + newName) : (dir + sep + newName);
-        closeRenameModal();
-        if (oldPath === newPath) return;
+        if (oldPath === newPath) return newPath;
         var caseOnly = WG.samePath(oldPath, newPath);
         var files = window.wps && window.wps.FileSystem;
+        if (!caseOnly && files && typeof files.Exists === "function" && files.Exists(newPath)) {
+            note(WG.T("workspace.renameExists", newName));
+            return "";
+        }
+        var saveDocTo = function (d, p) {
+            if (typeof d.SaveAs2 === "function") d.SaveAs2(p);
+            else d.SaveAs(p);
+        };
+        if (caseOnly) {
+            var staging = (/[\\/]$/.test(dir) ? dir : (dir + sep)) + "~wordgit-rename-" + Date.now() + (oldExt ? "." + oldExt : "");
+            saveDocTo(doc, staging);
+            try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e0) { /* ignore */ }
+            saveDocTo(doc, newPath);
+            try { if (files && files.Exists && files.Exists(staging)) files.Remove(staging); } catch (e1) { /* ignore */ }
+        } else {
+            saveDocTo(doc, newPath);
+            try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e2) { /* ignore */ }
+        }
+        try { await WG.call("workspace/migrate-history", { from: oldPath, to: newPath }); } catch (e3) { /* best effort */ }
+        replaceOpenKey(oldKey, newPath);
+        lastFollowedActive = newPath;
+        shown = "";
+        return newPath;
+    }
+    async function promptRenameTab(file) {
+        note("");
+        var oldPath = file.fullPath || file.path;
+        var currentName = file.name || leaf(oldPath);
+        var raw = await showInputModal({
+            title: WG.T("workspace.renameTitle"),
+            prompt: WG.T("workspace.renamePrompt"),
+            initial: currentName,
+            selectStem: true
+        });
+        if (!raw) return;
         try {
-            if (!caseOnly && files && typeof files.Exists === "function" && files.Exists(newPath)) {
-                note(WG.T("workspace.renameExists", newName));
-                return;
-            }
             var doc = findOpenDoc(file.path);
             if (!doc) return;
-            var saveDocTo = function (d, p) {
-                if (typeof d.SaveAs2 === "function") d.SaveAs2(p);
-                else d.SaveAs(p);
-            };
-            if (caseOnly) {
-                var staging = (/[\\/]$/.test(dir) ? dir : (dir + sep)) + "~wordgit-rename-" + Date.now() + (oldExt ? "." + oldExt : "");
-                saveDocTo(doc, staging);
-                try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e0) { /* ignore */ }
-                saveDocTo(doc, newPath);
-                try { if (files && files.Exists && files.Exists(staging)) files.Remove(staging); } catch (e1) { /* ignore */ }
-            } else {
-                saveDocTo(doc, newPath);
-                try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e2) { /* ignore */ }
-            }
-            replaceOpenKey(file.path, newPath);
-            shown = "";
-            if (root) setFolder(root);
+            var newPath = await renameOpenDocInPlace(doc, file.path, oldPath, raw);
+            if (!newPath) return;
+            if (root) await setFolder(root);
             else refreshExternal();
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    function remapSubPath(fullPath, oldFolder, newFolder) {
+        var cleanOld = String(oldFolder || "").replace(/[\\/]+$/, "");
+        var cleanNew = String(newFolder || "").replace(/[\\/]+$/, "");
+        if (WG.samePath(fullPath, cleanOld)) return cleanNew;
+        if (fullPath.length > cleanOld.length && WG.samePath(fullPath.slice(0, cleanOld.length), cleanOld)) {
+            var ch = fullPath.charAt(cleanOld.length);
+            if (ch === "\\" || ch === "/") return cleanNew + fullPath.slice(cleanOld.length);
+        }
+        return fullPath;
+    }
+    async function revealInExplorer(targetPath) {
+        if (!targetPath) return;
+        note("");
+        try { await WG.call("workspace/reveal", { path: targetPath }); }
+        catch (error) { note(WG.errorText(error)); }
+    }
+    async function createDocInTree(targetFolder) {
+        if (!targetFolder) return;
+        note("");
+        var raw = await showInputModal({
+            title: WG.T("workspace.newDocHereTitle"),
+            prompt: WG.T("workspace.newDocHerePrompt"),
+            initial: WG.T("workspace.newDocDefaultName"),
+            selectStem: true
+        });
+        if (!raw) return;
+        try {
+            var res = await WG.call("workspace/create-doc", { folder: targetFolder, name: raw });
+            var createdPath = res && res.path;
+            if (createdPath) {
+                var waitTree = root ? setFolder(root) : Promise.resolve(false);
+                var gen = treeGeneration;
+                await open(createdPath);
+                refreshExternal();
+                await waitTree;
+                await revealFileInTree(createdPath, gen);
+            }
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    async function createFolderInTree(targetFolder) {
+        if (!targetFolder) return;
+        note("");
+        var raw = await showInputModal({
+            title: WG.T("workspace.newFolderTitle"),
+            prompt: WG.T("workspace.newFolderPrompt"),
+            initial: WG.T("workspace.newFolderDefaultName"),
+            selectStem: false
+        });
+        if (!raw) return;
+        try {
+            var res = await WG.call("workspace/create-folder", { folder: targetFolder, name: raw });
+            var createdFolder = res && res.path;
+            if (createdFolder && root) {
+                var waitTree = setFolder(root);
+                var gen = treeGeneration;
+                await waitTree;
+                await revealFileInTree(createdFolder, gen);
+            }
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    async function duplicateTreeFile(filePath) {
+        if (!filePath) return;
+        note("");
+        try {
+            var res = await WG.call("workspace/duplicate", { path: filePath });
+            var copiedPath = res && res.path;
+            if (copiedPath && root) {
+                var waitTree = setFolder(root);
+                var gen = treeGeneration;
+                await waitTree;
+                await revealFileInTree(copiedPath, gen);
+                note(WG.T("workspace.duplicateDone", res.name || leaf(copiedPath)));
+            }
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    async function renameTreeItem(itemPath, isDir, displayName) {
+        if (!itemPath) return;
+        note("");
+        var currentName = displayName || leaf(itemPath);
+        var raw = await showInputModal({
+            title: WG.T(isDir ? "workspace.renameFolderTitle" : "workspace.renameTitle"),
+            prompt: WG.T(isDir ? "workspace.renameFolderPrompt" : "workspace.renamePrompt"),
+            initial: currentName,
+            selectStem: !isDir
+        });
+        if (!raw) return;
+        try {
+            if (!isDir) {
+                var openDoc = findOpenDoc(itemPath);
+                if (openDoc) {
+                    var readOnly = false;
+                    try { readOnly = !!openDoc.ReadOnly; } catch (e0) { /* ignore */ }
+                    if (!readOnly) {
+                        var inPlacePath = await renameOpenDocInPlace(openDoc, itemPath, itemPath, raw);
+                        if (!inPlacePath) return;
+                        if (root) {
+                            var waitInPlace = setFolder(root);
+                            var genInPlace = treeGeneration;
+                            await waitInPlace;
+                            await revealFileInTree(inPlacePath, genInPlace);
+                        } else refreshExternal();
+                        return;
+                    }
+                    if (!closeDocTab(itemPath)) return;
+                }
+                var fileRes = await WG.call("workspace/rename", { path: itemPath, newName: raw });
+                var renamedFile = fileRes && fileRes.path;
+                if (removeFrom(history, itemPath)) saveHistory();
+                if (renamedFile && root) {
+                    var waitFile = setFolder(root);
+                    var genFile = treeGeneration;
+                    if (openDoc) await open(renamedFile);
+                    await waitFile;
+                    await revealFileInTree(renamedFile, genFile);
+                }
+                return;
+            }
+            var openInside = openOrder.filter(function (k) {
+                var meta = openMeta[k];
+                var fp = (meta && meta.fullPath) || (isLocal(k) ? k : "");
+                return fp && isInsideFolder(fp, itemPath);
+            }).slice();
+            var activeBefore = activeLocalDocPath();
+            for (var i = 0; i < openInside.length; i++) {
+                if (!closeDocTab(openInside[i])) return;
+            }
+            var dirRes = await WG.call("workspace/rename", { path: itemPath, newName: raw });
+            var renamedDir = dirRes && dirRes.path;
+            if (renamedDir) {
+                for (var j = 0; j < openInside.length; j++) {
+                    removeFrom(history, openInside[j]);
+                    var mapped = remapSubPath(openInside[j], itemPath, renamedDir);
+                    if (wordTypes.indexOf(extension(mapped)) >= 0) await open(mapped);
+                }
+                saveHistory();
+                if (activeBefore && isInsideFolder(activeBefore, itemPath)) {
+                    var mappedActive = remapSubPath(activeBefore, itemPath, renamedDir);
+                    if (wordTypes.indexOf(extension(mappedActive)) >= 0) await open(mappedActive);
+                }
+                if (root) {
+                    var waitDir = setFolder(root);
+                    var genDir = treeGeneration;
+                    await waitDir;
+                    await revealFileInTree(renamedDir, genDir);
+                }
+            }
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    async function deleteTreeItem(itemPath, isDir, displayName) {
+        if (!itemPath || (root && WG.samePath(itemPath, root))) return;
+        note("");
+        var name = displayName || leaf(itemPath);
+        var confirmed = await showConfirmModal({
+            title: WG.T("workspace.deleteTitle"),
+            message: WG.T(isDir ? "workspace.deleteFolderConfirm" : "workspace.deleteFileConfirm", name),
+            okText: WG.T("workspace.deleteAction"),
+            danger: true
+        });
+        if (!confirmed) return;
+        try {
+            var affected = openOrder.filter(function (k) {
+                var meta = openMeta[k];
+                var fp = (meta && meta.fullPath) || (isLocal(k) ? k : "");
+                if (!fp) return false;
+                return isDir ? isInsideFolder(fp, itemPath) : WG.samePath(fp, itemPath);
+            }).slice();
+            for (var i = 0; i < affected.length; i++) {
+                if (!closeDocTab(affected[i])) return;
+            }
+            await WG.call("workspace/trash", { path: itemPath });
+            if (!isDir && removeFrom(history, itemPath)) saveHistory();
+            for (var j = 0; j < affected.length; j++) removeFrom(history, affected[j]);
+            saveHistory();
+            if (root) await setFolder(root);
+            note(WG.T("workspace.deletedNotice", name));
         } catch (error) { note(WG.errorText(error)); }
     }
     function saveDocTab(key, saveAs) {
@@ -740,6 +972,9 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 });
             }
             actions.push("-");
+            if (isLocal(diskPath)) {
+                actions.push({ label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(diskPath); } });
+            }
             if (localFolder && !WG.samePath(localFolder, root)) {
                 actions.push({ label: WG.T("workspace.locateFolder"), run: function () { note(""); setFolder(localFolder, true); } });
             }
@@ -802,16 +1037,16 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     document.addEventListener("keydown", function (event) {
         if (event.key === "Escape") {
             hideTreeMenu();
-            if (!at("rename-backdrop").hidden) closeRenameModal();
+            if (!at("rename-backdrop").hidden) closeModal(activeModalMode === "confirm" ? false : null);
         }
     });
-    at("rename-cancel").addEventListener("click", closeRenameModal);
-    at("rename-ok").addEventListener("click", commitRenameTab);
+    at("rename-cancel").addEventListener("click", function () { closeModal(activeModalMode === "confirm" ? false : null); });
+    at("rename-ok").addEventListener("click", submitActiveModal);
     at("rename-input").addEventListener("keydown", function (event) {
-        if (event.key === "Enter") { event.preventDefault(); commitRenameTab(); }
+        if (event.key === "Enter") { event.preventDefault(); submitActiveModal(); }
     });
     at("rename-backdrop").addEventListener("click", function (event) {
-        if (event.target === at("rename-backdrop")) closeRenameModal();
+        if (event.target === at("rename-backdrop")) closeModal(activeModalMode === "confirm" ? false : null);
     });
     window.addEventListener("blur", hideTreeMenu);
     async function copyPathText(path, notice) {
@@ -847,7 +1082,15 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var btn = document.createElement("button");
             btn.type = "button";
             btn.setAttribute("role", "menuitem");
-            btn.textContent = item.label;
+            var textSpan = document.createElement("span");
+            textSpan.textContent = item.label;
+            btn.appendChild(textSpan);
+            if (item.shortcut) {
+                var keySpan = document.createElement("span");
+                keySpan.className = "ctx-key";
+                keySpan.textContent = item.shortcut;
+                btn.appendChild(keySpan);
+            }
             btn.disabled = !!item.disabled;
             btn.addEventListener("click", function () { if (item.disabled) return; hideTreeMenu(); item.run(); });
             menu.appendChild(btn);
@@ -889,6 +1132,32 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 if (!entry.directory) {
                     var fRow = fileRow(entry.name, entry.path, false, false, entry);
                     fRow.setAttribute("data-tree-file", entry.path);
+                    var entryDir = parentFolder(entry.path) || path;
+                    fRow.addEventListener("keydown", function (event) {
+                        if (event.key === "F2") {
+                            event.preventDefault();
+                            renameTreeItem(entry.path, false, entry.name);
+                        } else if (event.key === "Delete") {
+                            event.preventDefault();
+                            deleteTreeItem(entry.path, false, entry.name);
+                        }
+                    });
+                    fRow.addEventListener("contextmenu", function (event) {
+                        showTreeMenu(event, [
+                            { label: WG.T("workspace.openFileItem"), shortcut: "Enter", run: async function () { if (await open(entry.path)) refreshExternal(); } },
+                            "-",
+                            { label: WG.T("workspace.duplicateFile"), run: function () { duplicateTreeFile(entry.path); } },
+                            { label: WG.T("workspace.renameDoc"), shortcut: "F2", run: function () { renameTreeItem(entry.path, false, entry.name); } },
+                            { label: WG.T("workspace.deleteItem"), shortcut: "Del", run: function () { deleteTreeItem(entry.path, false, entry.name); } },
+                            "-",
+                            { label: WG.T("workspace.newDocHere"), run: function () { createDocInTree(entryDir); } },
+                            { label: WG.T("workspace.newFolderHere"), run: function () { createFolderInTree(entryDir); } },
+                            "-",
+                            { label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(entry.path); } },
+                            { label: WG.T("workspace.copyPath"), run: function () { copyPathText(entry.path, WG.T("workspace.filePathCopied")); } },
+                            { label: WG.T("workspace.copyFileName"), run: function () { copyPathText(entry.name, WG.T("workspace.fileNameCopied")); } }
+                        ]);
+                    });
                     destination.appendChild(fRow);
                     return;
                 }
@@ -965,12 +1234,21 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     if (event.key === "Enter") { event.preventDefault(); cancelPendingToggle(); note(""); setFolder(entry.path, true); }
                     else if (event.key === "ArrowRight" && !expanded) { event.preventDefault(); toggleFolder(); }
                     else if (event.key === "ArrowLeft" && expanded) { event.preventDefault(); toggleFolder(); }
+                    else if (event.key === "F2") { event.preventDefault(); cancelPendingToggle(); renameTreeItem(entry.path, true, entry.name); }
+                    else if (event.key === "Delete") { event.preventDefault(); cancelPendingToggle(); deleteTreeItem(entry.path, true, entry.name); }
                 });
                 head.addEventListener("contextmenu", function (event) {
                     showTreeMenu(event, [
                         { label: WG.T("workspace.enter"), run: function () { note(""); setFolder(entry.path, true); } },
                         { label: WG.T(expanded ? "workspace.collapse" : "workspace.expand"), run: toggleFolder },
                         "-",
+                        { label: WG.T("workspace.newDocHere"), run: function () { createDocInTree(entry.path); } },
+                        { label: WG.T("workspace.newFolderHere"), run: function () { createFolderInTree(entry.path); } },
+                        "-",
+                        { label: WG.T("workspace.renameDoc"), shortcut: "F2", run: function () { renameTreeItem(entry.path, true, entry.name); } },
+                        { label: WG.T("workspace.deleteItem"), shortcut: "Del", run: function () { deleteTreeItem(entry.path, true, entry.name); } },
+                        "-",
+                        { label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(entry.path); } },
                         { label: WG.T("workspace.copyPath"), run: function () { copyPathText(entry.path, WG.T("workspace.folderCopied")); } }
                     ]);
                 });
@@ -985,6 +1263,21 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 info.className = "tree-note";
                 info.textContent = WG.T("workspace.truncated", result.limit || 500);
                 destination.appendChild(info);
+            }
+            if (isRoot && !destination._boundRootMenu) {
+                destination._boundRootMenu = true;
+                destination.addEventListener("contextmenu", function (event) {
+                    if (event.target !== destination || !root) return;
+                    showTreeMenu(event, [
+                        { label: WG.T("workspace.newDocHere"), run: function () { createDocInTree(root); } },
+                        { label: WG.T("workspace.newFolderHere"), run: function () { createFolderInTree(root); } },
+                        "-",
+                        { label: WG.T("common.refresh"), run: function () { setFolder(root); } },
+                        "-",
+                        { label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(root); } },
+                        { label: WG.T("workspace.copyPath"), run: function () { copyPathText(root, WG.T("workspace.folderCopied")); } }
+                    ]);
+                });
             }
             return true;
         } catch (error) { destination.textContent = WG.errorText(error); return false; }
@@ -1038,6 +1331,10 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     break;
                 }
                 var folderAttr = el.getAttribute && el.getAttribute("data-tree-folder");
+                if (folderAttr && WG.samePath(folderAttr, targetPath)) {
+                    matchedRow = el.querySelector(".folder-row");
+                    break;
+                }
                 if (!nextWrapper && folderAttr && isInsideFolder(targetPath, folderAttr)) {
                     nextWrapper = el;
                 }
@@ -1048,7 +1345,22 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 matchedRow.classList.add("located");
                 if (matchedRow.scrollIntoView) matchedRow.scrollIntoView({ block: "nearest" });
                 try { matchedRow.focus({ preventScroll: true }); } catch (e) { matchedRow.focus(); }
-                return true;
+                if (isRoot && !destination._boundRootMenu) {
+                destination._boundRootMenu = true;
+                destination.addEventListener("contextmenu", function (event) {
+                    if (event.target !== destination || !root) return;
+                    showTreeMenu(event, [
+                        { label: WG.T("workspace.newDocHere"), run: function () { createDocInTree(root); } },
+                        { label: WG.T("workspace.newFolderHere"), run: function () { createFolderInTree(root); } },
+                        "-",
+                        { label: WG.T("common.refresh"), run: function () { setFolder(root); } },
+                        "-",
+                        { label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(root); } },
+                        { label: WG.T("workspace.copyPath"), run: function () { copyPathText(root, WG.T("workspace.folderCopied")); } }
+                    ]);
+                });
+            }
+            return true;
             }
             if (!nextWrapper || typeof nextWrapper._ensureExpanded !== "function") return false;
             var ok = await nextWrapper._ensureExpanded();

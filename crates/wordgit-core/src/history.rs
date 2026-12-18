@@ -151,6 +151,41 @@ pub fn repository_for(document: &Path, storage: &Path) -> PathBuf {
     storage.join(format!("{}.git", sha256_hex(key.as_bytes())))
 }
 
+/// Moves a standalone document's bare repository when the document (or an enclosing folder) is
+/// renamed, so its commit graph and branches stay attached to the new path.
+pub fn migrate_standalone_repository(old_document: &Path, new_document: &Path, storage: &Path) -> Result<bool> {
+    let old_repo = repository_for(old_document, storage);
+    let new_repo = repository_for(new_document, storage);
+    if fsutil::same_path(&old_repo, &new_repo) {
+        return Ok(false);
+    }
+    if !old_repo.join("HEAD").is_file() || new_repo.exists() {
+        return Ok(false);
+    }
+    std::fs::rename(&old_repo, &new_repo)?;
+    fsutil::sync_parent(&new_repo);
+    Ok(true)
+}
+
+/// Checks whether a single file or folder leaf name is safe across Windows, macOS and Linux.
+pub fn is_safe_leaf_name(trimmed: &str) -> bool {
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.ends_with('.')
+        || trimmed.ends_with(' ')
+        || trimmed.starts_with("~$")
+        || trimmed.eq_ignore_ascii_case(crate::project::MARKER)
+    {
+        return false;
+    }
+    if trimmed.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c)) {
+        return false;
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    !RESERVED_NAMES.iter().any(|reserved| stem.eq_ignore_ascii_case(reserved))
+}
+
 /// .NET `ToUpperInvariant`: one-to-one simple case mapping, characters without a single-character
 /// upper case form are kept.
 pub fn upper_invariant(text: &str) -> String {

@@ -438,6 +438,33 @@ pub struct WorkspaceOpenRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkspacePathRequest {
+    pub path: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCreateRequest {
+    pub folder: PathBuf,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceRenameRequest {
+    pub path: PathBuf,
+    pub new_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceMigrateRequest {
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectRelinkRequest {
     #[serde(default)]
     pub document: Option<String>,
@@ -1939,6 +1966,303 @@ impl Context {
         Ok(json!({ "ok": true }))
     }
 
+    fn protected_storage_roots(&self) -> [PathBuf; 4] {
+        [
+            fsutil::full_path(&self.paths.root),
+            fsutil::full_path(self.paths.data_directory()),
+            fsutil::full_path(&self.paths.repositories()),
+            fsutil::full_path(&self.paths.sessions()),
+        ]
+    }
+
+    fn ensure_safe_destination(&self, target: &Path) -> Result<()> {
+        for guarded in self.protected_storage_roots() {
+            if path_is_within(target, &guarded) {
+                return Err(Error::invalid(t!("ops.protectedWorkspacePath")));
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_mutable_item(&self, item: &Path) -> Result<PathBuf> {
+        if !item.is_absolute() {
+            return Err(Error::invalid(t!("ops.chooseLocalProjectFolder")));
+        }
+        let full = fsutil::full_path(item);
+        if std::fs::symlink_metadata(&full).is_err() {
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        if full.parent().is_none() || fsutil::same_path(&full, &wordgit_core::paths::home_dir()) {
+            return Err(Error::invalid(t!("ops.protectedWorkspacePath")));
+        }
+        if full
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(project::MARKER))
+        {
+            return Err(Error::invalid(t!("ops.protectedWorkspacePath")));
+        }
+        for guarded in self.protected_storage_roots() {
+            if path_is_within(&full, &guarded) || path_is_within(&guarded, &full) {
+                return Err(Error::invalid(t!("ops.protectedWorkspacePath")));
+            }
+        }
+        Ok(full)
+    }
+
+    fn validate_workspace_folder(&self, folder: &Path) -> Result<PathBuf> {
+        if !folder.is_absolute() {
+            return Err(Error::invalid(t!("ops.chooseLocalProjectFolder")));
+        }
+        let full = fsutil::full_path(folder);
+        if !full.is_dir() {
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        self.ensure_safe_destination(&full)?;
+        Ok(full)
+    }
+
+    /// Creates a blank ECMA-376 `.docx` inside `request.folder`.
+    pub fn workspace_create_doc(&self, request: &WorkspaceCreateRequest) -> Result<Value> {
+        let folder = self.validate_workspace_folder(&request.folder)?;
+        let raw_trimmed = request.name.trim();
+        if raw_trimmed.is_empty() {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let candidate = if Path::new(raw_trimmed).extension().is_none() {
+            format!("{raw_trimmed}.docx")
+        } else {
+            raw_trimmed.to_string()
+        };
+        if !history::is_safe_leaf_name(&candidate)
+            || !Path::new(&candidate)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
+        {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let dest = folder.join(&candidate);
+        self.ensure_safe_destination(&dest)?;
+        if dest.exists() {
+            return Err(Error::invalid(t!("ops.targetAlreadyExists", name = candidate)));
+        }
+        let bytes = docx::blank_docx_bytes()?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    Error::invalid(t!("ops.targetAlreadyExists", name = candidate))
+                } else {
+                    Error::Io(err)
+                }
+            })?;
+        use std::io::Write;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fsutil::sync_parent(&dest);
+        Ok(json!({ "path": dest, "name": candidate }))
+    }
+
+    /// Creates a new subfolder inside `request.folder`.
+    pub fn workspace_create_folder(&self, request: &WorkspaceCreateRequest) -> Result<Value> {
+        let folder = self.validate_workspace_folder(&request.folder)?;
+        let clean_name = request.name.trim().to_string();
+        if !history::is_safe_leaf_name(&clean_name) {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let dest = folder.join(&clean_name);
+        self.ensure_safe_destination(&dest)?;
+        if dest.exists() {
+            return Err(Error::invalid(t!("ops.targetAlreadyExists", name = clean_name)));
+        }
+        std::fs::create_dir(&dest).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::invalid(t!("ops.targetAlreadyExists", name = clean_name))
+            } else {
+                Error::Io(err)
+            }
+        })?;
+        fsutil::sync_parent(&dest);
+        Ok(json!({ "path": dest, "name": clean_name }))
+    }
+
+    /// Creates a sibling copy (`<stem> - 副本<ext>`) of an existing file without sharing its version history.
+    pub fn workspace_duplicate(&self, request: &WorkspacePathRequest) -> Result<Value> {
+        let source = self.ensure_mutable_item(&request.path)?;
+        if !source.is_file() {
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        let parent = source.parent().ok_or_else(|| Error::invalid(t!("ops.protectedWorkspacePath")))?;
+        let file_name = source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| Error::invalid(t!("ops.invalidItemName")))?;
+        let (stem, ext) = match file_name.rfind('.') {
+            Some(dot) if dot > 0 => (&file_name[..dot], &file_name[dot..]),
+            _ => (file_name, ""),
+        };
+        let mut chosen_name = String::new();
+        for index in 1..=999usize {
+            let base = if index == 1 {
+                t!("ops.copyName", stem = stem)
+            } else {
+                t!("ops.copyNameNumbered", stem = stem, n = index)
+            };
+            let candidate = format!("{base}{ext}");
+            if !parent.join(&candidate).exists() {
+                chosen_name = candidate;
+                break;
+            }
+        }
+        if chosen_name.is_empty() || !history::is_safe_leaf_name(&chosen_name) {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let dest = parent.join(&chosen_name);
+        self.ensure_safe_destination(&dest)?;
+        std::fs::copy(&source, &dest)?;
+        fsutil::sync_parent(&dest);
+        Ok(json!({ "path": dest, "name": chosen_name }))
+    }
+
+    /// Renames a closed file or folder on disk and migrates any associated WordGit history.
+    pub fn workspace_rename(&self, request: &WorkspaceRenameRequest) -> Result<Value> {
+        let old_path = self.ensure_mutable_item(&request.path)?;
+        let parent = old_path.parent().ok_or_else(|| Error::invalid(t!("ops.protectedWorkspacePath")))?;
+        let is_dir = old_path.is_dir();
+        let raw_trimmed = request.new_name.trim();
+        if raw_trimmed.is_empty() {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let candidate_name = if !is_dir && Path::new(raw_trimmed).extension().is_none() {
+            match old_path.extension().and_then(|e| e.to_str()) {
+                Some(ext) if !ext.is_empty() => format!("{raw_trimmed}.{ext}"),
+                _ => raw_trimmed.to_string(),
+            }
+        } else {
+            raw_trimmed.to_string()
+        };
+        if !history::is_safe_leaf_name(&candidate_name) {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let new_path = parent.join(&candidate_name);
+        self.ensure_safe_destination(&new_path)?;
+        if old_path == new_path {
+            return Ok(json!({ "path": old_path, "name": candidate_name }));
+        }
+        let case_only = same_doc_path(&old_path, &new_path);
+        if !case_only && new_path.exists() {
+            return Err(Error::invalid(t!("ops.targetAlreadyExists", name = candidate_name)));
+        }
+        if case_only {
+            let staging = parent.join(format!("~wordgit-ren-{}-{}", wordgit_core::random_hex(4), candidate_name));
+            std::fs::rename(&old_path, &staging)?;
+            if let Err(err) = std::fs::rename(&staging, &new_path) {
+                let _ = std::fs::rename(&staging, &old_path);
+                return Err(Error::Io(err));
+            }
+        } else {
+            std::fs::rename(&old_path, &new_path)?;
+        }
+        fsutil::sync_parent(&new_path);
+        self.migrate_renamed_history(&old_path, &new_path, is_dir);
+        Ok(json!({ "path": new_path, "name": candidate_name }))
+    }
+
+    /// Migrates WordGit history after the editor renamed an already-open document via `SaveAs`.
+    pub fn workspace_migrate_history(&self, request: &WorkspaceMigrateRequest) -> Result<Value> {
+        if !request.from.is_absolute() || !request.to.is_absolute() {
+            return Err(Error::invalid(t!("ops.badDocumentPath")));
+        }
+        let old_path = fsutil::full_path(&request.from);
+        let new_path = fsutil::full_path(&request.to);
+        self.ensure_safe_destination(&new_path)?;
+        self.migrate_renamed_history(&old_path, &new_path, false);
+        Ok(json!({ "ok": true }))
+    }
+
+    fn migrate_renamed_history(&self, old_path: &Path, new_path: &Path, is_dir: bool) {
+        let probe = if is_dir { new_path.join("新文档.docx") } else { new_path.to_path_buf() };
+        if let Ok(Some(project)) = self.find_project(&probe) {
+            // If the renamed folder IS the `.wordgit` project root itself, `Project::find` already
+            // updated `state.root` via `check_location()`; relative paths inside it did not change.
+            if is_dir && fsutil::same_path(project.root(), new_path) {
+                return;
+            }
+            if path_is_within(old_path, project.root()) {
+                let _ = project.update_renamed_entry(old_path, new_path, is_dir);
+                return;
+            }
+        }
+        if !is_dir {
+            if new_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
+            {
+                let _ = history::migrate_standalone_repository(old_path, new_path, &self.paths.repositories());
+            }
+            return;
+        }
+        // Directory outside any enclosing project: walk up to depth 12, refresh any nested
+        // `.wordgit` project roots, and migrate standalone `.docx` repositories.
+        let mut stack = vec![(new_path.to_path_buf(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            if dir.join(project::MARKER).is_file() {
+                let _ = self.find_project(&dir.join("新文档.docx"));
+                continue;
+            }
+            if depth >= 12 {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || name.starts_with("~$") {
+                    continue;
+                }
+                let child = entry.path();
+                let Ok(ft) = entry.file_type() else { continue };
+                if ft.is_dir() {
+                    stack.push((child, depth + 1));
+                } else if ft.is_file() && name.to_ascii_lowercase().ends_with(".docx") {
+                    if let Ok(rel) = child.strip_prefix(new_path) {
+                        let old_doc = old_path.join(rel);
+                        let _ = history::migrate_standalone_repository(&old_doc, &child, &self.paths.repositories());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Moves a local file or subfolder to the operating system's Recycle Bin / Trash while
+    /// preserving any background WordGit version repositories so restoring the file reconnects history.
+    pub fn workspace_trash(&self, request: &WorkspacePathRequest) -> Result<Value> {
+        let target = self.ensure_mutable_item(&request.path)?;
+        move_to_trash(&target)?;
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Reveals a local file or folder in the operating system's file manager (Explorer / Finder).
+    pub fn workspace_reveal(&self, request: &WorkspacePathRequest) -> Result<Value> {
+        if !request.path.is_absolute() {
+            return Err(Error::invalid(t!("ops.chooseLocalProjectFolder")));
+        }
+        let target = fsutil::full_path(&request.path);
+        if !target.exists() {
+            if let Some(parent) = target.parent().filter(|p| p.is_dir()) {
+                reveal_in_os(parent)?;
+                return Ok(json!({ "ok": true }));
+            }
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        reveal_in_os(&target)?;
+        Ok(json!({ "ok": true }))
+    }
+
     // ---- projects ----------------------------------------------------------------------------
 
     /// The project of `request.document` (a merge draft counts as its original) or of the
@@ -2258,6 +2582,227 @@ fn same_doc_path(a: &Path, b: &Path) -> bool {
     } else {
         left == right
     }
+}
+
+fn path_is_within(candidate: &Path, base: &Path) -> bool {
+    let cand_raw = fsutil::full_path(candidate)
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    let base_raw = fsutil::full_path(base)
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    let (cand_cmp, base_cmp) = if cfg!(any(windows, target_os = "macos")) {
+        (history::upper_invariant(&cand_raw), history::upper_invariant(&base_raw))
+    } else {
+        (cand_raw, base_raw)
+    };
+    if cand_cmp == base_cmp {
+        return true;
+    }
+    if cand_cmp.len() <= base_cmp.len() || !cand_cmp.starts_with(&base_cmp) {
+        return false;
+    }
+    matches!(cand_cmp.as_bytes().get(base_cmp.len()), Some(b'\\' | b'/'))
+}
+
+#[cfg(windows)]
+fn reveal_in_os(path: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    let mut clean = fsutil::full_path(path).to_string_lossy().into_owned();
+    if let Some(stripped) = clean.strip_prefix(r"\\?\UNC\") {
+        clean = format!(r"\\{stripped}");
+    } else if let Some(stripped) = clean.strip_prefix(r"\\?\") {
+        clean = stripped.to_string();
+    }
+    let mut cmd = std::process::Command::new("explorer.exe");
+    if path.is_file() {
+        cmd.raw_arg(format!("/select,\"{clean}\""));
+    } else {
+        cmd.raw_arg(format!("\"{clean}\""));
+    }
+    cmd.spawn().map_err(|error| Error::invalid(t!("ops.revealFailed", error)))?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_in_os(path: &Path) -> Result<()> {
+    let mut cmd = std::process::Command::new("open");
+    if path.is_file() {
+        cmd.arg("-R").arg("--").arg(path);
+    } else {
+        cmd.arg("--").arg(path);
+    }
+    cmd.spawn().map_err(|error| Error::invalid(t!("ops.revealFailed", error)))?;
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn reveal_in_os(path: &Path) -> Result<()> {
+    let folder = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    std::process::Command::new("xdg-open")
+        .arg(folder)
+        .spawn()
+        .map_err(|error| Error::invalid(t!("ops.revealFailed", error)))?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn move_to_trash(path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[cfg(target_pointer_width = "64")]
+    #[repr(C)]
+    struct ShFileOpStructW {
+        hwnd: isize,
+        w_func: u32,
+        p_from: *const u16,
+        p_to: *const u16,
+        f_flags: u16,
+        f_any_operations_aborted: i32,
+        h_name_mappings: *mut std::ffi::c_void,
+        lpsz_progress_title: *const u16,
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[repr(C, packed)]
+    struct ShFileOpStructW {
+        hwnd: isize,
+        w_func: u32,
+        p_from: *const u16,
+        p_to: *const u16,
+        f_flags: u16,
+        f_any_operations_aborted: i32,
+        h_name_mappings: *mut std::ffi::c_void,
+        lpsz_progress_title: *const u16,
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHFileOperationW(lp_file_op: *mut ShFileOpStructW) -> i32;
+    }
+
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    let mut raw = fsutil::full_path(path).to_string_lossy().into_owned();
+    if let Some(stripped) = raw.strip_prefix(r"\\?\UNC\") {
+        raw = format!(r"\\{stripped}");
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        raw = stripped.to_string();
+    }
+    while raw.len() > 3 && (raw.ends_with('\\') || raw.ends_with('/')) {
+        raw.pop();
+    }
+    let mut wide: Vec<u16> = std::ffi::OsStr::new(&raw).encode_wide().collect();
+    wide.push(0);
+    wide.push(0);
+
+    let mut op = ShFileOpStructW {
+        hwnd: 0,
+        w_func: FO_DELETE,
+        p_from: wide.as_ptr(),
+        p_to: std::ptr::null(),
+        f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
+        f_any_operations_aborted: 0,
+        h_name_mappings: std::ptr::null_mut(),
+        lpsz_progress_title: std::ptr::null(),
+    };
+    // SAFETY: `wide` is double-NUL-terminated and outlives the synchronous Win32 call.
+    let status = unsafe { SHFileOperationW(&mut op) };
+    let aborted = op.f_any_operations_aborted;
+    if status != 0 || aborted != 0 {
+        return Err(Error::invalid(t!("ops.trashFailed", error = format!("0x{status:X}"))));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn move_to_trash(path: &Path) -> Result<()> {
+    let trash = wordgit_core::paths::home_dir().join(".Trash");
+    std::fs::create_dir_all(&trash).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::invalid(t!("ops.invalidItemName")))?;
+    let mut dest = trash.join(name);
+    if dest.exists() {
+        let stamp = wordgit_core::paths::compact_utc(wordgit_core::paths::now_seconds());
+        let (stem, ext) = match name.rfind('.') {
+            Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
+            _ => (name, ""),
+        };
+        dest = trash.join(format!("{stem} {stamp}-{}{ext}", wordgit_core::random_hex(2)));
+    }
+    std::fs::rename(path, &dest).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn move_to_trash(path: &Path) -> Result<()> {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| wordgit_core::paths::home_dir().join(".local/share"));
+    let trash_files = base.join("Trash/files");
+    let trash_info = base.join("Trash/info");
+    std::fs::create_dir_all(&trash_files).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    std::fs::create_dir_all(&trash_info).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::invalid(t!("ops.invalidItemName")))?;
+    let (stem, ext) = match name.rfind('.') {
+        Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
+        _ => (name, ""),
+    };
+    let mut chosen = name.to_string();
+    let mut seq = 2usize;
+    while trash_files.join(&chosen).exists() || trash_info.join(format!("{chosen}.trashinfo")).exists() {
+        chosen = format!("{stem}.{seq}{ext}");
+        seq += 1;
+    }
+    let encoded_path: String = path
+        .to_string_lossy()
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    let stamp = wordgit_core::paths::compact_utc(wordgit_core::paths::now_seconds());
+    let iso = if stamp.len() >= 15 {
+        format!(
+            "{}-{}-{}T{}:{}:{}",
+            &stamp[0..4],
+            &stamp[4..6],
+            &stamp[6..8],
+            &stamp[9..11],
+            &stamp[11..13],
+            &stamp[13..15]
+        )
+    } else {
+        "1970-01-01T00:00:00".to_string()
+    };
+    let info_body = format!("[Trash Info]\nPath={encoded_path}\nDeletionDate={iso}\n");
+    let info_file = trash_info.join(format!("{chosen}.trashinfo"));
+    std::fs::write(&info_file, info_body.as_bytes()).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    if let Err(err) = std::fs::rename(path, trash_files.join(&chosen)) {
+        let _ = std::fs::remove_file(&info_file);
+        return Err(Error::invalid(t!("ops.trashFailed", error = err)));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2679,6 +3224,166 @@ mod tests {
             .unwrap();
         assert!(status_after["head"].is_null());
         assert_eq!(status_after["workingState"], "noCommit");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_file_ops_preserve_standalone_and_project_histories() {
+        let (root, ctx) = test_context("ws-file-ops");
+        let work = root.join("workspace");
+        std::fs::create_dir_all(&work).unwrap();
+
+        // 1. Create folder & blank .docx, validate .docx structure, and duplicate numbering.
+        let folder_res = ctx
+            .workspace_create_folder(&WorkspaceCreateRequest {
+                folder: work.clone(),
+                name: "论文材料".into(),
+            })
+            .unwrap();
+        let sub_dir = PathBuf::from(folder_res["path"].as_str().unwrap());
+        assert!(sub_dir.is_dir());
+
+        let doc_res = ctx
+            .workspace_create_doc(&WorkspaceCreateRequest {
+                folder: sub_dir.clone(),
+                name: "开题报告".into(),
+            })
+            .unwrap();
+        let doc_path = PathBuf::from(doc_res["path"].as_str().unwrap());
+        assert_eq!(doc_res["name"], "开题报告.docx");
+        docx::validate_file(&doc_path).unwrap();
+
+        let dup1 = ctx.workspace_duplicate(&WorkspacePathRequest { path: doc_path.clone() }).unwrap();
+        let dup2 = ctx.workspace_duplicate(&WorkspacePathRequest { path: doc_path.clone() }).unwrap();
+        assert_eq!(dup1["name"], "开题报告 - 副本.docx");
+        assert_eq!(dup2["name"], "开题报告 - 副本 (2).docx");
+
+        // Reject invalid / reserved names and collisions.
+        assert!(ctx
+            .workspace_create_folder(&WorkspaceCreateRequest { folder: work.clone(), name: "CON".into() })
+            .is_err());
+        assert!(ctx
+            .workspace_create_doc(&WorkspaceCreateRequest { folder: sub_dir.clone(), name: "开题报告".into() })
+            .is_err());
+
+        // 2. Standalone document commit -> rename file -> rename enclosing folder -> history stays intact!
+        let c1 = ctx
+            .commit(&CommitRequest {
+                document: doc_path.to_string_lossy().into_owned(),
+                message: "独立初稿".into(),
+                author: "Tester".into(),
+                expected_head: None,
+                expected_branch: None,
+            })
+            .unwrap();
+        let head1 = c1["commit"].as_str().unwrap().to_string();
+
+        let ren_file = ctx
+            .workspace_rename(&WorkspaceRenameRequest {
+                path: doc_path.clone(),
+                new_name: "中期报告".into(),
+            })
+            .unwrap();
+        let renamed_doc = PathBuf::from(ren_file["path"].as_str().unwrap());
+        assert_eq!(ren_file["name"], "中期报告.docx");
+        assert!(!doc_path.exists());
+        let st_after_file_ren = ctx
+            .status(&DocumentRequest {
+                document: renamed_doc.to_string_lossy().into_owned(),
+                branch: None,
+                working_only: false,
+                unsaved: false,
+            })
+            .unwrap();
+        assert_eq!(st_after_file_ren["head"], json!(head1));
+
+        let ren_dir = ctx
+            .workspace_rename(&WorkspaceRenameRequest {
+                path: sub_dir.clone(),
+                new_name: "归档材料".into(),
+            })
+            .unwrap();
+        let renamed_dir = PathBuf::from(ren_dir["path"].as_str().unwrap());
+        let doc_in_renamed_dir = renamed_dir.join("中期报告.docx");
+        let st_after_dir_ren = ctx
+            .status(&DocumentRequest {
+                document: doc_in_renamed_dir.to_string_lossy().into_owned(),
+                branch: None,
+                working_only: false,
+                unsaved: false,
+            })
+            .unwrap();
+        assert_eq!(st_after_dir_ren["head"], json!(head1));
+
+        // 3. Inside a `.wordgit` project: rename dirty file & rename subfolder -> history stays linked!
+        let proj_dir = work.join("课题项目");
+        let proj_ch = proj_dir.join("章节");
+        std::fs::create_dir_all(&proj_ch).unwrap();
+        let proj_doc = proj_ch.join("第一章.docx");
+        std::fs::write(&proj_doc, make_test_docx("<w:p><w:r><w:t>第一章初稿</w:t></w:r></w:p>")).unwrap();
+        ctx.project_create(&ProjectRequest {
+            document: None,
+            folder: Some(proj_dir.to_string_lossy().into_owned()),
+            files: None,
+            operation: None,
+        })
+        .unwrap();
+        let pc1 = ctx
+            .commit(&CommitRequest {
+                document: proj_doc.to_string_lossy().into_owned(),
+                message: "项目第一章初稿".into(),
+                author: "Tester".into(),
+                expected_head: None,
+                expected_branch: None,
+            })
+            .unwrap();
+        let phead = pc1["commit"].as_str().unwrap().to_string();
+        // Make working copy dirty before renaming so checksum matching alone could not recognise it.
+        std::fs::write(&proj_doc, make_test_docx("<w:p><w:r><w:t>第一章未提交修改后直接重命名</w:t></w:r></w:p>")).unwrap();
+        let pren1 = ctx
+            .workspace_rename(&WorkspaceRenameRequest {
+                path: proj_doc,
+                new_name: "第01章_绪论.docx".into(),
+            })
+            .unwrap();
+        let pdoc2 = PathBuf::from(pren1["path"].as_str().unwrap());
+        assert!(pdoc2.is_file());
+        let pren_dir = ctx
+            .workspace_rename(&WorkspaceRenameRequest {
+                path: proj_ch,
+                new_name: "正文分章".into(),
+            })
+            .unwrap();
+        let pdoc3 = PathBuf::from(pren_dir["path"].as_str().unwrap()).join("第01章_绪论.docx");
+        let pst = ctx
+            .status(&DocumentRequest {
+                document: pdoc3.to_string_lossy().into_owned(),
+                branch: None,
+                working_only: false,
+                unsaved: false,
+            })
+            .unwrap();
+        assert_eq!(pst["head"], json!(phead));
+        assert_eq!(pst["workingState"], "changed");
+
+        // 4. Trash moves duplicate file & folder to OS Recycle Bin / Trash while refusing protected paths.
+        let trash_target = renamed_dir.join("开题报告 - 副本 (2).docx");
+        assert!(trash_target.is_file());
+        ctx.workspace_trash(&WorkspacePathRequest { path: trash_target.clone() }).unwrap();
+        assert!(!trash_target.exists());
+        let trash_dir_res = ctx
+            .workspace_create_folder(&WorkspaceCreateRequest {
+                folder: work.clone(),
+                name: "待删空目录".into(),
+            })
+            .unwrap();
+        let trash_dir = PathBuf::from(trash_dir_res["path"].as_str().unwrap());
+        assert!(trash_dir.is_dir());
+        ctx.workspace_trash(&WorkspacePathRequest { path: trash_dir.clone() }).unwrap();
+        assert!(!trash_dir.exists());
+        assert!(ctx.workspace_trash(&WorkspacePathRequest { path: proj_dir.join(".wordgit") }).is_err());
+        assert!(ctx.workspace_trash(&WorkspacePathRequest { path: root.clone() }).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
     }
