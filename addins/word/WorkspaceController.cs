@@ -307,6 +307,8 @@ namespace WordGit
         private string workspaceFolder;
         private int workspaceWindow;
         private bool sidebarWanted;
+        private bool folderManuallyPinned;
+        private string lastObservedActivePath;
         private bool workspaceSwitching;
         private bool workspaceClosePending;
         private bool closingWorkspaceDocument;
@@ -337,6 +339,8 @@ namespace WordGit
         private TaskPanes Panes { get { return panesProvider(); } }
 
         internal string CurrentFolder { get { return workspaceFolder; } }
+
+        internal bool IsFolderManuallyPinned { get { return folderManuallyPinned; } }
 
         internal bool IsVisible
         {
@@ -379,7 +383,8 @@ namespace WordGit
             object editor = application.ActiveWindow;
             try
             {
-                Bind(workspaceFolder ?? InitialWorkspace(), editor, null, false);
+                var target = ResolveAutoFollowWorkspace(ActiveTabKey(), workspaceFolder, folderManuallyPinned) ?? workspaceFolder ?? InitialWorkspace();
+                Bind(target, editor, null, false);
                 historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
                 UpdateWindows(false);
             }
@@ -524,13 +529,16 @@ namespace WordGit
             windows.Restore((object)application);
             workspaceWindow = 0;
             sidebarWanted = false;
+            folderManuallyPinned = false;
+            lastObservedActivePath = null;
             placement = null;
             historyWidth = null;
         }
 
         internal void ShowDefault()
         {
-            Show(workspaceFolder ?? InitialWorkspace());
+            var target = ResolveAutoFollowWorkspace(ActiveTabKey(), workspaceFolder, folderManuallyPinned) ?? workspaceFolder ?? InitialWorkspace();
+            Show(target);
         }
 
         internal void ToggleDefault()
@@ -590,26 +598,112 @@ namespace WordGit
                 word.Open(path, readOnly);
         }
 
+        internal static bool IsLocatableDocumentPath(string docPath)
+        {
+            var raw = WorkspaceOpenDoc.UnwrapProtectedPath(docPath);
+            if (String.IsNullOrWhiteSpace(raw) || raw.Contains("://") || !Path.IsPathRooted(raw) || AppPaths.IsSessionFile(raw))
+                return false;
+            try { return !String.IsNullOrEmpty(Path.GetDirectoryName(raw)); }
+            catch (ArgumentException) { return false; }
+        }
+
+        internal static bool IsPathInsideFolder(string candidatePath, string folderPath)
+        {
+            var rawCandidate = WorkspaceOpenDoc.UnwrapProtectedPath(candidatePath);
+            if (String.IsNullOrWhiteSpace(rawCandidate) || String.IsNullOrWhiteSpace(folderPath)) return false;
+            if (rawCandidate.Contains("://") || folderPath.Contains("://")) return false;
+            try
+            {
+                if (!Path.IsPathRooted(rawCandidate) || !Path.IsPathRooted(folderPath)) return false;
+                var fullCandidate = Path.GetFullPath(rawCandidate).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var fullFolder = Path.GetFullPath(folderPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (String.Equals(fullCandidate, fullFolder, StringComparison.OrdinalIgnoreCase)) return true;
+                return fullCandidate.Length > fullFolder.Length &&
+                    fullCandidate.StartsWith(fullFolder, StringComparison.OrdinalIgnoreCase) &&
+                    (fullCandidate[fullFolder.Length] == Path.DirectorySeparatorChar ||
+                     fullCandidate[fullFolder.Length] == Path.AltDirectorySeparatorChar);
+            }
+            catch (Exception) { return false; }
+        }
+
+        internal static string PreferredWorkspaceForDocument(string docPath, bool requireExistingDirectory = true)
+        {
+            if (!IsLocatableDocumentPath(docPath)) return null;
+            var raw = WorkspaceOpenDoc.UnwrapProtectedPath(docPath);
+            string dir;
+            try { dir = Path.GetDirectoryName(raw); }
+            catch (ArgumentException) { return null; }
+            if (String.IsNullOrEmpty(dir)) return null;
+            var exists = Directory.Exists(dir);
+            if (requireExistingDirectory && !exists) return null;
+            if (exists)
+            {
+                for (var folder = new DirectoryInfo(dir); folder != null; folder = folder.Parent)
+                    if (File.Exists(Path.Combine(folder.FullName, ".wordgit"))) return folder.FullName;
+            }
+            return dir;
+        }
+
+        internal static string ResolveStartupWorkspace(string activeDocPath, string savedLastFolder)
+        {
+            var preferred = PreferredWorkspaceForDocument(activeDocPath);
+            if (!String.IsNullOrEmpty(preferred)) return preferred;
+            if (!String.IsNullOrEmpty(savedLastFolder) && Directory.Exists(savedLastFolder)) return savedLastFolder;
+            return null;
+        }
+
+        internal static string ResolveAutoFollowWorkspace(string docPath, string currentRoot, bool manuallyPinned)
+        {
+            if (manuallyPinned) return currentRoot;
+            var preferred = PreferredWorkspaceForDocument(docPath);
+            if (String.IsNullOrEmpty(preferred)) return currentRoot;
+            if (!String.IsNullOrEmpty(currentRoot) && Directory.Exists(currentRoot) && IsPathInsideFolder(docPath, currentRoot))
+                return currentRoot;
+            return preferred;
+        }
+
+        internal static string ResolveLocateWorkspace(string docPath, string currentRoot, bool wasManuallyPinned)
+        {
+            var preferred = PreferredWorkspaceForDocument(docPath);
+            if (String.IsNullOrEmpty(preferred)) return null;
+            if (!wasManuallyPinned && !String.IsNullOrEmpty(currentRoot) && Directory.Exists(currentRoot) && IsPathInsideFolder(docPath, currentRoot))
+                return currentRoot;
+            return preferred;
+        }
+
         internal string CurrentDocumentFolder()
         {
             var path = SafeActiveFile();
-            if (String.IsNullOrWhiteSpace(path) || path.Contains("://") || !Path.IsPathRooted(path) || AppPaths.IsSessionFile(path))
-                return null;
-            var folder = Path.GetDirectoryName(path);
+            if (!IsLocatableDocumentPath(path)) return null;
+            var folder = Path.GetDirectoryName(WorkspaceOpenDoc.UnwrapProtectedPath(path));
             return !String.IsNullOrEmpty(folder) && Directory.Exists(folder) ? folder : null;
         }
 
         private string InitialWorkspace()
         {
-            var currentFolder = CurrentDocumentFolder();
-            if (!String.IsNullOrEmpty(currentFolder))
-            {
-                for (var folder = new DirectoryInfo(currentFolder); folder != null; folder = folder.Parent)
-                    if (File.Exists(Path.Combine(folder.FullName, ".wordgit"))) return folder.FullName;
-            }
-            var saved = WorkspacePreferences.LastFolder;
-            if (!String.IsNullOrEmpty(saved) && Directory.Exists(saved)) return saved;
-            return currentFolder;
+            return ResolveStartupWorkspace(ActiveTabKey(), WorkspacePreferences.LastFolder);
+        }
+
+        internal void SelectFolderManually(string folder)
+        {
+            folderManuallyPinned = true;
+            Show(folder);
+        }
+
+        internal bool LocateActiveDocument()
+        {
+            var active = ActiveTabKey();
+            var raw = WorkspaceOpenDoc.UnwrapProtectedPath(active);
+            var targetRoot = ResolveLocateWorkspace(raw, workspaceFolder, folderManuallyPinned);
+            if (String.IsNullOrEmpty(targetRoot)) return false;
+            folderManuallyPinned = false;
+            lastObservedActivePath = active;
+            if (!IsVisible || !String.Equals(workspaceFolder, targetRoot, StringComparison.OrdinalIgnoreCase))
+                Show(targetRoot);
+            var panes = Panes;
+            if (panes != null && WorkspaceWindows.IsAlive(workspaceWindow))
+                panes.RevealWorkspaceFile(workspaceWindow, raw);
+            return true;
         }
 
         private void Follow(object sender, EventArgs args)
@@ -637,6 +731,19 @@ namespace WordGit
                     {
                         historyWidth = panes.VisibleHistoryWidth(next);
                         placement = WorkspacePlacement.Capture(next) ?? placement;
+                    }
+                    if (operations.Count == 0)
+                    {
+                        var currentKey = ActiveTabKey();
+                        if (!String.IsNullOrEmpty(currentKey) &&
+                            !String.Equals(currentKey, lastObservedActivePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            lastObservedActivePath = currentKey;
+                            var sameWinFolder = ResolveAutoFollowWorkspace(currentKey, workspaceFolder, folderManuallyPinned);
+                            if (!String.IsNullOrEmpty(sameWinFolder) &&
+                                !String.Equals(sameWinFolder, workspaceFolder, StringComparison.OrdinalIgnoreCase))
+                                ShowCore(sameWinFolder, false, sidebarWanted);
+                        }
                     }
                     return;
                 }
@@ -680,7 +787,9 @@ namespace WordGit
                     if (!historyWidth.HasValue && targetHistory.HasValue)
                         historyWidth = targetHistory;
                     if (placement != null) placement.Apply(next, true);
-                    ShowCore(workspaceFolder, true, keepSidebar);
+                    var followFolder = ResolveAutoFollowWorkspace(path, workspaceFolder, folderManuallyPinned);
+                    lastObservedActivePath = path;
+                    ShowCore(followFolder, true, keepSidebar);
                 }
                 finally
                 {
@@ -851,6 +960,7 @@ namespace WordGit
                 entries = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
             }
             workspaceFolder = folder;
+            lastObservedActivePath = incomingDocument ?? ActiveTabKey();
             if (!String.IsNullOrEmpty(folder)) WorkspacePreferences.LastFolder = folder;
             var host = new WorkspaceHost
             {
@@ -872,7 +982,13 @@ namespace WordGit
                 RevealInExplorer = RevealInExplorer,
                 RemoveHistory = tabTracker.RemoveHistory,
                 ClearHistory = tabTracker.ClearHistory,
-                SelectFolder = path => guard(() => Show(path)),
+                SelectFolder = path => guard(() => SelectFolderManually(path)),
+                LocateActiveDocument = () =>
+                {
+                    var located = false;
+                    guard(() => { located = LocateActiveDocument(); });
+                    return located;
+                },
                 OpenProject = (projectFolder, isProject) => guard(() => showProjectForFolder(projectFolder, isProject)),
                 PickDocument = () => guard(PickDocument),
                 RefreshTree = () => guard(RefreshTree),
@@ -1174,7 +1290,9 @@ namespace WordGit
                 }
                 if (WorkspaceWindows.IsAlive(workspaceWindow))
                     windows.HoldCurrentFrame(workspaceWindow, WorkspacePlacement.Capture(workspaceWindow));
-                ActivateDocument(selected, DocumentTabKey(selected) ?? path, folder);
+                var resolvedKey = DocumentTabKey(selected) ?? path;
+                var targetFolder = ResolveAutoFollowWorkspace(resolvedKey, folder, folderManuallyPinned);
+                ActivateDocument(selected, resolvedKey, targetFolder);
                 switched = true;
                 windows.ReleaseCurrentFrameAfterPaint();
             }
@@ -1371,7 +1489,8 @@ namespace WordGit
                 tabTracker.ReplaceOpenKey(protectedKey, newKey);
                 if (WorkspaceWindows.IsAlive(workspaceWindow))
                     windows.HoldCurrentFrame(workspaceWindow, WorkspacePlacement.Capture(workspaceWindow));
-                ActivateDocument(edited, newKey, workspaceFolder);
+                var editedFolder = ResolveAutoFollowWorkspace(newKey, workspaceFolder, folderManuallyPinned);
+                ActivateDocument(edited, newKey, editedFolder);
                 switched = true;
                 windows.ReleaseCurrentFrameAfterPaint();
             }
@@ -1413,8 +1532,15 @@ namespace WordGit
                 var afterKey = DocumentTabKey(document);
                 if (!String.IsNullOrEmpty(afterKey) && !String.Equals(beforeKey, afterKey, StringComparison.OrdinalIgnoreCase))
                     tabTracker.ReplaceOpenKey(beforeKey, afterKey);
-                RefreshTabsInPlace();
-                RefreshTreeInPlace();
+                var savedFolder = ResolveAutoFollowWorkspace(afterKey, workspaceFolder, folderManuallyPinned);
+                lastObservedActivePath = afterKey;
+                if (!String.IsNullOrEmpty(savedFolder) && !String.Equals(savedFolder, workspaceFolder, StringComparison.OrdinalIgnoreCase))
+                    ShowCore(savedFolder, false, sidebarWanted);
+                else
+                {
+                    RefreshTabsInPlace();
+                    RefreshTreeInPlace();
+                }
             }
             finally { WordDocuments.Release(document); }
         }
@@ -1431,8 +1557,15 @@ namespace WordGit
                 var afterKey = DocumentTabKey(document);
                 if (!String.IsNullOrEmpty(afterKey) && !String.Equals(beforeKey, afterKey, StringComparison.OrdinalIgnoreCase))
                     tabTracker.ReplaceOpenKey(beforeKey, afterKey);
-                RefreshTabsInPlace();
-                RefreshTreeInPlace();
+                var savedAsFolder = ResolveAutoFollowWorkspace(afterKey, workspaceFolder, folderManuallyPinned);
+                lastObservedActivePath = afterKey;
+                if (!String.IsNullOrEmpty(savedAsFolder) && !String.Equals(savedAsFolder, workspaceFolder, StringComparison.OrdinalIgnoreCase))
+                    ShowCore(savedAsFolder, false, sidebarWanted);
+                else
+                {
+                    RefreshTabsInPlace();
+                    RefreshTreeInPlace();
+                }
             }
             finally { WordDocuments.Release(document); }
         }

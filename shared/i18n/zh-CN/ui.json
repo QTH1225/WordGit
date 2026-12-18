@@ -180,6 +180,8 @@
   "workspace.recentButton": "最近关闭 ({0})",
   "workspace.scrollLeftTip": "向左滚动标签",
   "workspace.scrollRightTip": "向右滚动标签",
+  "workspace.locateActiveTip": "定位到当前文档所在目录",
+  "workspace.locateNoLocalDoc": "当前文档尚未保存到本地，无法定位目录。",
 
   "project.overview": "项目概览",
   "project.overviewNote": "首次提交后自动纳入项目；改名且修改后若失联，可选中点击「关联新路径…」接续历史。",

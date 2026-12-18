@@ -29,8 +29,9 @@ section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #2563c2; }
 .top-recent-bar button:hover { background: #eaf1ff; border-color: #b7d0f7; }
 #path-bar { display: flex; align-items: center; gap: 4px; padding: 5px 8px 3px; font-size: 12px; }
 #path-bar .path-label { color: #53657a; flex: 0 0 auto; }
-#root-path { flex: 1 1 auto; min-width: 0; border: 1px solid #d7dfe9; border-radius: 4px; padding: 3px 6px; font-size: 12px; color: #2e3d4f; background: #fbfcfe; box-sizing: border-box; }
-#path-bar button { margin: 0; padding: 2px 6px; font-size: 12px; flex: 0 0 auto; }
+#root-path { flex: 1 1 auto; min-width: 0; height: 24px; border: 1px solid #d7dfe9; border-radius: 4px; padding: 2px 6px; font-size: 12px; color: #2e3d4f; background: #fbfcfe; box-sizing: border-box; }
+#path-bar button { height: 24px; margin: 0; padding: 0 7px; font-size: 12px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+#path-bar button.icon-btn { width: 24px; padding: 0; }
 #project-bar { display: flex; align-items: center; gap: 6px; padding: 3px 8px 6px; border-bottom: 1px solid #eef2f7; font-size: 12px; }
 #project-bar[hidden] { display: none; }
 #project-status { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #53657a; }
@@ -52,6 +53,7 @@ section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #2563c2; }
 .ctx-sep { height: 1px; background: #e6ebf2; margin: 3px 4px; }
 .row { width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 4px; border: 0; background: transparent; text-align: left; color: inherit; cursor: pointer; }
 .row:hover, .row:focus-visible { background: #eaf1ff; }
+.row.located { background: #e1edfe; box-shadow: inset 2px 0 #2563c2; }
 .row.parent-row { color: #5f6f82; }
 .row.untracked .name { color: #738091; }
 .row.changed .name { color: #b05c00; }
@@ -115,6 +117,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     :root:not([data-theme="light"]) #project-status.linked { color: #64a2f8; }
     :root:not([data-theme="light"]) #project-status.warn, :root:not([data-theme="light"]) .row.changed .name, :root:not([data-theme="light"]) .git-badge.changed { color: #f0b04c; }
     :root:not([data-theme="light"]) .row:hover, :root:not([data-theme="light"]) .row:focus-visible, :root:not([data-theme="light"]) .folder-caret:hover, :root:not([data-theme="light"]) .folder-caret:focus-visible, :root:not([data-theme="light"]) .tab-clear:hover, :root:not([data-theme="light"]) .tab-close:hover { background: #2c415e; color: #ececec; }
+    :root:not([data-theme="light"]) .row.located { background: #2c415e; box-shadow: inset 2px 0 #64a2f8; }
     :root:not([data-theme="light"]) .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
     :root:not([data-theme="light"]) .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
     :root:not([data-theme="light"]) .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
@@ -152,6 +155,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 :root[data-theme="dark"] #project-status.linked { color: #64a2f8; }
 :root[data-theme="dark"] #project-status.warn, :root[data-theme="dark"] .row.changed .name, :root[data-theme="dark"] .git-badge.changed { color: #f0b04c; }
 :root[data-theme="dark"] .row:hover, :root[data-theme="dark"] .row:focus-visible, :root[data-theme="dark"] .folder-caret:hover, :root[data-theme="dark"] .folder-caret:focus-visible, :root[data-theme="dark"] .tab-clear:hover, :root[data-theme="dark"] .tab-close:hover { background: #2c415e; color: #ececec; }
+:root[data-theme="dark"] .row.located { background: #2c415e; box-shadow: inset 2px 0 #64a2f8; }
 :root[data-theme="dark"] .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
 :root[data-theme="dark"] .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
 :root[data-theme="dark"] .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
@@ -186,7 +190,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 <main id="ws-main">
 <section id="files-section" data-text-aria="workspace.files">
   <header id="files-header"><strong data-text="workspace.files" data-text-title="pane.swapSectionsTip"></strong><button id="choose" type="button" data-text="workspace.chooseFolder"></button><button id="refresh" type="button" data-text="common.refresh"></button></header>
-  <div id="path-bar"><span class="path-label" data-text="workspace.currentFolder"></span><input id="root-path" type="text" readonly data-text-aria="workspace.pathName" data-text-placeholder="workspace.noFolder"><button id="copy-path" type="button" data-text-title="workspace.copyPathName" data-text="workspace.copy"></button></div>
+  <div id="path-bar"><span class="path-label" data-text="workspace.currentFolder"></span><input id="root-path" type="text" readonly data-text-aria="workspace.pathName" data-text-placeholder="workspace.noFolder"><button id="locate-active" type="button" class="icon-btn" data-text-title="workspace.locateActiveTip" data-text-aria="workspace.locateActiveTip"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="8" cy="8" r="3.9" fill="none" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><path d="M8 1.6v2.2M8 12.2v2.2M1.6 8h2.2M12.2 8h2.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg></button><button id="copy-path" type="button" data-text-title="workspace.copyPathName" data-text="workspace.copy"></button></div>
   <div id="project-bar" hidden><span id="project-status"></span><button id="project-action" type="button"></button></div>
   <div id="tree"></div>
 </section>
@@ -218,6 +222,9 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     document.title = "WordGit " + WG.T("workspace.title");
     var MAX_HISTORY = 50;
     var root = "";
+    var folderManuallyPinned = false;
+    var lastFollowedActive = "";
+    var treeGeneration = 0;
     var currentProject = null;
     var pendingToggle = null;
     var openOrder = [];
@@ -256,6 +263,52 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         if (!path) return false;
         var norm = String(path).replace(/\\/g, "/").toLowerCase();
         return norm.indexOf("/wordgit/sessions/") >= 0 || norm.indexOf("/sessions/") >= 0 && /\/sessions\/[0-9a-f]{16,}\//i.test(norm);
+    }
+    function isLocatableDoc(path) {
+        return !!(isLocal(path) && !isSessionPath(path) && parentFolder(path));
+    }
+    function normalizeFsPath(p) {
+        return String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    }
+    function isInsideFolder(candidatePath, folderPath) {
+        if (!isLocal(candidatePath) || !isLocal(folderPath)) return false;
+        var cand = normalizeFsPath(candidatePath);
+        var base = normalizeFsPath(folderPath);
+        if (WG.samePath(cand, base)) return true;
+        if (!base) return cand.charAt(0) === "/";
+        var prefix = base + "/";
+        return WG.samePath(cand.slice(0, prefix.length), prefix);
+    }
+    function preferredFolderForDoc(path) {
+        if (!isLocatableDoc(path)) return "";
+        var dir = parentFolder(path);
+        if (!dir) return "";
+        try {
+            var files = window.wps && window.wps.FileSystem;
+            if (files && typeof files.Exists === "function") {
+                var probe = dir;
+                while (probe) {
+                    var sep = probe.indexOf("\\") >= 0 ? "\\" : "/";
+                    var marker = probe.replace(/[\\/]+$/, "") + sep + ".wordgit";
+                    if (files.Exists(marker)) return probe;
+                    var next = parentFolder(probe);
+                    if (!next || next === probe) break;
+                    probe = next;
+                }
+            }
+        } catch (e) { /* fall back to immediate directory */ }
+        return dir;
+    }
+    function activeLocalDocPath() {
+        try {
+            var active = app.ActiveDocument;
+            if (!active) return "";
+            var docFolder = "";
+            try { docFolder = String(active.Path || ""); } catch (e0) { /* unsaved */ }
+            var full = String(active.FullName || "");
+            if (!docFolder && !isLocal(full)) return "";
+            return isLocatableDoc(full) ? full : "";
+        } catch (e) { return ""; }
     }
     function canReopen(path) {
         if (!path || (!isLocal(path) && !/^https:\/\//i.test(path))) return false;
@@ -688,7 +741,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             }
             actions.push("-");
             if (localFolder && !WG.samePath(localFolder, root)) {
-                actions.push({ label: WG.T("workspace.locateFolder"), run: function () { note(""); setFolder(localFolder); } });
+                actions.push({ label: WG.T("workspace.locateFolder"), run: function () { note(""); setFolder(localFolder, true); } });
             }
             if (diskPath) {
                 actions.push({ label: WG.T("workspace.copyPath"), run: function () { copyPathText(diskPath, WG.T("workspace.filePathCopied")); } });
@@ -822,23 +875,26 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     upLabel.className = "name";
                     upLabel.textContent = WG.T("workspace.parent");
                     upRow.appendChild(upLabel);
-                    upRow.addEventListener("dblclick", function () { note(""); setFolder(parent); });
+                    upRow.addEventListener("dblclick", function () { note(""); setFolder(parent, true); });
                     upRow.addEventListener("keydown", function (event) {
-                        if (event.key === "Enter") { event.preventDefault(); note(""); setFolder(parent); }
+                        if (event.key === "Enter") { event.preventDefault(); note(""); setFolder(parent, true); }
                     });
                     upRow.addEventListener("contextmenu", function (event) {
-                        showTreeMenu(event, [{ label: WG.T("workspace.up"), run: function () { note(""); setFolder(parent); } }]);
+                        showTreeMenu(event, [{ label: WG.T("workspace.up"), run: function () { note(""); setFolder(parent, true); } }]);
                     });
                     destination.appendChild(upRow);
                 }
             }
             (result.entries || []).forEach(function (entry) {
                 if (!entry.directory) {
-                    destination.appendChild(fileRow(entry.name, entry.path, false, false, entry));
+                    var fRow = fileRow(entry.name, entry.path, false, false, entry);
+                    fRow.setAttribute("data-tree-file", entry.path);
+                    destination.appendChild(fRow);
                     return;
                 }
                 var wrapper = document.createElement("div");
                 wrapper.className = "folder-item";
+                wrapper.setAttribute("data-tree-folder", entry.path);
                 var head = document.createElement("div");
                 head.className = "folder-head";
                 var caret = document.createElement("button");
@@ -860,16 +916,34 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 children.hidden = true;
                 var expanded = false;
                 var loaded = false;
-                function toggleFolder() {
-                    expanded = !expanded;
-                    caret.textContent = expanded ? "▾" : "▸";
-                    caret.setAttribute("aria-expanded", String(expanded));
-                    children.hidden = !expanded;
-                    if (expanded && !loaded) {
-                        loaded = true;
-                        list(entry.path, children, false).then(function (ok) { if (!ok) loaded = false; });
+                var loadPromise = null;
+                function ensureExpanded() {
+                    if (!expanded) {
+                        expanded = true;
+                        caret.textContent = "▾";
+                        caret.setAttribute("aria-expanded", "true");
+                        children.hidden = false;
                     }
+                    if (!loaded) {
+                        loaded = true;
+                        loadPromise = list(entry.path, children, false).then(function (ok) {
+                            if (!ok) { loaded = false; loadPromise = null; }
+                            return ok;
+                        });
+                    }
+                    return loadPromise || Promise.resolve(true);
                 }
+                function toggleFolder() {
+                    if (!expanded) {
+                        ensureExpanded();
+                        return;
+                    }
+                    expanded = false;
+                    caret.textContent = "▸";
+                    caret.setAttribute("aria-expanded", "false");
+                    children.hidden = true;
+                }
+                wrapper._ensureExpanded = ensureExpanded;
                 caret.addEventListener("click", function (event) {
                     event.stopPropagation();
                     cancelPendingToggle();
@@ -885,16 +959,16 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 row.addEventListener("dblclick", function () {
                     cancelPendingToggle();
                     note("");
-                    setFolder(entry.path);
+                    setFolder(entry.path, true);
                 });
                 row.addEventListener("keydown", function (event) {
-                    if (event.key === "Enter") { event.preventDefault(); cancelPendingToggle(); note(""); setFolder(entry.path); }
+                    if (event.key === "Enter") { event.preventDefault(); cancelPendingToggle(); note(""); setFolder(entry.path, true); }
                     else if (event.key === "ArrowRight" && !expanded) { event.preventDefault(); toggleFolder(); }
                     else if (event.key === "ArrowLeft" && expanded) { event.preventDefault(); toggleFolder(); }
                 });
                 head.addEventListener("contextmenu", function (event) {
                     showTreeMenu(event, [
-                        { label: WG.T("workspace.enter"), run: function () { note(""); setFolder(entry.path); } },
+                        { label: WG.T("workspace.enter"), run: function () { note(""); setFolder(entry.path, true); } },
                         { label: WG.T(expanded ? "workspace.collapse" : "workspace.expand"), run: toggleFolder },
                         "-",
                         { label: WG.T("workspace.copyPath"), run: function () { copyPathText(entry.path, WG.T("workspace.folderCopied")); } }
@@ -926,9 +1000,11 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         var parent = trimmed.slice(0, idx);
         return /^[a-z]:$/i.test(parent) ? parent + sep : parent;
     }
-    function setFolder(path) {
+    function setFolder(path, manual) {
         cancelPendingToggle();
         hideTreeMenu();
+        if (manual) folderManuallyPinned = true;
+        treeGeneration++;
         root = path;
         if (root) app.PluginStorage.setItem(folderKey, root);
         at("root-path").value = root || "";
@@ -936,15 +1012,50 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         at("refresh").disabled = !root;
         at("copy-path").disabled = !root;
         updateProjectBar(null);
+        var pendingList = Promise.resolve(false);
         if (root) {
             // A new container keeps a slow previous folder from repainting the current folder.
             var current = at("tree");
             var destination = document.createElement("div");
             destination.id = "tree";
             current.replaceWith(destination);
-            list(root, destination, true);
+            pendingList = list(root, destination, true);
         }
         refreshExternal();
+        return pendingList;
+    }
+    async function revealFileInTree(targetPath, gen) {
+        var container = at("tree");
+        while (container && gen === treeGeneration) {
+            var rows = container.children;
+            var matchedRow = null;
+            var nextWrapper = null;
+            for (var i = 0; i < rows.length; i++) {
+                var el = rows[i];
+                var fileAttr = el.getAttribute && el.getAttribute("data-tree-file");
+                if (fileAttr && WG.samePath(fileAttr, targetPath)) {
+                    matchedRow = el;
+                    break;
+                }
+                var folderAttr = el.getAttribute && el.getAttribute("data-tree-folder");
+                if (!nextWrapper && folderAttr && isInsideFolder(targetPath, folderAttr)) {
+                    nextWrapper = el;
+                }
+            }
+            if (matchedRow) {
+                var prev = at("tree").querySelectorAll(".row.located");
+                for (var p = 0; p < prev.length; p++) prev[p].classList.remove("located");
+                matchedRow.classList.add("located");
+                if (matchedRow.scrollIntoView) matchedRow.scrollIntoView({ block: "nearest" });
+                try { matchedRow.focus({ preventScroll: true }); } catch (e) { matchedRow.focus(); }
+                return true;
+            }
+            if (!nextWrapper || typeof nextWrapper._ensureExpanded !== "function") return false;
+            var ok = await nextWrapper._ensureExpanded();
+            if (!ok || gen !== treeGeneration) return false;
+            container = nextWrapper.querySelector(".folder-children");
+        }
+        return false;
     }
     function classifyDocKind(fullPath, name, session, readOnly) {
         var base = String(name || "").replace(/\.[^.]+$/, "");
@@ -1044,6 +1155,24 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var active = app.ActiveDocument;
             current = String(active && (active.FullName || active.Name) || "");
         } catch (e) { return; /* retry during the next stable editor state */ }
+        var activeMeta = null;
+        for (var m = 0; m < openDocs.length; m++) {
+            if (WG.samePath(openDocs[m].key, current)) { activeMeta = openDocs[m]; break; }
+        }
+        var activeLocatable = (activeMeta && activeMeta.fullPath && isLocatableDoc(activeMeta.fullPath))
+            ? activeMeta.fullPath
+            : (isLocatableDoc(current) ? current : "");
+        at("locate-active").disabled = !activeLocatable;
+        if (current && !WG.samePath(current, lastFollowedActive)) {
+            lastFollowedActive = current;
+            if (activeLocatable && !folderManuallyPinned && (!root || !isInsideFolder(activeLocatable, root))) {
+                var autoFolder = preferredFolderForDoc(activeLocatable);
+                if (autoFolder && !WG.samePath(autoFolder, root)) {
+                    setFolder(autoFolder, false);
+                    return;
+                }
+            }
+        }
         var historyChanged = false;
         for (var j = openOrder.length - 1; j >= 0; j--) {
             var previous = openOrder[j];
@@ -1324,7 +1453,27 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 
     at("choose").addEventListener("click", function () {
         var path = WG.pickFolder(WG.T("workspace.pickFolder"), root);
-        if (path) { note(""); setFolder(path); }
+        if (path) { note(""); setFolder(path, true); }
+    });
+    at("locate-active").addEventListener("click", async function () {
+        var target = activeLocalDocPath();
+        if (!target) {
+            note(WG.T("workspace.locateNoLocalDoc"));
+            return;
+        }
+        note("");
+        var wasPinned = folderManuallyPinned;
+        folderManuallyPinned = false;
+        lastFollowedActive = target;
+        var preferred = preferredFolderForDoc(target);
+        var targetRoot = (!wasPinned && root && isInsideFolder(target, root)) ? root : (preferred || root);
+        var waitTree = Promise.resolve(true);
+        if (targetRoot && !WG.samePath(targetRoot, root)) {
+            waitTree = setFolder(targetRoot, false);
+        }
+        var gen = treeGeneration;
+        await waitTree;
+        await revealFileInTree(target, gen);
     });
     at("copy-path").addEventListener("click", async function () {
         if (!root) return;
@@ -1356,11 +1505,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         if (path && await open(path)) refreshExternal();
     });
     try {
-        root = app.PluginStorage.getItem(folderKey) || "";
+        var initialDoc = activeLocalDocPath();
+        if (initialDoc) {
+            root = preferredFolderForDoc(initialDoc);
+            lastFollowedActive = initialDoc;
+        }
         if (!root) {
-            var doc = app.ActiveDocument;
-            var path = String(doc && doc.FullName || "");
-            if (isLocal(path)) root = path.slice(0, path.length - leaf(path).length);
+            root = app.PluginStorage.getItem(folderKey) || "";
         }
     } catch (e) { /* no document open */ }
     try {

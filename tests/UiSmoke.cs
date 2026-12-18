@@ -2322,6 +2322,7 @@ namespace WordGit
         private static void VerifyWorkspacePane(string output)
         {
             VerifyWorkspaceTabTracker();
+            VerifySmartWorkspaceFolderFollow();
             using (var host = new Form { ClientSize = new Size(340, 620), ShowInTaskbar = false })
             using (var pane = new WorkspacePane { Dock = DockStyle.Fill })
             {
@@ -2355,11 +2356,12 @@ namespace WordGit
                     new WorkspaceTab(@"C:\稿件\毕业设计\旧稿.docx", false),
                 };
                 var openedTabs = new List<string>();
+                var activeFile = @"C:\稿件\毕业设计\论文.docx";
                 var callbacks = new WorkspaceHost
                 {
                     ReadFolder = folder => folder == @"C:\稿件\毕业设计\附录" ? appendix : top(),
                     ReadTabs = () => tabs,
-                    ActiveFile = () => @"C:\稿件\毕业设计\论文.docx",
+                    ActiveFile = () => activeFile,
                     OpenFile = (p, r) => openedTabs.Add(p),
                     ReorderTab = (key, targetIndex) =>
                     {
@@ -2489,6 +2491,27 @@ namespace WordGit
                 // Single-click toggle expands the subfolder in place.
                 pane.ToggleAfterClick(subFolderNode);
                 PumpUntil(() => subFolderNode.IsExpanded && subFolderNode.Nodes.Count == 1 && subFolderNode.Nodes[0].Text == "实验数据.docx");
+                // Locate active document button: disables for unsaved/session docs, and auto-expands collapsed subfolders + selects active file.
+                var locateButton = Named<Button>(pane, "locateActive");
+                if (!locateButton.Visible || !locateButton.Enabled || locateButton.AccessibleName != UiText.WorkspaceLocateActiveTip)
+                    throw new InvalidOperationException("Workspace path bar did not render an enabled locateActive button with tooltip");
+                activeFile = "文档1";
+                pane.RefreshExternal();
+                if (locateButton.Enabled)
+                    throw new InvalidOperationException("locateActive should be disabled for unsaved blank documents");
+                activeFile = Path.Combine(AppPaths.Sessions, "demo", "论文-版本对比.docx");
+                pane.RefreshExternal();
+                if (locateButton.Enabled)
+                    throw new InvalidOperationException("locateActive should be disabled for temporary session preview/compare files");
+                subFolderNode.Collapse();
+                activeFile = @"C:\稿件\毕业设计\附录\实验数据.docx";
+                pane.RefreshExternal();
+                if (!locateButton.Enabled)
+                    throw new InvalidOperationException("locateActive should re-enable when switching to a saved local document");
+                locateButton.PerformClick();
+                PumpUntil(() => subFolderNode.IsExpanded && tree.SelectedNode == subFolderNode.Nodes[0]);
+                activeFile = @"C:\稿件\毕业设计\论文.docx";
+                pane.RefreshExternal();
                 // Right-click menu on a subfolder offers entering it.
                 var cancelArgs = new System.ComponentModel.CancelEventArgs();
                 var contextMenu = pane.TreeMenuFor(subFolderNode, cancelArgs);
@@ -2514,6 +2537,127 @@ namespace WordGit
                 PumpUntil(() => tree.Nodes[0].Nodes.Count == 5 && !projectButton.Visible);
                 Render(host, Path.Combine(output, "workspace-pane-plain.png"));
                 Console.WriteLine("PASS: workspace pane renders tree parent node, wide path bar, conditional project bar, git badges, truncation note, and history divider.");
+            }
+        }
+
+        private static void VerifySmartWorkspaceFolderFollow()
+        {
+            var tempBase = Path.Combine(Path.GetTempPath(), "wordgit-smart-ws-" + Guid.NewGuid().ToString("N"));
+            var staleOldDir = Path.Combine(tempBase, "唐诗月亮阅读项目");
+            var standaloneDir = Path.Combine(tempBase, "独立论文");
+            var standaloneSiblingPrefixDir = Path.Combine(tempBase, "独立论文2");
+            var projectRoot = Path.Combine(tempBase, "课题总项目");
+            var projectSubDir = Path.Combine(projectRoot, "子课题A");
+            Directory.CreateDirectory(staleOldDir);
+            Directory.CreateDirectory(standaloneDir);
+            Directory.CreateDirectory(standaloneSiblingPrefixDir);
+            Directory.CreateDirectory(projectSubDir);
+            try
+            {
+                File.WriteAllText(Path.Combine(projectRoot, ".wordgit"), "{}");
+                var standaloneDoc = Path.Combine(standaloneDir, "初稿.docx");
+                var siblingPrefixDoc = Path.Combine(standaloneSiblingPrefixDir, "另一篇.docx");
+                var projectSubDoc = Path.Combine(projectSubDir, "实验报告.docx");
+                var sessionPreviewDoc = Path.Combine(AppPaths.Sessions, "preview-1", "初稿.docx");
+
+                // 1. Boundary check: "独立论文2\另一篇.docx" must NEVER be treated as inside "独立论文".
+                if (WorkspaceController.IsPathInsideFolder(siblingPrefixDoc, standaloneDir))
+                    throw new InvalidOperationException("Prefix-sharing sibling folder falsely matched IsPathInsideFolder");
+                if (!WorkspaceController.IsPathInsideFolder(projectSubDoc, projectRoot))
+                    throw new InvalidOperationException("Nested project document did not match IsPathInsideFolder");
+
+                // 2. Startup priority (Scheme A): active saved local doc beats stale LastFolder; .wordgit ancestor wins;
+                //    Protected View unwraps cleanly; unsaved "文档1" and session files fall back to staleOldDir.
+                if (!String.Equals(WorkspaceController.ResolveStartupWorkspace(standaloneDoc, staleOldDir), standaloneDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Startup workspace did not prioritize standalone active document directory over LastFolder");
+                if (!String.Equals(WorkspaceController.ResolveStartupWorkspace(projectSubDoc, staleOldDir), projectRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Startup workspace did not resolve .wordgit project root for nested document");
+                if (!String.Equals(WorkspaceController.ResolveStartupWorkspace("pvw|" + standaloneDoc, staleOldDir), standaloneDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Startup workspace did not unwrap Protected View active document");
+                if (!String.Equals(WorkspaceController.ResolveStartupWorkspace("文档1", staleOldDir), staleOldDir, StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(WorkspaceController.ResolveStartupWorkspace(sessionPreviewDoc, staleOldDir), staleOldDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Startup workspace did not fall back to LastFolder for unsaved or session documents");
+
+                // 3. Auto-follow vs manual pin:
+                //    - Unpinned: external doc outside currentRoot switches root; subfolder doc inside currentRoot keeps currentRoot;
+                //      session/unsaved docs keep currentRoot.
+                //    - Pinned: external doc does NOT hijack user's manually opened folder.
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(standaloneDoc, staleOldDir, false), standaloneDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Unpinned workspace did not auto-follow newly opened external document");
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(siblingPrefixDoc, standaloneDir, false), standaloneSiblingPrefixDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Unpinned workspace did not auto-follow sibling prefix folder");
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(projectSubDoc, projectRoot, false), projectRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Opening a file inside a subfolder of currentRoot should keep currentRoot intact");
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(sessionPreviewDoc, standaloneDir, false), standaloneDir, StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(WorkspaceController.ResolveAutoFollowWorkspace("文档2", standaloneDir, false), standaloneDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Session or unsaved document hijacked current workspace folder");
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(standaloneDoc, staleOldDir, true), staleOldDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Manually pinned workspace folder was unexpectedly overwritten by auto-follow");
+
+                // 4. Locate button resolution: unpins and jumps back to active document's preferred workspace even if user navigated up to tempBase.
+                if (!String.Equals(WorkspaceController.ResolveLocateWorkspace(projectSubDoc, tempBase, true), projectRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("LocateActiveDocument after manual upward navigation did not jump back to project root");
+                if (!String.Equals(WorkspaceController.ResolveLocateWorkspace(projectSubDoc, projectRoot, false), projectRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("LocateActiveDocument inside current project root did not preserve project root");
+
+                // 5. Cross-folder UI locate click: pane stuck on staleOldDir switches to projectRoot, expands 子课题A, and selects 实验报告.docx.
+                using (var hostForm = new Form { ClientSize = new Size(260, 520), ShowInTaskbar = false, Opacity = 0 })
+                using (var pane = new WorkspacePane { Dock = DockStyle.Fill })
+                {
+                    hostForm.Controls.Add(pane);
+                    var currentRoot = staleOldDir;
+                    var pinned = true;
+                    var cache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                    var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    WorkspaceHost wsHost = null;
+                    Func<string, WorkspaceListing> reader = folder =>
+                    {
+                        if (String.Equals(folder, staleOldDir, StringComparison.OrdinalIgnoreCase))
+                            return new WorkspaceListing { Entries = new[] { new WorkspaceEntry { Name = "旧稿.docx", Path = Path.Combine(staleOldDir, "旧稿.docx") } } };
+                        if (String.Equals(folder, projectRoot, StringComparison.OrdinalIgnoreCase))
+                            return new WorkspaceListing { Entries = new[] { new WorkspaceEntry { Name = "子课题A", Path = projectSubDir, Directory = true } } };
+                        if (String.Equals(folder, projectSubDir, StringComparison.OrdinalIgnoreCase))
+                            return new WorkspaceListing { Entries = new[] { new WorkspaceEntry { Name = "实验报告.docx", Path = projectSubDoc } } };
+                        return new WorkspaceListing();
+                    };
+                    wsHost = new WorkspaceHost
+                    {
+                        ReadFolder = reader,
+                        ReadTabs = () => new[] { new WorkspaceTab(projectSubDoc, true) },
+                        ActiveFile = () => projectSubDoc,
+                        LocateActiveDocument = () =>
+                        {
+                            var nextRoot = WorkspaceController.ResolveLocateWorkspace(projectSubDoc, currentRoot, pinned);
+                            if (String.IsNullOrEmpty(nextRoot)) return false;
+                            pinned = false;
+                            if (!String.Equals(currentRoot, nextRoot, StringComparison.OrdinalIgnoreCase))
+                            {
+                                currentRoot = nextRoot;
+                                cache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                                expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                pane.Configure(currentRoot, expanded, cache, wsHost, projectSubDoc);
+                            }
+                            pane.RevealFileInTree(projectSubDoc);
+                            return true;
+                        }
+                    };
+                    pane.Configure(currentRoot, expanded, cache, wsHost, projectSubDoc);
+                    hostForm.Show();
+                    var tree = Descendants(pane).OfType<TreeView>().Single();
+                    PumpUntil(() => tree.Nodes.Count == 1 && tree.Nodes[0].Nodes.Count == 2);
+                    VerifyNoOverlap(pane);
+                    Named<Button>(pane, "locateActive").PerformClick();
+                    PumpUntil(() => !pinned &&
+                        String.Equals(Named<TextBox>(pane, "folderPath").Text, projectRoot, StringComparison.OrdinalIgnoreCase) &&
+                        tree.SelectedNode != null &&
+                        tree.SelectedNode.Tag is WorkspaceEntry &&
+                        String.Equals(((WorkspaceEntry)tree.SelectedNode.Tag).Path, projectSubDoc, StringComparison.OrdinalIgnoreCase));
+                }
+                Console.WriteLine("PASS: smart workspace folder follow, manual folder pin, and one-click locate active document.");
+            }
+            finally
+            {
+                try { Directory.Delete(tempBase, true); } catch { }
             }
         }
 

@@ -326,6 +326,14 @@ namespace WordGit
                 ((WorkspacePane)((dynamic)workspace).ContentControl).ReloadTreeInPlace();
         }
 
+        internal void RevealWorkspaceFile(int handle, string filePath)
+        {
+            Prune();
+            object workspace;
+            if (IsWindow(new IntPtr(handle)) && workspaces.TryGetValue(handle, out workspace))
+                ((WorkspacePane)((dynamic)workspace).ContentControl).RevealFileInTree(filePath);
+        }
+
         internal bool IsWorkspaceOpen(int handle)
         {
             object workspace;

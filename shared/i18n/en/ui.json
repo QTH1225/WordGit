@@ -178,6 +178,8 @@
   "workspace.recentButton": "Recent ({0})",
   "workspace.scrollLeftTip": "Scroll tabs left",
   "workspace.scrollRightTip": "Scroll tabs right",
+  "workspace.locateActiveTip": "Locate active document in folder tree",
+  "workspace.locateNoLocalDoc": "Save the active document locally first to locate its folder.",
 
   "project.overview": "Project Overview",
   "project.overviewNote": "Documents join the project with their first commit. If a document lost its history after being renamed and edited, select it and click \"Relink…\" to continue its history.",
