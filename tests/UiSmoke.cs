@@ -84,6 +84,7 @@ namespace WordGit
                 VerifySavedWorkingCopy();
                 VerifyRevisionActions(args[0]);
                 VerifyAsyncHistoryPane(args[0], graph);
+                VerifyBindingConflictCard();
                 VerifyPaneReuse(graph);
                 VerifyPaneDocking();
                 VerifyFlexiblePanesAndTopTabs(args[0]);
@@ -900,6 +901,52 @@ namespace WordGit
                 System.Threading.Thread.Sleep(1);
             }
             if (!complete()) throw new InvalidOperationException("Asynchronous pane check timed out at line " + line);
+        }
+
+        private static void VerifyBindingConflictCard()
+        {
+            const string docPath = @"C:\temp\陈祖煜-李光伟.docx";
+            string openedPath = null;
+            HistoryAction? openedAction = null;
+            using (var host = new Form { ClientSize = new Size(420, 720), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(pane);
+                host.Show();
+                pane.PrepareForShow(docPath);
+                var conflict = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
+                conflict.SetException(new ServiceException("此路径可能已换成另一份文档。", "invalid", false, "binding_conflict", null));
+                pane.BindAsync(() => conflict.Task, (path, action, first, second) =>
+                {
+                    openedPath = path;
+                    openedAction = action;
+                });
+                var pending = pane.ReloadAsync();
+                PumpUntil(() => pending.IsCompleted);
+                var card = Named<Panel>(pane, "bindingConflictCard");
+                var empty = Named<Panel>(pane, "emptyOnboardingCard");
+                var manage = Named<Button>(pane, "openHistoryManager");
+                var docLabel = Named<Label>(pane, "paneDocument");
+                var workingLabel = Named<Label>(pane, "paneWorkingState");
+                if (!card.Visible || empty.Visible || !manage.Enabled)
+                    throw new InvalidOperationException("Binding conflict card or action button did not appear");
+                if (docLabel.Text != "陈祖煜-李光伟.docx")
+                    throw new InvalidOperationException("Binding conflict pane cleared the document name: " + docLabel.Text);
+                if (workingLabel.Text != UiText.PaneConflictTitle)
+                    throw new InvalidOperationException("Binding conflict working line mismatch: " + workingLabel.Text);
+                manage.PerformClick();
+                if (openedPath != docPath || openedAction != HistoryAction.ManageHistory)
+                    throw new InvalidOperationException("History manager shortcut did not trigger ManageHistory for the document");
+
+                var otherError = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
+                otherError.SetException(new ServiceException("磁盘 I/O 错误", "io", false, "io", null));
+                pane.BindAsync(() => otherError.Task, (path, action, first, second) => { });
+                var pending2 = pane.ReloadAsync();
+                PumpUntil(() => pending2.IsCompleted);
+                if (card.Visible)
+                    throw new InvalidOperationException("Non-conflict error must not display the binding conflict card");
+            }
+            Console.WriteLine("PASS: binding conflict card guidance and History Manager shortcut verified.");
         }
 
         private static void VerifyAsyncHistoryPane(string output, CommitHistory items)

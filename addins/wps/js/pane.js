@@ -15,7 +15,7 @@ window.onerror = function (message, source, line) {
     var AUTO_EXPAND_REVISION_LIMIT = 30, FAST_RESOLVE_THRESHOLD = 20;
     var reviewUserExpanded = null, reviewExpanded = false;
     var historyOrder = "review-first", historySplit = 42, suppressReviewToggle = false;
-    var observedSave = null, lastChange = "", graphError = "";
+    var observedSave = null, lastChange = "", graphError = "", graphErrorCode = "";
 
     function currentDocument() {
         try {
@@ -318,6 +318,15 @@ window.onerror = function (message, source, line) {
     $("accept").onclick = function () { resolve(true); };
     $("reject").onclick = function () { resolve(false); };
 
+    function conflictCardHtml() {
+        if (graphErrorCode !== "binding_conflict") return "";
+        return '<div class="pane-empty-card">' +
+            '<div class="empty-title state-error">' + WG.escape(WG.T("pane.conflictTitle")) + "</div>" +
+            '<div class="empty-step">' + WG.escape(WG.T("pane.conflictHint")) + "</div>" +
+            '<button id="openHistoryManager" type="button" class="pane-primary">' + WG.escape(WG.T("pane.conflictAction")) + "</button>" +
+            "</div>";
+    }
+
     function emptyOnboardingHtml(view) {
         if (!status || status.session || pendingMerge() || graphLoading || graphError || view.readOnly) return "";
         return '<div class="pane-empty-card">' +
@@ -353,7 +362,8 @@ window.onerror = function (message, source, line) {
         visibleHistory = history;
         var scroll = keep.length ? $("graph").scrollTop : 0;
         var emptyText = filtered ? WG.T("pane.noMatches") : graphEmptyFallback;
-        var emptyHtml = !filtered && !graphEmptyFallback ? emptyOnboardingHtml(view) : "";
+        var conflictHtml = conflictCardHtml();
+        var emptyHtml = conflictHtml || (!filtered && !graphEmptyFallback ? emptyOnboardingHtml(view) : "");
         graphView = WG.renderGraph($("graph"), history, rows, status && status.head, {
             pane: true, multi: true, selection: keep, selectFirst: true, empty: emptyText, emptyHtml: emptyHtml,
             onSelect: function (ids) { updateButtons(currentDocument(), ids); },
@@ -363,6 +373,8 @@ window.onerror = function (message, source, line) {
         });
         var cta = $("emptyFirstCommit");
         if (cta) cta.onclick = function () { run(WG.commit, true); };
+        var manage = $("openHistoryManager");
+        if (manage) manage.onclick = function () { run(function () { return WG.settings("storage", { openBindings: true }); }, true); };
         $("graph").scrollTop = scroll;
         updateButtons(view);
     }
@@ -389,6 +401,7 @@ window.onerror = function (message, source, line) {
         else if (view.error) { text = view.error; tone = "error"; }
         else if (status && status.workingView && (status.session || !loading)) line = status.workingView[view.saved ? "saved" : "unsaved"];
         else if (loading) text = WG.T("pane.checking");
+        else if (graphErrorCode === "binding_conflict") { text = WG.T("pane.conflictTitle"); tone = "error"; }
         else { text = WG.T("pane.statusFailed"); tone = "error"; }
         if (line) tone = line.tone;
         var inspectable = !!(view.doc && !view.error && status && !status.session && !pendingMerge() && tone === "dirty");
@@ -427,6 +440,7 @@ window.onerror = function (message, source, line) {
     async function fetchGraph(view, keep) {
         var filter = $("branchFilter").value, generation = ++graphGeneration;
         graphError = "";
+        graphErrorCode = "";
         graphLoading = !!filter;
         updateButtons(view, keep);
         try {
@@ -436,6 +450,7 @@ window.onerror = function (message, source, line) {
         } catch (error) {
             if (generation === graphGeneration) {
                 graphError = WG.errorText(error);
+                graphErrorCode = (error && error.code) || "";
                 renderGraph([], [], [], WG.T("pane.loadFailed"));
             }
         } finally {
@@ -457,6 +472,7 @@ window.onerror = function (message, source, line) {
         items = [];
         selectedItem = null;
         graphError = "";
+        graphErrorCode = "";
         graphLoading = false;
         reviewReady = false;
         reviewDeferred = false;
@@ -480,6 +496,8 @@ window.onerror = function (message, source, line) {
         var remembered = view.key !== currentKey && documentViews.get(view.key);
         switchDocument(view);
         var keep = remembered ? remembered.ids : (graphView ? graphView.selected() : []);
+        graphError = "";
+        graphErrorCode = "";
         showStatus(view);
         updateButtons(view);
         try {
@@ -498,6 +516,7 @@ window.onerror = function (message, source, line) {
             status = null;
             showBranches();
             graphError = WG.errorText(error);
+            graphErrorCode = (error && error.code) || "";
             renderGraph([], [], [], WG.T("pane.loadFailed"));
             loadItems(view);
         } finally {

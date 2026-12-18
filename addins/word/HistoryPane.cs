@@ -103,6 +103,11 @@ namespace WordGit
         private readonly Label emptyStep1 = new Label { Text = UiText.PaneEmptyStep1, AutoSize = true, Margin = new Padding(0, 0, 0, 5) };
         private readonly Label emptyStep2 = new Label { Text = UiText.PaneEmptyStep2, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
         private readonly Button emptyFirstCommit = new Button { Name = "emptyFirstCommit", Text = UiText.PaneEmptyAction, AutoSize = true, Padding = new Padding(12, 4, 12, 4), Margin = new Padding(0) };
+        private readonly Panel conflictCard;
+        private readonly TableLayoutPanel conflictCardLayout;
+        private readonly Label conflictTitle = new Label { Name = "conflictTitle", Text = UiText.PaneConflictTitle, AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
+        private readonly Label conflictHint = new Label { Name = "conflictHint", Text = UiText.PaneConflictHint, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+        private readonly Button conflictManage = new Button { Name = "openHistoryManager", Text = UiText.PaneConflictAction, AutoSize = true, Padding = new Padding(12, 4, 12, 4), Margin = new Padding(0) };
         private readonly Button preview = new Button { Name = "preview", Text = UiText.PanePreview };
         private readonly Button compare = new Button { Name = "compare", Text = UiText.PaneCompareCurrent };
         private readonly ToolTip hints = new ToolTip();
@@ -172,6 +177,8 @@ namespace WordGit
         private int reloadGeneration, graphGeneration;
         private bool loading, graphLoading, workingQuery;
         private string graphError;
+        private string graphErrorCode;
+        private bool IsBindingConflict { get { return String.Equals(graphErrorCode, "binding_conflict", StringComparison.Ordinal); } }
         private string requestedPath;
         private bool showQueued;
         private readonly Panel content = new Panel { Dock = DockStyle.Fill };
@@ -639,6 +646,35 @@ namespace WordGit
             emptyCard.Resize += (sender, args) => FitEmptyCardWidth();
             graphFrame.Controls.Add(emptyCard);
             emptyCard.BringToFront();
+
+            conflictCard = new Panel
+            {
+                Name = "bindingConflictCard",
+                Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(16, 18, 16, 14), Visible = false
+            };
+            conflictCardLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1, RowCount = 3, Margin = new Padding(0)
+            };
+            conflictCardLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (var row = 0; row < 3; row++) conflictCardLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            conflictTitle.Font = boldFont;
+            PaneTheme.ConfigureButton(conflictManage, true, () => theme);
+            conflictManage.Enabled = false;
+            conflictManage.Click += (sender, args) =>
+            {
+                var target = DocumentPath ?? requestedPath;
+                if (openVersion != null && !String.IsNullOrEmpty(target))
+                    openVersion(target, HistoryAction.ManageHistory, null, null);
+            };
+            conflictCardLayout.Controls.Add(conflictTitle, 0, 0);
+            conflictCardLayout.Controls.Add(conflictHint, 0, 1);
+            conflictCardLayout.Controls.Add(conflictManage, 0, 2);
+            conflictCard.Controls.Add(conflictCardLayout);
+            conflictCard.Resize += (sender, args) => FitConflictCardWidth();
+            graphFrame.Controls.Add(conflictCard);
+            conflictCard.BringToFront();
             commitLayout.Controls.Add(graphFrame, 0, 2);
 
             selectionActions = ButtonGrid(2, preview, compare);
@@ -704,6 +740,7 @@ namespace WordGit
             PaneTheme.ConfigureScrollbars(reviewFilter, () => theme);
             PaneTheme.ConfigureScrollbars(commitKindFilter, () => theme);
             PaneTheme.ConfigureScrollbars(emptyCard, () => theme);
+            PaneTheme.ConfigureScrollbars(conflictCard, () => theme);
             ApplyTheme(theme);
             DialogLayout.UseCrispText(this);
             ApplyFontMetrics();
@@ -762,6 +799,10 @@ namespace WordGit
             emptyTitle.ForeColor = theme.Ink;
             emptyStep1.ForeColor = theme.MutedInk;
             emptyStep2.ForeColor = theme.MutedInk;
+            conflictCard.BackColor = theme.Surface;
+            conflictCardLayout.BackColor = theme.Surface;
+            conflictTitle.ForeColor = theme.ErrorInk;
+            conflictHint.ForeColor = theme.MutedInk;
             comments.BackColor = theme.Surface;
             comments.ForeColor = theme.Ink;
             reviewStatus.ForeColor = theme.MutedInk;
@@ -781,6 +822,7 @@ namespace WordGit
 
             PaneTheme.ApplyButtonColors(commit, theme, true);
             PaneTheme.ApplyButtonColors(emptyFirstCommit, theme, true);
+            PaneTheme.ApplyButtonColors(conflictManage, theme, true);
             foreach (var button in new[] { refresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare })
                 PaneTheme.ApplyButtonColors(button, theme, false);
 
@@ -798,6 +840,7 @@ namespace WordGit
             PaneTheme.ApplyScrollbarTheme(reviewFilter, theme.IsDark);
             PaneTheme.ApplyScrollbarTheme(commitKindFilter, theme.IsDark);
             PaneTheme.ApplyScrollbarTheme(emptyCard, theme.IsDark);
+            PaneTheme.ApplyScrollbarTheme(conflictCard, theme.IsDark);
         }
 
         private void ApplySearchCueBanner()
@@ -840,6 +883,7 @@ namespace WordGit
                 branch.Font = boldFont;
                 commitsHeading.Font = boldFont;
                 emptyTitle.Font = boldFont;
+                conflictTitle.Font = boldFont;
                 previous.Dispose();
                 ApplyFontMetrics();
             }
@@ -879,6 +923,7 @@ namespace WordGit
             foreach (var button in new[] { refresh, linkRemote, acceptRevision, rejectRevision })
                 button.MinimumSize = new Size(0, compactHeight);
             emptyFirstCommit.MinimumSize = new Size(0, primaryHeight);
+            conflictManage.MinimumSize = new Size(0, primaryHeight);
             foreach (var button in new[] { commit, compareLatest, importReview, fetchRemote, pullRemote, pushRemote, preview, compare })
             {
                 button.MinimumSize = new Size(0, primaryHeight);
@@ -886,6 +931,7 @@ namespace WordGit
             }
             FitOneDriveWidth();
             FitEmptyCardWidth();
+            FitConflictCardWidth();
             FitActionColumns();
         }
 
@@ -1626,12 +1672,15 @@ namespace WordGit
             loading = true;
             graphLoading = true;
             graphError = null;
+            graphErrorCode = null;
             comments.Enabled = reviewFilter.Enabled = false;
             graph.Enabled = false;
             filter.Enabled = false;
             commitSearch.Enabled = commitKindFilter.Enabled = false;
             emptyFirstCommit.Enabled = false;
             emptyCard.Visible = false;
+            conflictManage.Enabled = false;
+            conflictCard.Visible = false;
             commit.Enabled = importReview.Enabled = compareLatest.Enabled = false;
             linkRemote.Enabled = fetchRemote.Enabled = pullRemote.Enabled = pushRemote.Enabled = false;
             preview.Enabled = compare.Enabled = false;
@@ -1685,8 +1734,10 @@ namespace WordGit
                 if (!CurrentLoad(generation)) return;
                 AppPaths.LogError("history pane load: " + error);
                 data = null;
+                var serviceError = error as ServiceException;
+                graphErrorCode = serviceError != null ? serviceError.Code : null;
                 branch.Text = UiText.PaneNoBranch;
-                filename.Text = "";
+                filename.Text = IsBindingConflict && !String.IsNullOrEmpty(requestedPath) ? Path.GetFileName(requestedPath) : "";
                 oneDriveBanner.Visible = false;
                 ShowGraph(CommitHistory.Empty, new string[0]);
                 graphError = error.Message;
@@ -1715,6 +1766,7 @@ namespace WordGit
             }
             commit.Enabled = data != null && !merging;
             emptyFirstCommit.Enabled = data != null && !merging;
+            conflictManage.Enabled = IsBindingConflict && openVersion != null && !String.IsNullOrEmpty(DocumentPath ?? requestedPath);
             importReview.Enabled = data != null && data.Head != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
             compareLatest.Enabled = data != null && data.Head != null;
             var original = data != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
@@ -2107,6 +2159,12 @@ namespace WordGit
                         }
                     }
                 }
+                else if (IsBindingConflict)
+                {
+                    text = UiText.PaneConflictTitle;
+                    tone = "error";
+                    tooltip = graphError;
+                }
             }
             catch (COMException) { return; }
             catch (InvalidComObjectException) { return; }
@@ -2139,6 +2197,7 @@ namespace WordGit
             if (request == null) return;
             var generation = ++graphGeneration;
             graphError = null;
+            graphErrorCode = null;
             var selectedBranch = SelectedFilterBranch;
             graphLoading = true;
             graph.Enabled = false;
@@ -2158,6 +2217,8 @@ namespace WordGit
                 if (IsDisposed || Disposing || generation != graphGeneration || data != request) return;
                 AppPaths.LogError("history graph: " + error);
                 ShowGraph(CommitHistory.Empty, new string[0]);
+                var serviceError = error as ServiceException;
+                graphErrorCode = serviceError != null ? serviceError.Code : null;
                 graphError = error.Message;
                 UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
@@ -2281,13 +2342,21 @@ namespace WordGit
 
         private void UpdateEmptyCard()
         {
-            var show = !loading && !graphLoading && graphError == null && data != null &&
+            var showConflict = !loading && !graphLoading && IsBindingConflict;
+            var showEmpty = !showConflict && !loading && !graphLoading && graphError == null && data != null &&
                 commits.Count == 0 && !IsCommitFiltered && !data.PendingMerge;
-            if (emptyCard.Visible != show || graph.Visible == show)
+            var showGraph = !showConflict && !showEmpty;
+            if (conflictCard.Visible != showConflict || emptyCard.Visible != showEmpty || graph.Visible != showGraph)
             {
-                emptyCard.Visible = show;
-                graph.Visible = !show;
-                if (show)
+                conflictCard.Visible = showConflict;
+                emptyCard.Visible = showEmpty;
+                graph.Visible = showGraph;
+                if (showConflict)
+                {
+                    FitConflictCardWidth();
+                    conflictCard.BringToFront();
+                }
+                else if (showEmpty)
                 {
                     FitEmptyCardWidth();
                     emptyCard.BringToFront();
@@ -2312,9 +2381,17 @@ namespace WordGit
             if (emptyStep2.MaximumSize.Width != available) emptyStep2.MaximumSize = new Size(available, 0);
         }
 
+        private void FitConflictCardWidth()
+        {
+            if (conflictCard == null) return;
+            var available = Math.Max(140, conflictCard.ClientSize.Width - conflictCard.Padding.Horizontal - 4);
+            if (conflictTitle.MaximumSize.Width != available) conflictTitle.MaximumSize = new Size(available, 0);
+            if (conflictHint.MaximumSize.Width != available) conflictHint.MaximumSize = new Size(available, 0);
+        }
+
         private void PaintEmptyGraph(object sender, PaintEventArgs args)
         {
-            if (revisions.Count > 0 || emptyCard.Visible) return;
+            if (revisions.Count > 0 || emptyCard.Visible || conflictCard.Visible) return;
             var text = graphError != null ? UiText.PaneLoadFailed :
                 ((loading || graphLoading) ? UiText.PaneLoadingCommits :
                 (IsCommitFiltered ? UiText.PaneNoMatches : UiText.PaneEmpty));

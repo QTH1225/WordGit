@@ -154,6 +154,13 @@ namespace WordGit
                     EnsureOriginal(document, path);
                     if (versions.DeleteTag(path, other)) context.RefreshPane(path);
                     return;
+                case HistoryAction.ManageHistory:
+                    using (var dialog = new HistoryManagerDialog(path))
+                    {
+                        dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
+                        if (dialog.Changed) context.RefreshPane(path);
+                    }
+                    return;
                 default:
                     using (AddInContext.Busy()) versions.PreviewVersion(path, revision);
                     return;

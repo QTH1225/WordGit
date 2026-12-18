@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace WordGit
 {
-    internal enum HistoryAction { Compare, Export, Restore, Merge, Preview, DiffSummary, CreateBranch, SwitchBranch, MergeBranch, DeleteBranch, CompareLatest, Commit, ImportReview, LinkRemote, FetchRemote, PullRemote, PushRemote, CreateTag, DeleteTag }
+    internal enum HistoryAction { Compare, Export, Restore, Merge, Preview, DiffSummary, CreateBranch, SwitchBranch, MergeBranch, DeleteBranch, CompareLatest, Commit, ImportReview, LinkRemote, FetchRemote, PullRemote, PushRemote, CreateTag, DeleteTag, ManageHistory }
 
     internal static class DialogLayout
     {

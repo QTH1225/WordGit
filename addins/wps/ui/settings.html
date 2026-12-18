@@ -1165,6 +1165,13 @@
 
         render();
         showTab(data.tab || "general");
+        if (data.openBindings) {
+            var bindingsPanel = $("bindings");
+            bindingsPanel.hidden = false;
+            $("manageHistory").setAttribute("aria-expanded", "true");
+            loadBindings();
+            bindingsPanel.scrollIntoView({ block: "nearest" });
+        }
     </script>
 </body>
 </html>

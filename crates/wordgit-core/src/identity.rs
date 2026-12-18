@@ -43,30 +43,46 @@ fn identity(path: &Path) -> Result<Identity> {
     Ok(Identity { created, file })
 }
 
-// Word may replace its working file on save. The Office creation property usually
-// survives such replacements. Treat missing / unsupported properties as unknown.
-fn editor_created(path: &Path) -> Option<String> {
-    let mut file = fsutil::open_shared(path).ok()?;
-    let entries = zipread::read_central_directory(&mut file).ok()?;
-    let entry = entries.iter().find(|e| e.name.eq_ignore_ascii_case("docProps/core.xml") && e.compressed_size <= 65536)?;
-    let bytes = diff::read_zip_member(&mut file, entry, 65536).ok()?;
-    let xml = std::str::from_utf8(&bytes).ok()?;
+const CORE_XML_LIMIT: usize = 65_536;
+const SETTINGS_XML_LIMIT: usize = 262_144;
+
+fn parse_editor_created(core_xml: &[u8], settings_xml: Option<&[u8]>) -> Option<String> {
+    let xml = std::str::from_utf8(core_xml).ok()?;
     let date = xml.split_once("<dcterms:created")?.1.split_once('>')?.1.split_once('<')?.0.trim();
     if !(10..=64).contains(&date.len()) {
         return None;
     }
     // Some editors round creation dates to a minute. Distinguish documents made
     // within that minute using Word's root revision id when it is available.
-    let root = entries
-        .iter()
-        .find(|e| e.name.eq_ignore_ascii_case("word/settings.xml") && e.compressed_size <= 262144)
-        .and_then(|entry| diff::read_zip_member(&mut file, entry, 262144).ok())
-        .and_then(|bytes| {
-            let tag = std::str::from_utf8(&bytes).ok()?.split_once("<w:rsidRoot")?.1.split_once('>')?.0;
-            let id = tag.split_once("w:val=\"")?.1.split_once('"')?.0;
-            (id.len() == 8 && id.bytes().all(|c| c.is_ascii_hexdigit())).then(|| id.to_owned())
-        });
+    let root = settings_xml.and_then(|bytes| {
+        let tag = std::str::from_utf8(bytes).ok()?.split_once("<w:rsidRoot")?.1.split_once('>')?.0;
+        let id = tag.split_once("w:val=\"")?.1.split_once('"')?.0;
+        (id.len() == 8 && id.bytes().all(|c| c.is_ascii_hexdigit())).then(|| id.to_owned())
+    });
     Some(format!("{date}/{}", root.unwrap_or_default()))
+}
+
+// Word may replace its working file on save. The Office creation property usually
+// survives such replacements. Treat missing / unsupported properties as unknown.
+fn editor_created(path: &Path) -> Option<String> {
+    let mut file = fsutil::open_shared(path).ok()?;
+    let entries = zipread::read_central_directory(&mut file).ok()?;
+    let entry = entries.iter().find(|e| e.name.eq_ignore_ascii_case("docProps/core.xml") && e.compressed_size <= CORE_XML_LIMIT as u64)?;
+    let core = diff::read_zip_member(&mut file, entry, CORE_XML_LIMIT).ok()?;
+    let settings = entries
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case("word/settings.xml") && e.compressed_size <= SETTINGS_XML_LIMIT as u64)
+        .and_then(|entry| diff::read_zip_member(&mut file, entry, SETTINGS_XML_LIMIT).ok());
+    parse_editor_created(&core, settings.as_deref())
+}
+
+fn snapshot_editor_created(repo: &Repo, revision: &str) -> Option<String> {
+    let parts = repo
+        .read_snapshot_members(revision, &[("docProps/core.xml", CORE_XML_LIMIT), ("word/settings.xml", SETTINGS_XML_LIMIT)])
+        .ok()?;
+    let core = parts.first()?.as_deref()?;
+    let settings = parts.get(1).and_then(|part| part.as_deref());
+    parse_editor_created(core, settings)
 }
 
 fn location(repo: &Repo) -> PathBuf {
@@ -157,7 +173,20 @@ pub fn conflict(repo: &Repo, document: &Path) -> Result<bool> {
     }
     let Some(head) = repo.head()? else { return Ok(false) };
     let hash = fsutil::file_checksum(document)?;
-    Ok(old.is_none_or(|b| b.checksum != hash) && repo.snapshot_checksum(&head)? != hash)
+    if old.as_ref().is_some_and(|b| b.checksum == hash) || repo.snapshot_checksum(&head)? == hash {
+        return Ok(false);
+    }
+    // Pre-upgrade repositories lack wordgit-document.json. If the working file has normal
+    // uncommitted edits, compare its Office creation identity against HEAD's stored snapshot so
+    // existing users upgrade cleanly while genuinely replaced documents are still intercepted.
+    if old.is_none() {
+        if let Some(current_created) = editor_created(document) {
+            if snapshot_editor_created(repo, &head).as_deref() == Some(current_created.as_str()) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub fn check(repo: &Repo, document: &Path) -> Result<()> {
