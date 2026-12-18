@@ -2783,7 +2783,7 @@ fn move_to_trash(path: &Path) -> Result<()> {
         };
         dest = trash.join(format!("{stem} {stamp}-{}{ext}", wordgit_core::random_hex(2)));
     }
-    std::fs::rename(path, &dest).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    move_entry_across_devices(path, &dest).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
     Ok(())
 }
 
@@ -2839,11 +2839,92 @@ fn move_to_trash(path: &Path) -> Result<()> {
     let info_body = format!("[Trash Info]\nPath={encoded_path}\nDeletionDate={iso}\n");
     let info_file = trash_info.join(format!("{chosen}.trashinfo"));
     std::fs::write(&info_file, info_body.as_bytes()).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
-    if let Err(err) = std::fs::rename(path, trash_files.join(&chosen)) {
+    if let Err(err) = move_entry_across_devices(path, &trash_files.join(&chosen)) {
         let _ = std::fs::remove_file(&info_file);
         return Err(Error::invalid(t!("ops.trashFailed", error = err)));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn move_entry_across_devices(src: &Path, dst: &Path) -> std::io::Result<()> {
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_and_remove_entry(src, dst)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(any(unix, test))]
+fn copy_and_remove_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if let Err(err) = copy_tree_preserving_symlinks(src, dst, &meta) {
+        remove_partial_entry(dst);
+        return Err(err);
+    }
+    if meta.is_dir() {
+        std::fs::remove_dir_all(src)
+    } else {
+        std::fs::remove_file(src)
+    }
+}
+
+#[cfg(any(unix, test))]
+fn copy_tree_preserving_symlinks(
+    src: &Path,
+    dst: &Path,
+    root_meta: &std::fs::Metadata,
+) -> std::io::Result<()> {
+    let root_ft = root_meta.file_type();
+    if root_ft.is_symlink() {
+        return duplicate_symlink(src, dst);
+    }
+    if !root_ft.is_dir() {
+        std::fs::copy(src, dst)?;
+        return Ok(());
+    }
+    let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
+    while let Some((cur_src, cur_dst)) = stack.pop() {
+        std::fs::create_dir(&cur_dst)?;
+        for entry in std::fs::read_dir(&cur_src)? {
+            let entry = entry?;
+            let child_src = entry.path();
+            let child_dst = cur_dst.join(entry.file_name());
+            let ft = entry.file_type()?;
+            if ft.is_symlink() {
+                duplicate_symlink(&child_src, &child_dst)?;
+            } else if ft.is_dir() {
+                stack.push((child_src, child_dst));
+            } else if ft.is_file() {
+                std::fs::copy(&child_src, &child_dst)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(unix, test))]
+fn remove_partial_entry(dst: &Path) {
+    if let Ok(meta) = std::fs::symlink_metadata(dst) {
+        if meta.is_dir() {
+            let _ = std::fs::remove_dir_all(dst);
+        } else {
+            let _ = std::fs::remove_file(dst);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn duplicate_symlink(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let target = std::fs::read_link(src)?;
+    std::os::unix::fs::symlink(target, dst)
+}
+
+#[cfg(all(not(unix), test))]
+fn duplicate_symlink(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::copy(src, dst).map(|_| ())
 }
 
 #[cfg(test)]
@@ -3425,6 +3506,38 @@ mod tests {
         assert!(!trash_dir.exists());
         assert!(ctx.workspace_trash(&WorkspacePathRequest { path: proj_dir.join(".wordgit") }).is_err());
         assert!(ctx.workspace_trash(&WorkspacePathRequest { path: root.clone() }).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_device_copy_and_remove_handles_files_and_nested_directories() {
+        let root = std::env::temp_dir().join(format!("wg-xdev-trash-{}", wordgit_core::random_hex(4)));
+        let src_root = root.join("src");
+        let dst_root = root.join("trash");
+        std::fs::create_dir_all(&src_root).unwrap();
+        std::fs::create_dir_all(&dst_root).unwrap();
+
+        // 1. Single file fallback move
+        let file_src = src_root.join("独立稿件.docx");
+        let file_dst = dst_root.join("独立稿件.docx");
+        let payload = make_test_docx("<w:p><w:r><w:t>跨挂载点回收站测试</w:t></w:r></w:p>");
+        std::fs::write(&file_src, &payload).unwrap();
+        copy_and_remove_entry(&file_src, &file_dst).unwrap();
+        assert!(!file_src.exists());
+        assert_eq!(std::fs::read(&file_dst).unwrap(), payload);
+
+        // 2. Nested directory fallback move
+        let dir_src = src_root.join("归档目录");
+        let nested_src = dir_src.join("子文件夹");
+        std::fs::create_dir_all(&nested_src).unwrap();
+        std::fs::write(dir_src.join("说明.txt"), b"readme").unwrap();
+        std::fs::write(nested_src.join("子文档.docx"), &payload).unwrap();
+        let dir_dst = dst_root.join("归档目录");
+        copy_and_remove_entry(&dir_src, &dir_dst).unwrap();
+        assert!(!dir_src.exists());
+        assert_eq!(std::fs::read(dir_dst.join("说明.txt")).unwrap(), b"readme");
+        assert_eq!(std::fs::read(dir_dst.join("子文件夹").join("子文档.docx")).unwrap(), payload);
 
         let _ = std::fs::remove_dir_all(&root);
     }
