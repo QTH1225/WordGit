@@ -18,20 +18,148 @@ namespace WordGit
         private const uint UpdateNow = 0x0100;
         private const uint Frame = 0x0400;
         private const int DwmwaTransitionsForceDisabled = 3;
+        private const int DwmwaCloak = 13;
+        private const int DwmwaCloaked = 14;
         private readonly HashSet<int> hidden = new HashSet<int>();
+        private readonly HashSet<int> suppressedTransitions = new HashSet<int>();
+        private readonly HashSet<int> cloakedWindows = new HashSet<int>();
+        private Timer transitionSafetyTimer;
+        private Timer cloakSafetyTimer;
         private TransitionFrame frame;
 
-        internal static void SetTransitionsDisabled(int handle, bool disabled)
+        private static void SetCloakPtr(IntPtr ptr, bool cloaked)
+        {
+            if (ptr == IntPtr.Zero || !IsWindow(ptr)) return;
+            try
+            {
+                var flag = cloaked ? 1 : 0;
+                DwmSetWindowAttribute(ptr, DwmwaCloak, ref flag, sizeof(int));
+            }
+            catch (Exception) { }
+        }
+
+        internal static bool IsCloaked(int handle)
+        {
+            if (handle == 0) return false;
+            var ptr = new IntPtr(handle);
+            if (!IsWindow(ptr)) return false;
+            try
+            {
+                int state;
+                return DwmGetWindowAttribute(ptr, DwmwaCloaked, out state, sizeof(int)) == 0 && state != 0;
+            }
+            catch (Exception) { return false; }
+        }
+
+        // Cloaks an incoming Word window at the DWM compositor level while Word shows/maximizes it and
+        // attaches CustomTaskPanes (which otherwise visibly spawn on the wrong dock side and push the
+        // document sideways before settling). A 2 s safety timer ensures no window can stay cloaked.
+        internal void CloakPendingSwitch(int handle)
         {
             if (handle == 0) return;
             var ptr = new IntPtr(handle);
             if (!IsWindow(ptr)) return;
+            cloakedWindows.Add(handle);
+            SetCloakPtr(ptr, true);
+            if (cloakSafetyTimer == null)
+            {
+                cloakSafetyTimer = new Timer { Interval = 2000 };
+                cloakSafetyTimer.Tick += (sender, args) => UncloakAll();
+            }
+            cloakSafetyTimer.Stop();
+            cloakSafetyTimer.Start();
+        }
+
+        internal void Uncloak(int handle)
+        {
+            if (handle == 0) return;
+            cloakedWindows.Remove(handle);
+            SetCloakPtr(new IntPtr(handle), false);
+            if (cloakedWindows.Count == 0 && cloakSafetyTimer != null)
+                cloakSafetyTimer.Stop();
+        }
+
+        internal void UncloakAll()
+        {
+            if (cloakSafetyTimer != null) cloakSafetyTimer.Stop();
+            if (cloakedWindows.Count == 0) return;
+            var copy = new int[cloakedWindows.Count];
+            cloakedWindows.CopyTo(copy);
+            cloakedWindows.Clear();
+            for (var i = 0; i < copy.Length; i++)
+                SetCloakPtr(new IntPtr(copy[i]), false);
+        }
+
+        private static void SetTransitionsDisabledPtr(IntPtr ptr, bool disabled)
+        {
+            if (ptr == IntPtr.Zero || !IsWindow(ptr)) return;
             try
             {
                 var flag = disabled ? 1 : 0;
                 DwmSetWindowAttribute(ptr, DwmwaTransitionsForceDisabled, ref flag, sizeof(int));
             }
             catch (Exception) { }
+        }
+
+        internal static void SetTransitionsDisabled(int handle, bool disabled)
+        {
+            if (handle == 0) return;
+            SetTransitionsDisabledPtr(new IntPtr(handle), disabled);
+        }
+
+        internal static bool IsVisibleOnScreen(int handle)
+        {
+            if (handle == 0) return false;
+            var ptr = new IntPtr(handle);
+            return IsWindow(ptr) && IsWindowVisible(ptr) && !IsIconic(ptr);
+        }
+
+        // Holds DWM open/close animations suppressed across an entire asynchronous Word document-open
+        // sequence (which can exceed 500 ms when third-party add-ins run DocumentOpen handlers), with
+        // a 2.5 s safety ceiling so transitions never stay disabled permanently if an open is aborted.
+        internal void DisableTransitionsPendingSwitch(params int[] handles)
+        {
+            if (handles != null)
+            {
+                for (var i = 0; i < handles.Length; i++)
+                {
+                    var h = handles[i];
+                    if (h == 0) continue;
+                    suppressedTransitions.Add(h);
+                    SetTransitionsDisabled(h, true);
+                }
+            }
+            if (transitionSafetyTimer == null)
+            {
+                transitionSafetyTimer = new Timer { Interval = 2500 };
+                transitionSafetyTimer.Tick += (sender, args) => FlushPendingTransitions();
+            }
+            transitionSafetyTimer.Stop();
+            transitionSafetyTimer.Start();
+        }
+
+        internal void CompleteSwitchTransitions(params int[] handles)
+        {
+            if (transitionSafetyTimer != null) transitionSafetyTimer.Stop();
+            var list = new List<int>(suppressedTransitions);
+            suppressedTransitions.Clear();
+            if (handles != null)
+            {
+                for (var i = 0; i < handles.Length; i++)
+                    if (handles[i] != 0 && !list.Contains(handles[i])) list.Add(handles[i]);
+            }
+            if (list.Count > 0) RestoreTransitionsSoon(list.ToArray());
+        }
+
+        private void FlushPendingTransitions()
+        {
+            if (transitionSafetyTimer != null) transitionSafetyTimer.Stop();
+            if (suppressedTransitions.Count == 0) return;
+            var copy = new int[suppressedTransitions.Count];
+            suppressedTransitions.CopyTo(copy);
+            suppressedTransitions.Clear();
+            for (var i = 0; i < copy.Length; i++)
+                SetTransitionsDisabled(copy[i], false);
         }
 
         internal static void RestoreTransitionsSoon(params int[] handles)
@@ -142,6 +270,12 @@ namespace WordGit
 
             protected override bool ShowWithoutActivation { get { return true; } }
 
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                SetTransitionsDisabledPtr(Handle, true);
+            }
+
             protected override CreateParams CreateParams
             {
                 get
@@ -188,10 +322,24 @@ namespace WordGit
         private static extern bool IsIconic(IntPtr handle);
 
         [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr handle, int command);
+
+        internal static void ResetNativeVisibilityForComMount(int handle)
+        {
+            if (handle == 0) return;
+            var ptr = new IntPtr(handle);
+            if (IsWindow(ptr) && IsWindowVisible(ptr))
+                ShowWindow(ptr, 0);
+        }
+
+        [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int attrValue, int attrSize);
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmFlush();
@@ -216,21 +364,46 @@ namespace WordGit
         internal void Display(object application, int active)
         {
             hidden.RemoveWhere(handle => !IsWindow(new IntPtr(handle)));
+            var activeReady = false;
+            // Pass 1: reveal the active destination window (and any non-document helper windows) FIRST
+            // so Word never drops to zero visible windows on screen during a switch.
             Visit(application, window =>
             {
                 dynamic editor = window;
                 var handle = (int)editor.Hwnd;
-                if (handle == active || !IsDocumentWindow(window))
+                if (handle == active)
+                {
+                    if (!(bool)editor.Visible) editor.Visible = true;
+                    hidden.Remove(handle);
+                    activeReady = (bool)editor.Visible && IsDocumentWindow(window);
+                }
+                else if (!IsDocumentWindow(window))
                 {
                     Reveal(window);
-                    return;
                 }
+            });
+
+            // Safety invariant: never hide the currently visible window while the target active window
+            // has not yet been mapped onto the screen (e.g., while Word and add-ins are still inside
+            // Documents.Open), which would otherwise expose the bare desktop ("crash-and-reopen" flash).
+            var activePtr = new IntPtr(active);
+            if (!activeReady || active == 0 || !IsWindow(activePtr) || !IsWindowVisible(activePtr)) return;
+
+            var newlyHidden = new List<int>();
+            Visit(application, window =>
+            {
+                dynamic editor = window;
+                var handle = (int)editor.Hwnd;
+                if (handle == active || !IsDocumentWindow(window)) return;
                 if ((bool)editor.Visible)
                 {
+                    SetTransitionsDisabled(handle, true);
+                    newlyHidden.Add(handle);
                     editor.Visible = false;
                     hidden.Add(handle);
                 }
             });
+            if (newlyHidden.Count > 0) RestoreTransitionsSoon(newlyHidden.ToArray());
         }
 
         internal bool IsHiddenByWorkspace(int handle)
@@ -255,6 +428,18 @@ namespace WordGit
 
         internal void Restore(object application)
         {
+            UncloakAll();
+            if (cloakSafetyTimer != null)
+            {
+                cloakSafetyTimer.Dispose();
+                cloakSafetyTimer = null;
+            }
+            FlushPendingTransitions();
+            if (transitionSafetyTimer != null)
+            {
+                transitionSafetyTimer.Dispose();
+                transitionSafetyTimer = null;
+            }
             if (frame != null) frame.Dispose();
             if (application == null || hidden.Count == 0) return;
             try
@@ -276,7 +461,9 @@ namespace WordGit
                 document = ((dynamic)window).Document;
                 if (document == null) return false;
                 var path = (string)((dynamic)document).FullName;
-                return !String.IsNullOrEmpty(path);
+                if (!String.IsNullOrEmpty(path)) return true;
+                var name = (string)((dynamic)document).Name;
+                return !String.IsNullOrEmpty(name);
             }
             catch (COMException) { return false; }
             finally { WordDocuments.Release(document); }

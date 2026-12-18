@@ -156,7 +156,15 @@ macro_rules! route {
         $router = $router.route(
             $path,
             post(|State(state): State<AppState>, Json(body): Json<Value>| async move {
-                let exclusive = matches!($path, "/api/v1/storage/bindings" | "/api/v1/storage/delete-document-history" | "/api/v1/project/create" | "/api/v1/project/relink");
+                let exclusive = matches!(
+                    $path,
+                    "/api/v1/storage/bindings"
+                        | "/api/v1/storage/delete-document-history"
+                        | "/api/v1/project/create"
+                        | "/api/v1/project/relink"
+                        | "/api/v1/workspace/rename"
+                        | "/api/v1/workspace/migrate-history"
+                );
                 blocking(state, body, exclusive, |ctx, request| $method(ctx, &request)).await
             }),
         );
@@ -296,6 +304,13 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/remote/clone", Context::remote_clone);
     route!(api, "/api/v1/workspace/list", Context::workspace_list);
     route!(api, "/api/v1/workspace/open", Context::workspace_open);
+    route!(api, "/api/v1/workspace/create-doc", Context::workspace_create_doc);
+    route!(api, "/api/v1/workspace/create-folder", Context::workspace_create_folder);
+    route!(api, "/api/v1/workspace/duplicate", Context::workspace_duplicate);
+    route!(api, "/api/v1/workspace/rename", Context::workspace_rename);
+    route!(api, "/api/v1/workspace/migrate-history", Context::workspace_migrate_history);
+    route!(api, "/api/v1/workspace/trash", Context::workspace_trash);
+    route!(api, "/api/v1/workspace/reveal", Context::workspace_reveal);
     route!(api, "/api/v1/project/create", Context::project_create);
     route!(api, "/api/v1/project/status", Context::project_status);
     route!(api, "/api/v1/project/commit", Context::project_commit);

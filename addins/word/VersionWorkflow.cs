@@ -178,12 +178,24 @@ namespace WordGit
             else Word.Open(file, true);
         }
 
-        internal void ShowDiffSummary(string path, string revision)
+        internal void ShowDiffSummary(string path, string revision, object document = null)
         {
+            var snapshot = String.IsNullOrEmpty(revision) ? AddInContext.TryCaptureUnsavedSnapshot(document) : null;
             DiffSummary summary;
-            using (AddInContext.Busy()) summary = Kernel.DiffSummary(path, revision);
+            try
+            {
+                using (AddInContext.Busy()) summary = Kernel.DiffSummary(path, revision, snapshot);
+            }
+            finally
+            {
+                if (snapshot != null) AddInContext.DiscardReviewOutput(snapshot);
+            }
             using (var dialog = new DiffSummaryDialog(summary))
-                dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
+            {
+                var owner = DialogPlacement.Prepare(dialog, Word.Owner);
+                using (UiThread.EnterModalScope())
+                    dialog.ShowDialog(owner);
+            }
         }
 
         // Word compares the chosen version with the current draft (other == null) or with a second version.
@@ -356,8 +368,16 @@ namespace WordGit
                 RecreatePanesForLanguageChange();
                 return;
             }
-            if (context.Panes != null) context.Panes.RefreshThemes();
-            if (context.Workspace != null) context.Workspace.RefreshTabsInPlace();
+            if (context.Panes != null)
+            {
+                context.Panes.ApplyLayoutSettings();
+                context.Panes.RefreshThemes();
+            }
+            if (context.Workspace != null)
+            {
+                context.Workspace.ApplyPaneSettings();
+                context.Workspace.RefreshTabsInPlace();
+            }
             // The reminder interval or theme may have changed: refresh the pane with them.
             context.RefreshPane(context.VisiblePanePath());
         }
@@ -367,7 +387,8 @@ namespace WordGit
             object activeWindow = null;
             int? historyWidth = null;
             var workspaceVisible = context.Workspace != null && context.Workspace.IsVisible;
-            var workspaceFolder = workspaceVisible ? context.Workspace.CurrentFolder : null;
+            var topTabsVisible = context.Workspace != null && context.Workspace.IsTopTabsVisible;
+            var workspaceFolder = (workspaceVisible || topTabsVisible) ? context.Workspace.CurrentFolder : null;
             try
             {
                 if (context.App != null && (int)context.App.Windows.Count > 0)
@@ -378,6 +399,7 @@ namespace WordGit
                 }
                 context.Panes.ResetAll();
                 if (workspaceVisible) context.Workspace.ReloadAfterLanguageChange(workspaceFolder);
+                else if (topTabsVisible || SharedSettings.ReadTabsPosition() == "top") context.Workspace.ShowTopTabsOnly();
                 if (activeWindow != null && historyWidth.HasValue) context.ShowPane(activeWindow, historyWidth);
             }
             catch (Exception error)

@@ -743,6 +743,91 @@ impl Project {
         let notice = t!("project.relinked", newPath = new_path, oldPath = old_path);
         Ok((state.files[index].clone(), notice))
     }
+
+    fn relative_folder_path(&self, folder: &Path) -> Result<String> {
+        let folder = fsutil::full_path(folder);
+        let rest = folder.strip_prefix(&self.root).map_err(|_| Error::invalid(t!("project.outside")))?;
+        let parts: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        if parts.is_empty() {
+            return Err(Error::invalid(t!("project.outside")));
+        }
+        Ok(parts.join("/"))
+    }
+
+    /// Updates recorded project-relative paths in `wordgit-project.json` when a file or subfolder
+    /// inside the project is renamed through the workspace tree or tab bar, keeping commit history
+    /// linked even when the working copy has uncommitted edits.
+    pub fn update_renamed_entry(&self, old_abs: &Path, new_abs: &Path, is_dir: bool) -> Result<usize> {
+        let (old_rel, new_rel) = if is_dir {
+            (self.relative_folder_path(old_abs)?, self.relative_folder_path(new_abs)?)
+        } else {
+            (self.relative_path(old_abs)?, self.relative_path(new_abs)?)
+        };
+        let repo = self.repo()?;
+        if !repo.exists() {
+            return Ok(0);
+        }
+        let _lock = repo.lock()?;
+        let mut state = self.state()?;
+        let mut updated = Vec::new();
+        if !is_dir {
+            let old_key = path_key(&old_rel);
+            let new_key = path_key(&new_rel);
+            let collision = old_key != new_key && state.files.iter().any(|f| path_key(&f.path) == new_key);
+            if !collision {
+                if let Some(entry) = state.files.iter_mut().find(|f| path_key(&f.path) == old_key) {
+                    if entry.path != new_rel {
+                        entry.path = new_rel;
+                    }
+                    updated.push(entry.clone());
+                }
+            }
+        } else {
+            let old_parts: Vec<&str> = old_rel.split('/').collect();
+            for entry in &mut state.files {
+                let file_parts: Vec<&str> = entry.path.split('/').collect();
+                if file_parts.len() > old_parts.len()
+                    && file_parts[..old_parts.len()]
+                        .iter()
+                        .zip(&old_parts)
+                        .all(|(a, b)| path_key(a) == path_key(b))
+                {
+                    let rest = file_parts[old_parts.len()..].join("/");
+                    let candidate = format!("{new_rel}/{rest}");
+                    if history::validate_project_path(&candidate).is_ok() {
+                        entry.path = candidate;
+                        updated.push(entry.clone());
+                    }
+                }
+            }
+        }
+        if !updated.is_empty() {
+            for scope in &updated {
+                let abs = self.absolute(&scope.path);
+                if abs.is_file() {
+                    if let Ok(scoped_repo) = self.file_repo(scope.clone()) {
+                        let _ = crate::identity::bind(&scoped_repo, &abs);
+                    }
+                }
+            }
+            self.write_state(&state)?;
+        }
+        Ok(updated.len())
+    }
+
+    /// Refreshes local document-identity bindings for existing project files after the project
+    /// folder itself has moved or been renamed.
+    pub fn rebind_existing_files(&self) {
+        let Ok(state) = self.state() else { return };
+        for scope in state.files {
+            let abs = self.absolute(&scope.path);
+            if abs.is_file() {
+                if let Ok(scoped_repo) = self.file_repo(scope) {
+                    let _ = crate::identity::bind(&scoped_repo, &abs);
+                }
+            }
+        }
+    }
 }
 
 /// Remote-tracking branches grouped by document id (`refs/remotes/origin/<id>/<branch>`).

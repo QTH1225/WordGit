@@ -429,6 +429,36 @@ namespace WordGit
             return WorkspaceListing.From(Call("workspace/list", Args("folder", folder)));
         }
 
+        internal string WorkspaceCreateDoc(string folder, string name)
+        {
+            return Json.String(Call("workspace/create-doc", Args("folder", folder, "name", name)), "path");
+        }
+
+        internal string WorkspaceCreateFolder(string folder, string name)
+        {
+            return Json.String(Call("workspace/create-folder", Args("folder", folder, "name", name)), "path");
+        }
+
+        internal string WorkspaceDuplicate(string path)
+        {
+            return Json.String(Call("workspace/duplicate", Args("path", path)), "path");
+        }
+
+        internal string WorkspaceRename(string path, string newName)
+        {
+            return Json.String(Call("workspace/rename", Args("path", path, "newName", newName)), "path");
+        }
+
+        internal void WorkspaceMigrateHistory(string from, string to)
+        {
+            Call("workspace/migrate-history", Args("from", from, "to", to));
+        }
+
+        internal void WorkspaceTrash(string path)
+        {
+            Call("workspace/trash", Args("path", path));
+        }
+
         // Pairs the tracked changes of both sides of a collaboration pull and finds the conflicts.
         internal CollaborationPlan CollaborationPlan(CollaborationMark[] local, CollaborationMark[] remote, CollaborationMark[] comparison)
         {

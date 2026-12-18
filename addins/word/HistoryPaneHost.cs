@@ -22,7 +22,31 @@ namespace WordGit
 
         private WordDocuments Word { get { return context.Word; } }
 
-        // Ribbon「提交图」: the pane of the active window.
+        // Ribbon「提交图」: toggles the pane of the active window open or closed.
+        internal void ToggleActive()
+        {
+            if (context.App != null && context.Panes != null && (int)context.App.Windows.Count > 0)
+            {
+                object activeWindow = null;
+                try
+                {
+                    activeWindow = (object)context.App.ActiveWindow;
+                    if (activeWindow != null)
+                    {
+                        var handle = (int)((dynamic)activeWindow).Hwnd;
+                        if (context.Panes.VisibleHistoryWidth(handle).HasValue)
+                        {
+                            context.Panes.HideHistory(handle);
+                            if (context.Workspace != null) context.Workspace.CaptureHistoryWidth();
+                            return;
+                        }
+                    }
+                }
+                finally { WordDocuments.Release(activeWindow); }
+            }
+            ShowActive();
+        }
+
         internal void ShowActive()
         {
             Word.Current();
@@ -109,7 +133,7 @@ namespace WordGit
                     versions.CompareVersions(document, path, revision, other);
                     return;
                 case HistoryAction.DiffSummary:
-                    versions.ShowDiffSummary(path, revision);
+                    versions.ShowDiffSummary(path, revision, String.IsNullOrEmpty(revision) ? document : null);
                     return;
                 case HistoryAction.Export:
                     versions.ExportVersion(path, revision);

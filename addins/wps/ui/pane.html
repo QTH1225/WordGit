@@ -39,30 +39,31 @@
         <div id="oneDriveNotice" class="pane-notice" hidden data-text="pane.oneDriveNotice"></div>
     </header>
 
-    <div id="reviewToggleBar" class="pane-review-bar" role="button" tabindex="0" aria-expanded="false" data-text-title="pane.reviewToggleTip">
-        <span id="reviewChevron" class="pane-chevron" aria-hidden="true">▸</span>
-        <span id="reviewTitle" class="pane-ellipsis" data-text="pane.review"></span>
-        <span id="reviewExpandHint" class="pane-expand-hint" data-text="pane.expand"></span>
-        <select id="filter" data-text-aria="pane.reviewFilter" hidden>
-            <option value="all" data-text="pane.filterAll"></option><option value="comment" data-text="review.comment"></option><option value="revision" data-text="review.revision"></option>
-        </select>
-    </div>
-
     <main id="paneContent" class="pane-content review-collapsed">
-        <section id="reviewBody" class="pane-review" data-text-aria="pane.review">
-            <div id="items" class="items" role="listbox" data-text-aria="pane.reviewList"><div class="empty" data-text="pane.loadingReview"></div></div>
-            <div class="review-actions">
-                <button id="accept" disabled data-text="pane.accept" data-text-title="pane.acceptTip"></button>
-                <button id="reject" disabled data-text="pane.reject" data-text-title="pane.rejectTip"></button>
-                <span class="muted" id="reviewStatus" role="status"></span>
+        <div id="reviewSection" class="pane-review-section">
+            <div id="reviewToggleBar" class="pane-review-bar" role="button" tabindex="0" aria-expanded="false" data-text-title="pane.reviewToggleTip">
+                <span id="reviewChevron" class="pane-chevron" aria-hidden="true">▸</span>
+                <span id="reviewTitle" class="pane-ellipsis" data-text="pane.review"></span>
+                <span id="reviewExpandHint" class="pane-expand-hint" data-text="pane.expand"></span>
+                <select id="filter" data-text-aria="pane.reviewFilter" hidden>
+                    <option value="all" data-text="pane.filterAll"></option><option value="comment" data-text="review.comment"></option><option value="revision" data-text="review.revision"></option>
+                </select>
             </div>
-        </section>
+            <section id="reviewBody" class="pane-review" data-text-aria="pane.review">
+                <div id="items" class="items" role="listbox" data-text-aria="pane.reviewList"><div class="empty" data-text="pane.loadingReview"></div></div>
+                <div class="review-actions">
+                    <button id="accept" disabled data-text="pane.accept" data-text-title="pane.acceptTip"></button>
+                    <button id="reject" disabled data-text="pane.reject" data-text-title="pane.rejectTip"></button>
+                    <span class="muted" id="reviewStatus" role="status"></span>
+                </div>
+            </section>
+        </div>
         <div id="splitter" class="pane-splitter" role="separator" data-text-aria="pane.splitter"
-            aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42" tabindex="0"></div>
-        <section class="pane-versions" data-text-aria="pane.commitsName">
+            aria-orientation="horizontal" aria-valuemin="15" aria-valuemax="85" aria-valuenow="42" tabindex="0"></div>
+        <section id="versionsSection" class="pane-versions" data-text-aria="pane.commitsName">
             <div class="pane-history">
-                <div class="pane-commits-header">
-                    <strong class="pane-ellipsis" data-text="pane.commits"></strong>
+                <div id="commitsHeader" class="pane-commits-header">
+                    <strong class="pane-ellipsis pane-drag-title" data-text="pane.commits" data-text-title="pane.swapSectionsTip"></strong>
                     <select id="branchFilter" data-text-aria="pane.branchFilter" disabled><option value="" data-text="pane.allBranches"></option></select>
                 </div>
                 <div id="commitSearchBar" class="pane-search-bar" hidden>

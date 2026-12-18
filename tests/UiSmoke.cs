@@ -13,6 +13,9 @@ namespace WordGit
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll")]
+        private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+
         private static IntPtr MakeMouseLParam(int x, int y)
         {
             return (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
@@ -83,6 +86,9 @@ namespace WordGit
                 VerifyAsyncHistoryPane(args[0], graph);
                 VerifyPaneReuse(graph);
                 VerifyPaneDocking();
+                VerifyFlexiblePanesAndTopTabs(args[0]);
+                VerifyDarkScrollbars(args[0]);
+                VerifySeamlessWindowSwitch();
                 VerifyMergeDraftPane(args[0], one, three);
                 using (var compare = new HistoryDialog("论文独创性声明.docx", graph, true, one, command: HistoryAction.Compare))
                 {
@@ -124,6 +130,7 @@ namespace WordGit
                 Console.Error.WriteLine(error.GetType().Name + ": " + error.Message);
                 Environment.ExitCode = 1;
             }
+            Environment.Exit(Environment.ExitCode);
         }
 
         private static void VerifyWorkspaceCloseDialog(string output)
@@ -278,6 +285,42 @@ namespace WordGit
                 Render(form, Path.Combine(output, "commit-dialog-ai-min.png"));
                 VerifyNoOverlap(form);
             }
+            var pendingDiff = new System.Threading.Tasks.TaskCompletionSource<DiffSummary>();
+            using (var form = Dialogs.CommitForm("提交到「论文独创性声明.docx」 · main", "", out subject, out body, false,
+                null, null, null, null, null, token => pendingDiff.Task))
+            {
+                form.Show();
+                Application.DoEvents();
+                var diffText = Named<Label>(form, "commitDiffText");
+                var diffBtn = Named<Button>(form, "commitDiffDetails");
+                if (diffText.Text != UiText.CommitDiffLoading || diffBtn.Enabled)
+                    throw new InvalidOperationException("Pre-commit mini diff bar did not start in loading state");
+                subject.Focus();
+                subject.Text = "";
+                subject.SelectedText = "初";
+                subject.SelectedText = "稿";
+                if (subject.SelectionStart != 2)
+                    throw new InvalidOperationException("Subject caret moved before async diff loaded");
+                pendingDiff.SetResult(new DiffSummary
+                {
+                    HasHead = true,
+                    ModifiedParagraphs = 2,
+                    AddedParagraphs = 1,
+                    ChangedSections = new[] { "2 实验方法" },
+                    Glance = "修改 2 段，新增 1 段 · 涉及「2 实验方法」",
+                    Title = "WordGit · 变更摘要",
+                    Heading = "论文独创性声明.docx · 当前稿",
+                    Subtitle = "建议标题：更新「2 实验方法」",
+                    Text = "改动统计：修改 2 段，新增 1 段"
+                });
+                PumpUntil(() => diffBtn.Enabled);
+                if (diffText.Text != "本次改动：修改 2 段，新增 1 段 · 涉及「2 实验方法」")
+                    throw new InvalidOperationException("Pre-commit mini diff bar did not render glance text: " + diffText.Text);
+                if (subject.Text != "初稿" || subject.SelectionStart != 2)
+                    throw new InvalidOperationException("Async diff completion disturbed user typing or caret position");
+                Render(form, Path.Combine(output, "commit-dialog-glance.png"));
+                VerifyNoOverlap(form);
+            }
         }
 
         private static AppSettings DemoSettings()
@@ -411,24 +454,103 @@ namespace WordGit
             var summary = new DiffSummary
             {
                 HasHead = true,
-                ModifiedParagraphs = 2,
+                ModifiedParagraphs = 3,
                 AddedParagraphs = 1,
-                ChangedSections = new[] { "2 实验方法" },
-                SuggestedSubject = "更新「2 实验方法」",
-                DiffText = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述",
+                RemovedParagraphs = 1,
+                ChangedSections = new[] { "（二）专委会成员承办或参加的重要学术活动情况", "2 实验方法" },
+                SuggestedSubject = "更新「2 实验方法」等 2 节",
+                Glance = "修改 3 段，新增 1 段，删除 1 段 · 涉及「（二）专委会成员承办或参加的重要学术活动情况」「2 实验方法」",
+                Blocks = new[]
+                {
+                    new DiffBlock
+                    {
+                        Kind = "modified",
+                        Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                        Spans = new[]
+                        {
+                            new DiffSpan { Op = "eq", Text = "（3）2026年11月在成都召开的第二十三次中国岩石力学与工程学术年会（CHIN" },
+                            new DiffSpan { Op = "ins", Text = "222" },
+                            new DiffSpan { Op = "eq", Text = "A ROCK 2026）上，顾问专家委员会主任委员" },
+                            new DiffSpan { Op = "ins", Text = "222" },
+                            new DiffSpan { Op = "eq", Text = "陈祖煜院士担任大会顾问委员会委员。" }
+                        }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "modified",
+                        Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                        Spans = new[]
+                        {
+                            new DiffSpan { Op = "eq", Text = "2026年9月，顾问专家杨卫院士主编的教材荣获第二届全国教材建设奖（高等教育类" },
+                            new DiffSpan { Op = "ins", Text = "22" },
+                            new DiffSpan { Op = "eq", Text = "），并在全国教材工作会议上作为获奖代表发言。" }
+                        }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "modified",
+                        Section = "2 实验方法",
+                        Spans = new[]
+                        {
+                            new DiffSpan { Op = "eq", Text = "采用" },
+                            new DiffSpan { Op = "del", Text = "标准" },
+                            new DiffSpan { Op = "ins", Text = "改进型复合" },
+                            new DiffSpan { Op = "eq", Text = "试件进行三轴压缩试验。" }
+                        }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "added",
+                        Section = "2 实验方法",
+                        Spans = new[] { new DiffSpan { Op = "ins", Text = "补充了恒温湿热养护 28 天的对照数据。" } }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "removed",
+                        Section = "2 实验方法",
+                        Spans = new[] { new DiffSpan { Op = "del", Text = "旧版临时备注段落已移除。" } }
+                    }
+                },
+                DiffText = "改动统计：修改 3 段，新增 1 段，删除 1 段",
                 Title = "WordGit · 变更摘要",
-                Heading = "论文.docx · 提交 1a2b3c4d",
-                Subtitle = "建议标题：更新「2 实验方法」",
-                Text = "改动统计：修改 2 段，新增 1 段\n涉及章节：2 实验方法\n\n## 2 实验方法\n- 旧试件描述\n+ 新复合试件描述"
+                Heading = "论文.docx · 当前稿",
+                Subtitle = "建议标题：更新「2 实验方法」等 2 节",
+                Text = "改动统计：修改 3 段，新增 1 段，删除 1 段"
             };
             using (var diffDialog = new DiffSummaryDialog(summary))
             {
                 Render(diffDialog, Path.Combine(output, "diff-summary-dialog.png"));
                 VerifyNoOverlap(diffDialog);
-                if (diffDialog.Text != summary.Title || Named<Label>(diffDialog, "summaryHeading").Text != summary.Heading ||
-                    Named<Label>(diffDialog, "summarySubtitle").Text != summary.Subtitle ||
-                    Named<TextBox>(diffDialog, "summaryText").Text != summary.Text.Replace("\n", Environment.NewLine))
-                    throw new InvalidOperationException("Change summary dialog did not render the kernel view");
+                if (diffDialog.Text != summary.Title ||
+                    Named<Label>(diffDialog, "summaryHeading").Text != summary.Heading ||
+                    !Named<Label>(diffDialog, "summarySubtitle").Text.Contains(summary.Subtitle) ||
+                    diffDialog.VisibleBlockCount != 5 ||
+                    Named<Label>(diffDialog, "summaryMatchCount").Text != "共 5 处变更")
+                    throw new InvalidOperationException("Change summary dialog did not render inline diff blocks and count");
+
+                diffDialog.Show();
+                Application.DoEvents();
+                var searchBox = Named<TextBox>(diffDialog, "summarySearch");
+                var clearBtn = Named<Label>(diffDialog, "clearSummarySearch");
+                var kindBox = Named<ComboBox>(diffDialog, "summaryKindFilter");
+                searchBox.Text = "岩石力学";
+                Application.DoEvents();
+                if (!clearBtn.Visible || diffDialog.VisibleBlockCount != 1 ||
+                    Named<Label>(diffDialog, "summaryMatchCount").Text != "匹配 1 / 5 处")
+                    throw new InvalidOperationException("Searching diff summary did not filter blocks or update match count");
+                Render(diffDialog, Path.Combine(output, "diff-summary-dialog-search.png"));
+                VerifyNoOverlap(diffDialog);
+
+                clearBtn.Focus();
+                searchBox.Text = "";
+                kindBox.SelectedIndex = 2; // 仅新增
+                Application.DoEvents();
+                if (diffDialog.VisibleBlockCount != 1 || diffDialog.VisibleBlocks[0].Kind != "added")
+                    throw new InvalidOperationException("Kind filter did not isolate added blocks");
+                kindBox.SelectedIndex = 0;
+                Application.DoEvents();
+                if (diffDialog.VisibleBlockCount != 5)
+                    throw new InvalidOperationException("Resetting kind filter did not restore all diff blocks");
             }
         }
 
@@ -597,15 +719,21 @@ namespace WordGit
                     throw new InvalidOperationException("Pane review import did not target its document");
                 // The kernel's working lines are shown verbatim; Word's saved flag picks one of the two.
                 PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "与最新提交一致"; });
-                if (workingLabel.ForeColor != PaneTheme.Light.CleanInk)
-                    throw new InvalidOperationException("The clean tone was not mapped to the clean ink");
+                if (workingLabel.ForeColor != PaneTheme.Light.CleanInk || workingLabel.Cursor != Cursors.Default)
+                    throw new InvalidOperationException("The clean tone was not mapped to the clean ink with default cursor");
                 saved = false;
                 PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "有未保存修改"; });
-                if (workingLabel.ForeColor != PaneTheme.Light.DirtyInk)
-                    throw new InvalidOperationException("Unsaved status was not displayed with the dirty ink");
+                if (workingLabel.ForeColor != PaneTheme.Light.DirtyInk || workingLabel.Cursor != Cursors.Hand)
+                    throw new InvalidOperationException("Unsaved status was not displayed with dirty ink and hand cursor");
                 saved = true;
                 state = ChangedCopy;
                 PumpUntil(() => { pane.UpdateWorkingState(); return workingLabel.Text == "有未提交修改"; });
+                if (workingLabel.Cursor != Cursors.Hand)
+                    throw new InvalidOperationException("Dirty working state should show clickable hand cursor");
+                typeof(Control).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(workingLabel, new object[] { EventArgs.Empty });
+                if (selected.Last() != "DiffSummary::")
+                    throw new InvalidOperationException("Clicking dirty working state label did not open current-draft diff summary");
                 current = "review";
                 pane.Reload();
                 if (SelectedBranchValue(filterBox) != "review" || branchLabel.Text != "当前分支  review")
@@ -1009,8 +1137,594 @@ namespace WordGit
                     if (factory.Workspace.DockPosition != 0 || factory.Workspace.DockPositionRestrict != 1 ||
                         factory.Pane.DockPosition != 2 || factory.Pane.DockPositionRestrict != 1 || factory.Creates != 2)
                         throw new InvalidOperationException("Changing windows did not restore both fixed sides");
+
+                    // Live dock-side swap + TopTabsPane docking (DockPosition = 1 / Top).
+                    var settingsFile = Path.Combine(ServiceClient.Root, "settings.json");
+                    Directory.CreateDirectory(ServiceClient.Root);
+                    try
+                    {
+                        File.WriteAllText(settingsFile,
+                            "{\"panes\":{\"workspaceDock\":\"right\",\"historyDock\":\"left\",\"tabsPosition\":\"top\"}}");
+                        SharedSettings.InvalidateCache();
+                        panes.ApplyLayoutSettings();
+                        panes.ShowTopTabs(window, top => { });
+                        if (factory.Workspace.DockPosition != 2 || factory.Workspace.DockPositionRestrict != 1 ||
+                            factory.Pane.DockPosition != 0 || factory.Pane.DockPositionRestrict != 1 ||
+                            factory.TopTabs == null || factory.TopTabs.DockPosition != 1 || factory.TopTabs.DockPositionRestrict != 1 ||
+                            factory.TopTabs.Height < 64 || !String.IsNullOrWhiteSpace(factory.LastTopTabsTitle))
+                            throw new InvalidOperationException("Live dock swap or TopTabsPane top docking failed");
+                    }
+                    finally
+                    {
+                        if (File.Exists(settingsFile)) File.Delete(settingsFile);
+                        SharedSettings.InvalidateCache();
+                        panes.ApplyLayoutSettings();
+                    }
                 }
             }
+        }
+
+        private static void VerifyFlexiblePanesAndTopTabs(string output)
+        {
+            var settingsFile = Path.Combine(ServiceClient.Root, "settings.json");
+            Directory.CreateDirectory(ServiceClient.Root);
+            var layoutPatches = new List<Dictionary<string, object>>();
+            SharedSettings.PersistPaneLayoutOverride = patch => layoutPatches.Add(patch);
+            try
+            {
+                // 1. SettingsDialog General page layout pickers & BuildPatch
+                var initial = DemoSettings();
+                initial.WorkspaceDock = "right";
+                initial.HistoryDock = "left";
+                initial.TabsPosition = "top";
+                initial.HideSingleTopTab = true;
+                using (var dlg = new SettingsDialog(initial, SettingsPage.General))
+                {
+                    dlg.Show();
+                    Application.DoEvents();
+                    var wsDock = Named<ComboBox>(dlg, "workspaceDock");
+                    var histDock = Named<ComboBox>(dlg, "historyDock");
+                    var tabsPos = Named<ComboBox>(dlg, "tabsPosition");
+                    var hideSingle = Named<CheckBox>(dlg, "hideSingleTopTab");
+                    if (wsDock.SelectedIndex != 1 || histDock.SelectedIndex != 1 || tabsPos.SelectedIndex != 1 ||
+                        !hideSingle.Checked || !hideSingle.Enabled)
+                        throw new InvalidOperationException("SettingsDialog did not select saved dock sides, tabsPosition, and hideSingleTopTab");
+                    if (tabsPos.Items[1].ToString() != "窗口顶部横排")
+                        throw new InvalidOperationException("tabsPosition top label still contains OfficeTab suffix: " + tabsPos.Items[1]);
+
+                    // Mouse wheel over focused/hovered settings dropdowns must scroll the page instead of flipping options.
+                    dlg.ClientSize = new Size(dlg.ClientSize.Width, 430);
+                    Application.DoEvents();
+                    var generalPage = Named<Panel>(dlg, "settingsGeneral");
+                    tabsPos.Focus();
+                    Application.DoEvents();
+                    SendMessage(tabsPos.Handle, 0x020A, (IntPtr)unchecked((int)((-240) << 16)), IntPtr.Zero);
+                    Application.DoEvents();
+                    if (tabsPos.SelectedIndex != 1)
+                        throw new InvalidOperationException("Mouse wheel down accidentally changed tabsPosition selection");
+                    if (generalPage.VerticalScroll.Visible && generalPage.VerticalScroll.Value <= 0)
+                        throw new InvalidOperationException("Mouse wheel over dropdown did not forward scroll to settings page");
+                    SendMessage(tabsPos.Handle, 0x020A, (IntPtr)(120 << 16), IntPtr.Zero);
+                    Application.DoEvents();
+                    if (tabsPos.SelectedIndex != 1)
+                        throw new InvalidOperationException("Mouse wheel up accidentally changed tabsPosition selection");
+                    var patch = dlg.BuildPatch();
+                    var panesPatch = Json.Object(patch, "panes");
+                    if (Json.String(panesPatch, "workspaceDock") != "right" ||
+                        Json.String(panesPatch, "historyDock") != "left" ||
+                        Json.String(panesPatch, "tabsPosition") != "top" ||
+                        !Json.Bool(panesPatch, "hideSingleTopTab"))
+                        throw new InvalidOperationException("SettingsDialog.BuildPatch did not serialize pane dock, tabsPosition & hideSingleTopTab fields");
+                }
+
+                // 2. WorkspacePane section swapping, splitter ratio persistence, and tabsPosition == "top" collapse
+                using (var host = new Form { ClientSize = new Size(340, 620), Opacity = 0, ShowInTaskbar = false })
+                using (var wsPane = new WorkspacePane { Dock = DockStyle.Fill })
+                {
+                    host.Controls.Add(wsPane);
+                    host.Show();
+                    Application.DoEvents();
+                    if (wsPane.SectionOrder != "files-first" || wsPane.FilesSplitPercent != 66 || wsPane.TabsHidden)
+                        throw new InvalidOperationException("WorkspacePane initial layout defaults mismatch");
+
+                    wsPane.SwapSections();
+                    Application.DoEvents();
+                    if (wsPane.SectionOrder != "tabs-first" ||
+                        layoutPatches.Count == 0 || (string)layoutPatches.Last()["workspaceOrder"] != "tabs-first")
+                        throw new InvalidOperationException("WorkspacePane vertical header drag swap did not reorder sections and persist workspaceOrder");
+
+                    wsPane.SetFilesSplitPercent(38, true);
+                    if (wsPane.FilesSplitPercent != 38 || (int)layoutPatches.Last()["workspaceSplit"] != 38)
+                        throw new InvalidOperationException("WorkspacePane splitter ratio did not clamp/persist workspaceSplit");
+
+                    File.WriteAllText(settingsFile,
+                        "{\"panes\":{\"tabsPosition\":\"top\",\"workspaceOrder\":\"tabs-first\",\"workspaceSplit\":38}}");
+                    SharedSettings.InvalidateCache();
+                    wsPane.ApplyLayoutFromSettings(true);
+                    var split = Named<SplitContainer>(wsPane, "workspaceSectionSplit");
+                    if (!wsPane.TabsHidden || !split.Panel1Collapsed || split.Panel2Collapsed)
+                        throw new InvalidOperationException("WorkspacePane did not collapse tabs panel when tabsPosition is top");
+                    File.Delete(settingsFile);
+                    SharedSettings.InvalidateCache();
+                    wsPane.ApplyLayoutFromSettings(true);
+                }
+
+                // 3. HistoryPane section swapping (collapsed & expanded) + splitter ratio persistence
+                using (var host = new Form { ClientSize = new Size(420, 640), Opacity = 0, ShowInTaskbar = false })
+                using (var histPane = new HistoryPane { Dock = DockStyle.Fill })
+                {
+                    host.Controls.Add(histPane);
+                    histPane.Bind(() => new HistoryPaneData
+                    {
+                        DocumentPath = @"C:\test\布局.docx",
+                        HistoryPath = @"C:\test\布局.docx",
+                        View = PaneView("当前分支  main"),
+                        Load = b => CommitHistory.Empty,
+                        WorkingState = () => CleanCopy,
+                        LoadReviewItems = () => new List<DocumentReviewItem>
+                        {
+                            DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 1, Author = "审稿人", Text = "补充参考文献", ScopeStart = 4 })
+                        }
+                    }, (p, a, r1, r2) => { });
+                    host.Show();
+                    histPane.Reload();
+                    Application.DoEvents();
+                    if (histPane.SectionOrder != "review-first" || !histPane.IsReviewExpanded)
+                        throw new InvalidOperationException("HistoryPane did not start expanded in review-first order");
+
+                    histPane.SwapSections();
+                    Application.DoEvents();
+                    if (histPane.SectionOrder != "commits-first" ||
+                        (string)layoutPatches.Last()["historyOrder"] != "commits-first")
+                        throw new InvalidOperationException("HistoryPane vertical header drag swap did not switch to commits-first and persist");
+
+                    histPane.SetReviewSplitPercent(52, true);
+                    if (histPane.ReviewSplitPercent != 52 || (int)layoutPatches.Last()["historySplit"] != 52)
+                        throw new InvalidOperationException("HistoryPane splitter ratio did not persist historySplit");
+                }
+
+                // 4. TopTabsPane rendering, tab click, close/unlock, drag-reorder, overflow scroll & context menu
+                var topTabs = new List<WorkspaceTab>
+                {
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\第一章.docx", DisplayName = "第一章.docx", FullPath = @"C:\稿件\第一章.docx", IsModified = true, Kind = WorkspaceDocKind.Normal }, false),
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\第二章-版本对比.docx", DisplayName = "第二章-版本对比.docx", FullPath = @"C:\稿件\第二章-版本对比.docx", EphemeralSession = true, Kind = WorkspaceDocKind.Compare }, true),
+                    new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\第三章.docx", DisplayName = "第三章.docx", FullPath = @"C:\稿件\第三章.docx", IsReadOnly = true, Kind = WorkspaceDocKind.Normal }, false),
+                    WorkspaceTab.Section("最近关闭"),
+                    new WorkspaceTab(@"C:\稿件\旧版附录.docx", false),
+                };
+                var activatedTab = "";
+                var closedTab = "";
+                var closedAfterTab = "";
+                var unlockedTab = "";
+                var newDocCount = 0;
+                using (var topHost = new Form { ClientSize = new Size(760, 34), ShowInTaskbar = false })
+                using (var bar = new TopTabsPane { Dock = DockStyle.Fill })
+                {
+                    topHost.Controls.Add(bar);
+                    var wsHost = new WorkspaceHost
+                    {
+                        ReadTabs = () => topTabs.ToArray(),
+                        ActiveFile = () => @"C:\稿件\第一章.docx",
+                        OpenFile = (p, r) => activatedTab = p,
+                        CloseFile = p => closedTab = p,
+                        CloseAfterFiles = p => closedAfterTab = p,
+                        ToggleLockTab = p => { unlockedTab = p; return false; },
+                        ReorderTab = (key, idx) => true,
+                        NewDocument = () => newDocCount++,
+                        PickDocument = () => { },
+                        ClearHistory = () => { },
+                    };
+                    bar.Configure(@"C:\稿件", wsHost, null);
+                    Render(topHost, Path.Combine(output, "top-tabs-bar.png"));
+                    topHost.Show();
+                    Application.DoEvents();
+                    if (bar.OpenTabItems.Length != 3 || bar.ClosedTabItems.Length != 1 ||
+                        bar.NewTabButtonBounds.IsEmpty ||
+                        Descendants(bar).OfType<Button>().Any())
+                        throw new InvalidOperationException("TopTabsPane should be a buttonless OfficeTab strip with an inline + icon");
+
+                    PaneTheme.Override = PaneTheme.Dark;
+                    try
+                    {
+                        bar.RefreshTheme();
+                        Render(topHost, Path.Combine(output, "top-tabs-bar-dark.png"));
+                    }
+                    finally { PaneTheme.Override = PaneTheme.Light; bar.RefreshTheme(); }
+
+                    var cancel = new System.ComponentModel.CancelEventArgs();
+                    var menu = bar.TabMenuFor(bar.OpenTabItems[0], cancel);
+                    if (cancel.Cancel ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "lockTab") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "closeRightTabs") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "newDocMenu") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "openFileMenu") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "reopenLastClosed") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "recentSubmenu"))
+                        throw new InvalidOperationException("TopTabsPane context menu missing closeRightTabs, reopenLastClosed, or recentSubmenu");
+
+                    menu.Items.Cast<ToolStripItem>().First(i => i.Name == "closeRightTabs").PerformClick();
+                    Application.DoEvents();
+                    if (closedAfterTab != @"C:\稿件\第一章.docx")
+                        throw new InvalidOperationException("closeRightTabs did not pass clicked tab pivot to CloseAfterFiles");
+
+                    var emptyCancel = new System.ComponentModel.CancelEventArgs();
+                    var emptyMenu = bar.TabMenuFor(null, emptyCancel);
+                    if (emptyCancel.Cancel ||
+                        emptyMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "newDocMenu") ||
+                        emptyMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "reopenLastClosed") ||
+                        emptyMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "recentSubmenu"))
+                        throw new InvalidOperationException("TopTabsPane blank-area context menu missing new/reopen/recent actions");
+
+                    // Single-click on inline '+' icon immediately creates a new document.
+                    var plusRect = bar.NewTabButtonBounds;
+                    bar.SimulateSingleClickAt(new Point(plusRect.Left + plusRect.Width / 2, plusRect.Top + plusRect.Height / 2));
+                    Application.DoEvents();
+                    if (newDocCount != 1)
+                        throw new InvalidOperationException("Single-clicking inline + icon on TopTabsPane did not trigger NewDocument");
+
+                    // Single-click on an inactive tab switches documents immediately (no double-click required).
+                    var secondBounds = bar.TabBounds(1);
+                    var secondBody = new Point(secondBounds.Left + 24, secondBounds.Top + secondBounds.Height / 2);
+                    bar.SimulateSingleClickAt(secondBody);
+                    Application.DoEvents();
+                    if (activatedTab != @"C:\稿件\第二章-版本对比.docx")
+                        throw new InvalidOperationException("Single-clicking an inactive tab in TopTabsPane did not switch documents");
+                    activatedTab = "";
+
+                    // Narrow host triggers borderless horizontal overflow scroll arrows
+                    topHost.ClientSize = new Size(320, 34);
+                    topHost.Show();
+                    Application.DoEvents();
+                    if (!bar.HasOverflow || bar.MaxScrollOffset <= 0)
+                        throw new InvalidOperationException("TopTabsPane did not detect horizontal overflow when narrow");
+                    bar.ScrollBy(100);
+                    if (bar.ScrollOffset <= 0 || activatedTab.Length != 0 || closedTab.Length != 0 || unlockedTab.Length != 0)
+                        throw new InvalidOperationException("TopTabsPane ScrollBy did not advance horizontal scroll offset");
+                }
+
+                // 5. WordTopTabBarHost native _WwF / _WwB child injection, WM_WINDOWPOSCHANGING offset & clean restore
+                using (var opusMock = new Form { ClientSize = new Size(640, 420), Opacity = 0, ShowInTaskbar = false })
+                using (var frameMock = new Panel { Bounds = new Rectangle(0, 0, 640, 400) })
+                using (var viewMock = new TextBox { Multiline = true, BorderStyle = BorderStyle.None, Bounds = new Rectangle(0, 0, 640, 400) })
+                {
+                    frameMock.Controls.Add(viewMock);
+                    opusMock.Controls.Add(frameMock);
+                    opusMock.Show();
+                    Application.DoEvents();
+
+                    var frameClass = WordTopTabBarHost.WindowClassOf(frameMock.Handle);
+                    var viewClass = WordTopTabBarHost.WindowClassOf(viewMock.Handle);
+                    if (String.IsNullOrEmpty(frameClass) || String.IsNullOrEmpty(viewClass) ||
+                        String.Equals(frameClass, viewClass, StringComparison.Ordinal))
+                        throw new InvalidOperationException("Mock frame and view Win32 classes must be distinct");
+
+                    using (var barHost = new WordTopTabBarHost(opusMock.Handle, frameClass, viewClass))
+                    {
+                        barHost.Show();
+                        Application.DoEvents();
+                        var expectedBarH = barHost.BarHeight;
+                        if (!barHost.IsVisible || barHost.Control.Width != 640 || barHost.Control.Height != expectedBarH ||
+                            viewMock.Top != expectedBarH || viewMock.Height != 400 - expectedBarH)
+                            throw new InvalidOperationException("WordTopTabBarHost did not attach inside frame and offset view");
+
+                        // Simulate Word attempting to reset _WwB back to y = 0 on layout/resize.
+                        viewMock.SetBounds(0, 0, 640, 400);
+                        Application.DoEvents();
+                        if (viewMock.Top != expectedBarH || viewMock.Height != 400 - expectedBarH)
+                            throw new InvalidOperationException("WordTopTabBarHost WwbHook did not intercept WM_WINDOWPOSCHANGING");
+
+                        // Single-tab auto-hide (hideSingleTopTab): collapses view to y=0 with 1 tab, expands with 2 tabs.
+                        var dynamicTabs = new List<WorkspaceTab> { topTabs[0] };
+                        barHost.Control.Configure(@"C:\稿件", new WorkspaceHost
+                        {
+                            ReadTabs = () => dynamicTabs.ToArray(),
+                            ActiveFile = () => @"C:\稿件\第一章.docx"
+                        }, null);
+                        File.WriteAllText(settingsFile, "{\"panes\":{\"tabsPosition\":\"top\",\"hideSingleTopTab\":true}}");
+                        SharedSettings.InvalidateCache();
+                        barHost.ApplyLayout();
+                        Application.DoEvents();
+                        if (!barHost.IsVisible || !barHost.IsBarCollapsed || viewMock.Top != 0 || viewMock.Height != 400)
+                            throw new InvalidOperationException("WordTopTabBarHost did not auto-hide for 1 open tab when hideSingleTopTab is enabled");
+
+                        dynamicTabs.Add(topTabs[2]);
+                        barHost.Control.RefreshExternal();
+                        Application.DoEvents();
+                        if (barHost.IsBarCollapsed || viewMock.Top != expectedBarH || viewMock.Height != 400 - expectedBarH)
+                            throw new InvalidOperationException("WordTopTabBarHost did not auto-expand when a 2nd document opened");
+                        File.Delete(settingsFile);
+                        SharedSettings.InvalidateCache();
+
+                        barHost.Hide();
+                        Application.DoEvents();
+                        if (barHost.IsVisible || viewMock.Top != 0 || viewMock.Height != 400)
+                            throw new InvalidOperationException("WordTopTabBarHost.Hide did not restore view back to (0, 0, w, h)");
+                    }
+                }
+                Console.WriteLine("PASS: configurable left/right pane docking, vertical section reordering, splitter ratio persistence, and TopTabsPane.");
+            }
+            finally
+            {
+                SharedSettings.PersistPaneLayoutOverride = null;
+                if (File.Exists(settingsFile)) File.Delete(settingsFile);
+            }
+        }
+
+        private static Bitmap CaptureWindow(Control control)
+        {
+            var bmp = new Bitmap(control.Width, control.Height);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                var hdc = g.GetHdc();
+                try { PrintWindow(control.Handle, hdc, 2); }
+                finally { g.ReleaseHdc(hdc); }
+            }
+            return bmp;
+        }
+
+        private static bool IsDarkPixel(Color c)
+        {
+            return c.R < 90 && c.G < 90 && c.B < 90;
+        }
+
+        private static int WindowsBuildNumber()
+        {
+            try
+            {
+                var val = Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                    "CurrentBuildNumber", null) as string;
+                int build;
+                if (!String.IsNullOrEmpty(val) && int.TryParse(val, out build)) return build;
+            }
+            catch { }
+            return 0;
+        }
+
+        private static void VerifyDarkScrollbars(string output)
+        {
+            if (WindowsBuildNumber() < 18362) return;
+            var savedOverride = PaneTheme.Override;
+            PaneTheme.Override = PaneTheme.Dark;
+            try
+            {
+                // 1. WorkspacePane instantiated directly in Dark Mode (handles created AFTER constructor ApplyTheme).
+                var rootDir = Path.Combine(Path.GetTempPath(), "唐诗月亮阅读项目_表述优化版_文献材料_长路径滚动条测试_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(rootDir);
+                try
+                {
+                    var fakeEntries = Enumerable.Range(1, 24).Select(i => new WorkspaceEntry
+                    {
+                        Name = String.Format("{0:D2}_非常长的课题汇报材料与开题报告表名称用于触发横向和纵向双滚动条.docx", i),
+                        Path = Path.Combine(rootDir, i + ".docx"),
+                        Directory = false
+                    }).ToArray();
+                    var listing = new WorkspaceListing { Entries = fakeEntries, Limit = 200, Total = fakeEntries.Length };
+                    var tabs = Enumerable.Range(1, 18).Select(i =>
+                        new WorkspaceTab(new WorkspaceOpenDoc
+                        {
+                            Key = @"C:\稿件\" + i + ".docx",
+                            DisplayName = "测试文档_" + i + ".docx",
+                            FullPath = @"C:\稿件\" + i + ".docx",
+                            Kind = WorkspaceDocKind.Normal
+                        }, false)).ToArray();
+
+                    using (var host = new Form { ClientSize = new Size(250, 480), StartPosition = FormStartPosition.Manual, Location = new Point(40, 40), ShowInTaskbar = false })
+                    using (var ws = new WorkspacePane { Dock = DockStyle.Fill })
+                    {
+                        host.Controls.Add(ws);
+                        host.Show();
+                        var cache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                        cache[rootDir] = listing;
+                        ws.Configure(rootDir, new HashSet<string>(StringComparer.OrdinalIgnoreCase), cache, new WorkspaceHost
+                        {
+                            ReadFolder = p => listing,
+                            ReadTabs = () => tabs,
+                            ActiveFile = () => tabs[0].Path
+                        }, tabs[0].Path);
+                        Application.DoEvents();
+
+                        var tree = Descendants(ws).OfType<TreeView>().Single();
+                        using (var hostBmp = CaptureWindow(host))
+                            hostBmp.Save(Path.Combine(output, "workspace-pane-dark.png"));
+                        using (var treeBmp = CaptureWindow(tree))
+                        {
+                            var hTrack = treeBmp.GetPixel(10, tree.Height - 5);
+                            var vTrack = treeBmp.GetPixel(tree.Width - 5, 10);
+                            var corner = treeBmp.GetPixel(tree.Width - 4, tree.Height - 4);
+                            if (!IsDarkPixel(hTrack) || !IsDarkPixel(vTrack) || !IsDarkPixel(corner))
+                                throw new InvalidOperationException(
+                                    "WorkspacePane TreeView scrollbar or corner remained light in Dark Mode: H=" +
+                                    hTrack + " V=" + vTrack + " Corner=" + corner);
+                        }
+                    }
+                }
+                finally
+                {
+                    try { if (Directory.Exists(rootDir)) Directory.Delete(rootDir, true); } catch { }
+                }
+
+                // 2. DataGridView where rows arrive AFTER initial Show() so VScrollBar creates its HWND lazily.
+                using (var dlg = new Form { ClientSize = new Size(240, 180), StartPosition = FormStartPosition.Manual, Location = new Point(40, 40), ShowInTaskbar = false })
+                using (var dgv = new DataGridView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Both })
+                {
+                    dgv.Columns.Add("c1", "Col1");
+                    dgv.Columns[0].Width = 420;
+                    dlg.Controls.Add(dgv);
+                    DialogTheme.Apply(dlg);
+                    dlg.Show();
+                    Application.DoEvents();
+                    for (var i = 0; i < 20; i++) dgv.Rows.Add("Commit " + i);
+                    Application.DoEvents();
+                    using (var dgvBmp = CaptureWindow(dgv))
+                    {
+                        var hTrack = dgvBmp.GetPixel(24, dgv.Height - 5);
+                        var vTrack = dgvBmp.GetPixel(dgv.Width - 5, 36);
+                        var corner = dgvBmp.GetPixel(dgv.Width - 4, dgv.Height - 4);
+                        if (!IsDarkPixel(hTrack) || !IsDarkPixel(vTrack) || !IsDarkPixel(corner))
+                            throw new InvalidOperationException(
+                                "DataGridView lazy scrollbar or corner remained light in Dark Mode: H=" +
+                                hTrack + " V=" + vTrack + " Corner=" + corner);
+                    }
+                }
+                Console.WriteLine("PASS: dark-mode scrollbars and dual-scrollbar corners on TreeView and DataGridView.");
+            }
+            finally
+            {
+                PaneTheme.Override = savedOverride;
+            }
+        }
+
+        private static void VerifySeamlessWindowSwitch()
+        {
+            // 1. WorkspacePlacement.Apply(hwnd, true) must unhide a hidden maximized window even when
+            // GetWindowPlacement already reports ShowCommand == Maximized and matching screen bounds.
+            using (var source = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(60, 60, 500, 360), ShowInTaskbar = false, Opacity = 0 })
+            using (var target = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(60, 60, 500, 360), WindowState = FormWindowState.Maximized, ShowInTaskbar = false, Opacity = 0 })
+            {
+                source.WindowState = FormWindowState.Maximized;
+                source.Show();
+                Application.DoEvents();
+                var srcHwnd = (int)source.Handle.ToInt64();
+                var dstHwnd = (int)target.Handle.ToInt64();
+                var captured = WorkspacePlacement.Capture(srcHwnd);
+                if (captured == null)
+                    throw new InvalidOperationException("WorkspacePlacement.Capture failed on visible maximized window");
+                if (WorkspaceWindows.IsVisibleOnScreen(dstHwnd))
+                    throw new InvalidOperationException("Unshown target window should start hidden");
+                captured.Apply(dstHwnd, true);
+                Application.DoEvents();
+                if (!WorkspaceWindows.IsVisibleOnScreen(dstHwnd))
+                    throw new InvalidOperationException("WorkspacePlacement.Apply(hwnd, true) failed to reveal hidden maximized window");
+            }
+
+            // 2. WorkspaceWindows.Display must NEVER hide the existing visible window while an incoming
+            // target window is still unmapped on screen (preventing the bare-desktop "crash-and-reopen" gap),
+            // and must hide the old window immediately once the incoming window is actually visible.
+            using (var formA = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(80, 80, 420, 300), ShowInTaskbar = false, Opacity = 0 })
+            using (var formB = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(80, 80, 420, 300), ShowInTaskbar = false, Opacity = 0 })
+            {
+                var winA = new MockWordWindow(formA, @"C:\test\旧文档.docx", true);
+                var winB = new MockWordWindow(formB, @"C:\test\新打开文档.docx", false) { AllowShowOnVisibleSet = false };
+                var app = new MockWordApp { Windows = new MockWordWindowsCollection(new List<MockWordWindow> { winA, winB }) };
+                var mgr = new WorkspaceWindows();
+
+                // Simulate mid-Documents.Open where Word has not mapped formB to the screen yet:
+                mgr.Display(app, winB.Hwnd);
+                if (!winA.Visible || !WorkspaceWindows.IsVisibleOnScreen(winA.Hwnd))
+                    throw new InvalidOperationException("WorkspaceWindows.Display hid the previous window before the incoming window was visible on screen");
+
+                // Pre-cloak formB before Word maps it so floating/wrong-side TaskPane layout never flashes:
+                mgr.CloakPendingSwitch(winB.Hwnd);
+                if (WindowsBuildNumber() >= 10240 && !WorkspaceWindows.IsCloaked(winB.Hwnd))
+                    throw new InvalidOperationException("CloakPendingSwitch did not cloak incoming window at DWM level");
+
+                // Once Word maps formB onto the screen (still cloaked to DWM), Win32 visibility is true:
+                winB.AllowShowOnVisibleSet = true;
+                formB.Show();
+                Application.DoEvents();
+                if (!WorkspaceWindows.IsVisibleOnScreen(winB.Hwnd))
+                    throw new InvalidOperationException("Cloaked incoming window must remain Win32-visible for TaskPane layout");
+                if (WindowsBuildNumber() >= 10240 && !WorkspaceWindows.IsCloaked(winB.Hwnd))
+                    throw new InvalidOperationException("Incoming window lost DWM cloak prematurely on Show()");
+
+                mgr.Uncloak(winB.Hwnd);
+                if (WindowsBuildNumber() >= 10240 && WorkspaceWindows.IsCloaked(winB.Hwnd))
+                    throw new InvalidOperationException("Uncloak did not clear DWM cloak before revealing destination window");
+
+                mgr.Display(app, winB.Hwnd);
+                if (winA.Visible || !mgr.IsHiddenByWorkspace(winA.Hwnd) || !WorkspaceWindows.IsVisibleOnScreen(winB.Hwnd))
+                    throw new InvalidOperationException("WorkspaceWindows.Display did not hide previous window after incoming window became visible");
+                mgr.Restore(app);
+                if (!winA.Visible)
+                    throw new InvalidOperationException("WorkspaceWindows.Restore did not reveal hidden window");
+            }
+
+            // 3. Clicking '+' on TopTabsPane (Documents.Add(Visible: false)) must transition the hidden
+            // window through Word COM Window.Visible = true BEFORE Win32 SetWindowPlacement(SW_SHOWMAXIMIZED),
+            // otherwise Word skips mounting the Ribbon, Status Bar, and _WwB document canvas ("white-bar freeze").
+            var settingsFile = Path.Combine(ServiceClient.Root, "settings.json");
+            Directory.CreateDirectory(ServiceClient.Root);
+            var createdForms = new List<Form>();
+            try
+            {
+                File.WriteAllText(settingsFile, "{\"panes\":{\"tabsPosition\":\"top\"}}");
+                SharedSettings.InvalidateCache();
+                using (var hostCtp = new Form { ClientSize = new Size(800, 80), Opacity = 0, ShowInTaskbar = false })
+                using (var form1 = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(60, 60, 640, 480), WindowState = FormWindowState.Maximized, ShowInTaskbar = false, Opacity = 0 })
+                {
+                    hostCtp.Show();
+                    var win1 = new MockWordWindow(form1, @"C:\test\陈祖煜-李光伟.docx", true);
+                    var app = new MockWordApp(win1, createdForms);
+                    var factory = new PaneTestFactory(hostCtp);
+                    using (var panes = new TaskPanes(factory))
+                    {
+                        var controller = new WorkspaceController(app, new WordDocuments(app), () => panes,
+                            new OperationTracker(), action => action(), (w, width) => { }, (f, p) => { });
+                        controller.Attach();
+                        try
+                        {
+                            controller.ShowTopTabsOnly();
+                            Application.DoEvents();
+                            if (factory.TopTabs == null)
+                                throw new InvalidOperationException("ShowTopTabsOnly did not create TopTabsPane");
+                            var topBar = (TopTabsPane)factory.TopTabs.ContentControl;
+                            topBar.Width = 760;
+                            topBar.Height = TopTabsPane.RecommendedBarHeight(topBar.Font);
+                            topBar.PerformLayout();
+                            Application.DoEvents();
+                            if (topBar.OpenTabItems.Length != 1)
+                                throw new InvalidOperationException("Initial TopTabsPane should show 1 open tab");
+                            var plus = topBar.NewTabButtonBounds;
+                            if (plus.IsEmpty)
+                                throw new InvalidOperationException("TopTabsPane '+' new-document button bounds were empty");
+
+                            topBar.SimulateSingleClickAt(new Point(plus.X + plus.Width / 2, plus.Y + plus.Height / 2));
+                            Application.DoEvents();
+
+                            if (app.CreatedWindows.Count != 1)
+                                throw new InvalidOperationException("Clicking '+' on TopTabsPane did not create a new document");
+                            var createdWin = app.CreatedWindows[0];
+                            if (!createdWin.ChromeInitialized)
+                                throw new InvalidOperationException("ActivateDocument applied Win32 SetWindowPlacement(SW_SHOW*) before Word COM Window.Visible = true, leaving an uninitialized frozen Word shell");
+                            if (win1.Visible || !createdWin.Visible)
+                                throw new InvalidOperationException("New document switch did not cleanly transition visibility from previous window to new window");
+                            var activeTopBar = (TopTabsPane)factory.TopTabs.ContentControl;
+                            if (activeTopBar.OpenTabItems.Length != 2)
+                                throw new InvalidOperationException("TopTabsPane after '+' click should list both open tabs, got " + activeTopBar.OpenTabItems.Length);
+
+                            // 4. Closing the active window externally (e.g. Ctrl+W / File -> Close) activates
+                            // a window that WorkspaceWindows itself hid; Follow must reveal and uncloak it
+                            // rather than trapping it invisible behind !nextVisible.
+                            app.CloseWindowExternally(createdWin, win1);
+                            var deadline = Environment.TickCount + 900;
+                            while (!win1.Visible && Environment.TickCount < deadline)
+                            {
+                                Application.DoEvents();
+                                System.Threading.Thread.Sleep(25);
+                            }
+                            Application.DoEvents();
+                            if (!win1.Visible || !WorkspaceWindows.IsVisibleOnScreen(win1.Hwnd))
+                                throw new InvalidOperationException("Follow left hidden workspace window invisible after foreground window closed");
+                            if (WindowsBuildNumber() >= 10240 && WorkspaceWindows.IsCloaked(win1.Hwnd))
+                                throw new InvalidOperationException("Follow left recovered workspace window DWM-cloaked");
+                            if (topBar.OpenTabItems.Length != 1)
+                                throw new InvalidOperationException("Recovered TopTabsPane should show remaining 1 open tab, got " + topBar.OpenTabItems.Length);
+                        }
+                        finally
+                        {
+                            controller.Detach();
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var f in createdForms) { try { f.Dispose(); } catch { } }
+                if (File.Exists(settingsFile)) File.Delete(settingsFile);
+                SharedSettings.InvalidateCache();
+            }
+            Console.WriteLine("PASS: seamless window switch cloaks incoming window layout and preserves visible window until mapped.");
         }
 
         private static void VerifyMergeDraftPane(string output, string head, string sourceTip)
@@ -1608,6 +2322,7 @@ namespace WordGit
         private static void VerifyWorkspacePane(string output)
         {
             VerifyWorkspaceTabTracker();
+            VerifySmartWorkspaceFolderFollow();
             using (var host = new Form { ClientSize = new Size(340, 620), ShowInTaskbar = false })
             using (var pane = new WorkspacePane { Dock = DockStyle.Fill })
             {
@@ -1641,11 +2356,18 @@ namespace WordGit
                     new WorkspaceTab(@"C:\稿件\毕业设计\旧稿.docx", false),
                 };
                 var openedTabs = new List<string>();
+                var activeFile = @"C:\稿件\毕业设计\论文.docx";
+                var treeOps = new List<string>();
                 var callbacks = new WorkspaceHost
                 {
                     ReadFolder = folder => folder == @"C:\稿件\毕业设计\附录" ? appendix : top(),
                     ReadTabs = () => tabs,
-                    ActiveFile = () => @"C:\稿件\毕业设计\论文.docx",
+                    ActiveFile = () => activeFile,
+                    CreateDocInFolder = dir => { treeOps.Add("newDoc:" + dir); return Path.Combine(dir, "草稿.docx"); },
+                    CreateFolderInFolder = dir => { treeOps.Add("newFolder:" + dir); return Path.Combine(dir, "附录"); },
+                    DuplicateTreeFile = p => { treeOps.Add("dup:" + p); return @"C:\稿件\毕业设计\草稿.docx"; },
+                    RenameTreeItem = (p, isDir) => { treeOps.Add("ren:" + isDir + ":" + p); return p; },
+                    DeleteTreeItem = (p, isDir) => { treeOps.Add("del:" + isDir + ":" + p); return true; },
                     OpenFile = (p, r) => openedTabs.Add(p),
                     ReorderTab = (key, targetIndex) =>
                     {
@@ -1775,11 +2497,64 @@ namespace WordGit
                 // Single-click toggle expands the subfolder in place.
                 pane.ToggleAfterClick(subFolderNode);
                 PumpUntil(() => subFolderNode.IsExpanded && subFolderNode.Nodes.Count == 1 && subFolderNode.Nodes[0].Text == "实验数据.docx");
-                // Right-click menu on a subfolder offers entering it.
+                // Locate active document button: disables for unsaved/session docs, and auto-expands collapsed subfolders + selects active file.
+                var locateButton = Named<Button>(pane, "locateActive");
+                if (!locateButton.Visible || !locateButton.Enabled || locateButton.AccessibleName != UiText.WorkspaceLocateActiveTip)
+                    throw new InvalidOperationException("Workspace path bar did not render an enabled locateActive button with tooltip");
+                activeFile = "文档1";
+                pane.RefreshExternal();
+                if (locateButton.Enabled)
+                    throw new InvalidOperationException("locateActive should be disabled for unsaved blank documents");
+                activeFile = Path.Combine(AppPaths.Sessions, "demo", "论文-版本对比.docx");
+                pane.RefreshExternal();
+                if (locateButton.Enabled)
+                    throw new InvalidOperationException("locateActive should be disabled for temporary session preview/compare files");
+                subFolderNode.Collapse();
+                activeFile = @"C:\稿件\毕业设计\附录\实验数据.docx";
+                pane.RefreshExternal();
+                if (!locateButton.Enabled)
+                    throw new InvalidOperationException("locateActive should re-enable when switching to a saved local document");
+                locateButton.PerformClick();
+                PumpUntil(() => subFolderNode.IsExpanded && tree.SelectedNode == subFolderNode.Nodes[0]);
+                activeFile = @"C:\稿件\毕业设计\论文.docx";
+                pane.RefreshExternal();
+                // Right-click menus on subfolder, file, and root folder offer complete file operations while guarding root against deletion.
                 var cancelArgs = new System.ComponentModel.CancelEventArgs();
                 var contextMenu = pane.TreeMenuFor(subFolderNode, cancelArgs);
-                if (cancelArgs.Cancel || contextMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "enterFolder"))
-                    throw new InvalidOperationException("Subfolder context menu did not include enter-folder item");
+                var subMenuNames = contextMenu.Items.Cast<ToolStripItem>().Select(i => i.Name ?? "").ToArray();
+                foreach (var expectedSub in new[] { "enterFolder", "toggleFolder", "newDocHere", "newFolderHere", "renameTreeItem", "deleteTreeItem", "revealTreeExplorer", "copyTreePath" })
+                    if (cancelArgs.Cancel || !subMenuNames.Contains(expectedSub))
+                        throw new InvalidOperationException("Subfolder context menu missing item: " + expectedSub);
+
+                var fileCancel = new System.ComponentModel.CancelEventArgs();
+                var fileMenu = pane.TreeMenuFor(paper, fileCancel);
+                var fileMenuNames = fileMenu.Items.Cast<ToolStripItem>().Select(i => i.Name ?? "").ToArray();
+                foreach (var expectedFile in new[] { "openTreeFile", "duplicateTreeFile", "renameTreeItem", "deleteTreeItem", "newDocHere", "newFolderHere", "revealTreeExplorer", "copyTreePath", "copyTreeFileName" })
+                    if (fileCancel.Cancel || !fileMenuNames.Contains(expectedFile))
+                        throw new InvalidOperationException("File context menu missing item: " + expectedFile);
+                fileMenu.Items.Cast<ToolStripItem>().Single(i => i.Name == "duplicateTreeFile").PerformClick();
+                if (!treeOps.Contains(@"dup:C:\稿件\毕业设计\论文.docx"))
+                    throw new InvalidOperationException("Clicking duplicateTreeFile did not invoke DuplicateTreeFile");
+
+                var rootCancel = new System.ComponentModel.CancelEventArgs();
+                var rootMenu = pane.TreeMenuFor(tree.Nodes[0], rootCancel);
+                var rootMenuNames = rootMenu.Items.Cast<ToolStripItem>().Select(i => i.Name ?? "").ToArray();
+                if (rootCancel.Cancel || !rootMenuNames.Contains("newDocHere") || !rootMenuNames.Contains("newFolderHere") ||
+                    !rootMenuNames.Contains("refreshFolder") || rootMenuNames.Contains("deleteTreeItem") || rootMenuNames.Contains("renameTreeItem"))
+                    throw new InvalidOperationException("Root folder context menu had wrong items: " + String.Join(",", rootMenuNames));
+
+                // F2 and Delete keyboard shortcuts on selected tree item invoke RenameTreeItem and DeleteTreeItem; root ignores both.
+                tree.SelectedNode = tree.Nodes[0];
+                SendMessage(tree.Handle, 0x0100, (IntPtr)Keys.F2, IntPtr.Zero);
+                SendMessage(tree.Handle, 0x0100, (IntPtr)Keys.Delete, IntPtr.Zero);
+                if (treeOps.Any(op => op.StartsWith("ren:") || op.StartsWith("del:")))
+                    throw new InvalidOperationException("Root tree node should ignore F2 rename and Delete");
+                tree.SelectedNode = paper;
+                SendMessage(tree.Handle, 0x0100, (IntPtr)Keys.F2, IntPtr.Zero);
+                SendMessage(tree.Handle, 0x0100, (IntPtr)Keys.Delete, IntPtr.Zero);
+                if (!treeOps.Contains(@"ren:False:C:\稿件\毕业设计\论文.docx") || !treeOps.Contains(@"del:False:C:\稿件\毕业设计\论文.docx"))
+                    throw new InvalidOperationException("Tree F2 / Delete shortcuts did not trigger rename and delete: " + String.Join("; ", treeOps));
+                tree.SelectedNode = subFolderNode.Nodes[0];
                 Render(host, Path.Combine(output, "workspace-pane.png"));
 
                 // Switch live to dark theme and verify workspace pane dark rendering.
@@ -1800,6 +2575,127 @@ namespace WordGit
                 PumpUntil(() => tree.Nodes[0].Nodes.Count == 5 && !projectButton.Visible);
                 Render(host, Path.Combine(output, "workspace-pane-plain.png"));
                 Console.WriteLine("PASS: workspace pane renders tree parent node, wide path bar, conditional project bar, git badges, truncation note, and history divider.");
+            }
+        }
+
+        private static void VerifySmartWorkspaceFolderFollow()
+        {
+            var tempBase = Path.Combine(Path.GetTempPath(), "wordgit-smart-ws-" + Guid.NewGuid().ToString("N"));
+            var staleOldDir = Path.Combine(tempBase, "唐诗月亮阅读项目");
+            var standaloneDir = Path.Combine(tempBase, "独立论文");
+            var standaloneSiblingPrefixDir = Path.Combine(tempBase, "独立论文2");
+            var projectRoot = Path.Combine(tempBase, "课题总项目");
+            var projectSubDir = Path.Combine(projectRoot, "子课题A");
+            Directory.CreateDirectory(staleOldDir);
+            Directory.CreateDirectory(standaloneDir);
+            Directory.CreateDirectory(standaloneSiblingPrefixDir);
+            Directory.CreateDirectory(projectSubDir);
+            try
+            {
+                File.WriteAllText(Path.Combine(projectRoot, ".wordgit"), "{}");
+                var standaloneDoc = Path.Combine(standaloneDir, "初稿.docx");
+                var siblingPrefixDoc = Path.Combine(standaloneSiblingPrefixDir, "另一篇.docx");
+                var projectSubDoc = Path.Combine(projectSubDir, "实验报告.docx");
+                var sessionPreviewDoc = Path.Combine(AppPaths.Sessions, "preview-1", "初稿.docx");
+
+                // 1. Boundary check: "独立论文2\另一篇.docx" must NEVER be treated as inside "独立论文".
+                if (WorkspaceController.IsPathInsideFolder(siblingPrefixDoc, standaloneDir))
+                    throw new InvalidOperationException("Prefix-sharing sibling folder falsely matched IsPathInsideFolder");
+                if (!WorkspaceController.IsPathInsideFolder(projectSubDoc, projectRoot))
+                    throw new InvalidOperationException("Nested project document did not match IsPathInsideFolder");
+
+                // 2. Startup priority (Scheme A): active saved local doc beats stale LastFolder; .wordgit ancestor wins;
+                //    Protected View unwraps cleanly; unsaved "文档1" and session files fall back to staleOldDir.
+                if (!String.Equals(WorkspaceController.ResolveStartupWorkspace(standaloneDoc, staleOldDir), standaloneDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Startup workspace did not prioritize standalone active document directory over LastFolder");
+                if (!String.Equals(WorkspaceController.ResolveStartupWorkspace(projectSubDoc, staleOldDir), projectRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Startup workspace did not resolve .wordgit project root for nested document");
+                if (!String.Equals(WorkspaceController.ResolveStartupWorkspace("pvw|" + standaloneDoc, staleOldDir), standaloneDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Startup workspace did not unwrap Protected View active document");
+                if (!String.Equals(WorkspaceController.ResolveStartupWorkspace("文档1", staleOldDir), staleOldDir, StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(WorkspaceController.ResolveStartupWorkspace(sessionPreviewDoc, staleOldDir), staleOldDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Startup workspace did not fall back to LastFolder for unsaved or session documents");
+
+                // 3. Auto-follow vs manual pin:
+                //    - Unpinned: external doc outside currentRoot switches root; subfolder doc inside currentRoot keeps currentRoot;
+                //      session/unsaved docs keep currentRoot.
+                //    - Pinned: external doc does NOT hijack user's manually opened folder.
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(standaloneDoc, staleOldDir, false), standaloneDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Unpinned workspace did not auto-follow newly opened external document");
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(siblingPrefixDoc, standaloneDir, false), standaloneSiblingPrefixDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Unpinned workspace did not auto-follow sibling prefix folder");
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(projectSubDoc, projectRoot, false), projectRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Opening a file inside a subfolder of currentRoot should keep currentRoot intact");
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(sessionPreviewDoc, standaloneDir, false), standaloneDir, StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(WorkspaceController.ResolveAutoFollowWorkspace("文档2", standaloneDir, false), standaloneDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Session or unsaved document hijacked current workspace folder");
+                if (!String.Equals(WorkspaceController.ResolveAutoFollowWorkspace(standaloneDoc, staleOldDir, true), staleOldDir, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Manually pinned workspace folder was unexpectedly overwritten by auto-follow");
+
+                // 4. Locate button resolution: unpins and jumps back to active document's preferred workspace even if user navigated up to tempBase.
+                if (!String.Equals(WorkspaceController.ResolveLocateWorkspace(projectSubDoc, tempBase, true), projectRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("LocateActiveDocument after manual upward navigation did not jump back to project root");
+                if (!String.Equals(WorkspaceController.ResolveLocateWorkspace(projectSubDoc, projectRoot, false), projectRoot, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("LocateActiveDocument inside current project root did not preserve project root");
+
+                // 5. Cross-folder UI locate click: pane stuck on staleOldDir switches to projectRoot, expands 子课题A, and selects 实验报告.docx.
+                using (var hostForm = new Form { ClientSize = new Size(260, 520), ShowInTaskbar = false, Opacity = 0 })
+                using (var pane = new WorkspacePane { Dock = DockStyle.Fill })
+                {
+                    hostForm.Controls.Add(pane);
+                    var currentRoot = staleOldDir;
+                    var pinned = true;
+                    var cache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                    var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    WorkspaceHost wsHost = null;
+                    Func<string, WorkspaceListing> reader = folder =>
+                    {
+                        if (String.Equals(folder, staleOldDir, StringComparison.OrdinalIgnoreCase))
+                            return new WorkspaceListing { Entries = new[] { new WorkspaceEntry { Name = "旧稿.docx", Path = Path.Combine(staleOldDir, "旧稿.docx") } } };
+                        if (String.Equals(folder, projectRoot, StringComparison.OrdinalIgnoreCase))
+                            return new WorkspaceListing { Entries = new[] { new WorkspaceEntry { Name = "子课题A", Path = projectSubDir, Directory = true } } };
+                        if (String.Equals(folder, projectSubDir, StringComparison.OrdinalIgnoreCase))
+                            return new WorkspaceListing { Entries = new[] { new WorkspaceEntry { Name = "实验报告.docx", Path = projectSubDoc } } };
+                        return new WorkspaceListing();
+                    };
+                    wsHost = new WorkspaceHost
+                    {
+                        ReadFolder = reader,
+                        ReadTabs = () => new[] { new WorkspaceTab(projectSubDoc, true) },
+                        ActiveFile = () => projectSubDoc,
+                        LocateActiveDocument = () =>
+                        {
+                            var nextRoot = WorkspaceController.ResolveLocateWorkspace(projectSubDoc, currentRoot, pinned);
+                            if (String.IsNullOrEmpty(nextRoot)) return false;
+                            pinned = false;
+                            if (!String.Equals(currentRoot, nextRoot, StringComparison.OrdinalIgnoreCase))
+                            {
+                                currentRoot = nextRoot;
+                                cache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                                expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                pane.Configure(currentRoot, expanded, cache, wsHost, projectSubDoc);
+                            }
+                            pane.RevealFileInTree(projectSubDoc);
+                            return true;
+                        }
+                    };
+                    pane.Configure(currentRoot, expanded, cache, wsHost, projectSubDoc);
+                    hostForm.Show();
+                    var tree = Descendants(pane).OfType<TreeView>().Single();
+                    PumpUntil(() => tree.Nodes.Count == 1 && tree.Nodes[0].Nodes.Count == 2);
+                    VerifyNoOverlap(pane);
+                    Named<Button>(pane, "locateActive").PerformClick();
+                    PumpUntil(() => !pinned &&
+                        String.Equals(Named<TextBox>(pane, "folderPath").Text, projectRoot, StringComparison.OrdinalIgnoreCase) &&
+                        tree.SelectedNode != null &&
+                        tree.SelectedNode.Tag is WorkspaceEntry &&
+                        String.Equals(((WorkspaceEntry)tree.SelectedNode.Tag).Path, projectSubDoc, StringComparison.OrdinalIgnoreCase));
+                }
+                Console.WriteLine("PASS: smart workspace folder follow, manual folder pin, and one-click locate active document.");
+            }
+            finally
+            {
+                try { Directory.Delete(tempBase, true); } catch { }
             }
         }
 
@@ -2216,13 +3112,91 @@ namespace WordGit
 
                 TextBox subject, body;
                 using (var dialog = Dialogs.CommitForm("提交到「毕业论文.docx」 · main", "完善第 3 章实验分析", out subject, out body, false,
-                    token => System.Threading.Tasks.Task.FromResult(new CommitSuggestion { Subject = "更新", Body = "" })))
+                    token => System.Threading.Tasks.Task.FromResult(new CommitSuggestion { Subject = "更新", Body = "" }),
+                    null, null, null, null,
+                    token => System.Threading.Tasks.Task.FromResult(new DiffSummary
+                    {
+                        HasHead = true,
+                        Glance = "修改 2 段 · 涉及「第 3 章」",
+                        Title = "WordGit · 变更摘要",
+                        Heading = "毕业论文.docx · 当前稿",
+                        Subtitle = "建议标题：更新「第 3 章」",
+                        Text = "改动统计：修改 2 段"
+                    })))
                 {
                     Render(dialog, Path.Combine(output, "commit-dialog-dark.png"));
                     VerifyNoOverlap(dialog);
                     VerifyDarkSurface(dialog, "CommitForm");
                     if (Named<Button>(dialog, "commitAccept").BackColor != PaneTheme.Dark.PrimaryBg)
                         throw new InvalidOperationException("Dark commit dialog missing primary button color");
+                    if (subject.BorderStyle != BorderStyle.None || body.BorderStyle != BorderStyle.None ||
+                        !(subject.Parent is ThemedInputFrame) || !(body.Parent is ThemedInputFrame))
+                        throw new InvalidOperationException("CommitForm inputs must be hosted in borderless ThemedInputFrame to eliminate uxtheme white-border flicker");
+
+                    dialog.Show();
+                    Application.DoEvents();
+                    subject.Focus();
+                    Application.DoEvents();
+                    VerifyNoWhiteFramePixels((Panel)subject.Parent, "CommitForm.Subject(focused)");
+                    VerifyNoWhiteFramePixels((Panel)body.Parent, "CommitForm.Body(unfocused)");
+                    body.Focus();
+                    Application.DoEvents();
+                    VerifyNoWhiteFramePixels((Panel)subject.Parent, "CommitForm.Subject(unfocused)");
+                    VerifyNoWhiteFramePixels((Panel)body.Parent, "CommitForm.Body(focused)");
+
+                    // Verify modal dialog scope suppresses background sidebar polling and preserves sequential caret index.
+                    if (UiThread.IsModalDialogOpen())
+                        throw new InvalidOperationException("IsModalDialogOpen should be false when only modeless test form is open");
+                    var backgroundReads = 0;
+                    using (var wsHost = new Form { ClientSize = new Size(340, 560), Opacity = 0, ShowInTaskbar = false })
+                    {
+                        var ws = new WorkspacePane { Dock = DockStyle.Fill };
+                        wsHost.Controls.Add(ws);
+                        wsHost.Show();
+                        ws.Configure(output, new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                            new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase),
+                            new WorkspaceHost
+                            {
+                                ReadFolder = p => new WorkspaceListing(),
+                                ReadTabs = () => { backgroundReads++; return new WorkspaceTab[0]; },
+                                ActiveFile = () => null
+                            }, null);
+                        Application.DoEvents();
+                        var baselineReads = backgroundReads;
+                        using (UiThread.EnterModalScope())
+                        {
+                            if (!UiThread.IsModalDialogOpen())
+                                throw new InvalidOperationException("EnterModalScope did not report IsModalDialogOpen == true");
+                            subject.Text = "";
+                            body.Text = "";
+                            subject.Focus();
+                            var deadline = Environment.TickCount + 1150;
+                            var digits = new[] { "1", "2", "3", "4" };
+                            for (var d = 0; d < digits.Length; d++)
+                            {
+                                var pos = subject.SelectionStart;
+                                subject.SelectedText = digits[d];
+                                if (subject.SelectionStart != pos + 1)
+                                    throw new InvalidOperationException("Subject caret jumped unexpectedly during typing");
+                                var bpos = body.SelectionStart;
+                                body.SelectedText = digits[d];
+                                if (body.SelectionStart != bpos + 1)
+                                    throw new InvalidOperationException("Body caret jumped unexpectedly during typing");
+                                while (Environment.TickCount < deadline - (3 - d) * 260)
+                                {
+                                    Application.DoEvents();
+                                    System.Threading.Thread.Sleep(20);
+                                }
+                            }
+                            if (subject.Text != "1234" || body.Text != "1234")
+                                throw new InvalidOperationException("Sequential input produced '" + subject.Text + "' / '" + body.Text + "' instead of '1234'");
+                            if (backgroundReads != baselineReads)
+                                throw new InvalidOperationException("Background WorkspacePane timer polled ReadTabs while modal CommitForm scope was active");
+                        }
+                        if (UiThread.IsModalDialogOpen())
+                            throw new InvalidOperationException("IsModalDialogOpen stayed true after modal scope disposed");
+                    }
+                    dialog.Hide();
                 }
 
                 using (var dialog = new RemoteDialog(true, "https://github.com/QTH1225/WordGit.git", "main"))
@@ -2244,6 +3218,60 @@ namespace WordGit
                     Render(dialog, Path.Combine(output, "about-dialog-dark.png"));
                     VerifyNoOverlap(dialog);
                     VerifyDarkSurface(dialog, "AboutDialog");
+                }
+
+                using (var dialog = new DiffSummaryDialog( new DiffSummary
+                {
+                    HasHead = true,
+                    Title = "WordGit · 变更摘要",
+                    Heading = "专委会年度报告.docx · 当前稿",
+                    Glance = "修改 3 段",
+                    Subtitle = "建议标题：更新正文（修改 3 段）",
+                    Text = "改动统计：修改 3 段",
+                    Blocks = new[]
+                    {
+                        new DiffBlock
+                        {
+                            Kind = "modified",
+                            Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                            Spans = new[]
+                            {
+                                new DiffSpan { Op = "eq", Text = "（3）2026年11月在成都召开的第二十三次中国岩石力学与工程学术年会（CHIN" },
+                                new DiffSpan { Op = "ins", Text = "222" },
+                                new DiffSpan { Op = "eq", Text = "A ROCK 2026）上，顾问专家委员会主任委员" },
+                                new DiffSpan { Op = "ins", Text = "222" },
+                                new DiffSpan { Op = "eq", Text = "陈祖煜院士担任大会顾问委员会委员。" }
+                            }
+                        },
+                        new DiffBlock
+                        {
+                            Kind = "modified",
+                            Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                            Spans = new[]
+                            {
+                                new DiffSpan { Op = "eq", Text = "2026年9月，顾问专家杨卫院士主编的教材荣获第二届全国教材建设奖（高等教育类" },
+                                new DiffSpan { Op = "ins", Text = "22" },
+                                new DiffSpan { Op = "eq", Text = "），并在全国教材工作会议上作为获奖代表发言。" }
+                            }
+                        },
+                        new DiffBlock
+                        {
+                            Kind = "modified",
+                            Section = "（二）专委会成员承办或参加的重要学术活动情况",
+                            Spans = new[]
+                            {
+                                new DiffSpan { Op = "eq", Text = "链接：https://www.jfdaily.com/sgh/det" },
+                                new DiffSpan { Op = "del", Text = "old" },
+                                new DiffSpan { Op = "ins", Text = "22" },
+                                new DiffSpan { Op = "eq", Text = "ail?id=4054894" }
+                            }
+                        }
+                    }
+                }))
+                {
+                    Render(dialog, Path.Combine(output, "diff-summary-dialog-dark.png"));
+                    VerifyNoOverlap(dialog);
+                    VerifyDarkSurface(dialog, "DiffSummaryDialog");
                 }
 
                 using (var dialog = new DataDirectoryDialog(@"F:\试验文档\WordGit 提交历史", true))
@@ -2322,6 +3350,31 @@ namespace WordGit
             }
             finally { PaneTheme.Override = PaneTheme.Light; }
             Console.WriteLine("PASS: adaptive dark & light dialog themes, live refresh, and themed message boxes.");
+        }
+
+        private static void VerifyNoWhiteFramePixels(Panel frame, string label)
+        {
+            if (frame.Width < 4 || frame.Height < 4) return;
+            using (var bmp = new Bitmap(frame.Width, frame.Height))
+            {
+                frame.DrawToBitmap(bmp, new Rectangle(0, 0, frame.Width, frame.Height));
+                var cornersAndEdges = new[]
+                {
+                    new Point(0, 0),
+                    new Point(frame.Width - 1, 0),
+                    new Point(0, frame.Height - 1),
+                    new Point(frame.Width - 1, frame.Height - 1),
+                    new Point(frame.Width / 2, 0),
+                    new Point(frame.Width / 2, frame.Height - 1),
+                    new Point(0, frame.Height / 2)
+                };
+                for (var i = 0; i < cornersAndEdges.Length; i++)
+                {
+                    var px = bmp.GetPixel(cornersAndEdges[i].X, cornersAndEdges[i].Y);
+                    if (px.R > 190 && px.G > 190 && px.B > 190)
+                        throw new InvalidOperationException(label + " painted a bright white border pixel: " + px);
+                }
+            }
         }
 
         private static void VerifyDarkSurface(Form dialog, string name)
@@ -2732,6 +3785,8 @@ namespace WordGit
         private readonly Form host;
         internal PaneTestNative Pane;
         internal PaneTestNative Workspace;
+        internal PaneTestNative TopTabs;
+        internal string LastTopTabsTitle;
         internal int Creates;
         internal PaneTestFactory(Form host) { this.host = host; }
         public object CreateCTP(string controlId, string title, object window)
@@ -2742,6 +3797,13 @@ namespace WordGit
                 Workspace = new PaneTestNative(new WorkspacePane(), 2);
                 host.Controls.Add((Control)Workspace.ContentControl);
                 return Workspace;
+            }
+            if (controlId == TopTabsPane.ProgId)
+            {
+                LastTopTabsTitle = title;
+                TopTabs = new PaneTestNative(new TopTabsPane(), 1);
+                host.Controls.Add((Control)TopTabs.ContentControl);
+                return TopTabs;
             }
             Pane = new PaneTestNative(new HistoryPane { Dock = DockStyle.Fill }, 0);
             host.Controls.Add(Pane.Control);
@@ -2775,6 +3837,7 @@ namespace WordGit
 
         public int DockPositionRestrict { get; set; }
         public int Width { get; set; }
+        public int Height { get; set; }
         public bool Visible
         {
             get { return control.Visible; }
@@ -2787,5 +3850,204 @@ namespace WordGit
 
         internal void RestoreHostDock(int position) { dockPosition = position; }
         public void Delete() { control.Dispose(); }
+    }
+
+    internal sealed class MockWordWindowsCollection
+    {
+        private readonly List<MockWordWindow> items;
+        internal MockWordWindowsCollection(List<MockWordWindow> items) { this.items = items; }
+        public int Count { get { return items.Count; } }
+        public object Item(int oneBased) { return items[oneBased - 1]; }
+    }
+
+    internal sealed class MockWordDocumentsCollection
+    {
+        private readonly MockWordApp app;
+        internal readonly List<MockWordDoc> Docs = new List<MockWordDoc>();
+        private int nextBlank = 1;
+
+        internal MockWordDocumentsCollection(MockWordApp app) { this.app = app; }
+        public int Count { get { return Docs.Count; } }
+        public object Item(int oneBased) { return Docs[oneBased - 1]; }
+
+        public object Add(bool Visible = true)
+        {
+            var form = new Form
+            {
+                StartPosition = FormStartPosition.Manual,
+                Bounds = new Rectangle(60, 60, 640, 480),
+                WindowState = FormWindowState.Maximized,
+                ShowInTaskbar = false,
+                Opacity = 0
+            };
+            var forceHwnd = form.Handle;
+            app.TrackCreatedForm(form);
+            var title = "文档" + (nextBlank++);
+            var win = new MockWordWindow(form, title, Visible, unsavedNew: true, ownerApp: app);
+            app.RegisterDocument(win, mountWindow: Visible, activate: Visible);
+            return win.Document;
+        }
+    }
+
+    internal sealed class MockWordApp
+    {
+        private readonly List<MockWordWindow> windowList = new List<MockWordWindow>();
+        private readonly List<Form> ownedForms;
+        internal readonly List<MockWordWindow> CreatedWindows = new List<MockWordWindow>();
+
+        public MockWordWindowsCollection Windows { get; set; }
+        public MockWordDocumentsCollection Documents { get; private set; }
+        public object ActiveWindow { get; set; }
+        public object ActiveDocument { get; set; }
+        public string Version { get { return "16.0"; } }
+        public object ProtectedViewWindows { get { return null; } }
+        public object ActiveProtectedViewWindow { get { return null; } }
+
+        internal MockWordApp() { }
+
+        internal MockWordApp(MockWordWindow initial, List<Form> formSink)
+        {
+            ownedForms = formSink;
+            Documents = new MockWordDocumentsCollection(this);
+            Windows = new MockWordWindowsCollection(windowList);
+            initial.BindOwnerApp(this);
+            windowList.Add(initial);
+            Documents.Docs.Add((MockWordDoc)initial.Document);
+            ActiveWindow = initial;
+            ActiveDocument = initial.Document;
+        }
+
+        internal void TrackCreatedForm(Form form)
+        {
+            if (ownedForms != null) ownedForms.Add(form);
+        }
+
+        internal void EnsureWindowListed(MockWordWindow win)
+        {
+            if (!windowList.Contains(win)) windowList.Add(win);
+        }
+
+        internal void RegisterDocument(MockWordWindow win, bool mountWindow, bool activate)
+        {
+            if (mountWindow) EnsureWindowListed(win);
+            CreatedWindows.Add(win);
+            var doc = (MockWordDoc)win.Document;
+            doc.OwnerApp = this;
+            Documents.Docs.Add(doc);
+            if (activate)
+            {
+                ActiveWindow = win;
+                ActiveDocument = doc;
+            }
+        }
+
+        internal void CloseWindowExternally(MockWordWindow closing, MockWordWindow nextActive)
+        {
+            windowList.Remove(closing);
+            Documents.Docs.Remove((MockWordDoc)closing.Document);
+            closing.CloseFormShell();
+            ActiveWindow = nextActive;
+            ActiveDocument = nextActive == null ? null : nextActive.Document;
+        }
+    }
+
+    internal sealed class MockWordDoc
+    {
+        internal MockWordApp OwnerApp;
+        internal MockWordWindow Window;
+        internal readonly List<MockWordWindow> MountedWindows = new List<MockWordWindow>();
+        public string FullName { get; set; }
+        public string Name { get; set; }
+        public string Path { get; set; }
+        public bool Saved { get; set; }
+        public bool ReadOnly { get { return false; } }
+        public int CompatibilityMode { get { return 15; } }
+        public object ActiveWindow { get { return Window; } }
+        public MockWordWindowsCollection Windows { get; set; }
+
+        public void Activate()
+        {
+            if (OwnerApp != null)
+            {
+                OwnerApp.ActiveDocument = this;
+                if (Window != null) OwnerApp.ActiveWindow = Window;
+            }
+        }
+    }
+
+    internal sealed class MockWordWindow
+    {
+        private readonly Form form;
+        private MockWordApp ownerApp;
+        private bool comVisible;
+        internal bool ChromeInitialized;
+
+        internal MockWordWindow(Form form, string fullName, bool visible, bool unsavedNew = false, MockWordApp ownerApp = null)
+        {
+            this.form = form;
+            this.ownerApp = ownerApp;
+            var doc = new MockWordDoc
+            {
+                OwnerApp = ownerApp,
+                FullName = fullName,
+                Name = unsavedNew ? fullName : System.IO.Path.GetFileName(fullName),
+                Path = unsavedNew ? "" : System.IO.Path.GetDirectoryName(fullName),
+                Saved = !unsavedNew,
+                Window = this
+            };
+            doc.Windows = new MockWordWindowsCollection(doc.MountedWindows);
+            if (visible) doc.MountedWindows.Add(this);
+            Document = doc;
+            comVisible = visible;
+            ChromeInitialized = visible;
+            if (visible) form.Show();
+        }
+
+        internal void BindOwnerApp(MockWordApp app)
+        {
+            ownerApp = app;
+            ((MockWordDoc)Document).OwnerApp = app;
+        }
+
+        internal void CloseFormShell()
+        {
+            comVisible = false;
+            form.Hide();
+        }
+
+        public int Hwnd { get { return (int)form.Handle.ToInt64(); } }
+        public object Document { get; private set; }
+        public bool AllowShowOnVisibleSet = true;
+        public bool Visible
+        {
+            get
+            {
+                // Matches real Word: flipping Win32 WS_VISIBLE via SetWindowPlacement causes
+                // Window.Visible to read true even when doc.Windows.Count is still 0.
+                return comVisible || (AllowShowOnVisibleSet && WorkspaceWindows.IsVisibleOnScreen(Hwnd));
+            }
+            set
+            {
+                if (value)
+                {
+                    // Matches real Word CWindow::FSetVisible(TRUE): only mounts doc.Windows / app.Windows
+                    // and initializes Ribbon/_WwB chrome if Win32 WS_VISIBLE was not already set behind Word's back.
+                    if (!comVisible && !WorkspaceWindows.IsVisibleOnScreen(Hwnd) && AllowShowOnVisibleSet)
+                    {
+                        ChromeInitialized = true;
+                        var doc = (MockWordDoc)Document;
+                        if (!doc.MountedWindows.Contains(this)) doc.MountedWindows.Add(this);
+                        if (ownerApp != null) ownerApp.EnsureWindowListed(this);
+                    }
+                    comVisible = true;
+                    if (AllowShowOnVisibleSet) form.Show();
+                }
+                else
+                {
+                    comVisible = false;
+                    form.Hide();
+                }
+            }
+        }
     }
 }

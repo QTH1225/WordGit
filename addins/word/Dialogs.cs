@@ -486,20 +486,33 @@ namespace WordGit
                 return dialog.ShowDialog(DialogPlacement.Prepare(dialog, owner)) == DialogResult.OK ? (string)field.SelectedItem : null;
         }
 
+        internal static string FormatCommitDiffGlance(DiffSummary summary)
+        {
+            if (summary == null) return "";
+            var raw = !String.IsNullOrWhiteSpace(summary.Glance) ? summary.Glance
+                : (!String.IsNullOrWhiteSpace(summary.SuggestedSubject) ? summary.SuggestedSubject : (summary.Text ?? ""));
+            return (!summary.HasHead || summary.Unchanged) ? raw : UiText.Format(UiText.CommitDiffPrefix, raw);
+        }
+
         internal static Form CommitForm(string title, string initial, out TextBox subject, out TextBox details,
             bool branchName = false, Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null,
-            string accept = null, string captionOverride = null, string tipOverride = null, string windowTitle = null)
+            string accept = null, string captionOverride = null, string tipOverride = null, string windowTitle = null,
+            Func<System.Threading.CancellationToken, Task<DiffSummary>> loadDiff = null)
         {
+            var hasDiffBar = !branchName && loadDiff != null;
+            var rowOffset = hasDiffBar ? 1 : 0;
             var dialog = new Form { Text = windowTitle ?? ("WordGit · " + (branchName ? UiText.ActionCreateBranch : UiText.PaneCommit)),
                 StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.Sizable,
                 MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, KeyPreview = true,
                 Font = DialogLayout.UiFont, AutoScaleMode = AutoScaleMode.Font };
             var width = DialogLayout.ScaleWidth(branchName ? 570 : 680, dialog.Font);
-            dialog.ClientSize = branchName ? new Size(width, 220) : new Size(width, DialogLayout.ScaleWidth(450, dialog.Font));
+            var defaultHeight = hasDiffBar ? 488 : 450;
+            var minHeight = hasDiffBar ? 412 : 380;
+            dialog.ClientSize = branchName ? new Size(width, 220) : new Size(width, DialogLayout.ScaleWidth(defaultHeight, dialog.Font));
             dialog.MinimumSize = branchName
                 ? new Size(Math.Min(width, DialogLayout.ScaleWidth(440, dialog.Font)), 220)
-                : new Size(Math.Min(width, DialogLayout.ScaleWidth(540, dialog.Font)), DialogLayout.ScaleWidth(380, dialog.Font));
-            var layout = DialogLayout.Stack(branchName ? 5 : 7);
+                : new Size(Math.Min(width, DialogLayout.ScaleWidth(540, dialog.Font)), DialogLayout.ScaleWidth(minHeight, dialog.Font));
+            var layout = DialogLayout.Stack(branchName ? 5 : (7 + rowOffset));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             if (branchName)
             {
@@ -510,8 +523,9 @@ namespace WordGit
             }
             else
             {
+                var detailRow = 4 + rowOffset;
                 for (var row = 0; row < layout.RowCount; row++)
-                    layout.RowStyles.Add(new RowStyle(row == 4 ? SizeType.Percent : SizeType.AutoSize, row == 4 ? 100 : 0));
+                    layout.RowStyles.Add(new RowStyle(row == detailRow ? SizeType.Percent : SizeType.AutoSize, row == detailRow ? 100 : 0));
             }
             dialog.Controls.Add(layout);
             var heading = DialogLayout.Label(title);
@@ -521,6 +535,68 @@ namespace WordGit
             heading.Dock = DockStyle.Fill;
             heading.Height = dialog.Font.Height + 8;
             layout.Controls.Add(heading, 0, 0);
+
+            Panel commitDiffBar = null;
+            Label diffLabel = null;
+            Button diffDetailsButton = null;
+            if (hasDiffBar)
+            {
+                commitDiffBar = new Panel
+                {
+                    Name = "commitDiffBar",
+                    AccessibleName = UiText.CommitDiffBarName,
+                    Dock = DockStyle.Fill,
+                    Height = Math.Max(36, dialog.Font.Height + 18),
+                    Padding = new Padding(10, 4, 6, 4),
+                    Margin = new Padding(0, 2, 0, 6)
+                };
+                DialogTheme.MarkCard(commitDiffBar);
+                commitDiffBar.Paint += (sender, args) =>
+                {
+                    using (var pen = new Pen(PaneTheme.Current().Border))
+                        args.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, commitDiffBar.Width - 1), Math.Max(0, commitDiffBar.Height - 1));
+                };
+                var diffRow = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    ColumnCount = 2,
+                    RowCount = 1,
+                    Margin = new Padding(0)
+                };
+                diffRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                diffRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                diffRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                diffLabel = new Label
+                {
+                    Name = "commitDiffText",
+                    Text = UiText.CommitDiffLoading,
+                    AutoSize = false,
+                    Dock = DockStyle.Fill,
+                    AutoEllipsis = true,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Margin = new Padding(0),
+                    UseCompatibleTextRendering = false
+                };
+                DialogTheme.MarkMuted(diffLabel);
+                diffDetailsButton = new Button
+                {
+                    Name = "commitDiffDetails",
+                    Text = UiText.CommitDiffDetails,
+                    AutoSize = true,
+                    Anchor = AnchorStyles.Right,
+                    Enabled = false,
+                    TabStop = false,
+                    Padding = new Padding(7, 1, 7, 1),
+                    Margin = new Padding(6, 0, 0, 0),
+                    AccessibleName = UiText.CommitDiffDetails,
+                    UseCompatibleTextRendering = false
+                };
+                diffRow.Controls.Add(diffLabel, 0, 0);
+                diffRow.Controls.Add(diffDetailsButton, 1, 0);
+                commitDiffBar.Controls.Add(diffRow);
+                layout.Controls.Add(commitDiffBar, 0, 1);
+            }
+
             var caption = captionOverride ?? (branchName ? UiText.BranchNameLabel : UiText.CommitSubjectLabel);
             Button generateButton = null;
             Button aiSettingsButton = null;
@@ -560,25 +636,25 @@ namespace WordGit
                 assistBar.Controls.Add(generateButton);
                 assistBar.Controls.Add(aiSettingsButton);
                 subjectRow.Controls.Add(assistBar, 1, 0);
-                layout.Controls.Add(subjectRow, 0, 1);
+                layout.Controls.Add(subjectRow, 0, 1 + rowOffset);
             }
             else
             {
-                layout.Controls.Add(DialogLayout.Label(caption), 0, 1);
+                layout.Controls.Add(DialogLayout.Label(caption), 0, 1 + rowOffset);
             }
             var message = (initial ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Trim();
             var newline = branchName ? -1 : message.IndexOf('\n');
             var input = new TextBox { Text = newline < 0 ? message : message.Substring(0, newline),
-                Dock = DockStyle.Top, MaxLength = branchName ? 150 : 200, AccessibleName = caption };
-            layout.Controls.Add(input, 0, 2);
+                MaxLength = branchName ? 150 : 200, AccessibleName = caption };
+            layout.Controls.Add(new ThemedInputFrame(input, false), 0, 2 + rowOffset);
             TextBox body = null;
             if (!branchName)
             {
-                layout.Controls.Add(DialogLayout.Label(UiText.CommitDetailLabel), 0, 3);
+                layout.Controls.Add(DialogLayout.Label(UiText.CommitDetailLabel), 0, 3 + rowOffset);
                 body = new TextBox { Text = newline < 0 ? "" : message.Substring(newline + 1).TrimStart(),
-                    Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical,
+                    Multiline = true, ScrollBars = ScrollBars.Vertical,
                     MaxLength = 32000, AcceptsReturn = true, AccessibleName = UiText.CommitDetailName };
-                layout.Controls.Add(body, 0, 4);
+                layout.Controls.Add(new ThemedInputFrame(body, true), 0, 4 + rowOffset);
                 input.KeyDown += (sender, args) => {
                     if (args.KeyCode == Keys.Enter && !args.Control) { args.SuppressKeyPress = true; body.Focus(); }
                 };
@@ -587,7 +663,7 @@ namespace WordGit
             var tip = DialogLayout.Label(defaultTip);
             tip.Name = "commitTip";
             DialogTheme.MarkMuted(tip);
-            layout.Controls.Add(tip, 0, branchName ? 3 : 5);
+            layout.Controls.Add(tip, 0, branchName ? 3 : (5 + rowOffset));
             var actions = DialogLayout.Buttons(true);
             var cancel = DialogLayout.Button(UiText.CommonCancel);
             cancel.DialogResult = DialogResult.Cancel;
@@ -598,17 +674,62 @@ namespace WordGit
             commit.Enabled = !String.IsNullOrWhiteSpace(input.Text);
             actions.Controls.Add(cancel);
             actions.Controls.Add(commit);
-            layout.Controls.Add(actions, 0, branchName ? 4 : 6);
+            layout.Controls.Add(actions, 0, branchName ? 4 : (6 + rowOffset));
             input.TextChanged += (sender, args) => commit.Enabled = !String.IsNullOrWhiteSpace(input.Text);
             dialog.KeyDown += (sender, args) => {
                 if (args.Control && args.KeyCode == Keys.Enter && commit.Enabled)
                 { args.SuppressKeyPress = true; dialog.DialogResult = DialogResult.OK; }
             };
+            System.Threading.CancellationTokenSource cancellation = null;
+            if (!branchName && (generate != null || hasDiffBar))
+            {
+                cancellation = new System.Threading.CancellationTokenSource();
+                dialog.FormClosed += (sender, args) => { cancellation.Cancel(); cancellation.Dispose(); };
+            }
+            if (hasDiffBar && diffLabel != null && diffDetailsButton != null)
+            {
+                DiffSummary loadedSummary = null;
+                var diffHints = new ToolTip();
+                dialog.FormClosed += (sender, args) => diffHints.Dispose();
+                Action openDiffDetails = () =>
+                {
+                    if (loadedSummary == null || dialog.IsDisposed) return;
+                    using (var summaryDialog = new DiffSummaryDialog(loadedSummary))
+                    using (UiThread.EnterModalScope())
+                        summaryDialog.ShowDialog(dialog);
+                };
+                diffDetailsButton.Click += (sender, args) => openDiffDetails();
+                diffLabel.Click += (sender, args) => openDiffDetails();
+                dialog.Shown += async (sender, args) =>
+                {
+                    try
+                    {
+                        var summary = await loadDiff(cancellation.Token);
+                        if (dialog.IsDisposed || summary == null) return;
+                        loadedSummary = summary;
+                        var glance = FormatCommitDiffGlance(summary);
+                        diffLabel.Text = glance;
+                        diffLabel.ForeColor = summary.Unchanged ? PaneTheme.Current().MutedInk : PaneTheme.Current().Ink;
+                        diffLabel.Cursor = Cursors.Hand;
+                        diffHints.SetToolTip(diffLabel, glance);
+                        diffDetailsButton.Enabled = true;
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception error)
+                    {
+                        AppPaths.LogError("commit diff glance: " + error);
+                        if (!dialog.IsDisposed)
+                        {
+                            var messageText = UiText.Format(UiText.CommitDiffUnavailable, Diagnostics.FormatUserError(error));
+                            diffLabel.Text = messageText;
+                            diffHints.SetToolTip(diffLabel, messageText);
+                        }
+                    }
+                };
+            }
             if (!branchName && generate != null && generateButton != null && aiSettingsButton != null)
             {
-                var cancellation = new System.Threading.CancellationTokenSource();
                 var generating = false;
-                dialog.FormClosed += (sender, args) => { cancellation.Cancel(); cancellation.Dispose(); };
                 aiSettingsButton.Click += (sender, args) =>
                 {
                     bool saved;
@@ -666,7 +787,17 @@ namespace WordGit
                 };
             }
             dialog.CancelButton = cancel;
-            if (branchName) dialog.AcceptButton = commit;
+            if (branchName)
+            {
+                dialog.AcceptButton = commit;
+                dialog.Shown += (sender, args) =>
+                {
+                    if (input.IsDisposed) return;
+                    var dot = input.Text.LastIndexOf('.');
+                    if (dot > 0) input.Select(0, dot);
+                    else input.SelectAll();
+                };
+            }
             dialog.ActiveControl = input;
             DialogLayout.UseCrispText(dialog);
             if (branchName)
@@ -684,6 +815,7 @@ namespace WordGit
                     if (dialog.IsDisposed || layout.IsDisposed) return;
                     var wrapWidth = Math.Max(200, dialog.ClientSize.Width - layout.Padding.Horizontal - 4);
                     heading.Height = dialog.Font.Height + 8;
+                    if (commitDiffBar != null) commitDiffBar.Height = Math.Max(36, dialog.Font.Height + 18);
                     tip.MaximumSize = new Size(wrapWidth, 0);
                 };
                 dialog.ClientSizeChanged += (sender, args) => syncWrap();
@@ -697,13 +829,17 @@ namespace WordGit
 
         public static string Ask(IWin32Window owner, string title, string initial, bool branchName = false,
             Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null, string accept = null,
-            string captionOverride = null, string tipOverride = null, string windowTitle = null)
+            string captionOverride = null, string tipOverride = null, string windowTitle = null,
+            Func<System.Threading.CancellationToken, Task<DiffSummary>> loadDiff = null)
         {
             TextBox subject, details;
-            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate, accept, captionOverride, tipOverride, windowTitle))
+            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate, accept, captionOverride, tipOverride, windowTitle, loadDiff))
             {
                 owner = DialogPlacement.Prepare(dialog, owner);
-                if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
+                using (UiThread.EnterModalScope())
+                {
+                    if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
+                }
                 return branchName ? subject.Text.Trim() : ComposeMessage(subject.Text, details.Text);
             }
         }

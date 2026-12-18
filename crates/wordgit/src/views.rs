@@ -161,15 +161,17 @@ pub fn switch_dialog(branch: &str) -> Value {
 // ---- change summary ---------------------------------------------------------------------------
 
 /// `view` of `version/diff-summary`: window title, the heading (`<file> · 提交 <short id>`, or
-/// `<file> · 当前稿` for the working draft), the suggested-subject line and the summary text.
-pub fn diff_summary(document_name: &str, revision: Option<&str>, subject: &str, text: &str) -> Value {
+/// `<file> · 当前稿` for the working draft), the suggested-subject line, the one-line glance
+/// summary and the full summary text.
+pub fn diff_summary(document_name: &str, revision: Option<&str>, subject: &str, text: &str, glance: &str) -> Value {
     let heading = match revision {
         Some(id) => t!("view.summaryCommit", document = document_name, id = short_id(id)),
         None => t!("view.summaryDraft", document = document_name),
     };
     let subtitle = if subject.is_empty() { t!("view.summaryNoChange") } else { t!("view.summarySubject", subject) };
     let text = if text.is_empty() { t!("view.summaryEmpty") } else { text.to_string() };
-    json!({ "title": t!("view.summaryTitle"), "heading": heading, "subtitle": subtitle, "text": text })
+    let glance = if glance.is_empty() { text.clone() } else { glance.to_string() };
+    json!({ "title": t!("view.summaryTitle"), "heading": heading, "subtitle": subtitle, "text": text, "glance": glance })
 }
 
 fn short_id(id: &str) -> &str {
@@ -583,15 +585,22 @@ mod tests {
 
     #[test]
     fn summary_branch_and_git_text() {
-        let view = diff_summary("论文.docx", Some("0123456789abcdef"), "修订引言", "改了一段。");
+        let view = diff_summary("论文.docx", Some("0123456789abcdef"), "修订引言", "改了一段。", "修改 1 段 · 涉及「引言」");
         assert_eq!(
             view,
-            json!({ "title": "WordGit · 变更摘要", "heading": "论文.docx · 提交 01234567", "subtitle": "建议标题：修订引言", "text": "改了一段。" })
+            json!({
+                "title": "WordGit · 变更摘要",
+                "heading": "论文.docx · 提交 01234567",
+                "subtitle": "建议标题：修订引言",
+                "text": "改了一段。",
+                "glance": "修改 1 段 · 涉及「引言」",
+            })
         );
-        let empty = diff_summary("论文.docx", None, "", "");
+        let empty = diff_summary("论文.docx", None, "", "", "");
         assert_eq!(empty["heading"], "论文.docx · 当前稿");
         assert_eq!(empty["subtitle"], "无实质内容差异");
         assert_eq!(empty["text"], "没有检测到改动。");
+        assert_eq!(empty["glance"], "没有检测到改动。");
 
         let item = deletable_branch("review", Some("0123456789abcdef"), "main");
         assert_eq!(item["shortId"], "01234567");

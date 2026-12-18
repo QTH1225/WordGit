@@ -284,6 +284,29 @@
                     <label class="check"><input type="checkbox" id="autoOpenHistory"> <span data-text="settings.autoOpenHistory"></span></label>
                     <p class="hint" data-text="settings.startupPanesNote"></p>
                     <div class="field">
+                        <label for="workspaceDock" data-text="settings.workspaceDock"></label>
+                        <select id="workspaceDock">
+                            <option value="left" data-text="settings.dockLeftDefault"></option>
+                            <option value="right" data-text="settings.dockRight"></option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="historyDock" data-text="settings.historyDock"></label>
+                        <select id="historyDock">
+                            <option value="right" data-text="settings.dockRightDefault"></option>
+                            <option value="left" data-text="settings.dockLeft"></option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="tabsPosition" data-text="settings.tabsPosition"></label>
+                        <select id="tabsPosition">
+                            <option value="sidebar" data-text="settings.tabsSidebar"></option>
+                            <option value="top" data-text="settings.tabsTop"></option>
+                        </select>
+                    </div>
+                    <label class="check"><input type="checkbox" id="hideSingleTopTab"> <span data-text="settings.hideSingleTopTab"></span></label>
+                    <p class="hint" data-text="settings.paneLayoutNote"></p>
+                    <div class="field">
                         <label for="recentClosedLimit" data-text="settings.recentClosedLimit"></label>
                         <div><input type="number" id="recentClosedLimit" min="0" max="50" step="1"></div>
                     </div>
@@ -507,6 +530,7 @@
             WordGit.finishDialog({
                 effectiveLanguage: current.effectiveLanguage || null,
                 theme: committedTheme,
+                panes: current.panes || null,
                 action: action || null
             });
         }
@@ -665,6 +689,11 @@
             var panes = current.panes || {};
             $("autoOpenWorkspace").checked = !!panes.autoOpenWorkspace;
             $("autoOpenHistory").checked = !!panes.autoOpenHistory;
+            $("workspaceDock").value = panes.workspaceDock === "right" ? "right" : "left";
+            $("historyDock").value = panes.historyDock === "left" ? "left" : "right";
+            $("tabsPosition").value = panes.tabsPosition === "top" ? "top" : "sidebar";
+            $("hideSingleTopTab").checked = !!panes.hideSingleTopTab;
+            $("hideSingleTopTab").disabled = $("tabsPosition").value !== "top";
             var recentLimit = typeof panes.recentClosedLimit === "number" ? panes.recentClosedLimit : 10;
             $("recentClosedLimit").value = String(recentLimit);
             $("recentClosedLimit").min = typeof panes.minRecentClosedLimit === "number" ? panes.minRecentClosedLimit : 0;
@@ -685,6 +714,7 @@
             renderEnvironment();
         }
         $("reminderEnabled").onchange = function () { $("reminderMinutes").disabled = !this.checked; };
+        $("tabsPosition").onchange = function () { $("hideSingleTopTab").disabled = this.value !== "top"; };
 
         // ---- save ----
         $("save").onclick = async function () {
@@ -714,6 +744,10 @@
                 panes: {
                     autoOpenWorkspace: $("autoOpenWorkspace").checked,
                     autoOpenHistory: $("autoOpenHistory").checked,
+                    workspaceDock: $("workspaceDock").value === "right" ? "right" : "left",
+                    historyDock: $("historyDock").value === "left" ? "left" : "right",
+                    tabsPosition: $("tabsPosition").value === "top" ? "top" : "sidebar",
+                    hideSingleTopTab: $("hideSingleTopTab").checked,
                     recentClosedLimit: recentClosedLimit
                 },
                 author: { name: $("authorName").value.trim(), email: email },

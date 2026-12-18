@@ -123,35 +123,47 @@
 
     // ---- commit ---------------------------------------------------------------------------------
 
+    async function captureUnsavedSnapshot(doc) {
+        if (!doc || doc.Saved) return null;
+        try {
+            var info = await WG.call("info", {});
+            if (info && info.sessions) {
+                var candidate = String(info.sessions).replace(/[\\/]+$/, "") + "/diff-" + WG.newOperationId() + ".xml";
+                WG.writeComparisonSnapshot(doc, candidate);
+                return candidate;
+            }
+        } catch (e) { /* fall back to disk copy */ }
+        return null;
+    }
+
+    async function askCommitWithSummary(ctx, title, defaultMessage, okLabel) {
+        var target = (ctx.status && ctx.status.historyPath ? ctx.status.historyPath : ctx.path).replace(/^.*[\\/]/, "");
+        var snapshot = await captureUnsavedSnapshot(ctx.doc);
+        try {
+            return await WG.ask(title, {
+                label: WG.T("commit.subjectLabel"),
+                detailLabel: WG.T("commit.detailLabel"),
+                value: defaultMessage || "",
+                multiline: true,
+                ok: okLabel,
+                diffDocument: ctx.path,
+                diffSnapshot: snapshot,
+                documentName: target
+            });
+        } finally {
+            if (snapshot) WG.removeComparisonSnapshot(snapshot);
+        }
+    }
+
     WG.commit = function () {
         return WG.run(WG.T("pane.commit"), async function () {
             var ctx = await currentStatus(true);
             var review = ctx.status.review;
             if (review && (review.source_branch || review.apply_to_original)) return WG.finishMerge();
-            var target = ctx.status.historyPath.replace(/^.*[\\/]/, "");
             var finishing = review && review.record_only_merge;
             if (finishing && ctx.doc.Revisions.Count > 0) throw new Error(WG.T("merge.unresolved"));
-            var snapshot = null;
-            if (!ctx.doc.Saved) {
-                try {
-                    var info = await WG.call("info", {});
-                    if (info && info.sessions) {
-                        var candidate = String(info.sessions).replace(/[\\/]+$/, "") + "/diff-" + WG.newOperationId() + ".xml";
-                        WG.writeComparisonSnapshot(ctx.doc, candidate);
-                        snapshot = candidate;
-                    }
-                } catch (e) { snapshot = null; }
-            }
-            var answer;
             var dialog = ctx.status.view.commitDialog; // title, default message and button from the kernel
-            try {
-                answer = await WG.ask(dialog.title, {
-                    label: WG.T("commit.subjectLabel"), detailLabel: WG.T("commit.detailLabel"), value: dialog.defaultMessage || "", multiline: true,
-                    ok: dialog.ok, diffDocument: ctx.path, diffSnapshot: snapshot, documentName: target
-                });
-            } finally {
-                if (snapshot) WG.removeComparisonSnapshot(snapshot);
-            }
+            var answer = await askCommitWithSummary(ctx, dialog.title, dialog.defaultMessage || "", dialog.ok);
             if (!answer) return null;
             WG.saveDocument(ctx.doc);
             var message = answer.detail ? answer.value + "\n\n" + answer.detail : answer.value;
@@ -160,14 +172,31 @@
         });
     };
 
-    // Shown in a dialog with 「复制摘要」, like Word's DiffSummaryDialog; the kernel's `view` holds
-    // the window title, heading, suggested-subject line and text.
+    // Shown in a dialog with inline colored diff cards, search and 「复制摘要」, matching Word's DiffSummaryDialog.
     WG.diffSummary = function (revision) {
         return WG.run(WG.T("action.summary"), async function () {
             var ctx = await currentStatus(false);
-            requireHead(ctx.status);
-            var view = (await WG.call("version/diff-summary", { document: ctx.path, revision: revision || null })).view;
-            await WG.dialog("summary", view.title, 640, 440, { title: view.heading, subtitle: view.subtitle, text: view.text });
+            if (revision) requireHead(ctx.status);
+            var snapshot = revision ? null : await captureUnsavedSnapshot(ctx.doc);
+            var summary;
+            try {
+                summary = await WG.call("version/diff-summary", {
+                    document: ctx.path,
+                    revision: revision || null,
+                    currentSnapshot: snapshot
+                });
+            } finally {
+                if (snapshot) WG.removeComparisonSnapshot(snapshot);
+            }
+            var view = summary.view || {};
+            await WG.dialog("summary", view.title, 690, 510, {
+                title: view.heading,
+                subtitle: view.subtitle,
+                glance: view.glance,
+                text: view.text,
+                blocks: summary.blocks || [],
+                omittedBlocks: summary.omittedBlocks || 0
+            });
             return null;
         });
     };
@@ -277,9 +306,9 @@
             if (!ctx.doc.Saved || ctx.status.workingState === "changed") {
                 var ask = ctx.status.view.switchDialog; // question, title and default message from the kernel
                 if (!await WG.confirm(ask.confirm, "WordGit · " + WG.T("action.switchBranch"), WG.T("branch.commitAndSwitch"))) return null;
-                var answer = await WG.ask(ask.title, { label: WG.T("commit.subjectLabel"), value: ask.defaultMessage, ok: ask.ok });
+                var answer = await askCommitWithSummary(ctx, ask.title, ask.defaultMessage, ask.ok);
                 if (!answer) return null;
-                message = answer.value;
+                message = answer.detail ? answer.value + "\n\n" + answer.detail : answer.value;
                 WG.saveDocument(ctx.doc);
             }
             var prepared = await WG.call("branch/switch", { document: ctx.path, name: target, message: message, author: WG.userName() });
@@ -450,9 +479,7 @@
                     throw new Error(WG.T("import.changed"));
                 }
                 if (!ctx.doc.Saved || current.workingState !== "clean") {
-                    var answer = await WG.ask(WG.T("import.commitFirstTitle"), {
-                        label: WG.T("commit.subjectLabel"), detailLabel: WG.T("commit.detailLabel"), multiline: true, ok: WG.T("import.commitContinue")
-                    });
+                    var answer = await askCommitWithSummary(ctx, WG.T("import.commitFirstTitle"), "", WG.T("import.commitContinue"));
                     if (!answer) return null;
                     if (!WG.samePath(WG.localPath(ctx.doc, false), ctx.path)) throw new Error(WG.T("import.pathChanged"));
                     WG.saveDocument(ctx.doc);
@@ -706,33 +733,106 @@
 
     // ---- pane -------------------------------------------------------------------------------------
 
-    WG.showWorkspacePane = function () {
+    function dockCode(side, defaultRight) {
+        if (side === "left") return 0;
+        if (side === "right") return 2;
+        return defaultRight ? 2 : 0;
+    }
+
+    function ensureTaskPane(storageKey, pagePath, titleKey, defaultWidth, desiredDock, makeVisible) {
         var app = WG.app();
-        var id = app.PluginStorage.getItem("wordgit.workspace");
+        var id = app.PluginStorage.getItem(storageKey);
         var pane = null;
-        try { pane = id ? app.GetTaskPane(id) : null; } catch (e) { /* closed pane */ }
-        if (!pane) {
-            pane = app.CreateTaskPane(WG.baseUrl() + "ui/workspace.html", WG.T("workspace.title"));
-            app.PluginStorage.setItem("wordgit.workspace", pane.ID);
-            try { pane.DockPosition = 0; } catch (e) { /* host default */ }
-            try { pane.Width = 340; } catch (e) { /* host default */ }
+        try { pane = id ? app.GetTaskPane(id) : null; } catch (e) { pane = null; }
+        if (pane) {
+            var currentDock = desiredDock;
+            try {
+                pane.DockPosition = desiredDock;
+                if (typeof pane.DockPosition === "number") currentDock = pane.DockPosition;
+            } catch (e) {
+                try { if (typeof pane.DockPosition === "number") currentDock = pane.DockPosition; } catch (e2) { /* keep */ }
+            }
+            if (currentDock !== desiredDock) {
+                var wasVisible = false;
+                var prevWidth = defaultWidth;
+                try { wasVisible = !!pane.Visible; } catch (e) { /* ignore */ }
+                try { if (pane.Width > 100) prevWidth = pane.Width; } catch (e) { /* ignore */ }
+                try { pane.Visible = false; } catch (e) { /* ignore */ }
+                try { if (typeof pane.Delete === "function") pane.Delete(); } catch (e) { /* ignore */ }
+                app.PluginStorage.setItem(storageKey, "");
+                pane = null;
+                defaultWidth = prevWidth;
+                if (wasVisible) makeVisible = true;
+            }
         }
-        pane.Visible = true;
+        if (!pane) {
+            if (!makeVisible) return null;
+            pane = app.CreateTaskPane(WG.baseUrl() + pagePath, WG.T(titleKey));
+            app.PluginStorage.setItem(storageKey, pane.ID);
+            try { pane.DockPosition = desiredDock; } catch (e) { /* host default */ }
+            try { pane.Width = defaultWidth; } catch (e) { /* host default */ }
+        }
+        if (makeVisible && !pane.Visible) pane.Visible = true;
+        return pane;
+    }
+
+    WG.syncPaneDocking = function (panesCfg) {
+        var layout = typeof WG.applyPaneLayout === "function"
+            ? (panesCfg ? WG.applyPaneLayout(panesCfg) : WG.readStoredPaneLayout())
+            : (panesCfg || {});
+        try {
+            ensureTaskPane("wordgit.workspace", "ui/workspace.html", "workspace.title", 340,
+                dockCode(layout.workspaceDock, false), false);
+        } catch (e) { /* host pane unavailable */ }
+        try {
+            ensureTaskPane("wordgit.pane", "ui/pane.html", "pane.title", 420,
+                dockCode(layout.historyDock, true), false);
+        } catch (e) { /* host pane unavailable */ }
+    };
+
+    function isTaskPaneVisible(storageKey) {
+        try {
+            var app = WG.app();
+            var id = app && app.PluginStorage && app.PluginStorage.getItem(storageKey);
+            var pane = id ? app.GetTaskPane(id) : null;
+            return !!(pane && pane.Visible);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function hideTaskPane(storageKey) {
+        try {
+            var app = WG.app();
+            var id = app && app.PluginStorage && app.PluginStorage.getItem(storageKey);
+            var pane = id ? app.GetTaskPane(id) : null;
+            if (pane && pane.Visible) pane.Visible = false;
+            return pane;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    WG.showWorkspacePane = function () {
+        var layout = typeof WG.readStoredPaneLayout === "function" ? WG.readStoredPaneLayout() : {};
+        return ensureTaskPane("wordgit.workspace", "ui/workspace.html", "workspace.title", 340,
+            dockCode(layout.workspaceDock, false), true);
+    };
+
+    WG.toggleWorkspacePane = function () {
+        if (isTaskPaneVisible("wordgit.workspace")) return hideTaskPane("wordgit.workspace");
+        return WG.showWorkspacePane();
     };
 
     WG.showPane = function () {
-        var app = WG.app();
-        var id = app.PluginStorage.getItem("wordgit.pane");
-        var pane = null;
-        try { pane = id ? app.GetTaskPane(id) : null; } catch (e) { pane = null; }
-        if (!pane) {
-            pane = app.CreateTaskPane(WG.baseUrl() + "ui/pane.html", WG.T("pane.title"));
-            app.PluginStorage.setItem("wordgit.pane", pane.ID);
-            try { pane.DockPosition = 2; } catch (e) { /* right */ }
-            try { pane.Width = 420; } catch (e) { /* keep the host default */ }
-        }
-        if (!pane.Visible) pane.Visible = true;
-        return pane;
+        var layout = typeof WG.readStoredPaneLayout === "function" ? WG.readStoredPaneLayout() : {};
+        return ensureTaskPane("wordgit.pane", "ui/pane.html", "pane.title", 420,
+            dockCode(layout.historyDock, true), true);
+    };
+
+    WG.togglePane = function () {
+        if (isTaskPaneVisible("wordgit.pane")) return hideTaskPane("wordgit.pane");
+        return WG.showPane();
     };
 
     WG.about = function () {
@@ -771,6 +871,7 @@
                 } catch (e) { /* host keeps initial pane title */ }
             }
             if (result && result.theme) WG.applyTheme(result.theme);
+            if (result && result.panes) WG.syncPaneDocking(result.panes);
             WG.touch();
             if (result && result.action === "updates") return WG.showUpdates();
             if (result && result.action === "git") await WG.offerGit();

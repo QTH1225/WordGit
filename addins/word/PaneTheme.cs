@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -358,17 +360,333 @@ namespace WordGit
             menu.Renderer = theme.IsDark ? (ToolStripRenderer)new DarkMenuRenderer(theme) : new ToolStripProfessionalRenderer();
         }
 
+        private const uint SwpNoSize = 0x0001;
+        private const uint SwpNoMove = 0x0002;
+        private const uint SwpNoZOrder = 0x0004;
+        private const uint SwpNoActivate = 0x0010;
+        private const uint SwpFrameChanged = 0x0020;
+        private const uint RdwInvalidate = 0x0001;
+        private const uint RdwFrame = 0x0400;
+        private static readonly Color DarkScrollTrack = Color.FromArgb(23, 23, 23);
+
+        private sealed class ScrollbarState
+        {
+            internal Func<PaneTheme> GetTheme;
+            internal bool Hooked;
+            internal IntPtr LastHwnd;
+            internal bool? LastDark;
+            internal IntPtr LastComboListHwnd;
+            internal bool? LastComboListDark;
+            internal DarkScrollCornerHook CornerHook;
+        }
+
+        private static readonly ConditionalWeakTable<Control, ScrollbarState> ScrollbarStates =
+            new ConditionalWeakTable<Control, ScrollbarState>();
+
+        internal static void ConfigureScrollbars(Control control, Func<PaneTheme> getTheme)
+        {
+            if (control == null || control.IsDisposed || getTheme == null) return;
+            var state = ScrollbarStates.GetOrCreateValue(control);
+            state.GetTheme = getTheme;
+            if (!state.Hooked)
+            {
+                state.Hooked = true;
+                control.HandleCreated += (sender, args) =>
+                {
+                    var current = state.GetTheme == null ? PaneTheme.Current() : state.GetTheme();
+                    ApplyScrollbarThemeCore(control, state, current != null && current.IsDark);
+                };
+                control.Disposed += (sender, args) =>
+                {
+                    if (state.CornerHook != null)
+                    {
+                        state.CornerHook.Detach();
+                        state.CornerHook = null;
+                    }
+                };
+
+                var grid = control as DataGridView;
+                if (grid != null)
+                {
+                    Action<ScrollBar> hookGridBar = bar =>
+                    {
+                        ConfigureScrollbars(bar, state.GetTheme ?? getTheme);
+                        EventHandler invalidateCorner = (s, e) =>
+                        {
+                            if (grid.IsDisposed || !grid.IsHandleCreated) return;
+                            var hs = grid.Controls.OfType<HScrollBar>().FirstOrDefault();
+                            var vs = grid.Controls.OfType<VScrollBar>().FirstOrDefault();
+                            if (hs != null && vs != null)
+                            {
+                                grid.Invalidate(new Rectangle(
+                                    vs.Left,
+                                    hs.Top,
+                                    Math.Max(1, grid.ClientSize.Width - vs.Left),
+                                    Math.Max(1, grid.ClientSize.Height - hs.Top)));
+                            }
+                        };
+                        bar.VisibleChanged += invalidateCorner;
+                        bar.LocationChanged += invalidateCorner;
+                        bar.SizeChanged += invalidateCorner;
+                    };
+                    foreach (Control child in grid.Controls)
+                    {
+                        var bar = child as ScrollBar;
+                        if (bar != null) hookGridBar(bar);
+                    }
+                    grid.ControlAdded += (sender, args) =>
+                    {
+                        var bar = args.Control as ScrollBar;
+                        if (bar != null) hookGridBar(bar);
+                    };
+                    grid.Paint += (sender, args) =>
+                    {
+                        var current = state.GetTheme == null ? null : state.GetTheme();
+                        if (current == null || !current.IsDark) return;
+                        var hs = grid.Controls.OfType<HScrollBar>().FirstOrDefault();
+                        var vs = grid.Controls.OfType<VScrollBar>().FirstOrDefault();
+                        if (hs != null && vs != null && hs.Visible && vs.Visible)
+                        {
+                            using (var fill = new SolidBrush(DarkScrollTrack))
+                                args.Graphics.FillRectangle(fill, vs.Left, hs.Top,
+                                    Math.Max(vs.Width, grid.ClientSize.Width - vs.Left),
+                                    Math.Max(hs.Height, grid.ClientSize.Height - hs.Top));
+                        }
+                    };
+                }
+                else if (control is ComboBox)
+                {
+                    var combo = (ComboBox)control;
+                    combo.DropDown += (sender, args) =>
+                    {
+                        var current = state.GetTheme == null ? PaneTheme.Current() : state.GetTheme();
+                        ApplyComboListScrollbarTheme(combo, state, current != null && current.IsDark);
+                    };
+                }
+                else if (!(control is ScrollBar))
+                {
+                    state.CornerHook = new DarkScrollCornerHook(control, () =>
+                    {
+                        var current = state.GetTheme == null ? null : state.GetTheme();
+                        return current != null && current.IsDark;
+                    });
+                }
+            }
+
+            var initial = getTheme();
+            ApplyScrollbarThemeCore(control, state, initial != null && initial.IsDark);
+        }
+
         internal static void ApplyScrollbarTheme(Control control, bool dark)
         {
-            if (control == null || control.IsDisposed || !control.IsHandleCreated) return;
-            try { SetWindowTheme(control.Handle, dark ? "DarkMode_Explorer" : "Explorer", null); }
-            catch { }
+            if (control == null || control.IsDisposed) return;
+            ScrollbarState state;
+            if (!ScrollbarStates.TryGetValue(control, out state))
+            {
+                ConfigureScrollbars(control, () => dark ? Dark : Light);
+                if (!ScrollbarStates.TryGetValue(control, out state)) return;
+            }
+            ApplyScrollbarThemeCore(control, state, dark);
+        }
+
+        private static void ApplyScrollbarThemeCore(Control control, ScrollbarState state, bool dark)
+        {
+            if (control == null || control.IsDisposed) return;
+            if (control.IsHandleCreated)
+            {
+                var hwnd = control.Handle;
+                var changed = state.LastHwnd != hwnd || !state.LastDark.HasValue || state.LastDark.Value != dark;
+                ApplyNativeWindowScrollbarTheme(hwnd, dark, changed);
+                state.LastHwnd = hwnd;
+                state.LastDark = dark;
+
+                var combo = control as ComboBox;
+                if (combo != null)
+                    ApplyComboListScrollbarTheme(combo, state, dark);
+            }
             foreach (Control child in control.Controls)
-                if (child is ScrollBar) ApplyScrollbarTheme(child, dark);
+            {
+                if (child is ScrollBar)
+                {
+                    if (state.GetTheme != null) ConfigureScrollbars(child, state.GetTheme);
+                    ApplyScrollbarTheme(child, dark);
+                }
+            }
+        }
+
+        internal static IntPtr TryGetComboListHwnd(IntPtr comboHwnd)
+        {
+            if (comboHwnd == IntPtr.Zero) return IntPtr.Zero;
+            try
+            {
+                var info = new ComboBoxInfo { cbSize = Marshal.SizeOf(typeof(ComboBoxInfo)) };
+                if (GetComboBoxInfo(comboHwnd, ref info)) return info.hwndList;
+            }
+            catch { }
+            return IntPtr.Zero;
+        }
+
+        private static void ApplyComboListScrollbarTheme(ComboBox combo, ScrollbarState state, bool dark)
+        {
+            if (combo == null || combo.IsDisposed || !combo.IsHandleCreated) return;
+            var listHwnd = TryGetComboListHwnd(combo.Handle);
+            if (listHwnd == IntPtr.Zero) return;
+            var changed = state.LastComboListHwnd != listHwnd ||
+                !state.LastComboListDark.HasValue || state.LastComboListDark.Value != dark;
+            ApplyNativeWindowScrollbarTheme(listHwnd, dark, changed);
+            state.LastComboListHwnd = listHwnd;
+            state.LastComboListDark = dark;
+        }
+
+        private static void ApplyNativeWindowScrollbarTheme(IntPtr hwnd, bool dark, bool refreshFrame)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try { AllowDarkModeForWindow(hwnd, dark); }
+            catch { }
+            try { SetWindowTheme(hwnd, dark ? "DarkMode_Explorer" : "Explorer", null); }
+            catch { }
+            if (!refreshFrame) return;
+            try
+            {
+                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                    SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+                RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RdwFrame | RdwInvalidate);
+            }
+            catch { }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect { internal int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePoint { internal int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ComboBoxInfo
+        {
+            internal int cbSize;
+            internal NativeRect rcItem;
+            internal NativeRect rcButton;
+            internal int stateButton;
+            internal IntPtr hwndCombo;
+            internal IntPtr hwndItem;
+            internal IntPtr hwndList;
+        }
+
+        private sealed class DarkScrollCornerHook : NativeWindow
+        {
+            private const int GwlStyle = -16;
+            private const int WsVScroll = 0x00200000;
+            private const int WsHScroll = 0x00100000;
+            private const int WmNcPaint = 0x0085;
+            private const int WmPrint = 0x0317;
+            private const int PrfNonClient = 0x00000002;
+
+            private readonly Control control;
+            private readonly Func<bool> isDark;
+            private bool detached;
+
+            internal DarkScrollCornerHook(Control control, Func<bool> isDark)
+            {
+                this.control = control;
+                this.isDark = isDark;
+                control.HandleCreated += OnHandleCreated;
+                control.HandleDestroyed += OnHandleDestroyed;
+                if (control.IsHandleCreated) AssignHandle(control.Handle);
+            }
+
+            internal void Detach()
+            {
+                if (detached) return;
+                detached = true;
+                control.HandleCreated -= OnHandleCreated;
+                control.HandleDestroyed -= OnHandleDestroyed;
+                if (Handle != IntPtr.Zero) ReleaseHandle();
+            }
+
+            private void OnHandleCreated(object sender, EventArgs args)
+            {
+                if (!detached && control.IsHandleCreated && Handle != control.Handle)
+                    AssignHandle(control.Handle);
+            }
+
+            private void OnHandleDestroyed(object sender, EventArgs args)
+            {
+                if (Handle != IntPtr.Zero) ReleaseHandle();
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                base.WndProc(ref m);
+                if (detached || control.IsDisposed || isDark == null || !isDark()) return;
+                if (m.Msg == WmNcPaint)
+                {
+                    var hdc = GetWindowDC(m.HWnd);
+                    if (hdc == IntPtr.Zero) return;
+                    try { PaintDeadCorner(m.HWnd, hdc); }
+                    finally { ReleaseDC(m.HWnd, hdc); }
+                }
+                else if (m.Msg == WmPrint && m.WParam != IntPtr.Zero && ((int)m.LParam.ToInt64() & PrfNonClient) != 0)
+                {
+                    try { PaintDeadCorner(m.HWnd, m.WParam); }
+                    catch { }
+                }
+            }
+
+            private static void PaintDeadCorner(IntPtr hwnd, IntPtr hdc)
+            {
+                var style = GetWindowLong(hwnd, GwlStyle);
+                if ((style & (WsHScroll | WsVScroll)) != (WsHScroll | WsVScroll)) return;
+                NativeRect win, cli;
+                if (!GetWindowRect(hwnd, out win) || !GetClientRect(hwnd, out cli)) return;
+                var origin = new NativePoint { X = 0, Y = 0 };
+                var end = new NativePoint { X = cli.Right, Y = cli.Bottom };
+                if (!ClientToScreen(hwnd, ref origin) || !ClientToScreen(hwnd, ref end)) return;
+                var borderLeft = Math.Max(0, origin.X - win.Left);
+                var borderTop = Math.Max(0, origin.Y - win.Top);
+                var cornerX = end.X - win.Left;
+                var cornerY = end.Y - win.Top;
+                var cornerW = (win.Right - win.Left) - cornerX - borderLeft;
+                var cornerH = (win.Bottom - win.Top) - cornerY - borderTop;
+                if (cornerW <= 0 || cornerH <= 0) return;
+                using (var g = Graphics.FromHdc(hdc))
+                using (var fill = new SolidBrush(DarkScrollTrack))
+                    g.FillRectangle(fill, cornerX, cornerY, cornerW, cornerH);
+            }
         }
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         private static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+        [DllImport("uxtheme.dll", EntryPoint = "#133")]
+        private static extern bool AllowDarkModeForWindow(IntPtr hWnd, bool allow);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetComboBoxInfo(IntPtr hwndCombo, ref ComboBoxInfo info);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindowDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(IntPtr hWnd, out NativeRect rect);
+
+        [DllImport("user32.dll")]
+        private static extern bool ClientToScreen(IntPtr hWnd, ref NativePoint point);
 
         private sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
         {
@@ -384,6 +702,12 @@ namespace WordGit
             {
                 args.TextColor = args.Item.Enabled ? theme.Ink : theme.BtnDisabledFg;
                 base.OnRenderItemText(args);
+            }
+
+            protected override void OnRenderArrow(ToolStripArrowRenderEventArgs args)
+            {
+                args.ArrowColor = args.Item != null && args.Item.Enabled ? theme.Ink : theme.BtnDisabledFg;
+                base.OnRenderArrow(args);
             }
         }
 
@@ -408,9 +732,17 @@ namespace WordGit
     internal sealed class ThemedComboBox : ComboBox
     {
         private const int WM_PAINT = 0x000F;
+        private const int WM_VSCROLL = 0x0115;
+        private const int WM_MOUSEWHEEL = 0x020A;
+        private const int WM_MOUSEHWHEEL = 0x020E;
         private const int WM_PRINT = 0x0317;
         private const int WM_PRINTCLIENT = 0x0318;
+        private const int GWL_STYLE = -16;
+        private const int WS_VSCROLL = 0x00200000;
+        private const int SB_LINEUP = 0;
+        private const int SB_LINEDOWN = 1;
         private PaneTheme theme = PaneTheme.Light;
+        private bool forwardingWheel;
 
         internal void ApplyTheme(PaneTheme next)
         {
@@ -422,6 +754,28 @@ namespace WordGit
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_MOUSEWHEEL || m.Msg == WM_MOUSEHWHEEL)
+            {
+                if (m.Msg == WM_MOUSEWHEEL && DroppedDown)
+                {
+                    ScrollDroppedDownList(m.WParam);
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+                if (!forwardingWheel)
+                {
+                    var parent = Parent;
+                    if (parent != null && !parent.IsDisposed && parent.IsHandleCreated)
+                    {
+                        forwardingWheel = true;
+                        try { m.Result = SendMessage(parent.Handle, m.Msg, m.WParam, m.LParam); }
+                        finally { forwardingWheel = false; }
+                        return;
+                    }
+                }
+                m.Result = IntPtr.Zero;
+                return;
+            }
             base.WndProc(ref m);
             if (!theme.IsDark) return;
             if (m.Msg == WM_PAINT)
@@ -465,5 +819,27 @@ namespace WordGit
                     new PointF(cx + 3.5f, cy - 1.5f)
                 });
         }
+
+        private void ScrollDroppedDownList(IntPtr wParam)
+        {
+            if (!IsHandleCreated) return;
+            var listHwnd = PaneTheme.TryGetComboListHwnd(Handle);
+            if (listHwnd == IntPtr.Zero || (GetWindowLong(listHwnd, GWL_STYLE) & WS_VSCROLL) == 0)
+                return;
+            var delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+            if (delta == 0) return;
+            var notches = Math.Max(1, Math.Abs((int)delta) / 120);
+            var stepLines = SystemInformation.MouseWheelScrollLines > 0 ? SystemInformation.MouseWheelScrollLines : 3;
+            var totalLines = notches * stepLines;
+            var command = (IntPtr)(delta > 0 ? SB_LINEUP : SB_LINEDOWN);
+            for (var i = 0; i < totalLines; i++)
+                SendMessage(listHwnd, WM_VSCROLL, command, IntPtr.Zero);
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     }
 }
