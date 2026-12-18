@@ -854,18 +854,18 @@ namespace WordGit
         public static void ShowBackgroundOperation(IWin32Window owner, string title, Func<Task<string>> operation, Action finished = null,
             string initialStatus = null)
         {
-            ShowBackgroundOperation(owner, title, cancellation => operation(), false, finished, initialStatus);
+            ShowBackgroundOperation(owner, title, (cancellation, report) => operation(), false, finished, initialStatus);
         }
 
         public static void ShowBackgroundOperation(IWin32Window owner, string title, Func<System.Threading.CancellationToken, Task<string>> operation,
             Action finished = null, string initialStatus = null, string operationId = null)
         {
-            ShowBackgroundOperation(owner, title, operation, true, finished, initialStatus, operationId);
+            ShowBackgroundOperation(owner, title, (cancellation, report) => operation(cancellation), true, finished, initialStatus, operationId);
         }
 
-        private static void ShowBackgroundOperation(IWin32Window owner, string title,
-            Func<System.Threading.CancellationToken, Task<string>> operation, bool cancellable, Action finished, string initialStatus,
-            string operationId = null)
+        public static void ShowBackgroundOperation(IWin32Window owner, string title,
+            Func<System.Threading.CancellationToken, Action<string>, Task<string>> operation, bool cancellable,
+            Action finished = null, string initialStatus = null, string operationId = null)
         {
             var dialog = new Form
             {
@@ -938,6 +938,27 @@ namespace WordGit
                     finally { polling = false; }
                 };
             }
+            Action<string> reportStatus = message =>
+            {
+                if (String.IsNullOrEmpty(message) || cancelRequested || dialog.IsDisposed) return;
+                var normalized = message.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+                if (dialog.InvokeRequired)
+                {
+                    try
+                    {
+                        dialog.BeginInvoke(new Action(() =>
+                        {
+                            if (!cancelRequested && !dialog.IsDisposed) status.Text = normalized;
+                        }));
+                    }
+                    catch (ObjectDisposedException) { }
+                    catch (InvalidOperationException) { }
+                }
+                else
+                {
+                    status.Text = normalized;
+                }
+            };
             dialog.Shown += async (sender, args) =>
             {
                 UiThread.EnsureContext();
@@ -945,7 +966,7 @@ namespace WordGit
                 if (progressTimer != null) progressTimer.Start();
                 try
                 {
-                    var result = await operation(cancellation.Token);
+                    var result = await operation(cancellation.Token, reportStatus);
                     succeeded = true;
                     if (dialog.IsDisposed) return;
                     status.Text = result;

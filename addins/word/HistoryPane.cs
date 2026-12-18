@@ -25,6 +25,7 @@ namespace WordGit
         public Func<WorkingView> UnsavedState;
         public Func<bool> IsSaved;
         public Func<List<DocumentReviewItem>> LoadReviewItems;
+        public Func<int> DocumentCommentCount;
         public Func<int> DocumentRevisionCount;
         // Cheap change detector for the review list; null means "always reload".
         public Func<string> ReviewSignature;
@@ -114,6 +115,8 @@ namespace WordGit
         private readonly Label reviewStatus = new Label { Name = "reviewStatus", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private bool resolvingRevision;
         private bool reviewItemsCurrent;
+        private bool reviewItemsDeferred;
+        private int totalComments;
         private int remainingRevisions;
         private bool? reviewUserExpanded;
         private bool reviewExpanded;
@@ -140,9 +143,11 @@ namespace WordGit
         private List<DocumentReviewItem> allReviewItems = new List<DocumentReviewItem>();
         private int commentPoll;
         private string reviewSignature;
-        // Polling cadence on the 1.2 s timer: compare the signature every ~5 s, and rebuild the
-        // list (which repaginates in Word) only when it changed or every ~30 s as a fallback.
-        private const int SignatureTicks = 4, ForcedReviewTicks = 25;
+        // Polling cadence on the 1.2 s timer: compare the cheap O(1) review signature every ~5 s
+        // and rebuild the review list only when comment/revision counts actually changed.
+        private const int SignatureTicks = 4;
+        private const int AutoExpandRevisionLimit = 30;
+        private const int FastResolveThreshold = 20;
         private string lastReviewError;
         private readonly SplitContainer bodySplit = new SplitContainer
         {
@@ -734,7 +739,7 @@ namespace WordGit
             reviewToggleBar.BackColor = theme.StripBg;
             reviewChevron.BackColor = theme.StripBg;
             reviewExpandHint.ForeColor = theme.MutedInk;
-            var emphasize = reviewExpanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+            var emphasize = reviewExpanded || allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0 ||
                 (data != null && data.PendingMerge);
             commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
             bodySplit.BackColor = theme.Splitter;
@@ -1070,16 +1075,20 @@ namespace WordGit
             }
             reviewUserExpanded = !reviewExpanded;
             SetReviewExpanded(!reviewExpanded);
+            if (reviewExpanded && reviewItemsDeferred)
+                ReloadComments();
         }
 
         private void UpdateReviewExpansion()
         {
             var merging = data != null && data.PendingMerge;
-            var hasItems = allReviewItems.Count > 0 || remainingRevisions > 0;
+            var hasItems = allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0;
             var hasFeedback = !String.IsNullOrEmpty(reviewStatus.Text);
+            var autoExpand = merging || hasFeedback ||
+                (hasItems && remainingRevisions <= AutoExpandRevisionLimit);
             var shouldExpand = reviewUserExpanded.HasValue
                 ? reviewUserExpanded.Value
-                : (merging || hasItems || hasFeedback);
+                : autoExpand;
             SetReviewExpanded(shouldExpand);
         }
 
@@ -1099,7 +1108,7 @@ namespace WordGit
             var cx = reviewChevron.Width / 2f;
             var cy = reviewChevron.Height / 2f;
             var r = Math.Max(3.5f, Font.Height * 0.22f);
-            var emphasize = reviewExpanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+            var emphasize = reviewExpanded || allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0 ||
                 (data != null && data.PendingMerge);
             using (var brush = new SolidBrush(emphasize ? theme.Ink : theme.MutedInk))
             {
@@ -1238,7 +1247,7 @@ namespace WordGit
             reviewExpanded = expanded;
             reviewFilter.Visible = expanded;
             reviewExpandHint.Visible = !expanded;
-            var emphasize = expanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+            var emphasize = expanded || allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0 ||
                 (data != null && data.PendingMerge);
             commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
             reviewChevron.Invalidate();
@@ -1574,8 +1583,7 @@ namespace WordGit
             loadAsync = null;
         }
 
-        // Runs the next timer tick that compares the review signature (the forced full reload
-        // stays on its own cadence), without waiting ~5 s for the timer.
+        // Runs the next timer tick that compares the review signature without waiting ~5 s for the timer.
         internal void PollReviewSignatureNow()
         {
             commentPoll = SignatureTicks - 1;
@@ -1590,7 +1598,7 @@ namespace WordGit
             var generation = reloadGeneration;
             try
             {
-                if (commentPoll % ForcedReviewTicks != 0 && request.ReviewSignature != null)
+                if (request.ReviewSignature != null)
                 {
                     var signature = request.ReviewSignature();
                     if (signature == reviewSignature && reviewItemsCurrent) return;
@@ -1642,6 +1650,8 @@ namespace WordGit
                     previousFilter = null;
                     previousSelection = new Revision[0];
                     reviewUserExpanded = null;
+                    reviewItemsDeferred = false;
+                    totalComments = 0;
                     reviewStatus.Text = "";
                 }
                 updating = true;
@@ -1748,25 +1758,63 @@ namespace WordGit
             {
                 // Read the signature first, so edits made while the list is built trigger a reload.
                 var signature = request == null || request.ReviewSignature == null ? null : request.ReviewSignature();
+                var merging = request != null && request.PendingMerge;
+                var hasFastCounts = request != null && request.DocumentCommentCount != null && request.DocumentRevisionCount != null;
+                var fastComments = hasFastCounts ? request.DocumentCommentCount() : -1;
+                var fastRevisions = request != null && request.DocumentRevisionCount != null ? request.DocumentRevisionCount() : -1;
+
+                var deferItems = hasFastCounts && !merging &&
+                    ((fastComments == 0 && fastRevisions == 0) ||
+                     (reviewUserExpanded.HasValue && !reviewUserExpanded.Value) ||
+                     (!reviewUserExpanded.HasValue && fastRevisions > AutoExpandRevisionLimit && String.IsNullOrEmpty(reviewStatus.Text)));
+
+                if (deferItems)
+                {
+                    if (!CurrentLoad(generation) || data != request) return false;
+                    reviewSignature = signature;
+                    totalComments = Math.Max(0, fastComments);
+                    remainingRevisions = Math.Max(0, fastRevisions);
+                    reviewItemsDeferred = totalComments > 0 || remainingRevisions > 0;
+                    reviewItemsCurrent = true;
+                    lastReviewError = null;
+                    comments.Enabled = reviewFilter.Enabled = request != null && !loading;
+                    commentsTitle.Text = UiText.Format(UiText.PaneReviewCounts, totalComments, remainingRevisions);
+                    if (allReviewItems.Count > 0)
+                    {
+                        allReviewItems = new List<DocumentReviewItem>();
+                        FilterReviewItems();
+                    }
+                    UpdateReviewExpansion();
+                    UpdateReviewActions();
+                    return true;
+                }
+
                 var entries = request == null || request.LoadReviewItems == null ? new List<DocumentReviewItem>() :
                     request.LoadReviewItems().OrderBy(entry => entry.Page).ThenBy(entry => entry.ScopeStart)
                         .ThenBy(entry => entry.IsComment ? 0 : 1).ToList();
-                var merging = request != null && request.PendingMerge;
-                var wordCount = merging && request.DocumentRevisionCount != null ? request.DocumentRevisionCount() : 0;
+                var wordCount = fastRevisions >= 0 ? fastRevisions :
+                    (merging && request != null && request.DocumentRevisionCount != null ? request.DocumentRevisionCount() : 0);
                 if (!CurrentLoad(generation) || data != request) return false;
                 reviewSignature = signature;
+                reviewItemsDeferred = false;
                 var unchanged = entries.Count == allReviewItems.Count && entries.Zip(allReviewItems,
                     (left, right) => left.Key == right.Key && left.Text == right.Text && left.Author == right.Author &&
                         left.Page == right.Page && left.ScopeStart == right.ScopeStart && left.ScopeEnd == right.ScopeEnd &&
                         left.RevisionType == right.RevisionType).All(equal => equal);
                 var commentCount = entries.Count(entry => entry.IsComment);
                 var listedRevisions = entries.Count - commentCount;
+                totalComments = fastComments >= 0 ? Math.Max(commentCount, fastComments) : commentCount;
                 remainingRevisions = Math.Max(listedRevisions, wordCount);
                 reviewItemsCurrent = true;
                 lastReviewError = null;
                 comments.Enabled = reviewFilter.Enabled = request != null && !loading;
-                commentsTitle.Text = merging ? UiText.Format(UiText.PaneReviewMerging, remainingRevisions, commentCount) :
-                    UiText.Format(UiText.PaneReviewCounts, commentCount, listedRevisions);
+                commentsTitle.Text = merging ? UiText.Format(UiText.PaneReviewMerging, remainingRevisions, totalComments) :
+                    UiText.Format(UiText.PaneReviewCounts, totalComments, remainingRevisions);
+                if (remainingRevisions > listedRevisions && listedRevisions > 0 && String.IsNullOrEmpty(reviewStatus.Text))
+                {
+                    reviewStatus.Text = UiText.Format(UiText.PaneReviewTruncated, listedRevisions);
+                    hints.SetToolTip(reviewStatus, reviewStatus.Text);
+                }
                 if (!unchanged)
                 {
                     allReviewItems = entries;
@@ -1826,6 +1874,50 @@ namespace WordGit
                 commit.Enabled = !loading && reviewItemsCurrent && !resolvingRevision && remainingRevisions == 0 && data.CanResolveRevisions;
         }
 
+        private bool TryFastRemoveResolvedRevision(DocumentReviewItem selected, bool accept, int previousRemaining)
+        {
+            if (data == null || data.DocumentRevisionCount == null) return false;
+            if (selected.RevisionType == 14 || selected.RevisionType == 15) return false;
+            var listedRevisions = allReviewItems.Count(item => !item.IsComment);
+            if (listedRevisions <= FastResolveThreshold) return false;
+            int afterTotal;
+            try { afterTotal = data.DocumentRevisionCount(); }
+            catch { return false; }
+            if (afterTotal != previousRemaining - 1) return false;
+            if (listedRevisions <= 1 && afterTotal > 0) return false;
+
+            allReviewItems.Remove(selected);
+            var charDelta = ((accept && selected.RevisionType == 2) || (!accept && selected.RevisionType == 1))
+                ? Math.Max(0, selected.ScopeEnd - selected.ScopeStart)
+                : 0;
+            foreach (var entry in allReviewItems)
+            {
+                if (entry.IsComment) continue;
+                if (entry.Index > selected.Index) entry.Index--;
+                if (charDelta > 0 && entry.StoryType == selected.StoryType && entry.StoryIndex == selected.StoryIndex &&
+                    entry.ScopeStart >= selected.ScopeEnd)
+                {
+                    entry.ScopeStart = Math.Max(0, entry.ScopeStart - charDelta);
+                    entry.ScopeEnd = Math.Max(entry.ScopeStart, entry.ScopeEnd - charDelta);
+                }
+            }
+            remainingRevisions = afterTotal;
+            var expectedOldSig = totalComments + ":" + previousRemaining;
+            if (reviewSignature == expectedOldSig)
+            {
+                reviewSignature = totalComments + ":" + afterTotal;
+            }
+            else if (data.ReviewSignature != null)
+            {
+                try { reviewSignature = data.ReviewSignature(); } catch { }
+            }
+            var merging = data.PendingMerge;
+            commentsTitle.Text = merging ? UiText.Format(UiText.PaneReviewMerging, remainingRevisions, totalComments) :
+                UiText.Format(UiText.PaneReviewCounts, totalComments, remainingRevisions);
+            FilterReviewItems();
+            return true;
+        }
+
         private void ResolveSelectedRevision(bool accept)
         {
             var index = comments.SelectedIndex;
@@ -1834,6 +1926,7 @@ namespace WordGit
             var selected = commentItems[index];
             var before = allReviewItems.Where(item => !item.IsComment).ToList();
             var ordinal = before.IndexOf(selected);
+            var previousRemaining = remainingRevisions;
             DocumentReviewItem next = null;
             resolvingRevision = true;
             UpdateReviewActions();
@@ -1844,7 +1937,7 @@ namespace WordGit
                     reviewStatus.Text = UiText.PaneNotHandled;
                     return;
                 }
-                if (!ReloadComments())
+                if (!TryFastRemoveResolvedRevision(selected, accept, previousRemaining) && !ReloadComments())
                 {
                     reviewStatus.Text = UiText.PaneHandled;
                     return;

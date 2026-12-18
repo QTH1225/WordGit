@@ -969,41 +969,169 @@
         try {
             doc.TrackRevisions = false;
             doc.AcceptAllRevisions();
+            var contentEnd = Math.max(1, Number(doc.Content.End) || 1);
             return readComments(doc).map(function (note, i) {
                 var scope = doc.Comments.Item(i + 1).Scope;
                 note.story = scope.StoryType;
                 if (note.story !== 1) throw new Error(WG.T("merge.commentArea"));
                 note.anchor = String(scope.Text || "");
-                note.before = String(doc.Range(Math.max(0, scope.Start - 32), scope.Start).Text || "");
-                note.after = String(doc.Range(scope.End, Math.min(doc.Content.End, scope.End + 32)).Text || "");
+                note.before = String(doc.Range(Math.max(0, scope.Start - 48), scope.Start).Text || "");
+                note.after = String(doc.Range(scope.End, Math.min(contentEnd, scope.End + 48)).Text || "");
+                note.normPos = Math.max(0, Math.min(1, scope.Start / contentEnd));
                 return note;
             });
         } finally { await WG.close(doc); }
     }
 
+    function commonSuffixLen(left, right) {
+        if (!left || !right) return 0;
+        var limit = Math.min(left.length, right.length), k = 0;
+        while (k < limit && left.charCodeAt(left.length - 1 - k) === right.charCodeAt(right.length - 1 - k)) k++;
+        return k;
+    }
+
+    function commonPrefixLen(left, right) {
+        if (!left || !right) return 0;
+        var limit = Math.min(left.length, right.length), k = 0;
+        while (k < limit && left.charCodeAt(k) === right.charCodeAt(k)) k++;
+        return k;
+    }
+
+    function extractCleanProbe(text, preferEnd) {
+        if (!text) return { probe: "", offset: 0 };
+        var MAX_PROBE = 96, bestStart = -1, bestLen = 0, i = 0;
+        function clean(code) {
+            return code >= 32 && code !== 47 && code !== 0xFFFC && (code < 0xF000 || code > 0xF8FF);
+        }
+        while (i < text.length) {
+            while (i < text.length && !clean(text.charCodeAt(i))) i++;
+            var start = i;
+            while (i < text.length && clean(text.charCodeAt(i))) i++;
+            var len = i - start;
+            if (len > 0 && (preferEnd ? (len >= bestLen || len >= 16) : (len > bestLen))) {
+                bestStart = start;
+                bestLen = len;
+            }
+        }
+        if (bestLen <= 0) return { probe: "", offset: 0 };
+        if (bestLen > MAX_PROBE) {
+            if (preferEnd) bestStart += bestLen - MAX_PROBE;
+            bestLen = MAX_PROBE;
+        }
+        return { probe: text.slice(bestStart, bestStart + bestLen), offset: bestStart };
+    }
+
+    function advanceByVisibleLen(doc, limit, origin, targetLen) {
+        if (targetLen <= 0 || origin >= limit) return Math.min(limit, origin);
+        var low = origin, high = Math.min(limit, origin + targetLen);
+        var len = String(doc.Range(origin, high).Text || "").length;
+        var step = Math.max(4, targetLen);
+        while (len < targetLen && high < limit) {
+            low = high;
+            step = Math.min(limit - high, step * 2);
+            high += step;
+            len = String(doc.Range(origin, high).Text || "").length;
+        }
+        if (len < targetLen) return high;
+        while (low < high) {
+            var mid = low + Math.floor((high - low) / 2);
+            if (String(doc.Range(origin, mid).Text || "").length >= targetLen) high = mid;
+            else low = mid + 1;
+        }
+        return low;
+    }
+
+    function retreatByVisibleLen(doc, origin, targetLen) {
+        if (targetLen <= 0 || origin <= 0) return Math.max(0, origin);
+        var high = origin, low = Math.max(0, origin - targetLen);
+        var len = String(doc.Range(low, origin).Text || "").length;
+        var step = Math.max(4, targetLen);
+        while (len < targetLen && low > 0) {
+            high = low;
+            step = Math.min(low, step * 2);
+            low -= step;
+            len = String(doc.Range(low, origin).Text || "").length;
+        }
+        if (len < targetLen) return low;
+        while (low < high) {
+            var mid = low + Math.floor((high - low + 1) / 2);
+            if (String(doc.Range(mid, origin).Text || "").length >= targetLen) low = mid;
+            else high = mid - 1;
+        }
+        return low;
+    }
+
+    function alignWpsAnchorRange(doc, limit, candStart, expectedAnchor) {
+        var candEnd = advanceByVisibleLen(doc, limit, candStart, expectedAnchor.length);
+        var cand = doc.Range(candStart, candEnd);
+        if (String(cand.Text || "") === expectedAnchor) return cand;
+        for (var d = -2; d <= 4; d++) {
+            if (d === 0) continue;
+            var s = candStart + d;
+            if (s < 0 || s > limit) continue;
+            var e = advanceByVisibleLen(doc, limit, s, expectedAnchor.length);
+            cand = doc.Range(s, e);
+            if (String(cand.Text || "") === expectedAnchor) return cand;
+        }
+        return null;
+    }
+
     function collaborationAnchor(doc, note) {
-        var matches = [], best = -1, limit = doc.Content.End;
-        var search = note.anchor || note.before + note.after;
-        for (var cursor = doc.Content.Duplicate; search && cursor.Start < limit;) {
+        var candidates = [], limit = Math.max(1, Number(doc.Content.End) || 1);
+        var anchorText = String(note.anchor || "");
+        var probeInfo = extractCleanProbe(anchorText, false);
+        var useContext = !probeInfo.probe;
+        var beforeInfo = useContext ? extractCleanProbe(note.before || "", true) : { probe: "", offset: 0 };
+        var afterInfo = (useContext && !beforeInfo.probe) ? extractCleanProbe(note.after || "", false) : { probe: "", offset: 0 };
+        var searchProbe = probeInfo.probe || beforeInfo.probe || afterInfo.probe;
+
+        for (var cursor = doc.Content.Duplicate; searchProbe && cursor.Start < limit;) {
             var find = cursor.Find;
             find.ClearFormatting();
-            if (!find.Execute(search.replace(/\^/g, "^^").replace(/\r/g, "^p"),
+            if (!find.Execute(searchProbe.replace(/\^/g, "^^"),
                 true, false, false, false, false, true, 0, false)) break;
-            var next = cursor.End;
-            var scope = note.anchor ? cursor.Duplicate : doc.Range(cursor.Start + note.before.length, cursor.Start + note.before.length);
-            var before = String(doc.Range(Math.max(0, scope.Start - 32), scope.Start).Text || "");
-            var after = String(doc.Range(scope.End, Math.min(limit, scope.End + 32)).Text || "");
-            var score = Number(before.endsWith(note.before)) + Number(after.startsWith(note.after));
-            if (score >= best) {
-                if (score > best) matches = [];
-                matches.push(scope);
-                best = score;
+            var hitStart = cursor.Start, hitEnd = cursor.End;
+            var scope = null;
+            if (probeInfo.probe) {
+                var cStart = probeInfo.offset > 0 ? retreatByVisibleLen(doc, hitStart, probeInfo.offset) : hitStart;
+                scope = alignWpsAnchorRange(doc, limit, cStart, anchorText);
+            } else if (beforeInfo.probe) {
+                var trail = Math.max(0, (note.before || "").length - beforeInfo.offset - beforeInfo.probe.length);
+                var bPos = advanceByVisibleLen(doc, limit, hitEnd, trail);
+                scope = alignWpsAnchorRange(doc, limit, bPos, anchorText);
+            } else {
+                var lead = Math.max(0, afterInfo.offset);
+                var afterStart = retreatByVisibleLen(doc, hitStart, lead);
+                var aPos = retreatByVisibleLen(doc, afterStart, anchorText.length);
+                scope = alignWpsAnchorRange(doc, limit, aPos, anchorText);
             }
-            if (next <= scope.Start || next >= limit) break;
+            if (scope) {
+                var before = String(doc.Range(Math.max(0, scope.Start - 64), scope.Start).Text || "");
+                var after = String(doc.Range(scope.End, Math.min(limit, scope.End + 64)).Text || "");
+                var suf = commonSuffixLen(before, note.before || "");
+                var pre = commonPrefixLen(after, note.after || "");
+                var fullBefore = !note.before || suf >= Math.min(note.before.length, 24);
+                var fullAfter = !note.after || pre >= Math.min(note.after.length, 24);
+                if (anchorText.length > 0 || (fullBefore && fullAfter)) {
+                    var score = suf * 4 + pre * 4 + (fullBefore ? 64 : 0) + (fullAfter ? 64 : 0);
+                    var posDist = Math.abs((scope.Start / limit) - (typeof note.normPos === "number" ? note.normPos : 0));
+                    candidates.push({ scope: scope, score: score, posDist: posDist });
+                }
+            }
+            var next = Math.max(hitStart + 1, hitEnd);
+            if (next >= limit) break;
             cursor = doc.Range(next, limit);
         }
-        if (matches.length !== 1) throw new Error(WG.T("conflict.commentNotFound", note.author));
-        return matches[0];
+        if (candidates.length > 0) {
+            var bestScore = Math.max.apply(null, candidates.map(function (c) { return c.score; }));
+            var top = candidates.filter(function (c) { return c.score === bestScore; });
+            if (top.length === 1) return top[0].scope;
+            if (bestScore > 0 || anchorText.length >= 2) {
+                top.sort(function (a, b) { return a.posDist - b.posDist; });
+                if (top.length >= 2 && Math.abs(top[0].posDist - top[1].posDist) > 0.002) return top[0].scope;
+            }
+        }
+        throw new Error(WG.T("conflict.commentNotFound", note.author));
     }
 
     function restoreCollaborationComments(doc, current, incoming, earlierNotes) {
@@ -1111,57 +1239,97 @@
         return KIND_KEYS[type] ? WG.T("revision." + KIND_KEYS[type]) : WG.T("review.revision");
     }
 
+    WG.MAX_PANE_REVISIONS = 80;
+    var FAST_PAGE_ITEM_LIMIT = 24, FAST_PAGE_CHAR_LIMIT = 40000, FAST_PAGE_IMAGE_LIMIT = 12, FAST_PAGE_FIELD_LIMIT = 80;
+    var MAX_REVIEW_SNIPPET_CHARS = 240;
+
     function pageOf(range) {
         try { return range.Information(3); } catch (e) { return 0; }
     }
 
-    WG.reviewItems = function (doc, includeResolvedComments) {
+    function shouldQueryPages(doc, totalItems) {
+        if (totalItems <= 0 || totalItems > FAST_PAGE_ITEM_LIMIT) return false;
+        try {
+            if (doc.Content && doc.Content.End > FAST_PAGE_CHAR_LIMIT) return false;
+            if (doc.InlineShapes && doc.InlineShapes.Count > FAST_PAGE_IMAGE_LIMIT) return false;
+            if (doc.Fields && doc.Fields.Count > FAST_PAGE_FIELD_LIMIT) return false;
+        } catch (e) { return false; }
+        return true;
+    }
+
+    function isFormatRevisionType(type) {
+        return type === 3 || type === 4 || type === 8 || (type >= 10 && type <= 13);
+    }
+
+    function formatDisplaySnippet(text) {
+        var trimmed = String(text || "").trim();
+        if (!trimmed) return "";
+        return trimmed.length <= MAX_REVIEW_SNIPPET_CHARS ? trimmed : trimmed.slice(0, MAX_REVIEW_SNIPPET_CHARS) + "…";
+    }
+
+    WG.reviewItems = function (doc, includeResolvedComments, maxRevisions) {
         var items = [];
         var comments = doc.Comments;
-        for (var c = 1; c <= comments.Count; c++) {
+        var revisions = doc.Revisions;
+        var commentTotal = Number(comments.Count) || 0;
+        var revisionTotal = Number(revisions.Count) || 0;
+        var queryPages = shouldQueryPages(doc, commentTotal + revisionTotal);
+        for (var c = 1; c <= commentTotal; c++) {
             var comment = comments.Item(c);
             if (includeResolvedComments === false) {
                 try { if (comment.Done) continue; } catch (e) { /* older WPS hosts */ }
             }
             var text = "";
-            try { text = String(comment.Range.Text).trim(); } catch (e) { text = ""; }
+            try { text = formatDisplaySnippet(comment.Range.Text); } catch (e) { text = ""; }
             items.push({ comment: true, index: c, kind: WG.T("review.comment"), author: String(comment.Author || ""),
-                text: text, page: pageOf(comment.Scope), start: comment.Scope.Start });
+                text: text, page: queryPages ? pageOf(comment.Scope) : 0, start: comment.Scope.Start });
         }
-        var revisions = doc.Revisions;
-        for (var r = 1; r <= revisions.Count; r++) {
+        var limit = maxRevisions && maxRevisions > 0 ? Math.min(revisionTotal, maxRevisions) : revisionTotal;
+        for (var r = 1; r <= limit; r++) {
             var revision = revisions.Item(r);
+            var revType = revision.Type;
             var range = revision.Range;
             var body = String(range.Text || "");
             var format = "";
-            try { format = String(revision.FormatDescription || ""); } catch (e) { format = ""; }
-            var description = format ? format + "\n" + body : body;
-            items.push({ comment: false, index: r, type: revision.Type, kind: kindOf(revision.Type),
-                author: String(revision.Author || ""), text: description.trim() || WG.T("revision.structural"),
-                rangeText: body, page: pageOf(range), start: range.Start, end: range.End });
+            if (isFormatRevisionType(revType)) {
+                try { format = String(revision.FormatDescription || "").trim(); } catch (e) { format = ""; }
+            }
+            var previewText = formatDisplaySnippet(body);
+            var description = format ? (previewText ? format + "\n" + previewText : format) : previewText;
+            items.push({ comment: false, index: r, type: revType, kind: kindOf(revType),
+                author: String(revision.Author || ""), text: description || WG.T("revision.structural"),
+                rangeText: body, page: queryPages ? pageOf(range) : 0, start: range.Start, end: range.End });
         }
         items.sort(function (a, b) { return a.start - b.start; });
         return items;
     };
 
     WG.reviewSignature = function (doc) {
-        return doc.Comments.Count + ":" + doc.Revisions.Count + ":" + doc.Content.End;
+        return doc.Comments.Count + ":" + doc.Revisions.Count;
     };
 
     function findRevision(doc, item) {
         var revisions = doc.Revisions;
-        if (item.index >= 1 && item.index <= revisions.Count) {
+        var count = Number(revisions.Count) || 0;
+        if (item.index >= 1 && item.index <= count) {
             var candidate = revisions.Item(item.index);
             if (candidate.Type === item.type && String(candidate.Author || "") === item.author &&
                 candidate.Range.Start === item.start && candidate.Range.End === item.end && String(candidate.Range.Text || "") === item.rangeText)
                 return candidate;
         }
-        for (var i = 1; i <= revisions.Count; i++) {
+        var best = null, bestDistance = Infinity;
+        for (var i = 1; i <= count; i++) {
             var revision = revisions.Item(i);
             if (revision.Type === item.type && String(revision.Author || "") === item.author &&
-                revision.Range.Start === item.start && String(revision.Range.Text || "") === item.rangeText)
-                return revision;
+                String(revision.Range.Text || "") === item.rangeText) {
+                var distance = Math.abs(revision.Range.Start - item.start);
+                if (distance < bestDistance) {
+                    best = revision;
+                    bestDistance = distance;
+                }
+            }
         }
+        if (best) return best;
         throw new Error(WG.T("revision.stale"));
     }
 

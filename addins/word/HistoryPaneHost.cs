@@ -205,11 +205,11 @@ namespace WordGit
             });
             result.IsSaved = () => (bool)((dynamic)document).Saved;
             var pendingMerge = result.PendingMerge;
-            result.LoadReviewItems = () => WordDocuments.ReviewItems(document, !pendingMerge);
+            result.LoadReviewItems = () => WordDocuments.ReviewItems(document, !pendingMerge, maxRevisions: WordDocuments.MaxPaneRevisions);
             result.ReviewSignature = () => WordDocuments.ReviewSignature(document);
+            result.DocumentCommentCount = () => WordDocuments.DocumentCommentCount(document);
+            result.DocumentRevisionCount = () => WordDocuments.DocumentRevisionCount(document);
             result.CanResolveRevisions = !readOnly;
-            if (pendingMerge)
-                result.DocumentRevisionCount = () => WordDocuments.DocumentRevisionCount(document);
             return result;
         }
     }

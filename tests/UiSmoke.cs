@@ -1910,6 +1910,68 @@ namespace WordGit
                 if (finish.Text != "提交版本" || !finish.Enabled)
                     throw new InvalidOperationException("The normal commit button did not return after merge completion");
             }
+
+            // Large-document review fast paths:
+            // 1) Non-merge documents with >30 revisions defer full COM enumeration while collapsed;
+            // 2) Truncated 80-item batches show the true total count and truncation guidance;
+            // 3) Single-click Accept on a >20-item list updates in-memory without re-enumeratingLoadReviewItems.
+            var largeLoadCalls = 0;
+            var totalLargeRevisions = 240;
+            var totalLargeComments = 12;
+            var isLargeMerge = false;
+            var batch = new List<DocumentReviewItem>();
+            for (var c = 1; c <= totalLargeComments; c++)
+                batch.Add(DocumentReviewItem.ForComment(new DocumentComment { Index = c, Page = 0, Author = "导师", Text = "批注 " + c, ScopeStart = c * 10 }));
+            for (var r = 1; r <= WordDocuments.MaxPaneRevisions; r++)
+                batch.Add(new DocumentReviewItem { Index = r, StoryType = 1, StoryIndex = 0, Page = 0, RevisionType = 2, Author = "审阅人",
+                    Text = "长文档修订 " + r, RangeText = "长文档修订 " + r, ScopeStart = 500 + r * 20, ScopeEnd = 510 + r * 20 });
+
+            using (var host = new Form { ClientSize = new Size(420, 640), Opacity = 0 })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\复杂长文档.docx", HistoryPath = @"C:\test\复杂长文档.docx",
+                    View = PaneView(isLargeMerge ? "合入分支  main" : "当前分支  main", merging: isLargeMerge),
+                    Load = branch => CommitHistory.Empty,
+                    WorkingState = () => WorkingFor("clean", "与最新提交一致", "clean"),
+                    DocumentCommentCount = () => totalLargeComments,
+                    DocumentRevisionCount = () => totalLargeRevisions,
+                    ReviewSignature = () => totalLargeComments + ":" + totalLargeRevisions,
+                    CanResolveRevisions = true,
+                    LoadReviewItems = () => { largeLoadCalls++; return batch.ToList(); },
+                    ResolveReviewItem = (item, accept) =>
+                    {
+                        batch.Remove(item);
+                        totalLargeRevisions--;
+                        return true;
+                    }
+                }, (path, action, first, second) => { });
+                host.Show();
+                pane.Reload();
+                var titleLabel = Named<Label>(pane, "reviewTitle");
+                var statusLabel = Named<Label>(pane, "reviewStatus");
+                var acceptBtn = Named<Button>(pane, "acceptRevision");
+                var list = Named<ListBox>(pane, "reviewList");
+                if (largeLoadCalls != 0 || pane.IsReviewExpanded || titleLabel.Text != "批注 12 · 修订 240")
+                    throw new InvalidOperationException("Non-merge large document did not defer heavy review enumeration while collapsed");
+
+                // Switch to a pending merge draft: auto-expands, loads capped 80 revisions, and shows truncation notice.
+                isLargeMerge = true;
+                pane.Reload();
+                if (largeLoadCalls != 1 || !pane.IsReviewExpanded || titleLabel.Text != "剩余修订 240 条 · 批注 12" ||
+                    !statusLabel.Text.Contains("80") || Named<Button>(pane, "commit").Enabled)
+                    throw new InvalidOperationException("Large merge draft did not show true total count or truncation notice");
+
+                // Select the first revision (after 12 comments) and click Accept: must NOT call LoadReviewItems again!
+                var firstRevIdx = Enumerable.Range(0, list.Items.Count).First(i => ((string)list.Items[i]).Contains("长文档修订 1"));
+                list.SelectedIndex = firstRevIdx;
+                acceptBtn.PerformClick();
+                if (largeLoadCalls != 1 || titleLabel.Text != "剩余修订 239 条 · 批注 12")
+                    throw new InvalidOperationException("Single-click Accept on a large revision list triggered a full COM rescan");
+                Console.WriteLine("PASS: large-document review deferred loading, truncation notice, and O(1) single-item resolution.");
+            }
         }
 
         private sealed class RibbonTestControl : IRibbonControl

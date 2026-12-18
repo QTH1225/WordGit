@@ -12,9 +12,9 @@ use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
-const MAX_DOCUMENT_XML_BYTES: usize = 32 * 1024 * 1024;
-const MAX_AUX_XML_BYTES: usize = 8 * 1024 * 1024;
-const MAX_FLAT_OPC_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_DOCUMENT_XML_BYTES: usize = 64 * 1024 * 1024;
+const MAX_AUX_XML_BYTES: usize = 16 * 1024 * 1024;
+const MAX_FLAT_OPC_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_DIFF_TEXT_CHARS: usize = 4800;
 const MAX_PARAGRAPH_SNIPPET_CHARS: usize = 240;
 const MAX_UI_DIFF_BLOCKS: usize = 240;
@@ -405,9 +405,9 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
             comments_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>");
         } else if lower == "word/commentsextended.xml" {
             comments_extended_xml = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>");
-        } else if lower.starts_with("word/media/") {
+        } else if lower.starts_with("word/media/") && !lower.ends_with('/') {
             let payload = inner_tag_slice(part_body, "<pkg:binaryData>", "</pkg:binaryData>").unwrap_or("");
-            media.insert(lower, fnv1a_hash(payload.as_bytes()));
+            media.insert(lower, base64_media_fingerprint(payload));
         }
     }
 
@@ -428,16 +428,94 @@ fn inner_tag_slice<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str
     Some(&text[start..end])
 }
 
-fn fnv1a_hash(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
+const fn build_crc32_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if (crc & 1) != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+}
+
+const CRC32_TABLE: [u32; 256] = build_crc32_table();
+
+#[inline]
+fn crc32_byte(crc: u32, byte: u8) -> u32 {
+    (crc >> 8) ^ CRC32_TABLE[((crc as u8) ^ byte) as usize]
+}
+
+#[inline]
+fn base64_sextet(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// Computes the exact same `((crc32 as u64) << 32) ^ uncompressed_size` media fingerprint as
+/// [`extract_from_zip`] by streaming `<pkg:binaryData>` Base64 without allocating decoded buffers.
+fn base64_media_fingerprint(payload: &str) -> u64 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    let mut decoded_len: u64 = 0;
+    let mut group = [0u8; 4];
+    let mut group_len = 0usize;
+    let mut pad = 0usize;
+
+    for &b in payload.as_bytes() {
         if b.is_ascii_whitespace() {
             continue;
         }
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        if b == b'=' {
+            group[group_len] = 0;
+            group_len += 1;
+            pad += 1;
+        } else if let Some(val) = base64_sextet(b) {
+            if pad > 0 {
+                break;
+            }
+            group[group_len] = val;
+            group_len += 1;
+        } else {
+            continue;
+        }
+
+        if group_len == 4 {
+            crc = crc32_byte(crc, (group[0] << 2) | (group[1] >> 4));
+            decoded_len += 1;
+            if pad < 2 {
+                crc = crc32_byte(crc, (group[1] << 4) | (group[2] >> 2));
+                decoded_len += 1;
+            }
+            if pad == 0 {
+                crc = crc32_byte(crc, (group[2] << 6) | group[3]);
+                decoded_len += 1;
+            }
+            group_len = 0;
+            if pad > 0 {
+                break;
+            }
+        }
     }
-    hash
+    if group_len >= 2 && pad == 0 {
+        crc = crc32_byte(crc, (group[0] << 2) | (group[1] >> 4));
+        decoded_len += 1;
+        if group_len == 3 {
+            crc = crc32_byte(crc, (group[1] << 4) | (group[2] >> 2));
+            decoded_len += 1;
+        }
+    }
+    (((!crc) as u64) << 32) ^ decoded_len
 }
 
 // ---- Lightweight OOXML parser ----------------------------------------------------------------
@@ -2197,5 +2275,84 @@ mod tests {
         assert!(summary.blocks[0].spans.iter().any(|s| s.op == "ins" && s.text == "22"));
         assert_eq!(summary.blocks[1].kind, "modified");
         assert!(summary.blocks[1].spans.iter().any(|s| s.op == "ins" && s.text == "22"));
+    }
+
+    fn encode_base64_wrapped(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        let mut col = 0usize;
+        let mut push_ch = |ch: char| {
+            if col == 76 {
+                out.push_str("\r\n");
+                col = 0;
+            }
+            out.push(ch);
+            col += 1;
+        };
+        for chunk in bytes.chunks(3) {
+            let b0 = chunk[0];
+            let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+            push_ch(ALPHABET[(b0 >> 2) as usize] as char);
+            push_ch(ALPHABET[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+            push_ch(if chunk.len() > 1 { ALPHABET[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize] as char } else { '=' });
+            push_ch(if chunk.len() > 2 { ALPHABET[(b2 & 0x3F) as usize] as char } else { '=' });
+        }
+        out
+    }
+
+    #[test]
+    fn flat_opc_media_fingerprints_match_zip_entries_without_false_replacements() {
+        let img1: Vec<u8> = (0..1025u32).map(|i| ((i.wrapping_mul(73) ^ 0x5A) & 0xFF) as u8).collect();
+        let img2: Vec<u8> = (0..514u32).map(|i| ((i.wrapping_mul(19) + 7) & 0xFF) as u8).collect();
+        let img2_edited: Vec<u8> = (0..514u32).map(|i| ((i.wrapping_mul(31) + 3) & 0xFF) as u8).collect();
+
+        let base_zip = build_docx(
+            r#"<w:document><w:body><w:p><w:r><w:t>原段落</w:t></w:r></w:p></w:body></w:document>"#,
+            None,
+            None,
+            &[("word/media/image1.png", &img1), ("word/media/image2.png", &img2)],
+        );
+        let unchanged_media_opc = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+  <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
+    <pkg:xmlData><w:document><w:body><w:p><w:r><w:t>修改后的段落</w:t></w:r></w:p></w:body></w:document></pkg:xmlData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/media/image1.png" pkg:contentType="image/png">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+  <pkg:part pkg:name="/word/media/image2.png" pkg:contentType="image/png">
+    <pkg:binaryData>{}</pkg:binaryData>
+  </pkg:part>
+</pkg:package>"#,
+            encode_base64_wrapped(&img1),
+            encode_base64_wrapped(&img2),
+        );
+
+        let zip_doc = extract_from_bytes(&base_zip).unwrap();
+        let opc_doc = extract_from_bytes(unchanged_media_opc.as_bytes()).unwrap();
+        assert_eq!(zip_doc.media, opc_doc.media);
+        let summary = summarize(Some(&zip_doc), &opc_doc, false);
+        assert_eq!(summary.modified_paragraphs, 1);
+        assert_eq!(summary.media_modified, 0);
+        assert_eq!(summary.media_added, 0);
+        assert_eq!(summary.media_removed, 0);
+
+        let replaced_media_opc = format!(
+            r#"<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
+  <pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:document><w:body><w:p><w:r><w:t>修改后的段落</w:t></w:r></w:p></w:body></w:document></pkg:xmlData></pkg:part>
+  <pkg:part pkg:name="/word/media/image1.png"><pkg:binaryData>{}</pkg:binaryData></pkg:part>
+  <pkg:part pkg:name="/word/media/image2.png"><pkg:binaryData>{}</pkg:binaryData></pkg:part>
+</pkg:package>"#,
+            encode_base64_wrapped(&img1),
+            encode_base64_wrapped(&img2_edited),
+        );
+        let summary_replaced = summarize(
+            Some(&zip_doc),
+            &extract_from_bytes(replaced_media_opc.as_bytes()).unwrap(),
+            false,
+        );
+        assert_eq!(summary_replaced.media_modified, 1);
     }
 }
