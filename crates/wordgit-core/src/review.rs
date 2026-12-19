@@ -163,7 +163,7 @@ pub fn replace_working_copy(
             if fsutil::checksum(path)?.as_deref() != Some(replacement_hash) {
                 return Err(Error::invalid(t!("review.modifiedElsewhere", backup = backup.display())));
             }
-            std::fs::rename(&backup, path)?;
+            fsutil::replace_file(&backup, path)?;
             fsutil::sync_parent(path);
             replaced = false;
             return Err(error);

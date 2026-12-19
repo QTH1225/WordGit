@@ -84,6 +84,7 @@ namespace WordGit
                 VerifySavedWorkingCopy();
                 VerifyRevisionActions(args[0]);
                 VerifyAsyncHistoryPane(args[0], graph);
+                VerifyBindingConflictCard();
                 VerifyPaneReuse(graph);
                 VerifyPaneDocking();
                 VerifyFlexiblePanesAndTopTabs(args[0]);
@@ -552,6 +553,69 @@ namespace WordGit
                 if (diffDialog.VisibleBlockCount != 5)
                     throw new InvalidOperationException("Resetting kind filter did not restore all diff blocks");
             }
+            // Verify pure jump helpers (whitespace normalization, offset mapping, exact first inline edit)
+            // and clickable DiffSummaryDialog card activation + footer status feedback.
+            string newText, firstIns;
+            int changeStart, changeLen;
+            var sampleMod = new DiffBlock
+            {
+                Kind = "modified",
+                Section = "（二）学术活动",
+                Spans = new[]
+                {
+                    new DiffSpan { Op = "eq", Text = "（3）2026年11月年会（CHIN" },
+                    new DiffSpan { Op = "ins", Text = "222" },
+                    new DiffSpan { Op = "eq", Text = "A ROCK）委员" },
+                    new DiffSpan { Op = "ins", Text = "222" },
+                    new DiffSpan { Op = "eq", Text = "陈祖煜。" }
+                }
+            };
+            DiffNavigation.BuildNewParagraphTarget(sampleMod, out newText, out changeStart, out changeLen, out firstIns);
+            if (newText != "（3）2026年11月年会（CHIN222A ROCK）委员222陈祖煜。" ||
+                firstIns != "222" || newText.Substring(changeStart, changeLen) != "222" || changeStart != 18)
+                throw new InvalidOperationException("DiffNavigation did not resolve exact first inserted span");
+            int rawStart, rawLen;
+            var rawDocPara = "  \t（3）2026年11月年会（CHIN222A ROCK）委员222陈祖煜。\r\a";
+            if (!DiffNavigation.MapNormalizedOffsetToRaw(rawDocPara, changeStart, changeLen, out rawStart, out rawLen) ||
+                rawDocPara.Substring(rawStart, rawLen) != "222" ||
+                rawDocPara.Substring(rawStart - 4, 4) != "CHIN")
+                throw new InvalidOperationException("MapNormalizedOffsetToRaw failed on tabs/table-end paragraph");
+            int wsStart, wsLen;
+            var rawSpaced = "A\u00A0\u00A0\t B  222 C\r\a";
+            if (!DiffNavigation.MapNormalizedOffsetToRaw(rawSpaced, 4, 3, out wsStart, out wsLen) ||
+                rawSpaced.Substring(wsStart, wsLen) != "222")
+                throw new InvalidOperationException("MapNormalizedOffsetToRaw failed on collapsed NBSP/tab/spaces");
+            int probeOffset;
+            var probe = DiffNavigation.ExtractCleanProbe(newText, changeStart, changeLen, false, out probeOffset);
+            if (probe.Length == 0 || probe.IndexOf("CHIN222A", StringComparison.Ordinal) < 0)
+                throw new InvalidOperationException("ExtractCleanProbe did not focus around the edited span: " + probe);
+
+            DiffBlock jumpedBlock = null;
+            var jumpedNumber = -1;
+            using (var jumpDialog = new DiffSummaryDialog(summary, (b, n) =>
+            {
+                jumpedBlock = b;
+                jumpedNumber = n;
+                return DiffJumpResult.Success(UiText.Format(UiText.SummaryJumped, n));
+            }))
+            {
+                jumpDialog.Show();
+                Application.DoEvents();
+                var footer = Named<Label>(jumpDialog, "summaryMatchCount");
+                if (!footer.Text.Contains(UiText.SummaryJumpHint))
+                    throw new InvalidOperationException("Jumpable diff summary footer missing click hint: " + footer.Text);
+                var view = Named<DiffBlocksView>(jumpDialog, "summaryBlocks");
+                if (!view.ActivateBlockAtIndex(0) || jumpedBlock != summary.Blocks[0] || jumpedNumber != 1)
+                    throw new InvalidOperationException("Activating first diff card did not invoke jump callback with #1");
+                if (footer.Text != UiText.Format(UiText.SummaryJumped, 1))
+                    throw new InvalidOperationException("Jump feedback was not displayed in footer: " + footer.Text);
+                var kindBox = Named<ComboBox>(jumpDialog, "summaryKindFilter");
+                kindBox.SelectedIndex = 2; // 仅新增 (block #4 in original summary)
+                Application.DoEvents();
+                if (!view.ActivateBlockAtIndex(0) || jumpedBlock.Kind != "added" || jumpedNumber != 4)
+                    throw new InvalidOperationException("Filtered diff card jump did not preserve stable index #4: " + jumpedNumber);
+                Console.WriteLine("PASS: diff summary click-to-jump navigation, offset mapping, and feedback verified.");
+            }
         }
 
         private static void VerifyDataDirectoryDialog(string output)
@@ -900,6 +964,52 @@ namespace WordGit
                 System.Threading.Thread.Sleep(1);
             }
             if (!complete()) throw new InvalidOperationException("Asynchronous pane check timed out at line " + line);
+        }
+
+        private static void VerifyBindingConflictCard()
+        {
+            const string docPath = @"C:\temp\陈祖煜-李光伟.docx";
+            string openedPath = null;
+            HistoryAction? openedAction = null;
+            using (var host = new Form { ClientSize = new Size(420, 720), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(pane);
+                host.Show();
+                pane.PrepareForShow(docPath);
+                var conflict = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
+                conflict.SetException(new ServiceException("此路径可能已换成另一份文档。", "invalid", false, "binding_conflict", null));
+                pane.BindAsync(() => conflict.Task, (path, action, first, second) =>
+                {
+                    openedPath = path;
+                    openedAction = action;
+                });
+                var pending = pane.ReloadAsync();
+                PumpUntil(() => pending.IsCompleted);
+                var card = Named<Panel>(pane, "bindingConflictCard");
+                var empty = Named<Panel>(pane, "emptyOnboardingCard");
+                var manage = Named<Button>(pane, "openHistoryManager");
+                var docLabel = Named<Label>(pane, "paneDocument");
+                var workingLabel = Named<Label>(pane, "paneWorkingState");
+                if (!card.Visible || empty.Visible || !manage.Enabled)
+                    throw new InvalidOperationException("Binding conflict card or action button did not appear");
+                if (docLabel.Text != "陈祖煜-李光伟.docx")
+                    throw new InvalidOperationException("Binding conflict pane cleared the document name: " + docLabel.Text);
+                if (workingLabel.Text != UiText.PaneConflictTitle)
+                    throw new InvalidOperationException("Binding conflict working line mismatch: " + workingLabel.Text);
+                manage.PerformClick();
+                if (openedPath != docPath || openedAction != HistoryAction.ManageHistory)
+                    throw new InvalidOperationException("History manager shortcut did not trigger ManageHistory for the document");
+
+                var otherError = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
+                otherError.SetException(new ServiceException("磁盘 I/O 错误", "io", false, "io", null));
+                pane.BindAsync(() => otherError.Task, (path, action, first, second) => { });
+                var pending2 = pane.ReloadAsync();
+                PumpUntil(() => pending2.IsCompleted);
+                if (card.Visible)
+                    throw new InvalidOperationException("Non-conflict error must not display the binding conflict card");
+            }
+            Console.WriteLine("PASS: binding conflict card guidance and History Manager shortcut verified.");
         }
 
         private static void VerifyAsyncHistoryPane(string output, CommitHistory items)
@@ -1910,6 +2020,68 @@ namespace WordGit
                 if (finish.Text != "提交版本" || !finish.Enabled)
                     throw new InvalidOperationException("The normal commit button did not return after merge completion");
             }
+
+            // Large-document review fast paths:
+            // 1) Non-merge documents with >30 revisions defer full COM enumeration while collapsed;
+            // 2) Truncated 80-item batches show the true total count and truncation guidance;
+            // 3) Single-click Accept on a >20-item list updates in-memory without re-enumeratingLoadReviewItems.
+            var largeLoadCalls = 0;
+            var totalLargeRevisions = 240;
+            var totalLargeComments = 12;
+            var isLargeMerge = false;
+            var batch = new List<DocumentReviewItem>();
+            for (var c = 1; c <= totalLargeComments; c++)
+                batch.Add(DocumentReviewItem.ForComment(new DocumentComment { Index = c, Page = 0, Author = "导师", Text = "批注 " + c, ScopeStart = c * 10 }));
+            for (var r = 1; r <= WordDocuments.MaxPaneRevisions; r++)
+                batch.Add(new DocumentReviewItem { Index = r, StoryType = 1, StoryIndex = 0, Page = 0, RevisionType = 2, Author = "审阅人",
+                    Text = "长文档修订 " + r, RangeText = "长文档修订 " + r, ScopeStart = 500 + r * 20, ScopeEnd = 510 + r * 20 });
+
+            using (var host = new Form { ClientSize = new Size(420, 640), Opacity = 0 })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\复杂长文档.docx", HistoryPath = @"C:\test\复杂长文档.docx",
+                    View = PaneView(isLargeMerge ? "合入分支  main" : "当前分支  main", merging: isLargeMerge),
+                    Load = branch => CommitHistory.Empty,
+                    WorkingState = () => WorkingFor("clean", "与最新提交一致", "clean"),
+                    DocumentCommentCount = () => totalLargeComments,
+                    DocumentRevisionCount = () => totalLargeRevisions,
+                    ReviewSignature = () => totalLargeComments + ":" + totalLargeRevisions,
+                    CanResolveRevisions = true,
+                    LoadReviewItems = () => { largeLoadCalls++; return batch.ToList(); },
+                    ResolveReviewItem = (item, accept) =>
+                    {
+                        batch.Remove(item);
+                        totalLargeRevisions--;
+                        return true;
+                    }
+                }, (path, action, first, second) => { });
+                host.Show();
+                pane.Reload();
+                var titleLabel = Named<Label>(pane, "reviewTitle");
+                var statusLabel = Named<Label>(pane, "reviewStatus");
+                var acceptBtn = Named<Button>(pane, "acceptRevision");
+                var list = Named<ListBox>(pane, "reviewList");
+                if (largeLoadCalls != 0 || pane.IsReviewExpanded || titleLabel.Text != "批注 12 · 修订 240")
+                    throw new InvalidOperationException("Non-merge large document did not defer heavy review enumeration while collapsed");
+
+                // Switch to a pending merge draft: auto-expands, loads capped 80 revisions, and shows truncation notice.
+                isLargeMerge = true;
+                pane.Reload();
+                if (largeLoadCalls != 1 || !pane.IsReviewExpanded || titleLabel.Text != "剩余修订 240 条 · 批注 12" ||
+                    !statusLabel.Text.Contains("80") || Named<Button>(pane, "commit").Enabled)
+                    throw new InvalidOperationException("Large merge draft did not show true total count or truncation notice");
+
+                // Select the first revision (after 12 comments) and click Accept: must NOT call LoadReviewItems again!
+                var firstRevIdx = Enumerable.Range(0, list.Items.Count).First(i => ((string)list.Items[i]).Contains("长文档修订 1"));
+                list.SelectedIndex = firstRevIdx;
+                acceptBtn.PerformClick();
+                if (largeLoadCalls != 1 || titleLabel.Text != "剩余修订 239 条 · 批注 12")
+                    throw new InvalidOperationException("Single-click Accept on a large revision list triggered a full COM rescan");
+                Console.WriteLine("PASS: large-document review deferred loading, truncation notice, and O(1) single-item resolution.");
+            }
         }
 
         private sealed class RibbonTestControl : IRibbonControl
@@ -2516,6 +2688,27 @@ namespace WordGit
                     throw new InvalidOperationException("locateActive should re-enable when switching to a saved local document");
                 locateButton.PerformClick();
                 PumpUntil(() => subFolderNode.IsExpanded && tree.SelectedNode == subFolderNode.Nodes[0]);
+                if (!String.Equals(pane.CurrentLocateFlashPath, activeFile, StringComparison.OrdinalIgnoreCase) ||
+                    pane.CurrentLocateFlashAlpha() < 0.85)
+                    throw new InvalidOperationException("locateActive did not trigger a bright fading highlight on the revealed document");
+                var prevOverride = PaneTheme.Override;
+                PaneTheme.Override = PaneTheme.Dark;
+                try
+                {
+                    pane.RefreshTheme();
+                    Render(host, Path.Combine(output, "workspace-locate-flash-dark.png"));
+                }
+                finally
+                {
+                    PaneTheme.Override = prevOverride;
+                    pane.RefreshTheme();
+                }
+                var preservedNode = subFolderNode.Nodes[0];
+                pane.ReloadTreeInPlace();
+                System.Threading.Thread.Sleep(80);
+                Application.DoEvents();
+                if (!ReferenceEquals(subFolderNode.Nodes[0], preservedNode))
+                    throw new InvalidOperationException("Silent ReloadTreeInPlace wiped an unchanged TreeNode instead of preserving it");
                 activeFile = @"C:\稿件\毕业设计\论文.docx";
                 pane.RefreshExternal();
                 // Right-click menus on subfolder, file, and root folder offer complete file operations while guarding root against deletion.

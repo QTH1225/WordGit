@@ -21,8 +21,8 @@ namespace WordGit
         internal void MergeBranch(object document, string path, string historyPath, string source)
         {
             CheckMergeTarget(path);
-            context.RunInBackground(historyPath, UiText.ActionMergeBranch, token => GenerateBranchMerge(document, path,
-                source, null), false, initialStatus: UiText.MergeGenerating);
+            context.RunInBackground(historyPath, UiText.ActionMergeBranch, (token, report) => GenerateBranchMerge(document, path,
+                source, null, report), false, initialStatus: UiText.MergeGenerating);
         }
 
         internal void MergeVersions(string path, string historyPath, string basis, string other)
@@ -45,32 +45,37 @@ namespace WordGit
                 throw new InvalidOperationException(UiText.MergeCommitFirst);
         }
 
-        internal async Task<string> GenerateBranchMerge(object document, string path, string source, string submitted)
+        internal async Task<string> GenerateBranchMerge(object document, string path, string source, string submitted,
+            Action<string> reportProgress = null)
         {
             if (!(bool)((dynamic)document).Saved)
                 throw new InvalidOperationException(UiText.MergeCommitFirst);
             CheckMergeTarget(path);
+            if (reportProgress != null) reportProgress(UiText.MergeStepContext);
             var client = Kernel;
             var plan = await Task.Run(() => client.MergeContext(path, source, submitted));
             if (plan.UpToDate) return plan.Message ?? UiText.MergeUpToDate;
             if (plan.Draft == null) throw new InvalidOperationException(UiText.MergeDraftFailed);
             if (!plan.BasisIsTarget && plan.SubmittedBase == null && plan.Review != null &&
                 (plan.Review.SourceBranch ?? "").StartsWith("refs/remotes/", StringComparison.Ordinal))
-                return await GenerateCollaborationReview(plan, document, path);
-            await OpenBackgroundReview(plan.Draft, worker => worker.BuildBranchMergeFile(plan, plan.Draft), plan.Review);
+                return await GenerateCollaborationReview(plan, document, path, reportProgress);
+            await OpenBackgroundReview(plan.Draft, worker => worker.BuildBranchMergeFile(plan, plan.Draft, reportProgress), plan.Review);
             return plan.Notice ?? UiText.MergeDraftOpened;
         }
 
-        private async Task<string> GenerateCollaborationReview(MergePlan plan, object document, string path)
+        private async Task<string> GenerateCollaborationReview(MergePlan plan, object document, string path,
+            Action<string> reportProgress = null)
         {
             var staging = Path.Combine(Path.GetDirectoryName(plan.Draft), "协作修订暂存.docx");
             try
             {
+                if (reportProgress != null) reportProgress(UiText.MergeStepCollabAnalyze);
                 CollaborationReview review = null;
                 var executable = Path.Combine((string)context.App.Path, "WINWORD.EXE");
                 await QuietWord.Run(executable, worker => review = worker.PrepareCollaboration(plan, staging));
                 var selected = review.Choose(Word.Owner);
                 if (selected == null) return null;
+                if (reportProgress != null) reportProgress(UiText.MergeStepCollabApply);
                 await OpenBackgroundReview(plan.Draft, worker => worker.CompleteCollaboration(review, selected, plan.Draft),
                     plan.Review, () => {
                         if (!(bool)((dynamic)document).Saved)
@@ -165,7 +170,7 @@ namespace WordGit
             }
             UiThread.EnsureContext();
             var client = Kernel;
-            context.RunInBackground(path, options.CreateMergeDraft ? UiText.ImportMergeTitle : UiText.ImportSaveTitle, async token =>
+            context.RunInBackground(path, options.CreateMergeDraft ? UiText.ImportMergeTitle : UiText.ImportSaveTitle, async (token, report) =>
             {
                 var expected = tip;
                 if (message != null)
@@ -179,7 +184,7 @@ namespace WordGit
                 if (!options.CreateMergeDraft) return UiText.Format(UiText.ImportSavedOnly, saved);
                 try
                 {
-                    return saved + " " + await GenerateBranchMerge(document, path, imported.Source, basis.Id);
+                    return saved + " " + await GenerateBranchMerge(document, path, imported.Source, basis.Id, report);
                 }
                 catch (Exception error)
                 {
@@ -193,7 +198,7 @@ namespace WordGit
 
         internal static void CheckReviewComplete(object document)
         {
-            if (WordDocuments.DocumentRevisionCount(document) > 0 || WordDocuments.ReviewItems(document).Any(item => !item.IsComment))
+            if (WordDocuments.HasDocumentRevisions(document))
                 throw new InvalidOperationException(UiText.MergeUnresolved);
         }
 

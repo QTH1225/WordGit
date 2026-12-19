@@ -785,6 +785,27 @@ namespace WordGit
         public string Kind;
         public string Section;
         public DiffSpan[] Spans;
+        public double? Position;
+        public string Anchor;
+        public string CommentAuthor;
+        public string CommentText;
+    }
+
+    internal sealed class DiffJumpResult
+    {
+        internal bool Ok;
+        internal bool IsWarning;
+        internal string Message;
+
+        internal static DiffJumpResult Success(string message, bool isWarning = false)
+        {
+            return new DiffJumpResult { Ok = true, IsWarning = isWarning, Message = message };
+        }
+
+        internal static DiffJumpResult Failure(string message)
+        {
+            return new DiffJumpResult { Ok = false, IsWarning = true, Message = message };
+        }
     }
 
     internal sealed class DiffSummary
@@ -825,11 +846,22 @@ namespace WordGit
                         Text = Json.String(spanObj, "text") ?? ""
                     };
                 }
+                double? position = null;
+                object rawPos;
+                if (blockObj.TryGetValue("position", out rawPos) && rawPos != null)
+                {
+                    try { position = Convert.ToDouble(rawPos, System.Globalization.CultureInfo.InvariantCulture); }
+                    catch { position = null; }
+                }
                 blocks[i] = new DiffBlock
                 {
                     Kind = Json.String(blockObj, "kind") ?? "note",
                     Section = Json.String(blockObj, "section"),
-                    Spans = spans
+                    Spans = spans,
+                    Position = position,
+                    Anchor = Json.String(blockObj, "anchor"),
+                    CommentAuthor = Json.String(blockObj, "commentAuthor"),
+                    CommentText = Json.String(blockObj, "commentText")
                 };
             }
             return new DiffSummary

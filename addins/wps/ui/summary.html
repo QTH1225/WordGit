@@ -43,11 +43,23 @@
             text: data.text || "",
             blocks: data.blocks || [],
             omittedBlocks: data.omittedBlocks || 0,
-            onStatus: function (statusText) {
-                $("matchCount").textContent = statusText;
+            onJump: data.documentPath ? function (block, index) {
+                return WordGit.jumpToDiffBlock(data.documentPath, block, index);
+            } : null,
+            onStatus: function (statusText, filtered, isWarning) {
+                var el = $("matchCount");
+                el.textContent = statusText;
+                el.className = isWarning ? "error" : "muted";
                 $("copy").textContent = WordGit.T("summary.copy");
             }
         });
+        var summaryClosed = false;
+        function closeSummary() {
+            if (summaryClosed) return;
+            summaryClosed = true;
+            WordGit.finishDialog(null);
+        }
+        window.addEventListener("pagehide", function () { if (!summaryClosed) { summaryClosed = true; WordGit.finishDialog(null); } });
         $("copy").onclick = async function () {
             var text = viewer.getCopyText();
             try {
@@ -66,7 +78,7 @@
                 $("subtitle").textContent = WordGit.T("summary.copyFailed", WordGit.modKey);
             }
         };
-        $("close").onclick = function () { WordGit.finishDialog(null); };
+        $("close").onclick = closeSummary;
         document.addEventListener("keydown", function (e) {
             if ((e.ctrlKey || e.metaKey) && (e.key === "f" || e.key === "F")) {
                 e.preventDefault();
@@ -75,7 +87,7 @@
             }
             if (e.key === "Escape") {
                 if (viewer.clearFilterIfActive()) { e.preventDefault(); return; }
-                WordGit.finishDialog(null);
+                closeSummary();
             }
         });
         viewer.focusSearch();

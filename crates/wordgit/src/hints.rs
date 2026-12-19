@@ -82,6 +82,7 @@ const RULES: &[(&str, &[&str])] = &[
     ),
     ("cloud_document", &["云文档", "://", "OneDrive", "SharePoint"]),
     ("busy", &["另一处 WordGit 正在处理", "正在迁移 WordGit 历史", "WordGit 正在处理文档"]),
+    ("binding_conflict", &["此路径可能已换成另一份文档"]),
     ("stale", &["请刷新", "已变化", "历史已更新", "分支已更新", "操作已过期", "请重新拉取"]),
 ];
 
@@ -286,6 +287,7 @@ mod tests {
         assert_eq!(classify(&Error::Io(std::io::Error::from_raw_os_error(32))).code, "file_locked");
         assert_eq!(classify(&Error::invalid("无法启动 git，请确认已安装 Git。")).code, "git_missing");
         assert_eq!(classify(&Error::invalid("另一处 WordGit 正在处理这个文档或其所在项目，请稍后重试。")).code, "busy");
+        assert_eq!(classify(&Error::invalid(i18n::text("binding.conflict"))), Classified { code: "binding_conflict", hint: None });
         assert_eq!(classify(&Error::invalid("分支或版本历史已变化。请刷新后再操作。")).code, "stale");
         assert_eq!(classify(&Error::invalid("WordGit 需要可直接读取的本地 .docx。云文档请先另存一份到本地文件夹。")).code, "cloud_document");
         assert_eq!(classify(&Error::invalid("请选择两个版本。")), Classified { code: "invalid", hint: None });
@@ -299,6 +301,7 @@ mod tests {
             ("timeout", &["git.timeout", "mingit.netTimeout"]),
             ("network", &["mingit.netResolve", "mingit.netCertificate", "mingit.netProxyScript"]),
             ("busy", &["history.busy", "service.migrating", "service.busyBeforeMigrate"]),
+            ("binding_conflict", &["binding.conflict"]),
             (
                 "stale",
                 &[

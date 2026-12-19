@@ -496,4 +496,55 @@ mod tests {
         assert!(commit(&ctx, &doc).is_err());
         fsutil::remove_dir_force(&root).unwrap();
     }
+
+    #[test]
+    fn legacy_uncommitted_office_edits_auto_bind_while_replacement_still_blocks() {
+        fn office_chunked(body: &str, root: &str, padding_seed: u8) -> Vec<u8> {
+            let mut zip = docx::ZipWriter::new(Vec::new());
+            // Large media payload pushes ZIP central directory and trailing XML parts across multiple CDC chunks.
+            let media: Vec<u8> = (0..(96 * 1024)).map(|i| ((i as u8).wrapping_mul(31)).wrapping_add(padding_seed)).collect();
+            for (name, bytes) in [
+                ("[Content_Types].xml", b"<Types/>".as_slice()),
+                ("_rels/.rels", b"<Relationships/>".as_slice()),
+                ("word/media/image1.bin", media.as_slice()),
+                ("word/document.xml", body.as_bytes()),
+                ("docProps/core.xml", b"<cp:coreProperties><dcterms:created>2026-12-11T09:01:00Z</dcterms:created></cp:coreProperties>".as_slice()),
+            ] {
+                let mut entry = zip.start_entry(name).unwrap();
+                zip.write_entry(&mut entry, bytes).unwrap();
+                zip.end_entry(entry).unwrap();
+            }
+            let settings = format!("<w:settings><w:rsidRoot w:val=\"{root}\"/></w:settings>");
+            let mut entry = zip.start_entry("word/settings.xml").unwrap();
+            zip.write_entry(&mut entry, settings.as_bytes()).unwrap();
+            zip.end_entry(entry).unwrap();
+            zip.finish().unwrap()
+        }
+
+        let (root, ctx) = test_context("legacy-office-upgrade");
+        // Case 1: Pre-upgrade legacy repo (no wordgit-document.json) with normal uncommitted edits on the SAME document.
+        let doc = root.join("paper.docx");
+        fs::write(&doc, office_chunked("draft v1", "004E6833", 7)).unwrap();
+        let legacy = ctx.standalone(&doc).unwrap();
+        let initial = legacy.commit_file(&doc, "initial", "Tester", None, None, None, None).unwrap().unwrap();
+        assert!(identity::load(&legacy).unwrap().is_none());
+        // Edit & save locally without committing (changes file size & SHA-256, keeps Office creation identity).
+        fs::write(&doc, office_chunked("draft v1 with unsaved-to-git edits", "004E6833", 7)).unwrap();
+        assert!(!identity::conflict(&legacy, &doc).unwrap());
+        let status = ctx.status(&serde_json::from_value(json!({"document": doc})).unwrap()).unwrap();
+        assert_eq!(status["head"].as_str(), Some(initial.as_str()));
+        assert!(identity::load(&legacy).unwrap().is_some(), "successful status must persist wordgit-document.json");
+
+        // Case 2: Pre-upgrade legacy repo replaced by a genuinely different Office document at the same path.
+        let replaced = root.join("replaced.docx");
+        fs::write(&replaced, office_chunked("original doc", "004E6833", 11)).unwrap();
+        let legacy2 = ctx.standalone(&replaced).unwrap();
+        legacy2.commit_file(&replaced, "old", "Tester", None, None, None, None).unwrap();
+        assert!(identity::load(&legacy2).unwrap().is_none());
+        fs::write(&replaced, office_chunked("brand new doc", "9999ABCD", 11)).unwrap();
+        assert!(identity::conflict(&legacy2, &replaced).unwrap());
+        let err = ctx.status(&serde_json::from_value(json!({"document": replaced})).unwrap()).unwrap_err();
+        assert_eq!(crate::hints::classify(&err).code, "binding_conflict");
+        fsutil::remove_dir_force(&root).unwrap();
+    }
 }

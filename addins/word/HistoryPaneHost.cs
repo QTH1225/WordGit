@@ -154,6 +154,13 @@ namespace WordGit
                     EnsureOriginal(document, path);
                     if (versions.DeleteTag(path, other)) context.RefreshPane(path);
                     return;
+                case HistoryAction.ManageHistory:
+                    using (var dialog = new HistoryManagerDialog(path))
+                    {
+                        dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
+                        if (dialog.Changed) context.RefreshPane(path);
+                    }
+                    return;
                 default:
                     using (AddInContext.Busy()) versions.PreviewVersion(path, revision);
                     return;
@@ -205,11 +212,11 @@ namespace WordGit
             });
             result.IsSaved = () => (bool)((dynamic)document).Saved;
             var pendingMerge = result.PendingMerge;
-            result.LoadReviewItems = () => WordDocuments.ReviewItems(document, !pendingMerge);
+            result.LoadReviewItems = () => WordDocuments.ReviewItems(document, !pendingMerge, maxRevisions: WordDocuments.MaxPaneRevisions);
             result.ReviewSignature = () => WordDocuments.ReviewSignature(document);
+            result.DocumentCommentCount = () => WordDocuments.DocumentCommentCount(document);
+            result.DocumentRevisionCount = () => WordDocuments.DocumentRevisionCount(document);
             result.CanResolveRevisions = !readOnly;
-            if (pendingMerge)
-                result.DocumentRevisionCount = () => WordDocuments.DocumentRevisionCount(document);
             return result;
         }
     }

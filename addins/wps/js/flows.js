@@ -190,13 +190,14 @@
             }
             var view = summary.view || {};
             await WG.dialog("summary", view.title, 690, 510, {
+                documentPath: ctx.path,
                 title: view.heading,
                 subtitle: view.subtitle,
                 glance: view.glance,
                 text: view.text,
                 blocks: summary.blocks || [],
                 omittedBlocks: summary.omittedBlocks || 0
-            });
+            }, false);
             return null;
         });
     };
@@ -841,7 +842,7 @@
 
     // 「设置」: language, theme, commit signature, reminder, AI summary, storage & cache cleanup,
     // updates & diagnostics, and about/reset, all kept by the kernel and shared with Word.
-    WG.settings = function (tab) {
+    WG.settings = function (tab, options) {
         return WG.run(WG.T("settings.label"), async function () {
             var settings;
             try {
@@ -856,7 +857,8 @@
             try { activeDocument = WG.localPath(WG.activeDocument(), false); } catch (e) { activeDocument = null; }
             var result = await WG.dialog("settings", WG.T("settings.title"), 780, 540, {
                 settings: settings, info: info, error: error, git: git, userName: WG.userName(),
-                activeDocument: activeDocument, tab: tab || "general"
+                activeDocument: activeDocument, tab: tab || "general",
+                openBindings: !!(options && options.openBindings)
             });
             // Side panes, dialogs and Ribbon button captions switch immediately via GetLabel + Invalidate().
             if (result && result.effectiveLanguage) {

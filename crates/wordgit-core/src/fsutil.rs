@@ -131,24 +131,57 @@ pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Atomically moves `source` over `target` (which may or may not exist).
+/// Atomically moves `source` over `target` (which may or may not exist), retrying briefly on
+/// Windows when the editor or OS filter driver is still releasing a recently closed file handle.
 pub fn replace_file(source: &Path, target: &Path) -> std::io::Result<()> {
     // std::fs::rename replaces existing targets atomically on both Unix and Windows
     // (MoveFileExW with MOVEFILE_REPLACE_EXISTING).
-    fs::rename(source, target)
+    retry_transient_lock(target, || fs::rename(source, target))
 }
 
 /// Replaces `target` with `source` and keeps the previous `target` as `backup`, like .NET's
 /// `File.Replace`. `target` is never missing: it is hard-linked (or copied) to the backup first.
 pub fn replace_with_backup(source: &Path, target: &Path, backup: &Path) -> std::io::Result<()> {
     let _ = fs::remove_file(backup);
-    if fs::hard_link(target, backup).is_err() {
-        fs::copy(target, backup)?;
+    if retry_transient_lock(target, || fs::hard_link(target, backup)).is_err() {
+        retry_transient_lock(target, || fs::copy(target, backup))?;
         File::open(backup)?.sync_all()?;
     }
-    fs::rename(source, target)?;
+    retry_transient_lock(target, || fs::rename(source, target))?;
     sync_parent(target);
     Ok(())
+}
+
+fn retry_transient_lock<T, F>(target: &Path, mut operation: F) -> std::io::Result<T>
+where
+    F: FnMut() -> std::io::Result<T>,
+{
+    const DELAYS_MS: [u64; 10] = [15, 25, 40, 65, 100, 150, 200, 250, 300, 350];
+    let mut attempt = 0usize;
+    loop {
+        match operation() {
+            Ok(value) => return Ok(value),
+            Err(err) if attempt < DELAYS_MS.len() && is_transient_replace_lock(&err, target) => {
+                std::thread::sleep(std::time::Duration::from_millis(DELAYS_MS[attempt]));
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn is_transient_replace_lock(err: &std::io::Error, target: &Path) -> bool {
+    if !matches!(err.raw_os_error(), Some(5) | Some(32) | Some(33)) {
+        return false;
+    }
+    // Fail immediately when the file genuinely carries the read-only attribute rather than a transient handle lock.
+    !fs::metadata(target).map(|m| m.permissions().readonly()).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn is_transient_replace_lock(_err: &std::io::Error, _target: &Path) -> bool {
+    false
 }
 
 /// Flushes a directory entry change (rename, create) on Unix; a no-op on Windows.
@@ -298,6 +331,33 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(fs::read(&backup).unwrap(), b"old");
         assert!(!source.exists());
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replace_with_backup_waits_for_transient_windows_handle_release() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = std::env::temp_dir().join(format!("wg-replace-retry-{}", crate::random_hex(4)));
+        fs::create_dir_all(&folder).unwrap();
+        let target = folder.join("large.docx");
+        let source = folder.join("new.tmp");
+        let backup = folder.join("large.bak");
+        fs::write(&target, b"old-large-docx").unwrap();
+        fs::write(&source, b"new-large-docx").unwrap();
+
+        // Hold target without FILE_SHARE_DELETE (share_mode = FILE_SHARE_READ = 1) for 70 ms,
+        // reproducing Word/Defender releasing a large file mapping right after Document.Close().
+        let held = OpenOptions::new().read(true).share_mode(1).open(&target).unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(70));
+            drop(held);
+        });
+
+        replace_with_backup(&source, &target, &backup).unwrap();
+        releaser.join().unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-large-docx");
+        assert_eq!(fs::read(&backup).unwrap(), b"old-large-docx");
         let _ = fs::remove_dir_all(&folder);
     }
 

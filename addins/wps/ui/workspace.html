@@ -54,7 +54,16 @@ section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #2563c2; }
 .ctx-sep { height: 1px; background: #e6ebf2; margin: 3px 4px; }
 .row { width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 4px; border: 0; background: transparent; text-align: left; color: inherit; cursor: pointer; }
 .row:hover, .row:focus-visible { background: #eaf1ff; }
+@keyframes locateFadeLight {
+  0%, 22% { background: #94c2ff; box-shadow: inset 3px 0 #2563c2; }
+  100% { background: #e1edfe; box-shadow: inset 2px 0 #2563c2; }
+}
+@keyframes locateFadeDark {
+  0%, 22% { background: #2e76e0; box-shadow: inset 3px 0 #94c2ff; color: #fff; }
+  100% { background: #2c415e; box-shadow: inset 2px 0 #64a2f8; }
+}
 .row.located { background: #e1edfe; box-shadow: inset 2px 0 #2563c2; }
+.row.located.flash { animation: locateFadeLight 2s ease-out forwards; }
 .row.parent-row { color: #5f6f82; }
 .row.untracked .name { color: #738091; }
 .row.changed .name { color: #b05c00; }
@@ -122,6 +131,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     :root:not([data-theme="light"]) #project-status.warn, :root:not([data-theme="light"]) .row.changed .name, :root:not([data-theme="light"]) .git-badge.changed { color: #f0b04c; }
     :root:not([data-theme="light"]) .row:hover, :root:not([data-theme="light"]) .row:focus-visible, :root:not([data-theme="light"]) .folder-caret:hover, :root:not([data-theme="light"]) .folder-caret:focus-visible, :root:not([data-theme="light"]) .tab-clear:hover, :root:not([data-theme="light"]) .tab-close:hover { background: #2c415e; color: #ececec; }
     :root:not([data-theme="light"]) .row.located { background: #2c415e; box-shadow: inset 2px 0 #64a2f8; }
+    :root:not([data-theme="light"]) .row.located.flash { animation: locateFadeDark 2s ease-out forwards; }
     :root:not([data-theme="light"]) .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
     :root:not([data-theme="light"]) .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
     :root:not([data-theme="light"]) .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
@@ -161,6 +171,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 :root[data-theme="dark"] #project-status.warn, :root[data-theme="dark"] .row.changed .name, :root[data-theme="dark"] .git-badge.changed { color: #f0b04c; }
 :root[data-theme="dark"] .row:hover, :root[data-theme="dark"] .row:focus-visible, :root[data-theme="dark"] .folder-caret:hover, :root[data-theme="dark"] .folder-caret:focus-visible, :root[data-theme="dark"] .tab-clear:hover, :root[data-theme="dark"] .tab-close:hover { background: #2c415e; color: #ececec; }
 :root[data-theme="dark"] .row.located { background: #2c415e; box-shadow: inset 2px 0 #64a2f8; }
+:root[data-theme="dark"] .row.located.flash { animation: locateFadeDark 2s ease-out forwards; }
 :root[data-theme="dark"] .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
 :root[data-theme="dark"] .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
 :root[data-theme="dark"] .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
@@ -1346,8 +1357,10 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             }
             if (matchedRow) {
                 var prev = at("tree").querySelectorAll(".row.located");
-                for (var p = 0; p < prev.length; p++) prev[p].classList.remove("located");
+                for (var p = 0; p < prev.length; p++) prev[p].classList.remove("located", "flash");
                 matchedRow.classList.add("located");
+                void matchedRow.offsetWidth;
+                matchedRow.classList.add("flash");
                 if (matchedRow.scrollIntoView) matchedRow.scrollIntoView({ block: "nearest" });
                 try { matchedRow.focus({ preventScroll: true }); } catch (e) { matchedRow.focus(); }
                 if (isRoot && !destination._boundRootMenu) {

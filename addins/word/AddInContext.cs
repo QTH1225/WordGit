@@ -112,6 +112,12 @@ namespace WordGit
         internal void RunInBackground(string historyPath, string title, Func<CancellationToken, Task<string>> operation,
             bool cancellable, Action finished = null, string initialStatus = null)
         {
+            RunInBackground(historyPath, title, (token, report) => operation(token), cancellable, finished, initialStatus);
+        }
+
+        internal void RunInBackground(string historyPath, string title, Func<CancellationToken, Action<string>, Task<string>> operation,
+            bool cancellable, Action finished = null, string initialStatus = null)
+        {
             var key = Key(historyPath);
             Operations.Begin(key, title);
             Action done = () =>
@@ -121,8 +127,7 @@ namespace WordGit
             };
             try
             {
-                if (cancellable) Dialogs.ShowBackgroundOperation(Word.Owner, title, operation, done, initialStatus);
-                else Dialogs.ShowBackgroundOperation(Word.Owner, title, () => operation(CancellationToken.None), done, initialStatus);
+                Dialogs.ShowBackgroundOperation(Word.Owner, title, operation, cancellable, done, initialStatus);
             }
             catch
             {
@@ -172,30 +177,46 @@ namespace WordGit
             catch (UnauthorizedAccessException) { }
         }
 
-        internal static string TryCaptureUnsavedSnapshot(object document)
+        internal static string TryReadUnsavedOpenXml(object document)
         {
             if (document == null) return null;
             try
             {
                 if (!(bool)((dynamic)document).Saved)
-                {
-                    var folder = Directory.CreateDirectory(
-                        Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
-                    return WordDocuments.CaptureComparisonSource(document, folder);
-                }
+                    return (string)((dynamic)document).WordOpenXML;
+            }
+            catch (Exception error)
+            {
+                AppPaths.LogError("read diff snapshot: " + error.Message);
+            }
+            return null;
+        }
+
+        internal static string TryCaptureUnsavedSnapshot(object document)
+        {
+            var xml = TryReadUnsavedOpenXml(document);
+            if (String.IsNullOrEmpty(xml)) return null;
+            try
+            {
+                var folder = Directory.CreateDirectory(
+                    Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
+                var snapshotPath = Path.Combine(folder, "当前稿.xml");
+                WordDocuments.WriteOpenXmlStream(xml, snapshotPath);
+                return snapshotPath;
             }
             catch (Exception error)
             {
                 AppPaths.LogError("capture diff snapshot: " + error.Message);
+                return null;
             }
-            return null;
         }
 
         // The commit message dialog, with the kernel's change summary behind its glance bar and suggestion button.
         // accept names the confirm button (the kernel's commitDialog.ok); null keeps "提交".
         internal string AskCommitMessage(object document, string path, string title, string initial, string accept = null)
         {
-            var snapshot = TryCaptureUnsavedSnapshot(document);
+            var unsavedXml = TryReadUnsavedOpenXml(document);
+            string snapshot = null;
             var docName = Path.GetFileName(path);
             var client = Kernel;
             var gate = new object();
@@ -205,7 +226,21 @@ namespace WordGit
                 lock (gate)
                 {
                     if (pendingSummary == null || pendingSummary.IsFaulted || pendingSummary.IsCanceled)
-                        pendingSummary = Task.Run(() => client.DiffSummary(path, null, snapshot), token);
+                    {
+                        pendingSummary = Task.Run(() =>
+                        {
+                            if (snapshot == null && !String.IsNullOrEmpty(unsavedXml))
+                            {
+                                var folder = Directory.CreateDirectory(
+                                    Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
+                                var staged = Path.Combine(folder, "当前稿.xml");
+                                WordDocuments.WriteOpenXmlStream(unsavedXml, staged);
+                                snapshot = staged;
+                                unsavedXml = null;
+                            }
+                            return client.DiffSummary(path, null, snapshot);
+                        }, token);
+                    }
                     return pendingSummary;
                 }
             };
@@ -215,10 +250,12 @@ namespace WordGit
                 {
                     var summary = await loadSummary(token);
                     return await CommitAssistant.GenerateAsync(summary, docName, token);
-                }, accept, null, null, null, loadSummary);
+                }, accept, null, null, null, loadSummary,
+                    (block, index) => DiffNavigation.JumpToDiffBlock(Word, App, path, block, index));
             }
             finally
             {
+                unsavedXml = null;
                 if (snapshot != null) DiscardReviewOutput(snapshot);
             }
         }

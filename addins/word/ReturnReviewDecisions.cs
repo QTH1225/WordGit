@@ -72,7 +72,7 @@ namespace WordGit
         {
             var previous = earlier.SelectMany(AtBaseline).ToList();
             if (previous.Count == 0) return;
-            var incoming = AtBaseline(WordDocuments.ReviewItems(proposal, includeRevisionDates: true));
+            var incoming = AtBaseline(WordDocuments.ReviewItems(proposal, includeRevisionDates: true, includePageNumbers: false, includeComments: false));
             // Adjacent records can be part of one replacement; retain the group if any record changed.
             var repeated = new HashSet<Span>(incoming.Where(span =>
                 (span.Item.RevisionType == 1 || span.Item.RevisionType == 2 ||
@@ -84,7 +84,7 @@ namespace WordGit
         internal static bool PrepareConflictProposal(WordDocuments word, object current, IEnumerable<DocumentReviewItem> incoming,
             bool separateAdjacentInsertions)
         {
-            var ours = AtBaseline(WordDocuments.ReviewItems(current));
+            var ours = AtBaseline(WordDocuments.ReviewItems(current, includePageNumbers: false, includeComments: false));
             var proposal = AtBaseline(incoming);
             var separate = KeepSeparate(ours.Concat(proposal).ToList(), new HashSet<Span>(ours), separateAdjacentInsertions);
             var conflicts = ours.Except(separate).ToArray();
@@ -96,7 +96,7 @@ namespace WordGit
         internal static void KeepCurrentChanges(WordDocuments word, object merged, string currentAuthor,
             List<DocumentReviewItem> continuedProposal, string currentBody)
         {
-            var changes = AtBaseline(WordDocuments.ReviewItems(merged));
+            var changes = AtBaseline(WordDocuments.ReviewItems(merged, includePageNumbers: false, includeComments: false));
             var retained = new HashSet<Span>(changes.Where(span => span.Item.Author == currentAuthor));
             Apply(word, merged, KeepSeparate(changes, retained, continuedProposal != null), true);
 
@@ -107,7 +107,7 @@ namespace WordGit
             // user name. Preserve explicit paragraph insertions from the actual return.
             if (continuedProposal.Any(IsParagraphMark)) return;
             var end = (int)((dynamic)merged).Content.End;
-            var extra = WordDocuments.ReviewItems(merged).Where(item => IsParagraphMark(item) &&
+            var extra = WordDocuments.ReviewItems(merged, includePageNumbers: false, includeComments: false).Where(item => IsParagraphMark(item) &&
                 item.StoryType == 1 && item.ScopeEnd >= end - 1 && item.Author != currentAuthor &&
                 !continuedProposal.Any(proposal => !proposal.IsComment && proposal.Author == item.Author)).ToArray();
             if (extra.Length == 1) word.ResolveReviewItem(merged, extra[0], false);
@@ -120,7 +120,7 @@ namespace WordGit
                 !string.IsNullOrWhiteSpace(item.RangeText) && item.RangeText.EndsWith("\r", System.StringComparison.Ordinal)).ToArray();
             if (proposedInsertions.Length == 0) return;
 
-            var changes = AtBaseline(WordDocuments.ReviewItems(merged));
+            var changes = AtBaseline(WordDocuments.ReviewItems(merged, includePageNumbers: false, includeComments: false));
             var boundaryCandidates = changes.Where(span => IsParagraphMark(span.Item) && span.Item.StoryType == 1 &&
                 span.Item.Author != currentAuthor && !proposal.Any(item => !item.IsComment && item.Author == span.Item.Author))
                 .OrderBy(span => span.Item.ScopeStart).ToArray();
@@ -140,7 +140,7 @@ namespace WordGit
                 if (original.Length <= 1 || original != combined) continue;
 
                 word.ResolveReviewItem(merged, mark.Item, true);
-                changes = AtBaseline(WordDocuments.ReviewItems(merged));
+                changes = AtBaseline(WordDocuments.ReviewItems(merged, includePageNumbers: false, includeComments: false));
             }
         }
 
@@ -173,12 +173,15 @@ namespace WordGit
             var unresolved = new List<DocumentComment>();
             var resolved = current.Where(comment => comment.Resolved).ToArray();
             if (resolved.Length == 0) return unresolved;
-            var comments = WordDocuments.Comments(merged, true);
+            var comments = WordDocuments.Comments(merged, true, false);
             foreach (var candidate in comments.Where(comment => !comment.Resolved))
             {
-                if (resolved.Count(old => SameComment(old, candidate)) == 1 &&
-                    comments.Count(other => SameComment(other, candidate)) == 1 &&
-                    !TryResolveComment(merged, candidate.Index))
+                var exactMatches = resolved.Count(old => SameComment(old, candidate)) == 1 &&
+                    comments.Count(other => SameComment(other, candidate)) == 1;
+                var textMatches = !exactMatches &&
+                    resolved.Count(old => SameCommentAuthorAndText(old, candidate)) == 1 &&
+                    comments.Count(other => SameCommentAuthorAndText(other, candidate)) == 1;
+                if ((exactMatches || textMatches) && !TryResolveComment(merged, candidate.Index))
                     unresolved.Add(candidate);
             }
             return unresolved;
@@ -199,10 +202,23 @@ namespace WordGit
             finally { WordDocuments.Release(comment); WordDocuments.Release(comments); }
         }
 
+        private static bool SameCommentAuthorAndText(DocumentComment left, DocumentComment right)
+        {
+            return left.Author == right.Author &&
+                NormalizeCommentText(left.Text) == NormalizeCommentText(right.Text) &&
+                (left.ScopeText == null || right.ScopeText == null || left.ScopeText == right.ScopeText);
+        }
+
         private static bool SameComment(DocumentComment left, DocumentComment right)
         {
-            return left.Author == right.Author && left.Text == right.Text && left.ScopeText == right.ScopeText &&
-                left.Date == right.Date;
+            return SameCommentAuthorAndText(left, right) &&
+                (left.Date == right.Date ||
+                 System.Math.Abs((left.Date.ToUniversalTime() - right.Date.ToUniversalTime()).TotalMinutes) < 2.0);
+        }
+
+        private static string NormalizeCommentText(string text)
+        {
+            return (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace('\v', '\n').Trim();
         }
     }
 }

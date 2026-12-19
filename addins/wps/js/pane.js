@@ -11,10 +11,11 @@ window.onerror = function (message, source, line) {
     var allHistory = [], allGraph = [], graphEmptyFallback = "";
     var documentViews = new Map();
     var loading = false, reloadQueued = false, graphGeneration = 0, graphLoading = false;
-    var resolving = false, reviewReady = false, remaining = 0, reviewSignature = "", reviewTicks = 0;
+    var resolving = false, reviewReady = false, reviewDeferred = false, totalComments = 0, remaining = 0, reviewSignature = "", reviewTicks = 0;
+    var AUTO_EXPAND_REVISION_LIMIT = 30, FAST_RESOLVE_THRESHOLD = 20;
     var reviewUserExpanded = null, reviewExpanded = false;
     var historyOrder = "review-first", historySplit = 42, suppressReviewToggle = false;
-    var observedSave = null, lastChange = "", graphError = "";
+    var observedSave = null, lastChange = "", graphError = "", graphErrorCode = "";
 
     function currentDocument() {
         try {
@@ -80,20 +81,24 @@ window.onerror = function (message, source, line) {
         $("reviewChevron").textContent = reviewExpanded ? "▾" : "▸";
         $("reviewExpandHint").hidden = reviewExpanded;
         $("filter").hidden = !reviewExpanded;
-        var emphasize = reviewExpanded || items.length > 0 || remaining > 0 || pendingMerge();
+        var emphasize = reviewExpanded || items.length > 0 || totalComments > 0 || remaining > 0 || pendingMerge();
         $("reviewToggleBar").classList.toggle("emphasized", emphasize);
     }
 
     function updateReviewExpansion() {
-        var hasItems = items.length > 0 || remaining > 0;
+        var hasItems = items.length > 0 || totalComments > 0 || remaining > 0;
         var hasFeedback = !!$("reviewStatus").textContent;
-        var shouldExpand = reviewUserExpanded !== null ? reviewUserExpanded : (pendingMerge() || hasItems || hasFeedback);
+        var autoExpand = pendingMerge() || hasFeedback || (hasItems && remaining <= AUTO_EXPAND_REVISION_LIMIT);
+        var shouldExpand = reviewUserExpanded !== null ? reviewUserExpanded : autoExpand;
         setReviewExpanded(shouldExpand);
     }
 
     function toggleReviewExpanded() {
         reviewUserExpanded = !reviewExpanded;
         setReviewExpanded(reviewUserExpanded);
+        if (reviewExpanded && reviewDeferred) {
+            loadItems(currentDocument());
+        }
     }
 
     $("reviewToggleBar").onclick = function (event) {
@@ -163,9 +168,12 @@ window.onerror = function (message, source, line) {
         var list = $("items"), shown = visibleItems();
         var position = list.scrollTop;
         var revisions = items.filter(function (entry) { return !entry.comment; }).length;
-        var comments = items.length - revisions;
+        var comments = Math.max(items.length - revisions, totalComments);
         $("reviewTitle").textContent = !reviewReady && view.doc ? WG.T("pane.reviewRetry") :
-            pendingMerge() ? WG.T("pane.reviewMerging", remaining, comments) : WG.T("pane.reviewCounts", comments, revisions);
+            pendingMerge() ? WG.T("pane.reviewMerging", remaining, comments) : WG.T("pane.reviewCounts", comments, remaining);
+        if (!reviewDeferred && remaining > revisions && revisions > 0 && !$("reviewStatus").textContent) {
+            $("reviewStatus").textContent = WG.T("pane.reviewTruncated", revisions);
+        }
         list.setAttribute("aria-busy", view.doc && !reviewReady ? "true" : "false");
         if (!shown.length) {
             var none = { all: "pane.noItems", comment: "pane.noComments", revision: "pane.noRevisions" }[$("filter").value] || "pane.noItems";
@@ -189,13 +197,44 @@ window.onerror = function (message, source, line) {
 
     function loadItems(view) {
         try {
+            if (!view.doc) {
+                items = [];
+                selectedItem = null;
+                totalComments = 0;
+                remaining = 0;
+                reviewDeferred = false;
+                reviewSignature = "";
+                reviewReady = false;
+                renderItems(view);
+                return;
+            }
+            var merging = pendingMerge();
+            var fastComments = Number(view.doc.Comments.Count) || 0;
+            var fastRevisions = Number(view.doc.Revisions.Count) || 0;
+            var defer = !merging &&
+                ((fastComments === 0 && fastRevisions === 0) ||
+                 reviewUserExpanded === false ||
+                 (reviewUserExpanded === null && fastRevisions > AUTO_EXPAND_REVISION_LIMIT && !$("reviewStatus").textContent));
+            if (defer) {
+                items = [];
+                selectedItem = null;
+                totalComments = fastComments;
+                remaining = fastRevisions;
+                reviewDeferred = fastComments > 0 || fastRevisions > 0;
+                reviewSignature = WG.reviewSignature(view.doc);
+                reviewReady = true;
+                renderItems(view);
+                return;
+            }
             var old = selectedItem ? itemKey(selectedItem) : null;
-            items = view.doc ? WG.reviewItems(view.doc, !pendingMerge()) : [];
+            items = WG.reviewItems(view.doc, !merging, WG.MAX_PANE_REVISIONS);
             selectedItem = old == null ? null : items.find(function (item) { return itemKey(item) === old; }) || null;
             var count = items.filter(function (item) { return !item.comment; }).length;
-            remaining = pendingMerge() ? Math.max(count, Number(view.doc.Revisions.Count)) : count;
-            reviewSignature = view.doc ? WG.reviewSignature(view.doc) : "";
-            reviewReady = !!view.doc;
+            totalComments = Math.max(items.length - count, fastComments);
+            remaining = Math.max(count, fastRevisions);
+            reviewDeferred = false;
+            reviewSignature = WG.reviewSignature(view.doc);
+            reviewReady = true;
         } catch (error) { reviewReady = false; }
         renderItems(view);
     }
@@ -217,16 +256,42 @@ window.onerror = function (message, source, line) {
         renderItems(currentDocument());
     };
 
+    function tryFastRemoveResolved(doc, current, accept, prevRemaining, listedCount) {
+        if (listedCount <= FAST_RESOLVE_THRESHOLD || current.type === 14 || current.type === 15) return false;
+        var afterTotal = Number(doc.Revisions.Count) || 0;
+        if (afterTotal !== prevRemaining - 1) return false;
+        if (listedCount <= 1 && afterTotal > 0) return false;
+        var idx = items.indexOf(current);
+        if (idx >= 0) items.splice(idx, 1);
+        var charDelta = ((accept && current.type === 2) || (!accept && current.type === 1))
+            ? Math.max(0, current.end - current.start)
+            : 0;
+        items.forEach(function (entry) {
+            if (entry.comment) return;
+            if (entry.index > current.index) entry.index--;
+            if (charDelta > 0 && entry.start >= current.end) {
+                entry.start = Math.max(0, entry.start - charDelta);
+                entry.end = Math.max(entry.start, entry.end - charDelta);
+            }
+        });
+        remaining = afterTotal;
+        try { reviewSignature = WG.reviewSignature(doc); } catch (e) { /* ignore */ }
+        return true;
+    }
+
     function resolve(accept) {
         var view = currentDocument(), current = selectedItem;
         if (!reviewReady || resolving || !current || current.comment || view.readOnly || view.key !== currentKey) return;
         var before = items.filter(function (item) { return !item.comment; });
         var ordinal = before.indexOf(current);
+        var prevRemaining = remaining;
         resolving = true;
         updateButtons(view);
         try {
             WG.resolveItem(view.doc, current, accept);
-            loadItems(view);
+            if (!tryFastRemoveResolved(view.doc, current, accept, prevRemaining, before.length)) {
+                loadItems(view);
+            }
             if (!reviewReady) {
                 $("reviewStatus").textContent = WG.T("pane.handled");
                 return;
@@ -252,6 +317,15 @@ window.onerror = function (message, source, line) {
 
     $("accept").onclick = function () { resolve(true); };
     $("reject").onclick = function () { resolve(false); };
+
+    function conflictCardHtml() {
+        if (graphErrorCode !== "binding_conflict") return "";
+        return '<div class="pane-empty-card">' +
+            '<div class="empty-title state-error">' + WG.escape(WG.T("pane.conflictTitle")) + "</div>" +
+            '<div class="empty-step">' + WG.escape(WG.T("pane.conflictHint")) + "</div>" +
+            '<button id="openHistoryManager" type="button" class="pane-primary">' + WG.escape(WG.T("pane.conflictAction")) + "</button>" +
+            "</div>";
+    }
 
     function emptyOnboardingHtml(view) {
         if (!status || status.session || pendingMerge() || graphLoading || graphError || view.readOnly) return "";
@@ -288,7 +362,8 @@ window.onerror = function (message, source, line) {
         visibleHistory = history;
         var scroll = keep.length ? $("graph").scrollTop : 0;
         var emptyText = filtered ? WG.T("pane.noMatches") : graphEmptyFallback;
-        var emptyHtml = !filtered && !graphEmptyFallback ? emptyOnboardingHtml(view) : "";
+        var conflictHtml = conflictCardHtml();
+        var emptyHtml = conflictHtml || (!filtered && !graphEmptyFallback ? emptyOnboardingHtml(view) : "");
         graphView = WG.renderGraph($("graph"), history, rows, status && status.head, {
             pane: true, multi: true, selection: keep, selectFirst: true, empty: emptyText, emptyHtml: emptyHtml,
             onSelect: function (ids) { updateButtons(currentDocument(), ids); },
@@ -298,6 +373,8 @@ window.onerror = function (message, source, line) {
         });
         var cta = $("emptyFirstCommit");
         if (cta) cta.onclick = function () { run(WG.commit, true); };
+        var manage = $("openHistoryManager");
+        if (manage) manage.onclick = function () { run(function () { return WG.settings("storage", { openBindings: true }); }, true); };
         $("graph").scrollTop = scroll;
         updateButtons(view);
     }
@@ -324,6 +401,7 @@ window.onerror = function (message, source, line) {
         else if (view.error) { text = view.error; tone = "error"; }
         else if (status && status.workingView && (status.session || !loading)) line = status.workingView[view.saved ? "saved" : "unsaved"];
         else if (loading) text = WG.T("pane.checking");
+        else if (graphErrorCode === "binding_conflict") { text = WG.T("pane.conflictTitle"); tone = "error"; }
         else { text = WG.T("pane.statusFailed"); tone = "error"; }
         if (line) tone = line.tone;
         var inspectable = !!(view.doc && !view.error && status && !status.session && !pendingMerge() && tone === "dirty");
@@ -362,6 +440,7 @@ window.onerror = function (message, source, line) {
     async function fetchGraph(view, keep) {
         var filter = $("branchFilter").value, generation = ++graphGeneration;
         graphError = "";
+        graphErrorCode = "";
         graphLoading = !!filter;
         updateButtons(view, keep);
         try {
@@ -371,6 +450,7 @@ window.onerror = function (message, source, line) {
         } catch (error) {
             if (generation === graphGeneration) {
                 graphError = WG.errorText(error);
+                graphErrorCode = (error && error.code) || "";
                 renderGraph([], [], [], WG.T("pane.loadFailed"));
             }
         } finally {
@@ -392,8 +472,12 @@ window.onerror = function (message, source, line) {
         items = [];
         selectedItem = null;
         graphError = "";
+        graphErrorCode = "";
         graphLoading = false;
         reviewReady = false;
+        reviewDeferred = false;
+        totalComments = 0;
+        remaining = 0;
         reviewTicks = 0;
         reviewUserExpanded = null;
         $("reviewStatus").textContent = "";
@@ -412,6 +496,8 @@ window.onerror = function (message, source, line) {
         var remembered = view.key !== currentKey && documentViews.get(view.key);
         switchDocument(view);
         var keep = remembered ? remembered.ids : (graphView ? graphView.selected() : []);
+        graphError = "";
+        graphErrorCode = "";
         showStatus(view);
         updateButtons(view);
         try {
@@ -430,6 +516,7 @@ window.onerror = function (message, source, line) {
             status = null;
             showBranches();
             graphError = WG.errorText(error);
+            graphErrorCode = (error && error.code) || "";
             renderGraph([], [], [], WG.T("pane.loadFailed"));
             loadItems(view);
         } finally {
@@ -743,7 +830,7 @@ window.onerror = function (message, source, line) {
         if (reviewTicks % 4 === 0 || !reviewReady) {
             var signature;
             try { signature = WG.reviewSignature(view.doc); } catch (error) { signature = null; }
-            if (signature !== reviewSignature || !reviewReady || reviewTicks >= 24) {
+            if (signature !== reviewSignature || !reviewReady) {
                 loadItems(view);
                 reviewTicks = 0;
             }

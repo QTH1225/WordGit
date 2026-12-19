@@ -13,6 +13,7 @@ namespace WordGit
         private readonly AddInContext context;
         private readonly MergeCoordinator merges;
         private int lastAppliedLanguage = -1;
+        private DiffSummaryDialog openSummaryDialog;
 
         internal VersionWorkflow(AddInContext context, MergeCoordinator merges)
         {
@@ -190,12 +191,22 @@ namespace WordGit
             {
                 if (snapshot != null) AddInContext.DiscardReviewOutput(snapshot);
             }
-            using (var dialog = new DiffSummaryDialog(summary))
+            if (openSummaryDialog != null && !openSummaryDialog.IsDisposed)
             {
-                var owner = DialogPlacement.Prepare(dialog, Word.Owner);
-                using (UiThread.EnterModalScope())
-                    dialog.ShowDialog(owner);
+                try { openSummaryDialog.Close(); } catch { }
+                openSummaryDialog.Dispose();
+                openSummaryDialog = null;
             }
+            var dialog = new DiffSummaryDialog(summary, (block, index) =>
+                DiffNavigation.JumpToDiffBlock(Word, context.App, path, block, index));
+            openSummaryDialog = dialog;
+            dialog.FormClosed += (sender, args) =>
+            {
+                if (ReferenceEquals(openSummaryDialog, dialog)) openSummaryDialog = null;
+                dialog.Dispose();
+            };
+            // Modeless owned dialog stays above Word so users can jump across edits and keep editing.
+            DialogPlacement.Show(dialog, Word.Owner);
         }
 
         // Word compares the chosen version with the current draft (other == null) or with a second version.
