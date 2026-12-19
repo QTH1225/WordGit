@@ -351,7 +351,12 @@ namespace WordGit
             ActivateIfNeeded(value);
             dynamic scope = comment.Scope;
             scope.Select();
-            word.ActiveWindow.ScrollIntoView(scope, true);
+            ScrollRangeIntoView(scope);
+        }
+
+        internal void ScrollRangeIntoView(object range)
+        {
+            try { word.ActiveWindow.ScrollIntoView(range, true); } catch (COMException) { }
         }
 
         public static List<DocumentReviewItem> ReviewItems(object value, bool includeResolvedComments = true, bool includeRevisionDates = false,

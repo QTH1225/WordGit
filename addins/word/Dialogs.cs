@@ -497,7 +497,8 @@ namespace WordGit
         internal static Form CommitForm(string title, string initial, out TextBox subject, out TextBox details,
             bool branchName = false, Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null,
             string accept = null, string captionOverride = null, string tipOverride = null, string windowTitle = null,
-            Func<System.Threading.CancellationToken, Task<DiffSummary>> loadDiff = null)
+            Func<System.Threading.CancellationToken, Task<DiffSummary>> loadDiff = null,
+            Func<DiffBlock, int, DiffJumpResult> onJump = null)
         {
             var hasDiffBar = !branchName && loadDiff != null;
             var rowOffset = hasDiffBar ? 1 : 0;
@@ -694,7 +695,7 @@ namespace WordGit
                 Action openDiffDetails = () =>
                 {
                     if (loadedSummary == null || dialog.IsDisposed) return;
-                    using (var summaryDialog = new DiffSummaryDialog(loadedSummary))
+                    using (var summaryDialog = new DiffSummaryDialog(loadedSummary, onJump))
                     using (UiThread.EnterModalScope())
                         summaryDialog.ShowDialog(dialog);
                 };
@@ -830,10 +831,11 @@ namespace WordGit
         public static string Ask(IWin32Window owner, string title, string initial, bool branchName = false,
             Func<System.Threading.CancellationToken, Task<CommitSuggestion>> generate = null, string accept = null,
             string captionOverride = null, string tipOverride = null, string windowTitle = null,
-            Func<System.Threading.CancellationToken, Task<DiffSummary>> loadDiff = null)
+            Func<System.Threading.CancellationToken, Task<DiffSummary>> loadDiff = null,
+            Func<DiffBlock, int, DiffJumpResult> onJump = null)
         {
             TextBox subject, details;
-            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate, accept, captionOverride, tipOverride, windowTitle, loadDiff))
+            using (var dialog = CommitForm(title, initial, out subject, out details, branchName, generate, accept, captionOverride, tipOverride, windowTitle, loadDiff, onJump))
             {
                 owner = DialogPlacement.Prepare(dialog, owner);
                 using (UiThread.EnterModalScope())

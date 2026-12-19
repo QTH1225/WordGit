@@ -52,6 +52,12 @@ input[type=text], input[type=password], input[type=number], textarea, select { w
 .diff-section-title:first-child { margin-top: 0; }
 .diff-card { position: relative; padding: 7px 10px 7px 13px; margin-bottom: 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg);
     line-height: 1.62; word-break: break-word; }
+.diff-card.clickable { cursor: pointer; }
+.diff-card.clickable:hover, .diff-card.clickable:focus-visible { background: #f3f7fd; border-color: var(--accent); outline: none; }
+.diff-card.clickable.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.diff-jump-pill { display: none; position: absolute; top: 6px; right: 6px; padding: 1px 6px; font-size: 11px; line-height: 1.35;
+    border: 1px solid var(--accent); border-radius: 3px; background: #e4efff; color: var(--accent); pointer-events: none; }
+.diff-card.clickable:hover .diff-jump-pill, .diff-card.clickable:focus-visible .diff-jump-pill { display: inline-block; }
 .diff-card:last-child { margin-bottom: 0; }
 .diff-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 3px 0 0 3px; background: var(--accent); }
 .diff-card.kind-added { background: #f5fcf7; border-color: #c4e8d0; }
@@ -628,6 +634,9 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
 :root[data-theme="dark"] .pane-menu-sep { background: #404040; }
 :root[data-theme="dark"] .diff-blocks-scroll { background: #1a1a1a; border-color: #444444; }
 :root[data-theme="dark"] .diff-card { background: #232323; border-color: #3e3e3e; }
+:root[data-theme="dark"] .diff-card.clickable:hover, :root[data-theme="dark"] .diff-card.clickable:focus-visible { background: #2a2f38; border-color: #5ea0ff; }
+:root[data-theme="dark"] .diff-card.clickable.active { border-color: #5ea0ff; box-shadow: 0 0 0 1px #5ea0ff; }
+:root[data-theme="dark"] .diff-jump-pill { background: #28446c; border-color: #5ea0ff; color: #a5ceff; }
 :root[data-theme="dark"] .diff-card.kind-added { background: #1b2b21; border-color: #2a4e36; }
 :root[data-theme="dark"] .diff-card.kind-added::before { background: #4ac276; }
 :root[data-theme="dark"] .diff-card.kind-removed { background: #2d1d1f; border-color: #522e30; }

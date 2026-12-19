@@ -381,7 +381,7 @@ namespace WordGit
         private readonly Label projectStatus = new Label { Name = "projectStatus", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly TableLayoutPanel projectBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 2, 0, 4), Visible = false };
         private readonly Label status = new Label { Dock = DockStyle.Bottom, AutoEllipsis = true, Height = 22, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
+        private readonly WorkspaceTreeView tree = new WorkspaceTreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
         private readonly TabListBox outside = new TabListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
         private readonly Panel pathFrame;
         private readonly Panel treeFrame;
@@ -406,7 +406,19 @@ namespace WordGit
         private readonly ImageList icons = WorkspaceIcons.Create();
         private readonly Timer timer = new Timer { Interval = 950 };
         private readonly Timer watchDebounce = new Timer { Interval = 650 };
+        private readonly Timer locateFlashTimer = new Timer { Interval = 30 };
         private readonly Timer clickToggleTimer = new Timer();
+        private readonly System.Diagnostics.Stopwatch locateFlashClock = new System.Diagnostics.Stopwatch();
+        private TreeNode locateFlashNode;
+        private string locateFlashPath;
+        private int refreshGeneration;
+        private const int LocateFlashHoldMs = 450;
+        private const int LocateFlashFadeMs = 1550;
+        private const int LocateFlashTotalMs = LocateFlashHoldMs + LocateFlashFadeMs;
+        private static readonly HashSet<string> WatchedDocExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".docx", ".doc", ".docm", ".rtf", ".odt", ".wps"
+        };
         private readonly ToolTip tips = new ToolTip();
         private readonly ContextMenuStrip tabOptions = new ContextMenuStrip();
         private readonly ContextMenuStrip treeOptions = new ContextMenuStrip();
@@ -433,8 +445,99 @@ namespace WordGit
         private bool isDraggingTab;
         private bool suppressClickAfterDrag;
 
+        private sealed class WorkspaceTreeView : TreeView
+        {
+            private const int TvmSetExtendedStyle = 0x112C;
+            private const int TvsExDoubleBuffer = 0x0004;
+            private const int WmReflectNotify = 0x204E;
+            private const int NmCustomDrawCode = -12;
+            private const int CddsPrePaint = 0x00000001;
+            private const int CddsItemPrePaint = 0x00010001;
+            private const int CdrfNewFont = 0x0002;
+            private const int CdrfNotifyItemDraw = 0x0020;
+            private const uint CdisSelected = 0x0001;
+            private const uint CdisFocus = 0x0010;
+
+            internal IntPtr FlashItemHandle;
+            internal Color? FlashBackColor;
+            internal Color? FlashForeColor;
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct NmHdr { internal IntPtr hwndFrom; internal IntPtr idFrom; internal int code; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct NativeRect { internal int left, top, right, bottom; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct NmCustomDraw
+            {
+                internal NmHdr hdr;
+                internal int dwDrawStage;
+                internal IntPtr hdc;
+                internal NativeRect rc;
+                internal IntPtr dwItemSpec;
+                internal uint uItemState;
+                internal IntPtr lItemlParam;
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct NmTvCustomDraw
+            {
+                internal NmCustomDraw nmcd;
+                internal uint clrText;
+                internal uint clrTextBk;
+                internal int iLevel;
+            }
+
+            [DllImport("user32.dll")]
+            private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+            private static uint ToColorRef(Color color)
+            {
+                return (uint)(color.R | (color.G << 8) | (color.B << 16));
+            }
+
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                SendMessage(Handle, TvmSetExtendedStyle, (IntPtr)TvsExDoubleBuffer, (IntPtr)TvsExDoubleBuffer);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WmReflectNotify && m.LParam != IntPtr.Zero)
+                {
+                    var hdr = (NmHdr)Marshal.PtrToStructure(m.LParam, typeof(NmHdr));
+                    if (hdr.code == NmCustomDrawCode)
+                    {
+                        var nm = (NmTvCustomDraw)Marshal.PtrToStructure(m.LParam, typeof(NmTvCustomDraw));
+                        if (nm.nmcd.dwDrawStage == CddsPrePaint)
+                        {
+                            m.Result = (IntPtr)CdrfNotifyItemDraw;
+                            return;
+                        }
+                        if (nm.nmcd.dwDrawStage == CddsItemPrePaint &&
+                            FlashBackColor.HasValue && FlashItemHandle != IntPtr.Zero &&
+                            nm.nmcd.dwItemSpec == FlashItemHandle)
+                        {
+                            nm.clrTextBk = ToColorRef(FlashBackColor.Value);
+                            if (FlashForeColor.HasValue)
+                                nm.clrText = ToColorRef(FlashForeColor.Value);
+                            // Suppress dull unfocused/focused native selection fill while the locate pulse plays.
+                            nm.nmcd.uItemState &= ~(CdisSelected | CdisFocus);
+                            Marshal.StructureToPtr(nm, m.LParam, false);
+                            m.Result = (IntPtr)CdrfNewFont;
+                            return;
+                        }
+                    }
+                }
+                base.WndProc(ref m);
+            }
+        }
+
         private sealed class TabListBox : ListBox
         {
+            private const int WmEraseBkgnd = 0x0014;
             private const int WmMouseMove = 0x0200;
             private const int WmLButtonDown = 0x0201;
             private const int WmLButtonUp = 0x0202;
@@ -472,6 +575,23 @@ namespace WordGit
 
             protected override void WndProc(ref Message m)
             {
+                if (m.Msg == WmEraseBkgnd)
+                {
+                    var hdc = m.WParam;
+                    if (hdc != IntPtr.Zero && IsHandleCreated)
+                    {
+                        var count = Items.Count;
+                        var top = count == 0 ? 0 : (count - TopIndex) * ItemHeight;
+                        if (top < ClientSize.Height)
+                        {
+                            using (var g = Graphics.FromHdc(hdc))
+                            using (var brush = new SolidBrush(BackColor))
+                                g.FillRectangle(brush, 0, Math.Max(0, top), ClientSize.Width, ClientSize.Height - Math.Max(0, top));
+                        }
+                        m.Result = (IntPtr)1;
+                        return;
+                    }
+                }
                 // Bypass native Win32 LISTBOX WM_LBUTTONDOWN modal xxxTrackMouse loop, which otherwise
                 // swallows WM_MOUSEMOVE messages whenever the ListBox already has keyboard focus.
                 if (m.Msg == WmLButtonDown)
@@ -727,6 +847,7 @@ namespace WordGit
                 watchDebounce.Stop();
                 if (!IsDisposed && Visible && !String.IsNullOrEmpty(root)) ReloadTreeInPlace();
             };
+            locateFlashTimer.Tick += OnLocateFlashTick;
             VisibleChanged += (sender, args) => {
                 if (Visible) RefreshTheme();
                 timer.Enabled = Visible && host != null && host.ReadTabs != null;
@@ -819,6 +940,7 @@ namespace WordGit
             PaneTheme.ApplyMenuTheme(tabOptions, theme);
             PaneTheme.ApplyMenuTheme(treeOptions, theme);
             ApplyTreeTheme(tree.Nodes);
+            ApplyLocateFlashFrame();
             ApplyControlScrollbars();
             outside.Invalidate();
             Invalidate(true);
@@ -1142,8 +1264,321 @@ namespace WordGit
         internal void ReloadTreeInPlace()
         {
             if (IsDisposed || String.IsNullOrEmpty(root) || folderEntries == null) return;
-            folderEntries.Clear();
-            LoadRoot();
+            var reader = host == null ? null : host.ReadFolder;
+            if (tree.Nodes.Count == 0 || reader == null)
+            {
+                folderEntries.Clear();
+                LoadRoot();
+                return;
+            }
+            var generation = ++refreshGeneration;
+            var targetRoot = root;
+            var cache = folderEntries;
+            var pathsToRefresh = new List<string>();
+            CollectExpandedFolderPaths(tree.Nodes[0], pathsToRefresh);
+            if (pathsToRefresh.Count == 0) pathsToRefresh.Add(targetRoot);
+
+            Task.Run(() =>
+            {
+                var results = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 0; i < pathsToRefresh.Count; i++)
+                {
+                    var folder = pathsToRefresh[i];
+                    try { results[folder] = reader(folder); }
+                    catch (Exception) { }
+                }
+                PostToUi(() =>
+                {
+                    if (IsDisposed || generation != refreshGeneration ||
+                        !ReferenceEquals(cache, folderEntries) ||
+                        !String.Equals(root, targetRoot, StringComparison.OrdinalIgnoreCase) ||
+                        tree.Nodes.Count == 0)
+                        return;
+                    ApplySilentTreeRefresh(tree.Nodes[0], cache, results);
+                });
+            });
+        }
+
+        private static void CollectExpandedFolderPaths(TreeNode node, List<string> paths)
+        {
+            if (node == null) return;
+            var entry = node.Tag as WorkspaceEntry;
+            if (entry == null || !entry.Directory || entry.ParentLink) return;
+            if (node.Parent == null || (node.IsExpanded && !Pending(node)))
+            {
+                paths.Add(entry.Path);
+                foreach (TreeNode child in node.Nodes)
+                    CollectExpandedFolderPaths(child, paths);
+            }
+        }
+
+        private static bool ListingsEqual(WorkspaceListing left, WorkspaceListing right)
+        {
+            if (left == null || right == null) return left == null && right == null;
+            if (left.Truncated != right.Truncated || left.Limit != right.Limit) return false;
+            var lp = left.Project;
+            var rp = right.Project;
+            if ((lp == null) != (rp == null)) return false;
+            if (lp != null && rp != null)
+            {
+                if (!String.Equals(lp.Root, rp.Root, StringComparison.OrdinalIgnoreCase)) return false;
+                var lv = lp.View;
+                var rv = rp.View;
+                if ((lv == null) != (rv == null)) return false;
+                if (lv != null && rv != null && (lv.Label != rv.Label || lv.Tone != rv.Tone || lv.Tooltip != rv.Tooltip))
+                    return false;
+            }
+            var le = left.Entries ?? new WorkspaceEntry[0];
+            var re = right.Entries ?? new WorkspaceEntry[0];
+            if (le.Length != re.Length) return false;
+            for (var i = 0; i < le.Length; i++)
+            {
+                var a = le[i];
+                var b = re[i];
+                if (a.Directory != b.Directory || a.Name != b.Name ||
+                    !String.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) ||
+                    a.Badge != b.Badge || a.Tone != b.Tone || a.Tooltip != b.Tooltip)
+                    return false;
+            }
+            return true;
+        }
+
+        private void ApplySilentTreeRefresh(TreeNode rootNode, Dictionary<string, WorkspaceListing> cache,
+            Dictionary<string, WorkspaceListing> fetched)
+        {
+            var nodesToPatch = new List<KeyValuePair<TreeNode, WorkspaceListing>>();
+            GatherChangedFolders(rootNode, cache, fetched, nodesToPatch);
+            if (nodesToPatch.Count == 0) return;
+
+            var topNode = tree.TopNode;
+            var topPath = (topNode != null && topNode.Tag is WorkspaceEntry) ? ((WorkspaceEntry)topNode.Tag).Path : null;
+            var selNode = tree.SelectedNode;
+            var selPath = (selNode != null && selNode.Tag is WorkspaceEntry) ? ((WorkspaceEntry)selNode.Tag).Path : null;
+            var flashPath = locateFlashNode != null ? locateFlashPath : null;
+
+            tree.BeginUpdate();
+            try
+            {
+                for (var i = 0; i < nodesToPatch.Count; i++)
+                {
+                    var node = nodesToPatch[i].Key;
+                    var listing = nodesToPatch[i].Value;
+                    var entry = (WorkspaceEntry)node.Tag;
+                    cache[entry.Path] = listing;
+                    if (node.Parent == null) UpdateProjectBar(listing.Project);
+                    PatchChildrenInPlace(node, entry, listing);
+                }
+                if (!String.IsNullOrEmpty(selPath))
+                {
+                    var restoredSel = FindNodeByPath(rootNode, selPath);
+                    if (restoredSel != null) tree.SelectedNode = restoredSel;
+                }
+                if (!String.IsNullOrEmpty(topPath))
+                {
+                    var restoredTop = FindNodeByPath(rootNode, topPath);
+                    if (restoredTop != null) tree.TopNode = restoredTop;
+                }
+                if (!String.IsNullOrEmpty(flashPath))
+                {
+                    locateFlashNode = FindNodeByPath(rootNode, flashPath);
+                    tree.FlashItemHandle = locateFlashNode != null && locateFlashNode.IsVisible ? locateFlashNode.Handle : IntPtr.Zero;
+                }
+            }
+            finally { tree.EndUpdate(); }
+            TryCompletePendingReveal();
+        }
+
+        private static void GatherChangedFolders(TreeNode node, Dictionary<string, WorkspaceListing> cache,
+            Dictionary<string, WorkspaceListing> fetched, List<KeyValuePair<TreeNode, WorkspaceListing>> changed)
+        {
+            var entry = node.Tag as WorkspaceEntry;
+            if (entry == null || !entry.Directory || entry.ParentLink) return;
+            WorkspaceListing next;
+            if (fetched.TryGetValue(entry.Path, out next))
+            {
+                WorkspaceListing prev;
+                if (!cache.TryGetValue(entry.Path, out prev) || !ListingsEqual(prev, next))
+                    changed.Add(new KeyValuePair<TreeNode, WorkspaceListing>(node, next));
+            }
+            foreach (TreeNode child in node.Nodes)
+                GatherChangedFolders(child, cache, fetched, changed);
+        }
+
+        private void PatchChildrenInPlace(TreeNode node, WorkspaceEntry entry, WorkspaceListing listing)
+        {
+            var parentPath = node.Parent == null ? ParentFolder(entry.Path) : null;
+            var existingByPath = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase);
+            foreach (TreeNode child in node.Nodes)
+            {
+                var ce = child.Tag as WorkspaceEntry;
+                if (ce != null && !ce.ParentLink && !String.IsNullOrEmpty(ce.Path) && !existingByPath.ContainsKey(ce.Path))
+                    existingByPath[ce.Path] = child;
+            }
+
+            var desired = new List<TreeNode>();
+            if (!String.IsNullOrEmpty(parentPath))
+            {
+                TreeNode existingParent = null;
+                foreach (TreeNode child in node.Nodes)
+                {
+                    var ce = child.Tag as WorkspaceEntry;
+                    if (ce != null && ce.ParentLink) { existingParent = child; break; }
+                }
+                desired.Add(existingParent ?? ParentNode(parentPath));
+            }
+            var entries = listing.Entries ?? new WorkspaceEntry[0];
+            for (var i = 0; i < entries.Length; i++)
+            {
+                var item = entries[i];
+                TreeNode reused;
+                if (existingByPath.TryGetValue(item.Path, out reused))
+                {
+                    var oldEntry = reused.Tag as WorkspaceEntry;
+                    if (oldEntry == null || oldEntry.Directory == item.Directory)
+                    {
+                        reused.Tag = item;
+                        var text = String.IsNullOrEmpty(item.Badge) ? item.Name : item.Name + "  " + item.Badge;
+                        if (reused.Text != text) reused.Text = text;
+                        var tip = item.Tooltip ?? "";
+                        if (reused.ToolTipText != tip) reused.ToolTipText = tip;
+                        var desiredColor = EntryColor(item);
+                        if (reused.ForeColor != desiredColor) reused.ForeColor = desiredColor;
+                        desired.Add(reused);
+                        continue;
+                    }
+                }
+                desired.Add(item.Directory ? FolderNode(item.Name, item.Path) : EntryNode(item));
+            }
+            if (listing.Truncated)
+            {
+                var limit = listing.Limit > 0 ? listing.Limit : entries.Length;
+                desired.Add(new TreeNode(UiText.Format(UiText.WorkspaceTruncated, limit))
+                {
+                    Tag = false,
+                    ForeColor = theme.MutedInk,
+                    ImageKey = WorkspaceIcons.Other,
+                    SelectedImageKey = WorkspaceIcons.Other
+                });
+            }
+
+            var keepSet = new HashSet<TreeNode>(desired);
+            for (var i = node.Nodes.Count - 1; i >= 0; i--)
+                if (!keepSet.Contains(node.Nodes[i])) node.Nodes.RemoveAt(i);
+            for (var i = 0; i < desired.Count; i++)
+            {
+                var target = desired[i];
+                if (target.Parent != node) node.Nodes.Insert(i, target);
+                else if (node.Nodes[i] != target)
+                {
+                    node.Nodes.Remove(target);
+                    node.Nodes.Insert(i, target);
+                }
+            }
+        }
+
+        private static TreeNode FindNodeByPath(TreeNode rootNode, string targetPath)
+        {
+            if (rootNode == null || String.IsNullOrEmpty(targetPath)) return null;
+            var entry = rootNode.Tag as WorkspaceEntry;
+            if (entry != null && !entry.ParentLink && String.Equals(entry.Path, targetPath, StringComparison.OrdinalIgnoreCase))
+                return rootNode;
+            foreach (TreeNode child in rootNode.Nodes)
+            {
+                var found = FindNodeByPath(child, targetPath);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        internal double CurrentLocateFlashAlpha()
+        {
+            if (locateFlashNode == null || !locateFlashClock.IsRunning) return 0;
+            var elapsed = locateFlashClock.ElapsedMilliseconds;
+            if (elapsed >= LocateFlashTotalMs) return 0;
+            if (elapsed <= LocateFlashHoldMs) return 1.0;
+            var t = (double)(elapsed - LocateFlashHoldMs) / LocateFlashFadeMs;
+            var remain = Math.Max(0.0, 1.0 - t);
+            return remain * remain;
+        }
+
+        internal string CurrentLocateFlashPath { get { return locateFlashNode == null ? null : locateFlashPath; } }
+
+        private static Color BlendColor(Color from, Color to, double amount)
+        {
+            var t = Math.Max(0.0, Math.Min(1.0, amount));
+            var r = (int)Math.Round(to.R + (from.R - to.R) * t);
+            var g = (int)Math.Round(to.G + (from.G - to.G) * t);
+            var b = (int)Math.Round(to.B + (from.B - to.B) * t);
+            return Color.FromArgb(r, g, b);
+        }
+
+        private void StartLocateFlash(TreeNode node, string path)
+        {
+            if (node == null || node.TreeView != tree || IsDisposed) return;
+            InvalidateFlashRow();
+            locateFlashNode = node;
+            locateFlashPath = path;
+            locateFlashClock.Restart();
+            ApplyLocateFlashFrame();
+            if (!locateFlashTimer.Enabled) locateFlashTimer.Start();
+        }
+
+        private void StopLocateFlash()
+        {
+            locateFlashTimer.Stop();
+            locateFlashClock.Stop();
+            var prev = locateFlashNode;
+            locateFlashNode = null;
+            locateFlashPath = null;
+            tree.FlashItemHandle = IntPtr.Zero;
+            tree.FlashBackColor = null;
+            tree.FlashForeColor = null;
+            InvalidateNodeRow(prev);
+        }
+
+        private void ApplyLocateFlashFrame()
+        {
+            if (locateFlashNode == null || locateFlashNode.TreeView != tree || !tree.IsHandleCreated)
+            {
+                tree.FlashItemHandle = IntPtr.Zero;
+                tree.FlashBackColor = null;
+                tree.FlashForeColor = null;
+                return;
+            }
+            var alpha = CurrentLocateFlashAlpha();
+            if (alpha <= 0.01)
+            {
+                StopLocateFlash();
+                return;
+            }
+            var peak = theme.IsDark ? Color.FromArgb(46, 118, 224) : Color.FromArgb(148, 194, 255);
+            tree.FlashItemHandle = locateFlashNode.Handle;
+            tree.FlashBackColor = BlendColor(peak, theme.Surface, alpha);
+            tree.FlashForeColor = theme.IsDark && alpha > 0.35 ? Color.White : theme.Ink;
+            InvalidateNodeRow(locateFlashNode);
+        }
+
+        private void InvalidateFlashRow()
+        {
+            InvalidateNodeRow(locateFlashNode);
+        }
+
+        private void InvalidateNodeRow(TreeNode node)
+        {
+            if (node == null || node.TreeView != tree || IsDisposed || !tree.IsHandleCreated) return;
+            try
+            {
+                var bounds = node.Bounds;
+                if (bounds.Height > 0)
+                    tree.Invalidate(new Rectangle(0, bounds.Top, Math.Max(1, tree.ClientSize.Width), bounds.Height));
+            }
+            catch { }
+        }
+
+        private void OnLocateFlashTick(object sender, EventArgs args)
+        {
+            if (IsDisposed || locateFlashNode == null) { StopLocateFlash(); return; }
+            ApplyLocateFlashFrame();
         }
 
         private void CopyCurrentPath()
@@ -1269,6 +1704,7 @@ namespace WordGit
                         pendingRevealPath = null;
                         tree.SelectedNode = child;
                         child.EnsureVisible();
+                        StartLocateFlash(child, target);
                         return true;
                     }
                     if (item.Directory && nextFolder == null && WorkspaceController.IsPathInsideFolder(target, item.Path))
@@ -1607,10 +2043,10 @@ namespace WordGit
                     IncludeSubdirectories = true,
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
                 };
-                created.Created += (sender, args) => ScheduleWatchRefresh(args.Name);
-                created.Deleted += (sender, args) => ScheduleWatchRefresh(args.Name);
-                created.Changed += (sender, args) => ScheduleWatchRefresh(args.Name);
-                created.Renamed += (sender, args) => ScheduleWatchRefresh(args.Name);
+                created.Created += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Created);
+                created.Deleted += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Deleted);
+                created.Changed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Changed);
+                created.Renamed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Renamed);
                 created.EnableRaisingEvents = true;
                 watcher = created;
             }
@@ -1620,15 +2056,37 @@ namespace WordGit
             }
         }
 
-        private void ScheduleWatchRefresh(string relativeName)
+        private void ScheduleWatchRefresh(string relativeName, WatcherChangeTypes changeType)
         {
             if (IsDisposed || !Visible || String.IsNullOrEmpty(relativeName)) return;
             var fileName = Path.GetFileName(relativeName);
             if (String.IsNullOrEmpty(fileName)) return;
             if (fileName.StartsWith("~$", StringComparison.Ordinal) ||
-                fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return;
+                fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".wbk", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".asd", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".crdownload", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".part", StringComparison.OrdinalIgnoreCase)) return;
             if (fileName.StartsWith(".", StringComparison.Ordinal) &&
                 !String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase)) return;
+            // Ignore noisy LastWrite updates (equation editors, OneDrive sync state, logs, caches)
+            // for non-document files and unexpanded subdirectories.
+            if (changeType == WatcherChangeTypes.Changed &&
+                !String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase) &&
+                !WatchedDocExtensions.Contains(Path.GetExtension(fileName)))
+                return;
+            var cache = folderEntries;
+            var currentRoot = root;
+            if (!String.IsNullOrEmpty(currentRoot) && cache != null &&
+                !String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase))
+            {
+                var relDir = Path.GetDirectoryName(relativeName);
+                var watchedDir = String.IsNullOrEmpty(relDir) ? currentRoot : Path.Combine(currentRoot, relDir);
+                if (!String.Equals(watchedDir.TrimEnd(Path.DirectorySeparatorChar), currentRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) &&
+                    !cache.ContainsKey(watchedDir))
+                    return;
+            }
             try
             {
                 if (!IsHandleCreated) return;
@@ -1661,6 +2119,8 @@ namespace WordGit
         private void LoadRoot()
         {
             CancelPendingToggle();
+            StopLocateFlash();
+            ++refreshGeneration;
             contextTreeNode = null;
             pendingRevealPath = null;
             tree.Nodes.Clear();
@@ -2444,6 +2904,7 @@ namespace WordGit
             {
                 SystemEvents.UserPreferenceChanged -= themePreferenceHandler;
                 watchDebounce.Dispose();
+                locateFlashTimer.Dispose();
                 clickToggleTimer.Dispose();
                 if (watcher != null)
                 {

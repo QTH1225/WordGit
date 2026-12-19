@@ -129,8 +129,12 @@
                         text: (cachedDiff.view && cachedDiff.view.text) || cachedDiff.diffText || "",
                         blocks: cachedDiff.blocks || [],
                         omittedBlocks: cachedDiff.omittedBlocks || 0,
-                        onStatus: function (statusText) {
+                        onJump: data.diffDocument ? function (block, index) {
+                            return WordGit.jumpToDiffBlock(data.diffDocument, block, index);
+                        } : null,
+                        onStatus: function (statusText, filtered, isWarning) {
                             diffMatchCount.textContent = statusText;
+                            diffMatchCount.className = isWarning ? "error" : "muted";
                             diffCopy.textContent = WordGit.T("summary.copy");
                         }
                     });

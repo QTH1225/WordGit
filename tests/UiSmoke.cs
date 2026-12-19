@@ -553,6 +553,69 @@ namespace WordGit
                 if (diffDialog.VisibleBlockCount != 5)
                     throw new InvalidOperationException("Resetting kind filter did not restore all diff blocks");
             }
+            // Verify pure jump helpers (whitespace normalization, offset mapping, exact first inline edit)
+            // and clickable DiffSummaryDialog card activation + footer status feedback.
+            string newText, firstIns;
+            int changeStart, changeLen;
+            var sampleMod = new DiffBlock
+            {
+                Kind = "modified",
+                Section = "（二）学术活动",
+                Spans = new[]
+                {
+                    new DiffSpan { Op = "eq", Text = "（3）2026年11月年会（CHIN" },
+                    new DiffSpan { Op = "ins", Text = "222" },
+                    new DiffSpan { Op = "eq", Text = "A ROCK）委员" },
+                    new DiffSpan { Op = "ins", Text = "222" },
+                    new DiffSpan { Op = "eq", Text = "陈祖煜。" }
+                }
+            };
+            DiffNavigation.BuildNewParagraphTarget(sampleMod, out newText, out changeStart, out changeLen, out firstIns);
+            if (newText != "（3）2026年11月年会（CHIN222A ROCK）委员222陈祖煜。" ||
+                firstIns != "222" || newText.Substring(changeStart, changeLen) != "222" || changeStart != 18)
+                throw new InvalidOperationException("DiffNavigation did not resolve exact first inserted span");
+            int rawStart, rawLen;
+            var rawDocPara = "  \t（3）2026年11月年会（CHIN222A ROCK）委员222陈祖煜。\r\a";
+            if (!DiffNavigation.MapNormalizedOffsetToRaw(rawDocPara, changeStart, changeLen, out rawStart, out rawLen) ||
+                rawDocPara.Substring(rawStart, rawLen) != "222" ||
+                rawDocPara.Substring(rawStart - 4, 4) != "CHIN")
+                throw new InvalidOperationException("MapNormalizedOffsetToRaw failed on tabs/table-end paragraph");
+            int wsStart, wsLen;
+            var rawSpaced = "A\u00A0\u00A0\t B  222 C\r\a";
+            if (!DiffNavigation.MapNormalizedOffsetToRaw(rawSpaced, 4, 3, out wsStart, out wsLen) ||
+                rawSpaced.Substring(wsStart, wsLen) != "222")
+                throw new InvalidOperationException("MapNormalizedOffsetToRaw failed on collapsed NBSP/tab/spaces");
+            int probeOffset;
+            var probe = DiffNavigation.ExtractCleanProbe(newText, changeStart, changeLen, false, out probeOffset);
+            if (probe.Length == 0 || probe.IndexOf("CHIN222A", StringComparison.Ordinal) < 0)
+                throw new InvalidOperationException("ExtractCleanProbe did not focus around the edited span: " + probe);
+
+            DiffBlock jumpedBlock = null;
+            var jumpedNumber = -1;
+            using (var jumpDialog = new DiffSummaryDialog(summary, (b, n) =>
+            {
+                jumpedBlock = b;
+                jumpedNumber = n;
+                return DiffJumpResult.Success(UiText.Format(UiText.SummaryJumped, n));
+            }))
+            {
+                jumpDialog.Show();
+                Application.DoEvents();
+                var footer = Named<Label>(jumpDialog, "summaryMatchCount");
+                if (!footer.Text.Contains(UiText.SummaryJumpHint))
+                    throw new InvalidOperationException("Jumpable diff summary footer missing click hint: " + footer.Text);
+                var view = Named<DiffBlocksView>(jumpDialog, "summaryBlocks");
+                if (!view.ActivateBlockAtIndex(0) || jumpedBlock != summary.Blocks[0] || jumpedNumber != 1)
+                    throw new InvalidOperationException("Activating first diff card did not invoke jump callback with #1");
+                if (footer.Text != UiText.Format(UiText.SummaryJumped, 1))
+                    throw new InvalidOperationException("Jump feedback was not displayed in footer: " + footer.Text);
+                var kindBox = Named<ComboBox>(jumpDialog, "summaryKindFilter");
+                kindBox.SelectedIndex = 2; // 仅新增 (block #4 in original summary)
+                Application.DoEvents();
+                if (!view.ActivateBlockAtIndex(0) || jumpedBlock.Kind != "added" || jumpedNumber != 4)
+                    throw new InvalidOperationException("Filtered diff card jump did not preserve stable index #4: " + jumpedNumber);
+                Console.WriteLine("PASS: diff summary click-to-jump navigation, offset mapping, and feedback verified.");
+            }
         }
 
         private static void VerifyDataDirectoryDialog(string output)
@@ -2625,6 +2688,27 @@ namespace WordGit
                     throw new InvalidOperationException("locateActive should re-enable when switching to a saved local document");
                 locateButton.PerformClick();
                 PumpUntil(() => subFolderNode.IsExpanded && tree.SelectedNode == subFolderNode.Nodes[0]);
+                if (!String.Equals(pane.CurrentLocateFlashPath, activeFile, StringComparison.OrdinalIgnoreCase) ||
+                    pane.CurrentLocateFlashAlpha() < 0.85)
+                    throw new InvalidOperationException("locateActive did not trigger a bright fading highlight on the revealed document");
+                var prevOverride = PaneTheme.Override;
+                PaneTheme.Override = PaneTheme.Dark;
+                try
+                {
+                    pane.RefreshTheme();
+                    Render(host, Path.Combine(output, "workspace-locate-flash-dark.png"));
+                }
+                finally
+                {
+                    PaneTheme.Override = prevOverride;
+                    pane.RefreshTheme();
+                }
+                var preservedNode = subFolderNode.Nodes[0];
+                pane.ReloadTreeInPlace();
+                System.Threading.Thread.Sleep(80);
+                Application.DoEvents();
+                if (!ReferenceEquals(subFolderNode.Nodes[0], preservedNode))
+                    throw new InvalidOperationException("Silent ReloadTreeInPlace wiped an unchanged TreeNode instead of preserving it");
                 activeFile = @"C:\稿件\毕业设计\论文.docx";
                 pane.RefreshExternal();
                 // Right-click menus on subfolder, file, and root folder offer complete file operations while guarding root against deletion.

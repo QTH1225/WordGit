@@ -1559,6 +1559,278 @@
             newText.toLowerCase().indexOf(q) >= 0;
     }
 
+    function normalizeDiffWs(text) {
+        return String(text || "").replace(/[\r\n\t\u0007\u00A0\s]+/g, " ").trim();
+    }
+
+    function stripEllipsis(text) {
+        return String(text || "").trim().replace(/…+$/, "").trim();
+    }
+
+    function mapNormOffsetToRaw(rawText, normStart, normLen) {
+        var normToRaw = [], lastSpace = true;
+        for (var i = 0; i < rawText.length; i++) {
+            var ch = rawText.charAt(i);
+            var isWs = ch === "\r" || ch === "\n" || ch === "\t" || ch === "\u0007" || ch === "\u00A0" || /\s/.test(ch);
+            if (isWs) {
+                if (!lastSpace) { normToRaw.push(i); lastSpace = true; }
+            } else {
+                normToRaw.push(i);
+                lastSpace = false;
+            }
+        }
+        var total = normToRaw.length;
+        if (total > 0 && lastSpace) total--;
+        if (total === 0) return null;
+        var s = Math.min(Math.max(0, normStart), total);
+        var rawStart = s < total ? normToRaw[s] : Math.min(rawText.length, normToRaw[total - 1] + 1);
+        if (normLen <= 0) return { start: rawStart, len: 0 };
+        var e = Math.min(total, s + normLen);
+        if (e <= s) return { start: rawStart, len: 0 };
+        return { start: rawStart, len: Math.max(0, normToRaw[e - 1] + 1 - rawStart) };
+    }
+
+    function extractCleanDiffProbe(text, focusStart, focusLen, avoidSpaces) {
+        var maxLen = 80, bestStart = -1, bestLen = 0, bestOverlaps = false;
+        var focusEnd = focusStart + Math.max(1, focusLen), i = 0;
+        function ok(ch) {
+            var code = ch.charCodeAt(0);
+            if (code < 32 || ch === "/" || ch === "\uFFFC" || ch === "…" || (code >= 0xF000 && code <= 0xF8FF)) return false;
+            return !avoidSpaces || (ch !== "\u00A0" && !/\s/.test(ch));
+        }
+        while (i < text.length) {
+            while (i < text.length && !ok(text.charAt(i))) i++;
+            var start = i;
+            while (i < text.length && ok(text.charAt(i))) i++;
+            var len = i - start;
+            if (len <= 0) continue;
+            var overlaps = start < focusEnd && i > focusStart;
+            if ((overlaps && !bestOverlaps) || (overlaps === bestOverlaps && len > bestLen)) {
+                bestStart = start; bestLen = len; bestOverlaps = overlaps;
+            }
+        }
+        if (bestLen <= 0) return "";
+        if (bestLen > maxLen) {
+            if (bestOverlaps) {
+                var desired = focusStart - Math.max(8, Math.floor((maxLen - Math.min(focusLen, 24)) / 2));
+                bestStart = Math.max(bestStart, Math.min(bestStart + bestLen - maxLen, desired));
+            }
+            bestLen = maxLen;
+        }
+        return text.slice(bestStart, bestStart + bestLen);
+    }
+
+    function findOpenDocumentByPath(targetPath) {
+        if (!targetPath) return null;
+        var want = String(targetPath).toLowerCase();
+        try {
+            var docs = WG.app().Documents;
+            var count = Number(docs.Count) || 0;
+            for (var i = 1; i <= count; i++) {
+                var doc = docs.Item(i);
+                try {
+                    if (String(WG.localPath(doc, false)).toLowerCase() === want) return doc;
+                } catch (e) { /* skip non-local doc */ }
+            }
+        } catch (e) { /* ignore */ }
+        return null;
+    }
+
+    function selectAndScrollRange(doc, range) {
+        try {
+            var active = WG.activeDocument();
+            if (!active || String(active.FullName) !== String(doc.FullName)) doc.Activate();
+        } catch (e) { try { doc.Activate(); } catch (e2) { /* ignore */ } }
+        range.Select();
+        try { WG.app().ActiveWindow.ScrollIntoView(range, true); } catch (e) { /* ignore */ }
+    }
+
+    function jumpToDiffText(doc, targetText, changeStart, changeLen, firstInsert, expectedPos, selectParagraph) {
+        var normTarget = normalizeDiffWs(targetText);
+        if (!normTarget) return false;
+        var content = doc.Content;
+        var docStart = Number(content.Start) || 0;
+        var docEnd = Number(content.End) || 0;
+        var docLen = Math.max(1, docEnd - docStart);
+        var best = null;
+
+        function consider(score, start, end, pRange) {
+            var rel = (start - docStart) / docLen;
+            var dist = typeof expectedPos === "number" ? Math.abs(rel - expectedPos) : rel;
+            if (!best || score > best.score || (score === best.score && dist < best.dist)) {
+                best = { score: score, start: start, end: end, dist: dist, pRange: pRange };
+            }
+        }
+
+        [false, true].forEach(function (avoidSpaces) {
+            if (best) return;
+            var probe = extractCleanDiffProbe(targetText, changeStart, changeLen, avoidSpaces);
+            if (!probe || (avoidSpaces && probe.length < 3)) return;
+            var from = docStart, hits = 0, escaped = probe.replace(/\^/g, "^^");
+            while (from < docEnd && hits < 24) {
+                var cursor = content.Duplicate;
+                cursor.SetRange(from, docEnd);
+                var find = cursor.Find;
+                find.ClearFormatting();
+                if (!find.Execute(escaped, true, false, false, false, false, true, 0, false)) break;
+                var hitStart = Number(cursor.Start), hitEnd = Number(cursor.End);
+                if (hitStart < from || hitStart >= docEnd) break;
+                hits++;
+                var pRange = null, score = 1;
+                try {
+                    pRange = cursor.Paragraphs.Item(1).Range.Duplicate;
+                    var pNorm = normalizeDiffWs(pRange.Text);
+                    if (pNorm === normTarget) score = 4;
+                    else if (pNorm.indexOf(normTarget) >= 0) score = 3;
+                    else if (pNorm && normTarget.indexOf(pNorm) >= 0) score = 2;
+                } catch (e) { /* ignore */ }
+                consider(score, hitStart, hitEnd, pRange);
+                var nextPos = Math.max(hitStart + 1, hitEnd);
+                if (nextPos <= from) break;
+                from = nextPos;
+            }
+        });
+
+        if (!best) {
+            try {
+                var paragraphs = doc.Paragraphs;
+                var total = Number(paragraphs.Count) || 0;
+                var low = 1, high = total;
+                if (total > 400 && typeof expectedPos === "number") {
+                    var center = Math.max(1, Math.min(total, Math.round(expectedPos * total)));
+                    low = Math.max(1, center - 120);
+                    high = Math.min(total, center + 120);
+                }
+                var shortTarget = normTarget.length > 36 ? normTarget.slice(0, 36) : normTarget;
+                for (var idx = low; idx <= high; idx++) {
+                    var pr = paragraphs.Item(idx).Range;
+                    var pn = normalizeDiffWs(pr.Text);
+                    if (!pn) continue;
+                    var s = pn === normTarget ? 4 : (pn.indexOf(normTarget) >= 0 ? 3 : (shortTarget.length >= 4 && pn.indexOf(shortTarget) >= 0 ? 2 : 0));
+                    if (s > 0) consider(s, Number(pr.Start), Number(pr.End), pr.Duplicate);
+                }
+            } catch (e) { /* ignore */ }
+        }
+        if (!best) return false;
+
+        var range = content.Duplicate;
+        if (best.pRange) {
+            var pr2 = best.pRange, pStart = Number(pr2.Start), pEnd = Number(pr2.End), raw = String(pr2.Text || "");
+            var trimmedLen = raw.replace(/[\r\n\u0007]+$/, "").length;
+            var picked = false;
+            if (!selectParagraph && firstInsert && firstInsert.length <= 80 && firstInsert.indexOf("^") < 0 && firstInsert.indexOf("\r") < 0) {
+                var pNorm2 = normalizeDiffWs(raw);
+                var baseOff = pNorm2.indexOf(normTarget);
+                var hasFields = false;
+                try { hasFields = (Number(pr2.Fields.Count) || 0) > 0; } catch (e) { /* ignore */ }
+                if (!hasFields && baseOff >= 0) {
+                    var mapped = mapNormOffsetToRaw(raw, baseOff + changeStart, Math.min(changeLen, 160));
+                    if (mapped) {
+                        var rs = Math.max(docStart, Math.min(docEnd, pStart + mapped.start));
+                        var re = Math.max(rs, Math.min(docEnd, rs + mapped.len));
+                        var exact = pr2.Duplicate;
+                        exact.SetRange(rs, re);
+                        if (normalizeDiffWs(exact.Text) === normalizeDiffWs(firstInsert.slice(0, Math.min(changeLen, 160)))) {
+                            range = exact;
+                            picked = true;
+                        }
+                    }
+                }
+                if (!picked) {
+                    try {
+                        var sub = pr2.Duplicate, sf = sub.Find;
+                        sf.ClearFormatting();
+                        if (sf.Execute(firstInsert, true, false, false, false, false, true, 0, false) &&
+                            Number(sub.Start) >= pStart && Number(sub.End) <= pEnd) {
+                            range = sub;
+                            picked = true;
+                        }
+                    } catch (e) { /* ignore */ }
+                }
+            }
+            if (!picked && !selectParagraph) {
+                var baseOff2 = normalizeDiffWs(raw).indexOf(normTarget);
+                var mapped2 = baseOff2 >= 0 ? mapNormOffsetToRaw(raw, baseOff2 + changeStart, changeLen > 0 ? Math.min(changeLen, 160) : 0) : null;
+                if (mapped2) {
+                    var rs2 = Math.max(docStart, Math.min(docEnd, pStart + mapped2.start));
+                    var re2 = Math.max(rs2, Math.min(docEnd, rs2 + mapped2.len));
+                    range = pr2.Duplicate;
+                    range.SetRange(rs2, re2);
+                    picked = true;
+                }
+            }
+            if (!picked) {
+                range = pr2.Duplicate;
+                var end2 = Math.max(pStart, Math.min(pEnd, pStart + Math.min(trimmedLen, 160)));
+                range.SetRange(pStart, end2 > pStart ? end2 : pEnd);
+            }
+        } else {
+            range.SetRange(best.start, best.end);
+        }
+        selectAndScrollRange(doc, range);
+        return true;
+    }
+
+    // Jumps to the paragraph, inline edit, or comment represented by a DiffBlock inside an open WPS document.
+    WG.jumpToDiffBlock = function (targetPath, block, displayIndex) {
+        if (!block || block.kind === "note") return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
+        var doc = findOpenDocumentByPath(targetPath);
+        if (!doc) return { ok: false, warning: true, message: WG.T("summary.jumpDocClosed") };
+        try {
+            if (block.kind === "commentRemoved") return { ok: false, warning: true, message: WG.T("summary.jumpCommentRemoved") };
+            if (block.kind === "commentAdded" || block.kind === "commentResolved") {
+                var author = block.commentAuthor || "", cText = stripEllipsis(block.commentText || "");
+                if (!cText && block.spans && block.spans[0]) {
+                    var disp = String(block.spans[0].text || ""), sep = disp.indexOf("：");
+                    if (sep >= 0) { if (!author) author = disp.slice(0, sep).trim(); cText = stripEllipsis(disp.slice(sep + 1)); }
+                    else cText = stripEllipsis(disp);
+                }
+                var want = normalizeDiffWs(cText);
+                var comments = doc.Comments, count = Number(comments.Count) || 0, bestComment = null, bestScore = 0;
+                for (var i = 1; i <= count; i++) {
+                    var c = comments.Item(i), ca = String(c.Author || ""), ct = normalizeDiffWs(c.Range && c.Range.Text);
+                    var am = !author || ca === author;
+                    var sc = ct === want ? (am ? 6 : 4) : (ct.indexOf(want) === 0 ? (am ? 5 : 3) : (ct.toLowerCase().indexOf(want.toLowerCase()) >= 0 ? (am ? 2 : 1) : 0));
+                    if (sc > bestScore) { bestScore = sc; bestComment = c; if (sc === 6) break; }
+                }
+                if (!bestComment) return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
+                selectAndScrollRange(doc, bestComment.Scope);
+                return { ok: true, warning: false, message: WG.T("summary.jumped", displayIndex) };
+            }
+            if (block.kind === "removed") {
+                var anchor = stripEllipsis(block.anchor || "");
+                if (anchor && jumpToDiffText(doc, anchor, 0, 0, "", block.position, false))
+                    return { ok: true, warning: true, message: WG.T("summary.jumpedDeletedNeighbor") };
+                var sec = stripEllipsis(block.section || "");
+                if (sec && jumpToDiffText(doc, sec, 0, 0, "", block.position, true))
+                    return { ok: true, warning: true, message: WG.T("summary.jumpedDeletedSection") };
+                return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
+            }
+            var newText = "", changeStart = 0, changeLen = 0, firstInsert = "", found = false;
+            (block.spans || []).forEach(function (s) {
+                if (!s || !s.text) return;
+                if (s.op === "del") {
+                    if (!found && block.kind === "modified") { changeStart = newText.length; changeLen = 0; found = true; }
+                    return;
+                }
+                if (s.op === "ins" && !found && block.kind === "modified") {
+                    changeStart = newText.length; changeLen = s.text.length; firstInsert = s.text; found = true;
+                }
+                newText += s.text;
+            });
+            if (newText.length >= 1200 && newText.slice(-1) === "…") newText = newText.slice(0, -1);
+            var isMod = block.kind === "modified";
+            if (newText && jumpToDiffText(doc, newText, changeStart, isMod ? changeLen : 0, firstInsert, block.position, !isMod))
+                return { ok: true, warning: false, message: WG.T("summary.jumped", displayIndex) };
+            var fbSec = stripEllipsis(block.section || "");
+            if (fbSec && jumpToDiffText(doc, fbSec, 0, 0, "", block.position, true))
+                return { ok: true, warning: true, message: WG.T("summary.jumpedDeletedSection") };
+            return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
+        } catch (error) {
+            return { ok: false, warning: true, message: WG.T("summary.jumpFailed", WG.errorText(error)) };
+        }
+    };
+
     WG.mountDiffViewer = function (host, options) {
         options = options || {};
         var allBlocks = Array.isArray(options.blocks) && options.blocks.length
@@ -1567,6 +1839,7 @@
         var omitted = Number(options.omittedBlocks) || 0;
         var rawPlainText = String(options.text || "");
         var headingText = String(options.heading || "");
+        var onJump = typeof options.onJump === "function" ? options.onJump : null;
 
         host.innerHTML =
             '<div class="diff-toolbar">' +
@@ -1590,14 +1863,39 @@
         var list = host.querySelector(".diff-blocks-scroll");
         if (options.compact) list.classList.add("compact");
         var visibleBlocks = allBlocks.slice();
+        var activeCardIdx = -1;
+        var jumpFeedback = "";
 
         function countable(items) {
             return items.filter(function (b) { return b && b.kind !== "note"; }).length;
         }
 
+        function stableDisplayNumber(block) {
+            if (!block || block.kind === "note") return 0;
+            var n = 0;
+            for (var i = 0; i < allBlocks.length; i++) {
+                if (allBlocks[i] && allBlocks[i].kind !== "note") n++;
+                if (allBlocks[i] === block) return n;
+            }
+            return n;
+        }
+
+        function emitStatus(query, kind) {
+            if (!options.onStatus) return;
+            if (jumpFeedback) { options.onStatus(jumpFeedback, !!(query || kind !== "all")); return; }
+            var total = countable(allBlocks);
+            var matched = countable(visibleBlocks);
+            var filtered = !!(query || kind !== "all");
+            var base = total === 0 ? "" : (filtered ? WG.T("summary.matchCount", matched, total) : WG.T("summary.totalCount", total));
+            var statusText = (base && onJump) ? (base + "  ·  " + WG.T("summary.jumpHint")) : base;
+            options.onStatus(statusText, filtered);
+        }
+
         function render() {
             var query = (input.value || "").trim();
             var kind = select.value || "all";
+            jumpFeedback = "";
+            activeCardIdx = -1;
             clearBtn.hidden = !input.value;
             visibleBlocks = allBlocks.filter(function (b) { return diffBlockMatches(b, query, kind); });
 
@@ -1605,16 +1903,19 @@
                 list.innerHTML = '<div class="diff-empty">' + WG.escape(WG.T("summary.noMatches")) + "</div>";
             } else {
                 var html = "", lastSection = null;
-                visibleBlocks.forEach(function (b) {
+                visibleBlocks.forEach(function (b, idx) {
                     if (b.section && b.section !== lastSection) {
                         lastSection = b.section;
                         html += '<div class="diff-section-title">' + renderHighlightedText(b.section, query) + "</div>";
                     }
                     var kindClass = String(b.kind || "note").indexOf("comment") === 0 ? "comment" : (b.kind || "note");
+                    var clickable = !!(onJump && b.kind && b.kind !== "note");
                     var badgeKey = badgeKeyForDiffKind(b.kind);
                     var badgeHtml = badgeKey ? '<span class="diff-badge badge-' + kindClass + '">' + WG.escape(WG.T(badgeKey)) + "</span>" : "";
-                    html += '<div class="diff-card kind-' + kindClass + '">' + badgeHtml +
-                        '<span class="diff-card-body">' + renderDiffSpansHtml(b.spans, b.kind, query) + "</span></div>";
+                    var jumpHtml = clickable ? '<span class="diff-jump-pill" aria-hidden="true">' + WG.escape(WG.T("summary.jumpAction")) + "</span>" : "";
+                    var attrs = clickable ? (' data-idx="' + idx + '" role="button" tabindex="0"') : "";
+                    html += '<div class="diff-card kind-' + kindClass + (clickable ? " clickable" : "") + '"' + attrs + ">" +
+                        badgeHtml + '<span class="diff-card-body">' + renderDiffSpansHtml(b.spans, b.kind, query) + "</span>" + jumpHtml + "</div>";
                 });
                 if (omitted > 0 && !query && kind === "all") {
                     html += '<div class="diff-card kind-note"><span class="diff-card-body">' +
@@ -1623,13 +1924,36 @@
                 list.innerHTML = html;
             }
             list.scrollTop = 0;
-
-            var total = countable(allBlocks);
-            var matched = countable(visibleBlocks);
-            var filtered = !!(query || kind !== "all");
-            var statusText = total === 0 ? "" : (filtered ? WG.T("summary.matchCount", matched, total) : WG.T("summary.totalCount", total));
-            if (options.onStatus) options.onStatus(statusText, filtered);
+            emitStatus(query, kind);
         }
+
+        function activateCard(node) {
+            if (!onJump || !node) return;
+            var idx = Number(node.getAttribute("data-idx"));
+            var block = visibleBlocks[idx];
+            if (!block || block.kind === "note") return;
+            activeCardIdx = idx;
+            Array.prototype.forEach.call(list.querySelectorAll(".diff-card.active"), function (el) {
+                el.classList.remove("active");
+            });
+            node.classList.add("active");
+            var res = onJump(block, stableDisplayNumber(block));
+            if (res && res.message) {
+                jumpFeedback = res.message;
+                if (options.onStatus) options.onStatus(jumpFeedback, true, !res.ok || !!res.warning);
+            }
+        }
+
+        list.onclick = function (e) {
+            var card = e.target && e.target.closest && e.target.closest(".diff-card.clickable");
+            if (card) activateCard(card);
+        };
+        list.onkeydown = function (e) {
+            if (e.key === "Enter" || e.key === " ") {
+                var card = e.target && e.target.closest && e.target.closest(".diff-card.clickable");
+                if (card) { e.preventDefault(); activateCard(card); }
+            }
+        };
 
         input.oninput = render;
         select.onchange = render;

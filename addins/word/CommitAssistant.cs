@@ -512,15 +512,20 @@ namespace WordGit
         private readonly ThemedComboBox kindFilter;
         private readonly Label matchCountLabel;
         private readonly DiffSummary summaryData;
+        private readonly Func<DiffBlock, int, DiffJumpResult> jumpHandler;
+        private string jumpFeedback;
+        private bool jumpFeedbackIsError;
 
         internal int VisibleBlockCount { get { return blocksView.VisibleBlockCount; } }
         internal int TotalBlockCount { get { return blocksView.TotalBlockCount; } }
         internal DiffBlock[] VisibleBlocks { get { return blocksView.CurrentVisibleBlocks; } }
 
-        // Renders the kernel's rich inline-colored diff blocks with live keyword search and kind filtering.
-        internal DiffSummaryDialog(DiffSummary summary)
+        // Renders the kernel's rich inline-colored diff blocks with live keyword search, kind filtering,
+        // and optional click-to-jump navigation into the open document.
+        internal DiffSummaryDialog(DiffSummary summary, Func<DiffBlock, int, DiffJumpResult> onJump = null)
         {
             summaryData = summary ?? new DiffSummary();
+            jumpHandler = onJump;
             Text = String.IsNullOrEmpty(summaryData.Title) ? "WordGit" : summaryData.Title;
             Font = DialogLayout.UiFont;
             AutoScaleMode = AutoScaleMode.Font;
@@ -686,12 +691,25 @@ namespace WordGit
             layout.Controls.Add(filterRow, 0, 2);
 
             // Scrollable inline-colored diff blocks canvas inside a 1px themed frame
-            blocksView = new DiffBlocksView(EffectiveBlocks(summaryData), summaryData.OmittedBlocks)
+            blocksView = new DiffBlocksView(EffectiveBlocks(summaryData), summaryData.OmittedBlocks, jumpHandler != null)
             {
                 Name = "summaryBlocks",
                 Dock = DockStyle.Fill,
                 AccessibleName = UiText.SummaryContentName
             };
+            if (jumpHandler != null)
+            {
+                blocksView.BlockActivated += (block, displayIndex) =>
+                {
+                    var result = jumpHandler(block, displayIndex);
+                    if (result != null)
+                    {
+                        jumpFeedback = result.Message;
+                        jumpFeedbackIsError = !result.Ok || result.IsWarning;
+                        UpdateMatchCountLabel();
+                    }
+                };
+            }
             var blocksFrame = new Panel
             {
                 Name = "summaryBlocksFrame",
@@ -724,9 +742,12 @@ namespace WordGit
             matchCountLabel = new Label
             {
                 Name = "summaryMatchCount",
-                AutoSize = true,
-                Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 4, 8, 4),
+                AutoSize = false,
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Height = Font.Height + 8,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = new Padding(0, 2, 8, 2),
                 UseCompatibleTextRendering = false
             };
             DialogTheme.MarkMuted(matchCountLabel);
@@ -760,6 +781,8 @@ namespace WordGit
 
             Action applyFilter = () =>
             {
+                jumpFeedback = null;
+                jumpFeedbackIsError = false;
                 clearSearch.Visible = !String.IsNullOrEmpty(searchBox.Text);
                 blocksView.ApplyFilter(searchBox.Text, SelectedKindCode());
                 UpdateMatchCountLabel();
@@ -824,15 +847,24 @@ namespace WordGit
 
         private void UpdateMatchCountLabel()
         {
+            var theme = PaneTheme.Current();
+            if (!String.IsNullOrEmpty(jumpFeedback))
+            {
+                matchCountLabel.Text = jumpFeedback;
+                matchCountLabel.ForeColor = jumpFeedbackIsError ? theme.ErrorInk : theme.Accent;
+                return;
+            }
+            matchCountLabel.ForeColor = theme.MutedInk;
             var total = blocksView.CountableBlockCount;
             if (total == 0)
             {
                 matchCountLabel.Text = "";
                 return;
             }
-            matchCountLabel.Text = IsFiltered()
+            var countText = IsFiltered()
                 ? UiText.Format(UiText.SummaryMatchCount, blocksView.VisibleBlockCount, total)
                 : UiText.Format(UiText.SummaryTotalCount, total);
+            matchCountLabel.Text = jumpHandler != null ? countText + "  ·  " + UiText.SummaryJumpHint : countText;
         }
 
         internal static DiffBlock[] EffectiveBlocks(DiffSummary summary)
@@ -1062,6 +1094,7 @@ namespace WordGit
         private sealed class LayoutCard
         {
             internal DiffBlock Block;
+            internal int DisplayIndex;
             internal string SectionHeader;
             internal bool SectionSearchHit;
             internal int SectionY;
@@ -1074,30 +1107,94 @@ namespace WordGit
 
         private readonly DiffBlock[] allBlocks;
         private readonly int omittedBlocks;
+        private readonly bool jumpEnabled;
         private DiffBlock[] filteredBlocks;
         private readonly List<LayoutCard> cards = new List<LayoutCard>();
         private string searchQuery = "";
         private string kindFilter = "all";
         private int lastLayoutWidth = -1;
         private bool layoutDirty = true;
+        private int hoveredCardIndex = -1;
+        private int activeCardIndex = -1;
         private Font badgeFont;
         private Font sectionFont;
+
+        internal event Action<DiffBlock, int> BlockActivated;
 
         internal int VisibleBlockCount { get { return filteredBlocks == null ? 0 : CountChangeBlocks(filteredBlocks); } }
         internal int CountableBlockCount { get { return CountChangeBlocks(allBlocks); } }
         internal int TotalBlockCount { get { return allBlocks.Length; } }
         internal DiffBlock[] CurrentVisibleBlocks { get { return filteredBlocks ?? new DiffBlock[0]; } }
 
-        internal DiffBlocksView(DiffBlock[] blocks, int omitted)
+        internal DiffBlocksView(DiffBlock[] blocks, int omitted, bool canJump = false)
         {
             allBlocks = blocks ?? new DiffBlock[0];
             omittedBlocks = Math.Max(0, omitted);
+            jumpEnabled = canJump;
             filteredBlocks = allBlocks;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             AutoScroll = true;
             TabStop = true;
             RebuildDerivedFonts();
+        }
+
+        internal bool ActivateBlockAtIndex(int visibleIndex)
+        {
+            EnsureLayout();
+            if (!jumpEnabled || visibleIndex < 0 || visibleIndex >= cards.Count) return false;
+            var card = cards[visibleIndex];
+            if (!DiffNavigation.CanJump(card.Block)) return false;
+            activeCardIndex = visibleIndex;
+            Invalidate();
+            if (BlockActivated != null) BlockActivated(card.Block, card.DisplayIndex);
+            return true;
+        }
+
+        private int HitTestCard(Point clientPoint)
+        {
+            EnsureLayout();
+            var scrollY = AutoScrollPosition.Y;
+            for (var i = 0; i < cards.Count; i++)
+            {
+                var card = cards[i];
+                if (!DiffNavigation.CanJump(card.Block)) continue;
+                var rect = new Rectangle(card.CardBounds.X, card.CardBounds.Y + scrollY, card.CardBounds.Width, card.CardBounds.Height);
+                if (rect.Contains(clientPoint)) return i;
+            }
+            return -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!jumpEnabled) return;
+            var hit = HitTestCard(e.Location);
+            if (hit != hoveredCardIndex)
+            {
+                hoveredCardIndex = hit;
+                Cursor = hit >= 0 ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hoveredCardIndex >= 0)
+            {
+                hoveredCardIndex = -1;
+                Cursor = Cursors.Default;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (!jumpEnabled || e.Button != MouseButtons.Left) return;
+            var hit = HitTestCard(e.Location);
+            if (hit >= 0) ActivateBlockAtIndex(hit);
         }
 
         private static int CountChangeBlocks(DiffBlock[] list)
@@ -1127,6 +1224,9 @@ namespace WordGit
                     list.Add(block);
             }
             filteredBlocks = list.ToArray();
+            hoveredCardIndex = -1;
+            activeCardIndex = -1;
+            Cursor = Cursors.Default;
             layoutDirty = true;
             AutoScrollPosition = new Point(0, 0);
             EnsureLayout();
@@ -1288,11 +1388,26 @@ namespace WordGit
                 return;
             }
 
+            var displayIndex = 0;
             for (var bIdx = 0; bIdx < filteredBlocks.Length; bIdx++)
             {
                 var block = filteredBlocks[bIdx];
                 if (block == null) continue;
-                var card = new LayoutCard { Block = block };
+                var origIndex = Array.IndexOf(allBlocks, block);
+                var stableNumber = 0;
+                if (block.Kind != "note")
+                {
+                    if (origIndex >= 0)
+                    {
+                        for (var k = 0; k <= origIndex; k++)
+                            if (allBlocks[k] != null && allBlocks[k].Kind != "note") stableNumber++;
+                    }
+                    else
+                    {
+                        stableNumber = ++displayIndex;
+                    }
+                }
+                var card = new LayoutCard { Block = block, DisplayIndex = stableNumber };
 
                 if (!String.IsNullOrEmpty(block.Section) && !String.Equals(block.Section, lastSection, StringComparison.Ordinal))
                 {
@@ -1650,10 +1765,17 @@ namespace WordGit
                 var rect = new Rectangle(card.CardBounds.X, card.CardBounds.Y + scrollY, card.CardBounds.Width, card.CardBounds.Height);
                 Color cardBg, cardBorder, stripeColor, badgeBg, badgeFg;
                 ResolveCardColors(theme, card.Block.Kind, out cardBg, out cardBorder, out stripeColor, out badgeBg, out badgeFg);
+                var isHovered = jumpEnabled && i == hoveredCardIndex && DiffNavigation.CanJump(card.Block);
+                var isActive = jumpEnabled && i == activeCardIndex && DiffNavigation.CanJump(card.Block);
+
+                if (isHovered)
+                    cardBg = theme.IsDark ? Color.FromArgb(Math.Min(255, cardBg.R + 10), Math.Min(255, cardBg.G + 12), Math.Min(255, cardBg.B + 16))
+                        : Color.FromArgb(Math.Max(0, cardBg.R - 6), Math.Max(0, cardBg.G - 3), cardBg.B);
+                if (isHovered || isActive) cardBorder = theme.Accent;
 
                 using (var cb = new SolidBrush(cardBg))
                     e.Graphics.FillRectangle(cb, rect);
-                using (var cp = new Pen(cardBorder))
+                using (var cp = new Pen(cardBorder, isActive ? 1.5f : 1f))
                     e.Graphics.DrawRectangle(cp, rect.X, rect.Y, Math.Max(0, rect.Width - 1), Math.Max(0, rect.Height - 1));
                 if (card.Block.Kind != "note")
                 {
@@ -1722,6 +1844,21 @@ namespace WordGit
                                 e.Graphics.DrawLine(sp, textX, strikeY, Math.Max(textX, run.X + run.Width - (isPill ? 3 : 1)), strikeY);
                         }
                     }
+                }
+
+                if (isHovered)
+                {
+                    var pillText = UiText.SummaryJumpAction;
+                    var pw = TextRenderer.MeasureText(e.Graphics, pillText, badgeFont, Size.Empty, MeasureFlags).Width + 10;
+                    var ph = badgeFont.Height + 4;
+                    var pRect = new Rectangle(rect.Right - pw - 6, rect.Top + 6, pw, ph);
+                    var pillBg = theme.IsDark ? Color.FromArgb(40, 68, 108) : Color.FromArgb(228, 239, 255);
+                    using (var jbg = new SolidBrush(pillBg))
+                        e.Graphics.FillRectangle(jbg, pRect);
+                    using (var jbp = new Pen(theme.Accent))
+                        e.Graphics.DrawRectangle(jbp, pRect.X, pRect.Y, Math.Max(0, pRect.Width - 1), Math.Max(0, pRect.Height - 1));
+                    TextRenderer.DrawText(e.Graphics, pillText, badgeFont, pRect, theme.IsDark ? Color.FromArgb(165, 206, 255) : theme.Accent,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                 }
             }
         }

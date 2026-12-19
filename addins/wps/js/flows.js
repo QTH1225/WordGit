@@ -190,13 +190,14 @@
             }
             var view = summary.view || {};
             await WG.dialog("summary", view.title, 690, 510, {
+                documentPath: ctx.path,
                 title: view.heading,
                 subtitle: view.subtitle,
                 glance: view.glance,
                 text: view.text,
                 blocks: summary.blocks || [],
                 omittedBlocks: summary.omittedBlocks || 0
-            });
+            }, false);
             return null;
         });
     };

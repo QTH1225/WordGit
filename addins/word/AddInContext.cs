@@ -250,7 +250,8 @@ namespace WordGit
                 {
                     var summary = await loadSummary(token);
                     return await CommitAssistant.GenerateAsync(summary, docName, token);
-                }, accept, null, null, null, loadSummary);
+                }, accept, null, null, null, loadSummary,
+                    (block, index) => DiffNavigation.JumpToDiffBlock(Word, App, path, block, index));
             }
             finally
             {
