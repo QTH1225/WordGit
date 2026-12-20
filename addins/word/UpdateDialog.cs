@@ -155,7 +155,7 @@ namespace WordGit
             layout.Controls.Add(versions, 0, 0);
             layout.Controls.Add(DialogLayout.Label(UiText.UpdateNotes), 0, 1);
             var notes = new TextBox { Name = "releaseNotes", AccessibleName = UiText.UpdateNotes,
-                Multiline = true, ReadOnly = true, TabStop = false, ScrollBars = ScrollBars.Vertical,
+                Multiline = true, ReadOnly = true, TabStop = true, ScrollBars = ScrollBars.Vertical,
                 Text = result.Notes.Replace("\r\n", "\n").Replace("\n", Environment.NewLine),
                 Dock = DockStyle.Fill, Margin = new Padding(0, 5, 0, 6), BackColor = SystemColors.Window };
             layout.Controls.Add(notes, 0, 2);
@@ -342,7 +342,7 @@ namespace WordGit
             if (existing != null)
             {
                 if (!manual) return;
-                if (existing.Version == result.Version) { existing.Activate(); return; }
+                if (existing.Version == result.Version || existing.downloading) { existing.Activate(); return; }
                 existing.Close();
             }
             DialogPlacement.Show(new UpdateDialog(result), owner);

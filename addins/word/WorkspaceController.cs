@@ -447,7 +447,7 @@ namespace WordGit
                 if (!panes.AnyTabSurfaceVisible(workspaceWindow)) return;
                 if (operations.Count == 0)
                     tabTracker.RecordOpened(DocumentTabKey(document));
-                if (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0) return;
+                if (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0 || UiThread.IsModalDialogOpen()) return;
                 object targetWindow = null;
                 try
                 {
@@ -467,7 +467,7 @@ namespace WordGit
 
         private void OnExternalWindowActivated(object document, object window)
         {
-            if (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0 || workspaceWindow == 0 || window == null)
+            if (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0 || workspaceWindow == 0 || window == null || UiThread.IsModalDialogOpen())
                 return;
             try
             {
@@ -708,7 +708,12 @@ namespace WordGit
 
         private void Follow(object sender, EventArgs args)
         {
-            if (workspaceSwitching || UiThread.IsModalDialogOpen()) return;
+            if (workspaceSwitching) return;
+            if (UiThread.IsModalDialogOpen())
+            {
+                windows.UncloakAll();
+                return;
+            }
             try
             {
                 var panes = Panes;

@@ -13,6 +13,10 @@
         .item .state { color: var(--muted); font-size: 12px; grid-column: 1 / span 2; }
         .item.other .path { color: var(--muted); }
         .item.missing .path { color: #b05c00; }
+        @media (prefers-color-scheme: dark) {
+            :root:not([data-theme="light"]) .item.missing .path { color: #f0b04c; }
+        }
+        :root[data-theme="dark"] .item.missing .path { color: #f0b04c; }
         .item.disabled { cursor: default; }
         #summary { overflow-wrap: anywhere; }
         #relink-panel { display: flex; flex-direction: column; gap: 8px; }
@@ -81,6 +85,9 @@
                 if (!folder) { $("error").textContent = WordGit.T("project.needFolder"); return; }
                 finish({ action: "create", folder: folder });
             };
+            $("folder").addEventListener("keydown", function (e) {
+                if (e.key === "Enter") { e.preventDefault(); $("create-ok").click(); }
+            });
             $("folder").focus();
         } else {
             var project = data.project || {};

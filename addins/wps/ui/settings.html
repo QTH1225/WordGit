@@ -509,6 +509,8 @@
         var git = data.git || null;
         var committedTheme = current.theme || WordGit.readStoredTheme();
         var finished = false;
+        var migrating = false;
+        var changed = false;
         var statusEl = $("status");
 
         WordGit.applyTheme(committedTheme, false);
@@ -523,13 +525,18 @@
                 effectiveLanguage: current.effectiveLanguage || null,
                 theme: committedTheme,
                 panes: current.panes || null,
+                changed: changed,
                 action: action || null
             });
         }
-        $("close").onclick = function () { finish(null); };
+        $("close").onclick = function () { if (!migrating) finish(null); };
         window.addEventListener("pagehide", function () { if (!finished) finish(null); });
         document.addEventListener("keydown", function (e) {
             if (e.key === "Escape") {
+                if (migrating) {
+                    e.preventDefault();
+                    return;
+                }
                 var modal = $("deleteModal");
                 if (modal && !modal.hidden) {
                     e.preventDefault();
@@ -599,13 +606,18 @@
         var aiPreset = $("aiPreset"), aiBaseUrl = $("aiBaseUrl"), aiModel = $("aiModel");
         var aiKey = $("aiKey"), aiStyle = $("aiStyle"), aiLanguage = $("aiLanguage"), aiExtraPrompt = $("aiExtraPrompt");
         var aiTestStatus = $("aiTestStatus");
-        var presets = WordGit.aiPresets();
-        presets.forEach(function (preset, index) {
-            var option = document.createElement("option");
-            option.value = String(index);
-            option.textContent = preset.name;
-            aiPreset.appendChild(option);
-        });
+        var presets = [];
+        function fillAiPresets() {
+            presets = WordGit.aiPresets();
+            aiPreset.innerHTML = "";
+            presets.forEach(function (preset, index) {
+                var option = document.createElement("option");
+                option.value = String(index);
+                option.textContent = preset.name;
+                aiPreset.appendChild(option);
+            });
+        }
+        fillAiPresets();
         aiPreset.onchange = function () {
             var preset = presets[Number(aiPreset.value)];
             if (preset && preset.baseUrl) {
@@ -713,10 +725,33 @@
                 setStatus(WordGit.T("settings.authorEmailInvalid"), true);
                 return;
             }
-            var minutes = Math.round(Number($("reminderMinutes").value));
+            var minRecentAttr = Number($("recentClosedLimit").min);
+            var maxRecentAttr = Number($("recentClosedLimit").max);
+            var minRecent = isFinite(minRecentAttr) ? minRecentAttr : 0;
+            var maxRecent = isFinite(maxRecentAttr) && maxRecentAttr > 0 ? maxRecentAttr : 50;
             var rawRecent = $("recentClosedLimit").value.trim();
-            var parsedRecent = rawRecent === "" ? NaN : Math.round(Number(rawRecent));
-            var recentClosedLimit = (isFinite(parsedRecent) && parsedRecent >= 0) ? parsedRecent : 9999;
+            var parsedRecent = rawRecent === "" ? NaN : Number(rawRecent);
+            if (!isFinite(parsedRecent) || Math.floor(parsedRecent) !== parsedRecent || parsedRecent < minRecent || parsedRecent > maxRecent) {
+                showTab("general");
+                $("recentClosedLimit").focus();
+                setStatus(WordGit.T("settings.recentClosedInvalid", minRecent, maxRecent), true);
+                return;
+            }
+            var recentClosedLimit = parsedRecent;
+            var reminderOn = $("reminderEnabled").checked;
+            var rawMinutes = $("reminderMinutes").value.trim();
+            var parsedMinutes = rawMinutes === "" ? NaN : Number(rawMinutes);
+            var minMinutesAttr = Number($("reminderMinutes").min);
+            var maxMinutesAttr = Number($("reminderMinutes").max);
+            var minMinutes = isFinite(minMinutesAttr) && minMinutesAttr > 0 ? minMinutesAttr : 1;
+            var maxMinutes = isFinite(maxMinutesAttr) && maxMinutesAttr > 0 ? maxMinutesAttr : 1440;
+            if (reminderOn && (!isFinite(parsedMinutes) || Math.floor(parsedMinutes) !== parsedMinutes || parsedMinutes < minMinutes || parsedMinutes > maxMinutes)) {
+                showTab("general");
+                $("reminderMinutes").focus();
+                setStatus(WordGit.T("settings.reminderMinutesInvalid", minMinutes, maxMinutes), true);
+                return;
+            }
+            var minutes = isFinite(parsedMinutes) ? Math.round(parsedMinutes) : ((current.reminder && current.reminder.minutes) || 0);
             var ai = {
                 baseUrl: aiBaseUrl.value.trim(),
                 model: aiModel.value.trim(),
@@ -737,7 +772,7 @@
                     recentClosedLimit: recentClosedLimit
                 },
                 author: { name: $("authorName").value.trim(), email: email },
-                reminder: { enabled: $("reminderEnabled").checked, minutes: isFinite(minutes) ? minutes : 0 },
+                reminder: { enabled: reminderOn, minutes: minutes },
                 ai: ai,
                 updates: { beta: $("beta").checked, autoCheck: $("autoCheckUpdates").checked }
             };
@@ -751,9 +786,11 @@
                 if (current.effectiveLanguage && current.effectiveLanguage !== before) {
                     WordGit.setLanguage(current.effectiveLanguage);
                     WordGit.applyText();
+                    fillAiPresets();
                     $("aboutVersion").textContent = WordGit.T("about.version", window.WORDGIT_VERSION || "");
                 }
                 render();
+                changed = true;
                 WordGit.touch();
                 var text = WordGit.T("settings.saved");
                 if (current.effectiveLanguage && current.effectiveLanguage !== before) {
@@ -798,7 +835,8 @@
             }
         };
         move.onclick = async function () {
-            directory.disabled = browse.disabled = openDir.disabled = move.disabled = $("close").disabled = true;
+            migrating = true;
+            directory.disabled = browse.disabled = openDir.disabled = move.disabled = $("close").disabled = $("save").disabled = true;
             storageStatus.className = "message muted";
             storageStatus.textContent = WordGit.T("dataDirectory.moving");
             try {
@@ -807,13 +845,15 @@
                 directory.value = currentDirectory;
                 storageStatus.textContent = result.message;
                 if (info) info.dataDirectory = currentDirectory;
+                changed = true;
                 WordGit.touch();
                 loadStorageStats();
             } catch (error) {
                 storageStatus.className = "message error";
                 storageStatus.textContent = await WordGit.formatError(error);
             } finally {
-                directory.disabled = browse.disabled = $("close").disabled = false;
+                migrating = false;
+                directory.disabled = browse.disabled = $("close").disabled = $("save").disabled = false;
                 updateMove();
             }
         };
@@ -1137,9 +1177,11 @@
                 if (current.effectiveLanguage && current.effectiveLanguage !== beforeResetLang) {
                     WordGit.setLanguage(current.effectiveLanguage);
                     WordGit.applyText();
+                    fillAiPresets();
                     $("aboutVersion").textContent = WordGit.T("about.version", window.WORDGIT_VERSION || "");
                 }
                 render();
+                changed = true;
                 WordGit.touch();
                 $("resetStatus").textContent = WordGit.T("settings.resetDone");
                 setStatus(WordGit.T("settings.resetDone"));

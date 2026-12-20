@@ -815,6 +815,11 @@ namespace WordGit
                 var selected = outside.SelectedItem as WorkspaceTab;
                 if (selected == null || selected.IsSection) return;
                 if (args.KeyCode == Keys.Enter) OpenExternal(selected);
+                else if (args.KeyCode == Keys.F2 && selected.CanClose && !selected.IsLocked && host != null && host.RenameFile != null)
+                {
+                    host.RenameFile(selected.Path);
+                    RefreshExternal();
+                }
                 else if (args.KeyCode == Keys.Delete && selected.CanClose)
                 {
                     if (selected.IsLocked) status.Text = UiText.WorkspaceLockedTip;
@@ -842,6 +847,7 @@ namespace WordGit
                 if (host != null && host.OpenProject != null && currentProject != null)
                     host.OpenProject(currentProject.Root, true);
             };
+            status.TextChanged += (sender, args) => tips.SetToolTip(status, String.IsNullOrEmpty(status.Text) ? null : status.Text);
             timer.Tick += (sender, args) => { if (dragTab != null || UiThread.IsModalDialogOpen()) return; RefreshTheme(); RefreshExternal(); };
             watchDebounce.Tick += (sender, args) => {
                 watchDebounce.Stop();
@@ -1187,13 +1193,16 @@ namespace WordGit
                     try { surface.Capture = true; } catch { }
                 }
             };
-            surface.MouseUp += (sender, args) =>
+            Action cancelHeaderDrag = () =>
             {
+                if (!draggingSectionHeader) return;
                 draggingSectionHeader = false;
                 SetHeaderDropHint(false);
                 var restore = tabsHidden ? Cursors.Default : restingCursor;
                 if (surface.Cursor != restore) surface.Cursor = restore;
             };
+            surface.MouseUp += (sender, args) => cancelHeaderDrag();
+            surface.MouseCaptureChanged += (sender, args) => { if (!surface.Capture) cancelHeaderDrag(); };
         }
 
         private Control Toolbar(string label, bool isFilesSection, params Control[] actions)

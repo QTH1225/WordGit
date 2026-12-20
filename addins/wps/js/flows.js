@@ -906,7 +906,7 @@
             }
             if (result && result.theme) WG.applyTheme(result.theme);
             if (result && result.panes) WG.syncPaneDocking(result.panes);
-            WG.touch();
+            if (result && result.changed) WG.touch();
             if (result && result.action === "updates") postAction = "updates";
             else if (result && result.action === "git") postAction = "git";
             return null;

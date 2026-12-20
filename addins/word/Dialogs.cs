@@ -158,7 +158,8 @@ namespace WordGit
     internal sealed class HistoryDialog : Form
     {
         private readonly DataGridView history = new DataGridView();
-        private readonly TextBox details = new TextBox { ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, TabStop = false };
+        private readonly TextBox details = new TextBox { ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, TabStop = true };
+        private bool resettingBranchFilter;
         private readonly Dictionary<HistoryAction, Button> buttons = new Dictionary<HistoryAction, Button>();
         private List<Revision> revisions;
         private CommitHistory commits;
@@ -222,10 +223,13 @@ namespace WordGit
             if (branchFilter.Items.Count > 0) branchFilter.SelectedIndex = 0;
             branchFilter.SelectedIndexChanged += (sender, args) =>
             {
+                if (resettingBranchFilter) return;
                 try { FilterGraph(); }
                 catch (Exception error)
                 {
-                    branchFilter.SelectedIndex = 0;
+                    resettingBranchFilter = true;
+                    try { if (branchFilter.Items.Count > 0) branchFilter.SelectedIndex = 0; }
+                    finally { resettingBranchFilter = false; }
                     ThemedMessageBox.Show(this, error.Message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             };
@@ -282,7 +286,9 @@ namespace WordGit
             ClientSizeChanged += (sender, args) => syncHistoryWrap();
             FontChanged += (sender, args) =>
             {
+                var previousHeaderFont = header.Font;
                 header.Font = new Font(Font, FontStyle.Bold);
+                if (previousHeaderFont != null && !ReferenceEquals(previousHeaderFont, Font)) previousHeaderFont.Dispose();
                 MinimumSize = new Size(DialogLayout.ScaleWidth(790, Font), DialogLayout.ScaleWidth(470, Font));
                 syncHistoryWrap();
             };
@@ -326,7 +332,11 @@ namespace WordGit
             commits = filtered;
             revisions = filtered.Revisions;
             history.RowCount = revisions.Count;
-            if (revisions.Count > 0) history.Rows[0].Selected = true;
+            if (revisions.Count > 0)
+            {
+                history.CurrentCell = history.Rows[0].Cells[1];
+                history.Rows[0].Selected = true;
+            }
             history.Invalidate();
             ShowSelection();
         }
@@ -346,7 +356,10 @@ namespace WordGit
             history.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             history.Margin = new Padding(0);
             history.RowTemplate.Height = Math.Max(28, Font.Height + 14);
-            Column(UiText.HistoryColumnGraph, Math.Max(64, 19 * commits.Lanes + 16));
+            var graphWidth = Math.Max(64, 19 * commits.Lanes + 16);
+            using (var g = CreateGraphics())
+                graphWidth = Math.Max(64, (int)Math.Round(graphWidth * (g.DpiX / 96f)));
+            Column(UiText.HistoryColumnGraph, graphWidth);
             Column(UiText.HistoryColumnMessage, 220).AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             Column(UiText.HistoryColumnHash, 90);
             Column(UiText.HistoryColumnAuthor, 105);
@@ -354,6 +367,7 @@ namespace WordGit
             history.VirtualMode = true;
             history.CellValueNeeded += (sender, args) =>
             {
+                if (args.RowIndex < 0 || args.RowIndex >= revisions.Count) return;
                 var revision = revisions[args.RowIndex];
                 switch (args.ColumnIndex)
                 {
@@ -396,7 +410,9 @@ namespace WordGit
 
         private void ShowSelection()
         {
-            var selection = history.SelectedRows.Cast<DataGridViewRow>().OrderBy(row => row.Index).Select(row => revisions[row.Index]).ToArray();
+            var selection = history.SelectedRows.Cast<DataGridViewRow>()
+                .Where(row => row.Index >= 0 && row.Index < revisions.Count)
+                .OrderBy(row => row.Index).Select(row => revisions[row.Index]).ToArray();
             foreach (var action in buttons)
                 action.Value.Enabled = action.Key == HistoryAction.SwitchBranch || action.Key == HistoryAction.MergeBranch
                     ? SelectedBranch != null && SelectedBranch != branch
@@ -413,7 +429,7 @@ namespace WordGit
             }
             details.Lines = new[] { revision.Message.Replace("\r\n", "\n").Replace("\n", Environment.NewLine), revision.Author + "   ·   " + revision.Date.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz"),
                 UiText.Format(UiText.HistoryDetailCommit, revision.Id),
-                UiText.Format(UiText.HistoryDetailParents, revision.Parents.Length == 0 ? UiText.HistoryNoParents : String.Join(" · ", revision.Parents.Select(parent => parent.Substring(0, 8)))) };
+                UiText.Format(UiText.HistoryDetailParents, revision.Parents.Length == 0 ? UiText.HistoryNoParents : String.Join(" · ", revision.Parents.Select(parent => parent.Length <= 8 ? parent : parent.Substring(0, 8)))) };
         }
 
         private void Complete(HistoryAction action)

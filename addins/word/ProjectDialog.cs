@@ -308,7 +308,13 @@ namespace WordGit
             DialogTheme.MarkPrimary(accept);
             Action update = () => accept.Enabled = list.CheckedItems.Count > 0 && !String.IsNullOrWhiteSpace(message.Text);
             // ItemCheck fires before the check state changes.
-            list.ItemCheck += (sender, args) => form.BeginInvoke(update);
+            list.ItemCheck += (sender, args) =>
+            {
+                if (form.IsDisposed || !form.IsHandleCreated) return;
+                try { form.BeginInvoke(update); }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+            };
             message.TextChanged += (sender, args) => update();
             buttons.Controls.Add(cancel);
             buttons.Controls.Add(accept);

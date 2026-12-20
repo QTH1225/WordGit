@@ -76,10 +76,10 @@ namespace WordGit
 
         private static Color ColorFor(int index, bool selected, bool dark)
         {
-            if (selected) return Color.White;
-            // High contrast themes replace the palette with the system text colour; the lane position
+            // High contrast themes replace the palette with system colours; the lane position
             // still tells branches apart.
-            if (SystemInformation.HighContrast) return SystemColors.WindowText;
+            if (SystemInformation.HighContrast) return selected ? SystemColors.HighlightText : SystemColors.WindowText;
+            if (selected) return Color.White;
             var palette = dark ? DarkLaneColors : LaneColors;
             return palette[index % palette.Length];
         }

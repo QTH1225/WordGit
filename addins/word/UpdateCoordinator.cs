@@ -70,8 +70,12 @@ namespace WordGit
                 var result = await UpdateChecker.CheckAsync(AppInfo.DisplayVersion, UpdatePreferences.IncludeBeta, source.Token);
                 if (!source.IsCancellationRequested && timer != null && result.State == UpdateState.Available)
                 {
-                    pending = result;
-                    timer.Start();
+                    var version = ReleaseVersion.Parse(result.Version);
+                    if (version != null && !UpdatePreferences.IsIgnored(version) && (!version.IsBeta || UpdatePreferences.IncludeBeta))
+                    {
+                        pending = result;
+                        timer.Start();
+                    }
                 }
             }
             catch (OperationCanceledException) { }
