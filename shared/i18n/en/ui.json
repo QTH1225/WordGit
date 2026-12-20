@@ -536,7 +536,7 @@
 
   "error.unknown": "Unknown error",
   "error.hint": "Troubleshooting: {0}",
-  "error.unreachableHint": "Restart WPS or run the installer again. You can also copy the diagnostics from “About WordGit”.",
+  "error.unreachableHint": "Restart Word or WPS, or run the installer again. You can also copy the diagnostics from “About WordGit”.",
   "error.serviceMissing": "Not connected to the WordGit service. Make sure the installer has run (wordgit install), or run wordgit serve in a terminal and try again.",
   "error.serviceStatus": "The WordGit service returned error {0}",
   "error.busy": "WordGit is busy with “{0}”. Please wait until it finishes.",
@@ -663,7 +663,7 @@
   "workspace.clearTip": "Clear the recently closed list",
   "workspace.pickFolder": "Choose the project folder",
 
-  "summary.copyFailed": "Could not write to the clipboard. The whole text is selected; press {0}+C to copy it.",
+  "summary.copyFailed": "Could not write to the clipboard. Select the text and press {0}+C to copy it.",
 
   "update.title": "WordGit Update",
   "update.currentVersion": "Current version",

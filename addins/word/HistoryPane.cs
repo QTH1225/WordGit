@@ -121,6 +121,7 @@ namespace WordGit
         private bool resolvingRevision;
         private bool reviewItemsCurrent;
         private bool reviewItemsDeferred;
+        private bool reviewTruncatedShown;
         private int totalComments;
         private int remainingRevisions;
         private bool? reviewUserExpanded;
@@ -1119,6 +1120,12 @@ namespace WordGit
                 suppressReviewClickAfterDrag = false;
                 return;
             }
+            if (!reviewItemsCurrent && lastReviewError != null)
+            {
+                lastReviewError = null;
+                ReloadComments();
+                return;
+            }
             reviewUserExpanded = !reviewExpanded;
             SetReviewExpanded(!reviewExpanded);
             if (reviewExpanded && reviewItemsDeferred)
@@ -1701,6 +1708,7 @@ namespace WordGit
                     reviewUserExpanded = null;
                     reviewItemsDeferred = false;
                     totalComments = 0;
+                    reviewTruncatedShown = false;
                     reviewStatus.Text = "";
                 }
                 updating = true;
@@ -1866,6 +1874,13 @@ namespace WordGit
                 {
                     reviewStatus.Text = UiText.Format(UiText.PaneReviewTruncated, listedRevisions);
                     hints.SetToolTip(reviewStatus, reviewStatus.Text);
+                    reviewTruncatedShown = true;
+                }
+                else if (reviewTruncatedShown && remainingRevisions <= listedRevisions)
+                {
+                    reviewStatus.Text = "";
+                    hints.SetToolTip(reviewStatus, "");
+                    reviewTruncatedShown = false;
                 }
                 if (!unchanged)
                 {

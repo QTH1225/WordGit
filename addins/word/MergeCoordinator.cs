@@ -160,6 +160,8 @@ namespace WordGit
                 WordDocuments.EnsureReplaceable(path);
                 if (!(bool)((dynamic)document).Saved || Kernel.Status(path).WorkingState == "changed")
                 {
+                    if ((bool)((dynamic)document).ReadOnly)
+                        throw new InvalidOperationException(UiText.DocumentReadOnlySave);
                     message = context.AskCommitMessage(document, path, UiText.ImportCommitFirstTitle, "");
                     if (message == null) return false;
                     if (!String.Equals(WordDocuments.LocalPath(document), path, StringComparison.OrdinalIgnoreCase))

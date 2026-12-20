@@ -40,6 +40,8 @@ namespace WordGit
         {
             var document = Word.Current();
             var path = WordDocuments.LocalPath(document, true);
+            if ((bool)((dynamic)document).ReadOnly)
+                throw new InvalidOperationException(UiText.DocumentReadOnlySave);
             var client = Kernel;
             var status = client.Status(path);
             var review = status.Review;
@@ -293,9 +295,9 @@ namespace WordGit
 
         internal void RestoreVersion(object document, string path, string revision)
         {
+            WordDocuments.EnsureRestorable(document);
             if (ThemedMessageBox.Show(Word.Owner, UiText.VersionRestoreConfirm, "WordGit",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            WordDocuments.EnsureRestorable(document);
             WordDocuments.SaveDocument(document);
             var author = context.Author;
             var client = Kernel;
@@ -315,6 +317,8 @@ namespace WordGit
             var status = Kernel.Status(path);
             if (!(bool)((dynamic)document).Saved || status.WorkingState == "changed")
             {
+                if ((bool)((dynamic)document).ReadOnly)
+                    throw new InvalidOperationException(UiText.DocumentReadOnlySave);
                 // The question and the commit dialog come from the kernel (status.view.switchDialog).
                 var dialog = status.View == null ? null : status.View.SwitchDialog;
                 if (dialog == null) throw new InvalidOperationException(NoCommitInfo);

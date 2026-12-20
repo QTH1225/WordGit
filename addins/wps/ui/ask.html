@@ -149,18 +149,12 @@
             diffCopy.onclick = async function () {
                 var text = inlineViewer ? inlineViewer.getCopyText() : ((cachedDiff && cachedDiff.view && cachedDiff.view.text) || "");
                 try {
-                    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
-                    else {
-                        var tmp = document.createElement("textarea");
-                        tmp.value = text;
-                        document.body.appendChild(tmp);
-                        tmp.select();
-                        var ok = document.execCommand("copy");
-                        document.body.removeChild(tmp);
-                        if (!ok) throw new Error("copy");
-                    }
+                    await WordGit.copyText(text);
                     diffCopy.textContent = WordGit.T("summary.copied");
-                } catch (e) { /* clipboard blocked */ }
+                } catch (e) {
+                    diffMatchCount.textContent = WordGit.T("summary.copyFailed", WordGit.modKey);
+                    diffMatchCount.className = "error";
+                }
             };
 
             void loadDiffOnce().then(function (diff) {

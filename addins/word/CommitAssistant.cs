@@ -756,6 +756,8 @@ namespace WordGit
             actions.Margin = new Padding(0);
             var close = DialogLayout.Button(UiText.CommonClose);
             close.DialogResult = DialogResult.Cancel;
+            // Modeless forms do not close automatically on DialogResult alone.
+            close.Click += (sender, args) => Close();
             var copy = DialogLayout.Button(UiText.SummaryCopy);
             copy.Name = "summaryCopy";
             copy.Click += (sender, args) =>
@@ -821,7 +823,6 @@ namespace WordGit
             };
 
             CancelButton = close;
-            AcceptButton = close;
             ActiveControl = searchBox;
             UpdateMatchCountLabel();
             DialogLayout.UseCrispText(this);
