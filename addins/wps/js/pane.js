@@ -513,6 +513,7 @@ window.onerror = function (message, source, line) {
             if (remembered) $("graph").scrollTop = remembered.scroll;
             loadItems(view);
         } catch (error) {
+            if (view.key !== currentDocument().key) { reloadQueued = true; return; }
             status = null;
             showBranches();
             graphError = WG.errorText(error);

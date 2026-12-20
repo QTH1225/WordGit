@@ -105,15 +105,22 @@
 
     WG.copyText = async function (text) {
         if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
-            await global.navigator.clipboard.writeText(text);
-            return;
+            try {
+                await global.navigator.clipboard.writeText(text);
+                return;
+            } catch (e) { /* embedded WebView / file:// may reject clipboard API; fall back below */ }
         }
         var area = global.document.createElement("textarea");
         area.value = text;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
         global.document.body.appendChild(area);
+        area.focus();
         area.select();
-        global.document.execCommand("copy");
-        global.document.body.removeChild(area);
+        var copied = false;
+        try { copied = !!global.document.execCommand("copy"); }
+        finally { global.document.body.removeChild(area); }
+        if (!copied) throw new Error("copy failed");
     };
 
     // OAAssist.ShellExecute hands a folder to the system file manager (Explorer, xdg-open, Finder).

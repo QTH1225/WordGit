@@ -885,6 +885,7 @@
         bindingRows.onchange = selectBinding;
         ["start","inherit","link"].forEach(function (action) {
             $("binding" + action[0].toUpperCase() + action.slice(1)).onclick = async function () {
+                if (!bindingList || bindingRows.selectedIndex < 0 || !bindingRows.options[bindingRows.selectedIndex]) return;
                 var doc = bindingList.document;
                 var label = bindingRows.options[bindingRows.selectedIndex].textContent;
                 if (!window.confirm(action === "start" ? WordGit.T("binding.startConfirm",doc) : WordGit.T("binding.linkConfirm",doc,label))) return;
@@ -894,13 +895,13 @@
                     await WordGit.call("storage/bindings", {action:action,document:doc,key:bindingRows.value,token:bindingList.token});
                     WordGit.touch();
                     await loadStorageStats();
+                    await loadBindings();
                 } catch (error) { bindingDetail.value = WordGit.errorText(error); }
                 finally { bindingRows.disabled = $("bindingSearch").disabled = false; }
             };
         });
 
         function applyDocumentHistory(docHist) {
-            if (!$("bindings").hidden) loadBindings();
             currentDocHistory = docHist || null;
             docHistorySummary.textContent = (docHist && docHist.summary)
                 ? docHist.summary

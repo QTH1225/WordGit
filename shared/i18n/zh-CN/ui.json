@@ -538,7 +538,7 @@
 
   "error.unknown": "未知错误",
   "error.hint": "排查建议：{0}",
-  "error.unreachableHint": "请重启 WPS 或重新运行安装程序；也可在「关于 WordGit」中复制诊断信息。",
+  "error.unreachableHint": "请重启 Word / WPS 或重新运行安装程序；也可在「关于 WordGit」中复制诊断信息。",
   "error.serviceMissing": "没有连接到 WordGit 服务。请确认已运行安装程序（wordgit install），或在终端执行 wordgit serve 后重试。",
   "error.serviceStatus": "WordGit 服务返回错误 {0}",
   "error.busy": "正在{0}，请等待当前操作完成。",
@@ -665,7 +665,7 @@
   "workspace.clearTip": "清空最近关闭历史",
   "workspace.pickFolder": "选择项目文件夹",
 
-  "summary.copyFailed": "未能写入剪贴板，已选中全文，请按 {0}+C 复制。",
+  "summary.copyFailed": "未能写入剪贴板，请手动选中内容后按 {0}+C 复制。",
 
   "update.title": "WordGit 更新",
   "update.currentVersion": "当前版本",

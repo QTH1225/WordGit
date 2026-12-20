@@ -325,8 +325,8 @@ namespace WordGit
             return DocumentRevisionCount(value) > 0;
         }
 
-        // Changes whenever comments or revisions are added or removed; uses O(1) Document.Comments.Count
-        // and Document.Revisions.Count (never Range.Revisions.Count on StoryRanges) and ignores body typing.
+        // Changes whenever comments or revisions are added/removed, or (for up to 40 comments)
+        // when comment text or resolved state changes. Uses O(1) collection counts on large docs.
         public static string ReviewSignature(object value)
         {
             dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
@@ -335,7 +335,36 @@ namespace WordGit
             {
                 comments = RequireReviewObject((object)document.Comments, UiText.WordObjectCommentList);
                 revisions = RequireReviewObject((object)document.Revisions, UiText.WordObjectRevisionList);
-                return (int)comments.Count + ":" + (int)revisions.Count;
+                var commentCount = (int)comments.Count;
+                var revisionCount = (int)revisions.Count;
+                if (commentCount == 0 || commentCount > 40)
+                    return commentCount + ":" + revisionCount;
+                unchecked
+                {
+                    var hash = 17;
+                    for (var i = 1; i <= commentCount; i++)
+                    {
+                        dynamic comment = null;
+                        dynamic range = null;
+                        try
+                        {
+                            comment = comments[i];
+                            var done = false;
+                            try { done = (bool)comment.Done; } catch { }
+                            var text = "";
+                            try
+                            {
+                                range = (object)comment.Range;
+                                text = (string)range.Text ?? "";
+                            }
+                            catch { }
+                            hash = hash * 31 + (done ? 1 : 0);
+                            hash = hash * 31 + text.GetHashCode();
+                        }
+                        finally { Release(range); Release(comment); }
+                    }
+                    return commentCount + ":" + revisionCount + ":" + hash;
+                }
             }
             finally { Release(revisions); Release(comments); }
         }

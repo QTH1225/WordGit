@@ -259,7 +259,12 @@ namespace WordGit
             actions.Controls.Add(close);
             CancelButton = close;
             history.SelectionChanged += (sender, args) => ShowSelection();
-            history.CellDoubleClick += (sender, args) => { if (args.RowIndex >= 0 && history.SelectedRows.Count == 1) Complete(HistoryAction.Preview); };
+            history.CellDoubleClick += (sender, args) =>
+            {
+                if (args.RowIndex < 0) return;
+                var action = command.HasValue ? command.Value : HistoryAction.Preview;
+                if (buttons.ContainsKey(action) && buttons[action].Enabled) Complete(action);
+            };
             if (revisions.Count > 0)
             {
                 var preferred = command == HistoryAction.CreateBranch ? revisions.FindIndex(revision => revision.Id == head) : 0;
