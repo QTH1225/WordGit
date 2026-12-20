@@ -1256,6 +1256,10 @@ namespace WordGit
             }
             catch
             {
+                if (!switched && created != null)
+                {
+                    try { ((dynamic)created).Close(SaveChanges: false); } catch { }
+                }
                 windows.ReleaseCurrentFrame();
                 Stop();
                 throw;
@@ -1304,6 +1308,7 @@ namespace WordGit
 
             workspaceSwitching = true;
             var switched = false;
+            var openedHere = false;
             try
             {
                 var panes = Panes;
@@ -1317,6 +1322,7 @@ namespace WordGit
                     // Open hidden before covering the screen so any Word prompt (password, recovery)
                     // is never hidden behind the transition frame.
                     selected = word.Open(path, readOnly, visible: false);
+                    openedHere = true;
                 }
                 if (WorkspaceWindows.IsAlive(workspaceWindow))
                     windows.HoldCurrentFrame(workspaceWindow, WorkspacePlacement.Capture(workspaceWindow));
@@ -1328,6 +1334,10 @@ namespace WordGit
             }
             catch
             {
+                if (!switched && openedHere && selected != null)
+                {
+                    try { ((dynamic)selected).Close(SaveChanges: false); } catch { }
+                }
                 windows.ReleaseCurrentFrame();
                 Stop();
                 throw;
@@ -1644,6 +1654,9 @@ namespace WordGit
             var newPath = Path.Combine(directory, newName);
             if (String.Equals(key, newPath, StringComparison.Ordinal)) return newPath;
             var caseOnly = String.Equals(key, newPath, StringComparison.OrdinalIgnoreCase);
+            if (String.Equals(oldExt, ".docx", StringComparison.OrdinalIgnoreCase) &&
+                !String.Equals(Path.GetExtension(newName), ".docx", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(UiText.DocumentDocxOnly);
             if (!caseOnly && File.Exists(newPath))
                 throw new InvalidOperationException(UiText.Format(UiText.WorkspaceRenameExists, newName));
             var historyToken = "";
@@ -1654,16 +1667,32 @@ namespace WordGit
             {
                 var staging = Path.Combine(directory, "~wordgit-rename-" + Guid.NewGuid().ToString("N").Substring(0, 8) + oldExt);
                 ((dynamic)document).SaveAs2(FileName: staging, AddToRecentFiles: false);
-                try { File.Delete(key); } catch (IOException) { }
-                ((dynamic)document).SaveAs2(FileName: newPath, AddToRecentFiles: true);
-                try { File.Delete(staging); } catch (IOException) { }
+                if (!File.Exists(staging)) throw new IOException(UiText.DocumentNotSaved);
+                File.Delete(key);
+                try
+                {
+                    ((dynamic)document).SaveAs2(FileName: newPath, AddToRecentFiles: true);
+                    if (!File.Exists(newPath)) throw new IOException(UiText.DocumentNotSaved);
+                }
+                catch
+                {
+                    try
+                    {
+                        if (!File.Exists(key) && File.Exists(staging))
+                            ((dynamic)document).SaveAs2(FileName: key, AddToRecentFiles: false);
+                    }
+                    catch { /* keep staging copy intact */ }
+                    throw;
+                }
+                try { if (File.Exists(staging)) File.Delete(staging); } catch (IOException) { }
             }
             else
             {
                 ((dynamic)document).SaveAs2(FileName: newPath, AddToRecentFiles: true);
-                try { File.Delete(key); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                if (!File.Exists(newPath)) throw new IOException(UiText.DocumentNotSaved);
+                try { if (File.Exists(key)) File.Delete(key); }
+                catch (IOException error) { AppPaths.LogError("remove renamed source " + key + ": " + error.Message); }
+                catch (UnauthorizedAccessException error) { AppPaths.LogError("remove renamed source " + key + ": " + error.Message); }
             }
             tabTracker.ReplaceOpenKey(key, newPath);
             if (!String.IsNullOrEmpty(historyToken))

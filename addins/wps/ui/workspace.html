@@ -6,8 +6,8 @@
 <link rel="stylesheet" href="style.css">
 <style>
 body { margin: 0; height: 100vh; overflow: hidden; background: #f5f7fa; color: #172333; }
-main { display: grid; grid-template-rows: minmax(76px, calc(var(--ws-split, 66) * 1fr)) 7px minmax(76px, calc((100 - var(--ws-split, 66)) * 1fr)) auto; height: 100%; padding: 10px; gap: 4px; box-sizing: border-box; }
-main.tabs-first { grid-template-rows: minmax(76px, calc((100 - var(--ws-split, 66)) * 1fr)) 7px minmax(76px, calc(var(--ws-split, 66) * 1fr)) auto; }
+main { display: grid; grid-template-rows: minmax(76px, 66fr) 7px minmax(76px, 34fr) auto; height: 100%; padding: 10px; gap: 4px; box-sizing: border-box; }
+main.tabs-first { grid-template-rows: minmax(76px, 34fr) 7px minmax(76px, 66fr) auto; }
 main.tabs-top { grid-template-rows: minmax(0, 1fr) auto auto; gap: 6px; }
 section { min-height: 0; display: flex; flex-direction: column; background: white; border: 1px solid #dce2eb; border-radius: 7px; overflow: hidden; }
 section[hidden], .ws-splitter[hidden], .top-recent-bar[hidden] { display: none !important; }
@@ -522,6 +522,8 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             if (code !== 4198 && (code >>> 0) !== 0x800a1066) note(WG.errorText(error));
             return false;
         }
+        // Some WPS builds return normally instead of throwing when the user cancels the save prompt.
+        if (findOpenDoc(key)) return false;
         shown = "";
         refreshExternal();
         return true;
@@ -618,8 +620,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         var newPath = /[\\/]$/.test(dir) ? (dir + newName) : (dir + sep + newName);
         if (oldPath === newPath) return newPath;
         var caseOnly = WG.samePath(oldPath, newPath);
+        if (/\.docx$/i.test(oldPath) && !/\.docx$/i.test(newPath)) {
+            note(WG.T("document.docxOnly"));
+            return "";
+        }
         var files = window.wps && window.wps.FileSystem;
-        if (!caseOnly && files && typeof files.Exists === "function" && files.Exists(newPath)) {
+        var hasExists = !!(files && typeof files.Exists === "function");
+        if (!caseOnly && hasExists && files.Exists(newPath)) {
             note(WG.T("workspace.renameExists", newName));
             return "";
         }
@@ -633,12 +640,27 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         if (caseOnly) {
             var staging = (/[\\/]$/.test(dir) ? dir : (dir + sep)) + "~wordgit-rename-" + Date.now() + (oldExt ? "." + oldExt : "");
             saveDocTo(doc, staging);
-            try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e0) { /* ignore */ }
-            saveDocTo(doc, newPath);
-            try { if (files && files.Exists && files.Exists(staging)) files.Remove(staging); } catch (e1) { /* ignore */ }
+            if (hasExists && !files.Exists(staging)) {
+                throw new Error(WG.T("document.notSaved"));
+            }
+            if (hasExists && files.Exists(oldPath)) files.Remove(oldPath);
+            try {
+                saveDocTo(doc, newPath);
+                if (hasExists && !files.Exists(newPath)) throw new Error(WG.T("document.notSaved"));
+            } catch (renameErr) {
+                try {
+                    if (hasExists && !files.Exists(oldPath) && files.Exists(staging)) saveDocTo(doc, oldPath);
+                } catch (restoreErr) { /* keep staging copy intact */ }
+                throw renameErr;
+            }
+            try { if (hasExists && files.Exists(staging)) files.Remove(staging); } catch (e1) { /* ignore */ }
         } else {
             saveDocTo(doc, newPath);
-            try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e2) { /* ignore */ }
+            var savedOk = hasExists ? files.Exists(newPath) : WG.samePath(doc.FullName, newPath);
+            if (!savedOk) {
+                throw new Error(WG.T("document.notSaved"));
+            }
+            try { if (hasExists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e2) { /* leave warning below */ }
         }
         replaceOpenKey(oldKey, newPath);
         if (binding && binding.token) {
@@ -1363,22 +1385,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 matchedRow.classList.add("flash");
                 if (matchedRow.scrollIntoView) matchedRow.scrollIntoView({ block: "nearest" });
                 try { matchedRow.focus({ preventScroll: true }); } catch (e) { matchedRow.focus(); }
-                if (isRoot && !destination._boundRootMenu) {
-                destination._boundRootMenu = true;
-                destination.addEventListener("contextmenu", function (event) {
-                    if (event.target !== destination || !root) return;
-                    showTreeMenu(event, [
-                        { label: WG.T("workspace.newDocHere"), run: function () { createDocInTree(root); } },
-                        { label: WG.T("workspace.newFolderHere"), run: function () { createFolderInTree(root); } },
-                        "-",
-                        { label: WG.T("common.refresh"), run: function () { setFolder(root); } },
-                        "-",
-                        { label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(root); } },
-                        { label: WG.T("workspace.copyPath"), run: function () { copyPathText(root, WG.T("workspace.folderCopied")); } }
-                    ]);
-                });
-            }
-            return true;
+                return true;
             }
             if (!nextWrapper || typeof nextWrapper._ensureExpanded !== "function") return false;
             var ok = await nextWrapper._ensureExpanded();
@@ -1614,11 +1621,24 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         }
     }
 
+    function applyWorkspaceSplit() {
+        var mainEl = at("ws-main");
+        var splitEl = at("ws-splitter");
+        var topFr = workspaceOrder === "tabs-first" ? (100 - workspaceSplit) : workspaceSplit;
+        var bottomFr = 100 - topFr;
+        // Avoid `calc(var(--ws-split) * 1fr)`, which browsers drop as invalid CSS Grid syntax.
+        mainEl.style.gridTemplateRows = "minmax(76px, " + topFr + "fr) 7px minmax(76px, " + bottomFr + "fr) auto";
+        mainEl.style.setProperty("--ws-split", String(workspaceSplit));
+        splitEl.setAttribute("aria-valuenow", String(workspaceSplit));
+    }
+
     function applyWorkspaceLayout(cfg) {
         var layout = typeof WG.normalizePaneLayout === "function" ? WG.normalizePaneLayout(cfg) : (cfg || {});
         workspaceOrder = layout.workspaceOrder === "tabs-first" ? "tabs-first" : "files-first";
         workspaceSplit = typeof layout.workspaceSplit === "number" ? layout.workspaceSplit : 66;
-        tabsPosition = layout.tabsPosition === "top" ? "top" : "sidebar";
+        // WPS provides its own top document tab bar, so ignore Word's shared `tabsPosition: "top"`
+        // and always keep the sidebar document tabs section visible.
+        tabsPosition = "sidebar";
 
         var mainEl = at("ws-main");
         var filesEl = at("files-section");
@@ -1627,11 +1647,10 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         var recentBar = at("top-recent-bar");
         var statusEl = at("status");
 
-        var topMode = tabsPosition === "top";
+        var topMode = false;
         mainEl.classList.toggle("tabs-top", topMode);
         mainEl.classList.toggle("tabs-first", !topMode && workspaceOrder === "tabs-first");
-        mainEl.style.setProperty("--ws-split", String(workspaceSplit));
-        splitEl.setAttribute("aria-valuenow", String(workspaceSplit));
+        applyWorkspaceSplit();
 
         tabsEl.hidden = topMode;
         splitEl.hidden = topMode;
@@ -1711,17 +1730,17 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         var dragging = false;
         function updateFromPointer(clientY) {
             var rect = mainEl.getBoundingClientRect();
-            var usable = rect.height - 28;
+            var statusH = at("status") ? at("status").offsetHeight : 0;
+            var usable = rect.height - statusH - 36;
             if (usable <= 60) return;
             var rel = Math.max(0, Math.min(usable, clientY - rect.top - 10));
             var topPct = Math.round(rel * 100 / usable);
             var filesPct = workspaceOrder === "tabs-first" ? (100 - topPct) : topPct;
             workspaceSplit = Math.max(15, Math.min(85, filesPct));
-            mainEl.style.setProperty("--ws-split", String(workspaceSplit));
-            splitEl.setAttribute("aria-valuenow", String(workspaceSplit));
+            applyWorkspaceSplit();
         }
         splitEl.addEventListener("pointerdown", function (event) {
-            if (tabsPosition === "top") return;
+            if (tabsPosition === "top" || event.button !== 0) return;
             dragging = true;
             try { splitEl.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
         });
@@ -1744,8 +1763,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var delta = event.key === "ArrowDown" ? 4 : -4;
             if (workspaceOrder === "tabs-first") delta = -delta;
             workspaceSplit = Math.max(15, Math.min(85, workspaceSplit + delta));
-            mainEl.style.setProperty("--ws-split", String(workspaceSplit));
-            splitEl.setAttribute("aria-valuenow", String(workspaceSplit));
+            applyWorkspaceSplit();
             if (typeof WG.savePaneLayout === "function") {
                 WG.savePaneLayout({ workspaceSplit: workspaceSplit });
             }

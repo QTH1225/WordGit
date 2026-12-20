@@ -2787,6 +2787,23 @@ fn move_to_trash(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn format_trashinfo_iso(stamp: &str) -> String {
+    if stamp.len() == 14 && stamp.bytes().all(|b| b.is_ascii_digit()) {
+        format!(
+            "{}-{}-{}T{}:{}:{}",
+            &stamp[0..4],
+            &stamp[4..6],
+            &stamp[6..8],
+            &stamp[8..10],
+            &stamp[10..12],
+            &stamp[12..14]
+        )
+    } else {
+        "1970-01-01T00:00:00".to_string()
+    }
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 fn move_to_trash(path: &Path) -> Result<()> {
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -2823,19 +2840,7 @@ fn move_to_trash(path: &Path) -> Result<()> {
         })
         .collect();
     let stamp = wordgit_core::paths::compact_utc(wordgit_core::paths::now_seconds());
-    let iso = if stamp.len() >= 15 {
-        format!(
-            "{}-{}-{}T{}:{}:{}",
-            &stamp[0..4],
-            &stamp[4..6],
-            &stamp[6..8],
-            &stamp[9..11],
-            &stamp[11..13],
-            &stamp[13..15]
-        )
-    } else {
-        "1970-01-01T00:00:00".to_string()
-    };
+    let iso = format_trashinfo_iso(&stamp);
     let info_body = format!("[Trash Info]\nPath={encoded_path}\nDeletionDate={iso}\n");
     let info_file = trash_info.join(format!("{chosen}.trashinfo"));
     std::fs::write(&info_file, info_body.as_bytes()).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
@@ -3540,5 +3545,12 @@ mod tests {
         assert_eq!(std::fs::read(dir_dst.join("子文件夹").join("子文档.docx")).unwrap(), payload);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn formats_linux_trashinfo_deletion_date_from_compact_utc() {
+        assert_eq!(format_trashinfo_iso("20261220013045"), "2026-12-20T01:30:45");
+        assert_eq!(format_trashinfo_iso("bad"), "1970-01-01T00:00:00");
+        assert_eq!(format_trashinfo_iso("202612200130451"), "1970-01-01T00:00:00");
     }
 }
