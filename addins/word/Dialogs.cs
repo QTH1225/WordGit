@@ -961,15 +961,20 @@ namespace WordGit
                     status.Text = normalized;
                 }
             };
+            var completed = false;
+            var failed = false;
+            dialog.FormClosing += (sender, args) =>
+            {
+                if (!completed && !cancellable && args.CloseReason == CloseReason.UserClosing)
+                    args.Cancel = true;
+            };
             dialog.Shown += async (sender, args) =>
             {
                 UiThread.EnsureContext();
-                var succeeded = false;
                 if (progressTimer != null) progressTimer.Start();
                 try
                 {
                     var result = await operation(cancellation.Token, reportStatus);
-                    succeeded = true;
                     if (dialog.IsDisposed) return;
                     status.Text = result;
                 }
@@ -979,19 +984,30 @@ namespace WordGit
                 }
                 catch (Exception error)
                 {
+                    failed = true;
                     AppPaths.LogError(title + ": " + error);
                     if (!dialog.IsDisposed) status.Text = UiText.ProgressFailed + Environment.NewLine + Diagnostics.FormatUserError(error);
                 }
                 finally
                 {
+                    completed = true;
                     if (progressTimer != null) progressTimer.Stop();
+                    var hiddenMessage = "";
                     if (!dialog.IsDisposed)
                     {
                         progress.Visible = false;
                         cancel.Enabled = false;
                         close.Enabled = true;
                         // When the operation switches workspace tabs, Win32 hides dialogs owned by the previous window.
-                        if (succeeded && !dialog.Visible) dialog.Close();
+                        if (!dialog.Visible)
+                        {
+                            if (failed) hiddenMessage = status.Text;
+                            dialog.Close();
+                        }
+                    }
+                    if (!String.IsNullOrEmpty(hiddenMessage))
+                    {
+                        ThemedMessageBox.Show(owner, hiddenMessage, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                     if (finished != null)
                         try { finished(); }

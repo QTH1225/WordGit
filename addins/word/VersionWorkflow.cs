@@ -197,8 +197,10 @@ namespace WordGit
                 openSummaryDialog.Dispose();
                 openSummaryDialog = null;
             }
-            var dialog = new DiffSummaryDialog(summary, (block, index) =>
-                DiffNavigation.JumpToDiffBlock(Word, context.App, path, block, index));
+            var dialog = new DiffSummaryDialog(summary, String.IsNullOrEmpty(revision)
+                ? (Func<DiffBlock, int, DiffJumpResult>)((block, index) =>
+                    DiffNavigation.JumpToDiffBlock(Word, context.App, path, block, index))
+                : null);
             openSummaryDialog = dialog;
             dialog.FormClosed += (sender, args) =>
             {
@@ -360,12 +362,16 @@ namespace WordGit
         {
             if (lastAppliedLanguage < 0) lastAppliedLanguage = UiLanguage.Index;
             var settings = SharedSettings.Load();
+            Action<IWin32Window> deferred;
+            bool applied;
             using (var dialog = new SettingsDialog(settings, page, this))
             {
                 var result = dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
-                if (result != DialogResult.OK && dialog.Saved == null) return;
+                deferred = dialog.DeferredAction;
+                applied = result == DialogResult.OK || dialog.Saved != null;
             }
-            ((ISettingsHost)this).OnSettingsApplied();
+            if (applied) ((ISettingsHost)this).OnSettingsApplied();
+            if (deferred != null) deferred(Word.Owner);
         }
 
         void ISettingsHost.OnSettingsApplied()

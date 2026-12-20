@@ -217,6 +217,7 @@ namespace WordGit
         {
             var unsavedXml = TryReadUnsavedOpenXml(document);
             string snapshot = null;
+            var cancelled = false;
             var docName = Path.GetFileName(path);
             var client = Kernel;
             var gate = new object();
@@ -225,20 +226,27 @@ namespace WordGit
             {
                 lock (gate)
                 {
+                    if (cancelled) return Task.FromCanceled<DiffSummary>(token);
                     if (pendingSummary == null || pendingSummary.IsFaulted || pendingSummary.IsCanceled)
                     {
                         pendingSummary = Task.Run(() =>
                         {
-                            if (snapshot == null && !String.IsNullOrEmpty(unsavedXml))
+                            string localSnapshot;
+                            lock (gate)
                             {
-                                var folder = Directory.CreateDirectory(
-                                    Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
-                                var staged = Path.Combine(folder, "当前稿.xml");
-                                WordDocuments.WriteOpenXmlStream(unsavedXml, staged);
-                                snapshot = staged;
-                                unsavedXml = null;
+                                if (cancelled) throw new OperationCanceledException(token);
+                                if (snapshot == null && !String.IsNullOrEmpty(unsavedXml))
+                                {
+                                    var folder = Directory.CreateDirectory(
+                                        Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
+                                    var staged = Path.Combine(folder, "当前稿.xml");
+                                    WordDocuments.WriteOpenXmlStream(unsavedXml, staged);
+                                    snapshot = staged;
+                                    unsavedXml = null;
+                                }
+                                localSnapshot = snapshot;
                             }
-                            return client.DiffSummary(path, null, snapshot);
+                            return client.DiffSummary(path, null, localSnapshot);
                         }, token);
                     }
                     return pendingSummary;
@@ -255,8 +263,36 @@ namespace WordGit
             }
             finally
             {
-                unsavedXml = null;
-                if (snapshot != null) DiscardReviewOutput(snapshot);
+                string immediateCleanup = null;
+                Task<DiffSummary> inFlight = null;
+                lock (gate)
+                {
+                    cancelled = true;
+                    unsavedXml = null;
+                    inFlight = pendingSummary;
+                    if (inFlight == null || inFlight.IsCompleted)
+                    {
+                        immediateCleanup = snapshot;
+                        snapshot = null;
+                    }
+                }
+                if (!String.IsNullOrEmpty(immediateCleanup))
+                {
+                    DiscardReviewOutput(immediateCleanup);
+                }
+                else if (inFlight != null)
+                {
+                    inFlight.ContinueWith(_ =>
+                    {
+                        string deferred = null;
+                        lock (gate)
+                        {
+                            deferred = snapshot;
+                            snapshot = null;
+                        }
+                        if (!String.IsNullOrEmpty(deferred)) DiscardReviewOutput(deferred);
+                    }, TaskScheduler.Default);
+                }
             }
         }
 

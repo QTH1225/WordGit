@@ -2047,6 +2047,11 @@ namespace WordGit
                 created.Deleted += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Deleted);
                 created.Changed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Changed);
                 created.Renamed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Renamed);
+                created.Error += (sender, args) =>
+                {
+                    AppPaths.LogError("watch workspace error: " + args.GetException());
+                    ScheduleWatchRecovery();
+                };
                 created.EnableRaisingEvents = true;
                 watcher = created;
             }
@@ -2056,9 +2061,29 @@ namespace WordGit
             }
         }
 
+        private void ScheduleWatchRecovery()
+        {
+            try
+            {
+                if (!IsHandleCreated) return;
+                BeginInvoke(new Action(() =>
+                {
+                    if (IsDisposed) return;
+                    WatchFolder(root);
+                    if (Visible)
+                    {
+                        watchDebounce.Stop();
+                        watchDebounce.Start();
+                    }
+                }));
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
         private void ScheduleWatchRefresh(string relativeName, WatcherChangeTypes changeType)
         {
-            if (IsDisposed || !Visible || String.IsNullOrEmpty(relativeName)) return;
+            if (String.IsNullOrEmpty(relativeName)) return;
             var fileName = Path.GetFileName(relativeName);
             if (String.IsNullOrEmpty(fileName)) return;
             if (fileName.StartsWith("~$", StringComparison.Ordinal) ||
@@ -2076,23 +2101,24 @@ namespace WordGit
                 !String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase) &&
                 !WatchedDocExtensions.Contains(Path.GetExtension(fileName)))
                 return;
-            var cache = folderEntries;
-            var currentRoot = root;
-            if (!String.IsNullOrEmpty(currentRoot) && cache != null &&
-                !String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase))
-            {
-                var relDir = Path.GetDirectoryName(relativeName);
-                var watchedDir = String.IsNullOrEmpty(relDir) ? currentRoot : Path.Combine(currentRoot, relDir);
-                if (!String.Equals(watchedDir.TrimEnd(Path.DirectorySeparatorChar), currentRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) &&
-                    !cache.ContainsKey(watchedDir))
-                    return;
-            }
+            var isWordGitMarker = String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase);
+            var relDir = Path.GetDirectoryName(relativeName);
             try
             {
                 if (!IsHandleCreated) return;
                 BeginInvoke(new Action(() =>
                 {
                     if (IsDisposed || !Visible) return;
+                    // Inspect WinForms state and `folderEntries` exclusively on the UI thread.
+                    var currentRoot = root;
+                    var cache = folderEntries;
+                    if (!isWordGitMarker && !String.IsNullOrEmpty(currentRoot) && cache != null)
+                    {
+                        var watchedDir = String.IsNullOrEmpty(relDir) ? currentRoot : Path.Combine(currentRoot, relDir);
+                        if (!String.Equals(watchedDir.TrimEnd(Path.DirectorySeparatorChar), currentRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) &&
+                            !cache.ContainsKey(watchedDir))
+                            return;
+                    }
                     watchDebounce.Stop();
                     watchDebounce.Start();
                 }));

@@ -55,6 +55,7 @@ namespace WordGit
         private readonly ISettingsHost host;
         private string committedThemePreference;
         private bool applyingThemeSelection;
+        internal Action<IWin32Window> DeferredAction { get; private set; }
 
         private readonly TableLayoutPanel root;
         private readonly TableLayoutPanel navSidebar;
@@ -351,8 +352,8 @@ namespace WordGit
             FontChanged += OnDialogFontChanged;
             FormClosed += (sender, args) =>
             {
-                // Revert any live theme preview when closed without saving or resetting.
-                if (DialogResult != DialogResult.OK && Saved == null)
+                // Revert any unconfirmed live theme preview (including changes made after Reset).
+                if (DialogResult != DialogResult.OK)
                     PaneTheme.Preference = committedThemePreference;
                 if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); testCancel = null; }
                 if (updateCancel != null) { updateCancel.Cancel(); updateCancel.Dispose(); updateCancel = null; }
@@ -422,6 +423,7 @@ namespace WordGit
                     TextRenderer.MeasureText(check.Text, check.Font, new Size(boxTextW, int.MaxValue),
                         TextFormatFlags.WordBreak).Height + 4);
                 check.AutoSize = false;
+                check.MaximumSize = new Size(limit, 0);
                 check.Size = new Size(limit, boxH);
             }
             if (sponsorNoteLabel != null)
@@ -931,11 +933,10 @@ namespace WordGit
             move.Click += (sender, args) =>
             {
                 if (host == null) return;
-                try { host.MoveDataDirectory(this); }
-                catch (Exception error) { ShowError(error); }
-                dataDirectory.Text = SafeDataDirectory();
-                storageLoaded = false;
-                var _ = RefreshStorageStatsAsync();
+                // Close the modal Settings dialog first so the background migration window is not
+                // obscured behind it or tied to its lifetime.
+                DeferredAction = owner => host.MoveDataDirectory(owner);
+                Close();
             };
             row.Controls.Add(dataDirectory, 0, 0);
             row.Controls.Add(openDir, 1, 0);
@@ -1181,14 +1182,14 @@ namespace WordGit
             installGit.Name = "settingsInstallGit";
             installGit.Click += (sender, args) =>
             {
-                try
+                // Launch the modeless Git installer after closing Settings so closing Settings
+                // never cancels or destroys an active MinGit download.
+                DeferredAction = owner =>
                 {
-                    if (host != null) host.InstallGit(this);
-                    else GitSetup.Offer(this, null);
-                    envLoaded = false;
-                    var _ = RefreshEnvironmentAsync();
-                }
-                catch (Exception error) { ShowError(error); }
+                    if (host != null) host.InstallGit(owner);
+                    else GitSetup.Offer(owner, null);
+                };
+                Close();
             };
             envActions.Controls.Add(installGit);
             Add(layout, envActions);
@@ -1254,7 +1255,12 @@ namespace WordGit
                 if (!IsDisposed)
                 {
                     updateStatus.Text = result.Message;
-                    UpdateDialog.ShowResult(this, result, true);
+                    if (result.State == UpdateState.Available && ReleaseVersion.Parse(result.Version) != null)
+                    {
+                        var captured = result;
+                        DeferredAction = owner => UpdateDialog.ShowResult(owner, captured, true);
+                        Close();
+                    }
                 }
             }
             catch (OperationCanceledException) { }
@@ -1723,15 +1729,30 @@ namespace WordGit
         internal static bool ShowSettings(IWin32Window owner, SettingsPage page)
         {
             var settings = SharedSettings.Load();
+            Action<IWin32Window> deferred;
+            bool applied;
             using (var dialog = new SettingsDialog(settings, page, Host))
             {
                 var result = dialog.ShowDialog(owner);
-                if (result != DialogResult.OK && dialog.Saved == null) return false;
-                var ownerForm = owner as Form;
-                if (ownerForm != null) DialogTheme.Refresh(ownerForm);
-                if (Host != null) Host.OnSettingsApplied();
-                return true;
+                deferred = dialog.DeferredAction;
+                applied = result == DialogResult.OK || dialog.Saved != null;
+                if (applied)
+                {
+                    var ownerForm = owner as Form;
+                    if (ownerForm != null) DialogTheme.Refresh(ownerForm);
+                    if (Host != null) Host.OnSettingsApplied();
+                }
             }
+            if (deferred != null)
+            {
+                try { deferred(owner); }
+                catch (Exception error)
+                {
+                    ThemedMessageBox.Show(owner, Diagnostics.FormatUserError(error), UiText.SettingsTitle,
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            return applied;
         }
     }
 
@@ -1854,6 +1875,7 @@ namespace WordGit
                 var boxH = Math.Max(Font.Height + 8,
                     TextRenderer.MeasureText(ackCheck.Text, ackCheck.Font, new Size(boxTextW, int.MaxValue),
                         TextFormatFlags.WordBreak).Height + 6);
+                ackCheck.MaximumSize = new Size(wrapWidth, 0);
                 ackCheck.Size = new Size(wrapWidth, boxH);
                 nameBox.Width = wrapWidth;
             });

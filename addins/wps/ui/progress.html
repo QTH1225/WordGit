@@ -16,11 +16,17 @@
         function read() { try { return JSON.parse(app.PluginStorage.getItem(key)) || {}; } catch (e) { return {}; } }
         var state = read();
         var statusEl = document.getElementById("status");
+        var cancelBtn = document.getElementById("cancel");
         var cancelling = false;
         var polling = false;
         var ticks = 0;
         statusEl.textContent = state.status || WordGit.T("progress.working");
-        document.getElementById("cancel").onclick = async function () {
+        if (state.cancellable === false || !state.operation) {
+            cancelBtn.hidden = true;
+            cancelBtn.disabled = true;
+        }
+        cancelBtn.onclick = async function () {
+            if (state.cancellable === false || !state.operation) return;
             cancelling = true;
             this.disabled = true;
             this.textContent = WordGit.T("progress.cancelling");

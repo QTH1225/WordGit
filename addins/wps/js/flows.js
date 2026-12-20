@@ -63,18 +63,31 @@
         }
     };
 
-    // Long network operations show a cancellable progress dialog.
-    WG.withProgress = async function (title, status, operation) {
+    // Long operations show a progress dialog; pass `{ cancellable: false }` when the kernel endpoint
+    // does not accept an operation cancellation id.
+    WG.withProgress = async function (title, status, operation, options) {
         var app = WG.app();
+        var cancellable = !(options && options.cancellable === false);
         var id = WG.newOperationId();
         var key = "wordgit.progress." + id;
-        app.PluginStorage.setItem(key, JSON.stringify({ title: title, status: status, operation: id, done: false }));
+        app.PluginStorage.setItem(key, JSON.stringify({
+            title: title,
+            status: status,
+            operation: cancellable ? id : null,
+            cancellable: cancellable,
+            done: false
+        }));
         var scale = WG.dialogScale ? WG.dialogScale() : (global.devicePixelRatio || 1);
-        app.ShowDialog(WG.baseUrl() + "ui/progress.html?key=" + key, "WordGit · " + title, 420 * scale, 190 * scale, false);
+        try {
+            app.ShowDialog(WG.baseUrl() + "ui/progress.html?key=" + key, "WordGit · " + title, 420 * scale, 190 * scale, false);
+        } catch (error) {
+            try { app.PluginStorage.removeItem(key); } catch (e) { /* ignore */ }
+            throw error;
+        }
         try {
             return await operation(id);
         } finally {
-            app.PluginStorage.setItem(key, JSON.stringify({ done: true }));
+            try { app.PluginStorage.setItem(key, JSON.stringify({ done: true })); } catch (e) { /* ignore */ }
         }
     };
 
@@ -172,9 +185,10 @@
         });
     };
 
-    // Shown in a dialog with inline colored diff cards, search and 「复制摘要」, matching Word's DiffSummaryDialog.
-    WG.diffSummary = function (revision) {
-        return WG.run(WG.T("action.summary"), async function () {
+    // Shown in a modeless dialog with inline colored diff cards, search and 「复制摘要」, matching Word's DiffSummaryDialog.
+    WG.diffSummary = async function (revision) {
+        var payload = null;
+        await WG.run(WG.T("action.summary"), async function () {
             var ctx = await currentStatus(false);
             if (revision) requireHead(ctx.status);
             var snapshot = revision ? null : await captureUnsavedSnapshot(ctx.doc);
@@ -189,17 +203,25 @@
                 if (snapshot) WG.removeComparisonSnapshot(snapshot);
             }
             var view = summary.view || {};
-            await WG.dialog("summary", view.title, 690, 510, {
-                documentPath: ctx.path,
-                title: view.heading,
-                subtitle: view.subtitle,
-                glance: view.glance,
-                text: view.text,
-                blocks: summary.blocks || [],
-                omittedBlocks: summary.omittedBlocks || 0
-            }, false);
+            payload = {
+                title: view.title,
+                data: {
+                    documentPath: revision ? null : ctx.path,
+                    title: view.heading,
+                    subtitle: view.subtitle,
+                    glance: view.glance,
+                    text: view.text,
+                    blocks: summary.blocks || [],
+                    omittedBlocks: summary.omittedBlocks || 0
+                }
+            };
             return null;
         });
+        if (payload) {
+            void WG.dialog("summary", payload.title, 690, 510, payload.data, false).catch(function (error) {
+                return WG.notify(WG.errorText(error));
+            });
+        }
     };
 
     // ---- versions ---------------------------------------------------------------------------------
@@ -633,7 +655,7 @@
                 }
                 return WG.call("project/commit", { folder: overview.root, paths: choice.paths, message: choice.message,
                     author: WG.userName() });
-            });
+            }, { cancellable: false });
         WG.touch(); // the history pane re-reads the active document's history
         await WG.notify(result.message, WG.T("project.commitAllTitle"));
         return result;
@@ -677,7 +699,7 @@
         if (!choice) return null;
         var created = await WG.withProgress(WG.T("project.create"), WG.T("project.creating"), function () {
             return WG.call("project/create", { folder: choice.folder });
-        });
+        }, { cancellable: false });
         return created.message;
     }
 
@@ -842,8 +864,9 @@
 
     // 「设置」: language, theme, commit signature, reminder, AI summary, storage & cache cleanup,
     // updates & diagnostics, and about/reset, all kept by the kernel and shared with Word.
-    WG.settings = function (tab, options) {
-        return WG.run(WG.T("settings.label"), async function () {
+    WG.settings = async function (tab, options) {
+        var postAction = null;
+        await WG.run(WG.T("settings.label"), async function () {
             var settings;
             try {
                 settings = await WG.loadSettings();
@@ -875,10 +898,13 @@
             if (result && result.theme) WG.applyTheme(result.theme);
             if (result && result.panes) WG.syncPaneDocking(result.panes);
             WG.touch();
-            if (result && result.action === "updates") return WG.showUpdates();
-            if (result && result.action === "git") await WG.offerGit();
+            if (result && result.action === "updates") postAction = "updates";
+            else if (result && result.action === "git") postAction = "git";
             return null;
         });
+        // Open follow-up modeless/interactive flows outside `WG.run` so they do not hold `busy`.
+        if (postAction === "updates") void WG.showUpdates();
+        else if (postAction === "git") await WG.offerGit();
     };
 
     // Kept for compatibility; the data directory is moved from 「设置 · 存储与迁移」.

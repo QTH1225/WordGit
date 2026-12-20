@@ -545,7 +545,7 @@ namespace WordGit
             var textX = boxRect.Right + Math.Max(3, (int)Math.Round(3f * scale));
             var textRect = new Rectangle(textX, 0, Math.Max(0, check.Width - textX), check.Height);
             var textColor = check.Enabled ? theme.Ink : theme.BtnDisabledFg;
-            var multiline = check.MaximumSize.Width > 0 && check.Height > check.Font.Height * 3 / 2;
+            var multiline = (!check.AutoSize || check.MaximumSize.Width > 0) && check.Height > check.Font.Height * 3 / 2;
             var flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding |
                 (multiline ? TextFormatFlags.WordBreak : TextFormatFlags.SingleLine);
             TextRenderer.DrawText(g, check.Text, check.Font, textRect, textColor, flags);
