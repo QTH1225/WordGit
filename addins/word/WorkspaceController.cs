@@ -969,7 +969,7 @@ namespace WordGit
                 ActiveFile = ActiveTabKey,
                 OpenFile = (path, root) => guard(() => OpenFile(path, root)),
                 NewDocument = () => guard(NewDocument),
-                CloseFile = path => guard(() => CloseFile(path)),
+                CloseFile = path => guard(() => CloseFile(path, true)),
                 CloseOtherFiles = path => guard(() => CloseOtherFiles(path)),
                 CloseAfterFiles = path => guard(() => CloseAfterFiles(path)),
                 CloseAllFiles = () => guard(CloseAllFiles),
@@ -1981,6 +1981,7 @@ namespace WordGit
                 .ToList();
             foreach (var key in targets)
                 if (!CloseFile(key)) return;
+            QuitIfNoDocumentsOpen();
         }
 
         private bool QueueWindowClose(int handle)
@@ -2046,14 +2047,37 @@ namespace WordGit
                 if (!CloseFile(path)) return;
 
             if (remember) WorkspaceClosePreferences.Action = action;
-            if (application != null && (int)application.Documents.Count == 0)
-            {
-                Stop();
-                application.Quit();
-            }
+            QuitIfNoDocumentsOpen();
         }
 
-        private bool CloseFile(string path)
+        private bool HasAnyOpenDocumentOrProtectedView()
+        {
+            if (application == null) return false;
+            try
+            {
+                if ((int)application.Documents.Count > 0) return true;
+            }
+            catch (COMException) { return true; }
+            catch (InvalidComObjectException) { return false; }
+            try
+            {
+                if ((int)application.ProtectedViewWindows.Count > 0) return true;
+            }
+            catch (COMException) { /* older hosts without ProtectedViewWindows */ }
+            catch (InvalidComObjectException) { return false; }
+            return false;
+        }
+
+        private void QuitIfNoDocumentsOpen()
+        {
+            if (application == null || HasAnyOpenDocumentOrProtectedView()) return;
+            Stop();
+            try { application.Quit(); }
+            catch (COMException) { }
+            catch (InvalidComObjectException) { }
+        }
+
+        private bool CloseFile(string path, bool quitWhenEmpty = false)
         {
             const int promptToSaveChanges = -2;
             const int closeCancelled = unchecked((int)0x800A1066);
@@ -2061,12 +2085,13 @@ namespace WordGit
             {
                 object pvw = FindProtectedViewWindow(path);
                 if (pvw == null) return true;
+                var closedProtected = false;
                 try
                 {
                     ((dynamic)pvw).Close();
                     tabTracker.RecordClosed(path);
                     RefreshTabsInPlace();
-                    return true;
+                    closedProtected = true;
                 }
                 catch (COMException error)
                 {
@@ -2074,10 +2099,13 @@ namespace WordGit
                     return false;
                 }
                 finally { WordDocuments.Release(pvw); }
+                if (quitWhenEmpty && closedProtected) QuitIfNoDocumentsOpen();
+                return true;
             }
 
             var document = FindDocument(path);
             if (document == null) return true;
+            var closedRegular = false;
             closingWorkspaceDocument = true;
             try
             {
@@ -2123,7 +2151,7 @@ namespace WordGit
                 {
                     panes.RefreshWorkspaceTabs(workspaceWindow);
                 }
-                return closed;
+                closedRegular = closed;
             }
             catch (COMException error)
             {
@@ -2135,6 +2163,8 @@ namespace WordGit
                 closingWorkspaceDocument = false;
                 WordDocuments.Release(document);
             }
+            if (quitWhenEmpty && closedRegular) QuitIfNoDocumentsOpen();
+            return closedRegular;
         }
     }
 }
