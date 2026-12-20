@@ -147,7 +147,7 @@ namespace WordGit
             var history = Kernel.Status(path).History;
             using (var picker = new ImportReviewDialog(path, history, branch, branches))
             {
-                if (picker.ShowDialog(Word.Owner) != DialogResult.OK) return false;
+                if (picker.ShowDialog(DialogPlacement.Prepare(picker, Word.Owner)) != DialogResult.OK) return false;
                 if (picker.ChooseHistoricalMerge) return true;
                 options = picker.Options;
             }

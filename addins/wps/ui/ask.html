@@ -243,37 +243,51 @@
                 }
             };
             document.getElementById("aiSave").onclick = async function () {
+                var saveBtn = document.getElementById("aiSave");
+                if (saveBtn.disabled) return;
                 var url = aiBaseUrl.value.trim(), model = aiModel.value.trim(), key = aiKey.value.trim();
                 if (!/^https?:\/\//i.test(url)) { errorBox.textContent = WordGit.T("ai.badUrl"); return; }
                 if (!model) { errorBox.textContent = WordGit.T("ai.needModel"); return; }
                 if (!WordGit.isLocalAiUrl(url) && !key && !aiConfig.hasApiKey) { errorBox.textContent = WordGit.T("ai.needKey"); return; }
                 errorBox.textContent = "";
+                saveBtn.disabled = true;
                 try {
                     await WordGit.saveAiSettings({ baseUrl: url, model: model, apiKey: key, style: aiStyle.value });
+                    aiPanel.style.display = "none";
+                    await refreshAiUi();
+                    aiStatus.textContent = WordGit.T("commit.aiSaved");
                 } catch (err) {
                     errorBox.textContent = await WordGit.formatError(err);
-                    return;
+                } finally {
+                    saveBtn.disabled = false;
                 }
-                aiPanel.style.display = "none";
-                await refreshAiUi();
-                aiStatus.textContent = WordGit.T("commit.aiSaved");
             };
             document.getElementById("aiClear").onclick = async function () {
+                var clearBtn = document.getElementById("aiClear");
+                if (clearBtn.disabled) return;
                 errorBox.textContent = "";
+                clearBtn.disabled = true;
                 try {
                     await WordGit.clearAiSettings();
+                    aiPanel.style.display = "none";
+                    await refreshAiUi();
+                    aiStatus.textContent = WordGit.T("commit.aiCleared");
                 } catch (err) {
                     errorBox.textContent = await WordGit.formatError(err);
-                    return;
+                } finally {
+                    clearBtn.disabled = false;
                 }
-                aiPanel.style.display = "none";
-                await refreshAiUi();
-                aiStatus.textContent = WordGit.T("commit.aiCleared");
             };
             aiGenerate.onclick = async function () {
+                var aiSaveBtn = document.getElementById("aiSave");
+                var aiClearBtn = document.getElementById("aiClear");
+                var aiTestBtn = document.getElementById("aiTest");
                 errorBox.textContent = "";
                 aiGenerate.disabled = true;
                 aiToggle.disabled = true;
+                if (aiSaveBtn) aiSaveBtn.disabled = true;
+                if (aiClearBtn) aiClearBtn.disabled = true;
+                if (aiTestBtn) aiTestBtn.disabled = true;
                 aiGenerate.textContent = WordGit.T("commit.generating");
                 aiStatus.textContent = WordGit.T("commit.analyzing");
                 try {
@@ -293,7 +307,10 @@
                 } finally {
                     aiGenerate.disabled = false;
                     aiToggle.disabled = false;
-                    refreshAiUi();
+                    if (aiSaveBtn) aiSaveBtn.disabled = false;
+                    if (aiClearBtn) aiClearBtn.disabled = false;
+                    if (aiTestBtn) aiTestBtn.disabled = false;
+                    await refreshAiUi();
                 }
             };
         }
@@ -307,7 +324,19 @@
         document.getElementById("cancel").onclick = function () { WordGit.finishDialog(null); };
         document.addEventListener("keydown", function (e) {
             if (e.key === "Enter" && (e.target === value || e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
-            if (e.key === "Escape") WordGit.finishDialog(null);
+            if (e.key === "Escape") {
+                var panel = document.getElementById("aiPanel");
+                var dPanel = document.getElementById("diffPanel");
+                if (panel && panel.style.display !== "none") { e.preventDefault(); panel.style.display = "none"; return; }
+                if (dPanel && dPanel.style.display !== "none") {
+                    e.preventDefault();
+                    dPanel.style.display = "none";
+                    var dToggle = document.getElementById("diffToggle");
+                    if (dToggle) dToggle.textContent = WordGit.T("commit.diffDetails");
+                    return;
+                }
+                WordGit.finishDialog(null);
+            }
         });
         value.focus();
         value.select();

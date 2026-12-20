@@ -814,7 +814,9 @@ namespace WordGit
             };
             FontChanged += (sender, args) =>
             {
+                var oldHeadingFont = heading.Font;
                 heading.Font = new Font(Font, FontStyle.Bold);
+                if (oldHeadingFont != null && !ReferenceEquals(oldHeadingFont, Font)) oldHeadingFont.Dispose();
                 heading.Height = Font.Height + 8;
                 subtitle.Height = Font.Height + 6;
                 searchFrame.Height = Math.Max(28, Font.Height + 12);
@@ -1050,10 +1052,11 @@ namespace WordGit
             var theme = PaneTheme.Current();
             var f = Font ?? DialogLayout.UiFont;
             var flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter;
-            var delBg = theme.IsDark ? Color.FromArgb(92, 38, 40) : Color.FromArgb(255, 226, 224);
-            var delFg = theme.IsDark ? Color.FromArgb(255, 154, 150) : Color.FromArgb(180, 35, 28);
-            var insBg = theme.IsDark ? Color.FromArgb(32, 82, 50) : Color.FromArgb(214, 245, 225);
-            var insFg = theme.IsDark ? Color.FromArgb(126, 231, 162) : Color.FromArgb(20, 118, 56);
+            var highContrast = SystemInformation.HighContrast;
+            var delBg = highContrast ? SystemColors.Window : (theme.IsDark ? Color.FromArgb(92, 38, 40) : Color.FromArgb(255, 226, 224));
+            var delFg = highContrast ? SystemColors.WindowText : (theme.IsDark ? Color.FromArgb(255, 154, 150) : Color.FromArgb(180, 35, 28));
+            var insBg = highContrast ? SystemColors.Highlight : (theme.IsDark ? Color.FromArgb(32, 82, 50) : Color.FromArgb(214, 245, 225));
+            var insFg = highContrast ? SystemColors.HighlightText : (theme.IsDark ? Color.FromArgb(126, 231, 162) : Color.FromArgb(20, 118, 56));
 
             var w1 = TextRenderer.MeasureText(e.Graphics, UiText.SummaryLegendDelete, f, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + 10;
             var w2 = TextRenderer.MeasureText(e.Graphics, UiText.SummaryLegendInsert, f, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + 10;
@@ -1389,24 +1392,27 @@ namespace WordGit
                 return;
             }
 
+            var stableNumbers = new Dictionary<DiffBlock, int>(allBlocks.Length);
+            var runningNumber = 0;
+            for (var k = 0; k < allBlocks.Length; k++)
+            {
+                var item = allBlocks[k];
+                if (item != null && item.Kind != "note" && !stableNumbers.ContainsKey(item))
+                    stableNumbers[item] = ++runningNumber;
+            }
+            var jumpPillReserve = jumpEnabled
+                ? TextRenderer.MeasureText(g, UiText.SummaryJumpAction, badgeFont, Size.Empty, MeasureFlags).Width + 20
+                : 0;
             var displayIndex = 0;
             for (var bIdx = 0; bIdx < filteredBlocks.Length; bIdx++)
             {
                 var block = filteredBlocks[bIdx];
                 if (block == null) continue;
-                var origIndex = Array.IndexOf(allBlocks, block);
                 var stableNumber = 0;
                 if (block.Kind != "note")
                 {
-                    if (origIndex >= 0)
-                    {
-                        for (var k = 0; k <= origIndex; k++)
-                            if (allBlocks[k] != null && allBlocks[k].Kind != "note") stableNumber++;
-                    }
-                    else
-                    {
+                    if (!stableNumbers.TryGetValue(block, out stableNumber))
                         stableNumber = ++displayIndex;
-                    }
                 }
                 var card = new LayoutCard { Block = block, DisplayIndex = stableNumber };
 
@@ -1438,7 +1444,8 @@ namespace WordGit
                 }
 
                 var segments = SliceSearchHits(block.Spans, searchQuery);
-                WrapSegmentsIntoLines(g, baseFont, segments, textLeft, firstLineOffset, maxTextWidth, lineY, lineHeight, card.Lines);
+                var rightInset = (jumpEnabled && DiffNavigation.CanJump(block) && maxTextWidth - jumpPillReserve >= 80) ? jumpPillReserve : 0;
+                WrapSegmentsIntoLines(g, baseFont, segments, textLeft, firstLineOffset, maxTextWidth, lineY, lineHeight, card.Lines, rightInset);
                 var lineCount = Math.Max(1, card.Lines.Count);
                 var cardHeight = 16 + lineCount * lineHeight - 4;
                 card.CardBounds = new Rectangle(outerPadX, cardTop, cardWidth, cardHeight);
@@ -1572,10 +1579,11 @@ namespace WordGit
         }
 
         private static void WrapSegmentsIntoLines(Graphics g, Font font, List<StyledRun> segments,
-            int textLeft, int firstLineOffset, int maxTextWidth, int startY, int lineHeight, List<LayoutLine> lines)
+            int textLeft, int firstLineOffset, int maxTextWidth, int startY, int lineHeight, List<LayoutLine> lines, int firstLineRightInset = 0)
         {
             var currentLine = new LayoutLine { Y = startY };
             var lineStartX = textLeft + firstLineOffset;
+            var lineLimitX = textLeft + Math.Max(40, maxTextWidth - firstLineRightInset);
             var x = lineStartX;
 
             Action flushLine = () =>
@@ -1583,6 +1591,7 @@ namespace WordGit
                 lines.Add(currentLine);
                 currentLine = new LayoutLine { Y = startY + lines.Count * lineHeight };
                 lineStartX = textLeft;
+                lineLimitX = textLeft + maxTextWidth;
                 x = textLeft;
             };
 
@@ -1608,7 +1617,7 @@ namespace WordGit
                     {
                         var candidateText = lastRun.Text + token;
                         var candidateW = MeasureRunWidth(g, font, candidateText, isPill);
-                        if (lastRun.X + candidateW <= textLeft + maxTextWidth)
+                        if (lastRun.X + candidateW <= lineLimitX)
                         {
                             lastRun.Text = candidateText;
                             lastRun.Width = candidateW;
@@ -1618,13 +1627,13 @@ namespace WordGit
                     }
 
                     var tokenW = MeasureRunWidth(g, font, token, isPill);
-                    if (x > lineStartX && x + tokenW > textLeft + maxTextWidth)
+                    if (x > lineStartX && x + tokenW > lineLimitX)
                     {
                         flushLine();
                     }
 
                     // If a single long ASCII/URL token is wider than a full line, split character-by-character.
-                    if (token.Length > 1 && x + tokenW > textLeft + maxTextWidth)
+                    if (token.Length > 1 && x + tokenW > lineLimitX)
                     {
                         for (var c = 0; c < token.Length; c++)
                         {
@@ -1634,7 +1643,7 @@ namespace WordGit
                             {
                                 var cand = curLast.Text + chStr;
                                 var candW = MeasureRunWidth(g, font, cand, isPill);
-                                if (curLast.X + candW <= textLeft + maxTextWidth)
+                                if (curLast.X + candW <= lineLimitX)
                                 {
                                     curLast.Text = cand;
                                     curLast.Width = candW;
@@ -1643,7 +1652,7 @@ namespace WordGit
                                 }
                             }
                             var chW = MeasureRunWidth(g, font, chStr, isPill);
-                            if (x > lineStartX && x + chW > textLeft + maxTextWidth)
+                            if (x > lineStartX && x + chW > lineLimitX)
                                 flushLine();
                             currentLine.Runs.Add(new StyledRun
                             {
@@ -1718,7 +1727,8 @@ namespace WordGit
         {
             EnsureLayout();
             var theme = PaneTheme.Current();
-            var canvasBg = theme.IsDark ? Color.FromArgb(26, 26, 26) : Color.FromArgb(248, 250, 253);
+            var highContrast = SystemInformation.HighContrast;
+            var canvasBg = highContrast ? SystemColors.Window : (theme.IsDark ? Color.FromArgb(26, 26, 26) : Color.FromArgb(248, 250, 253));
             using (var bgBrush = new SolidBrush(canvasBg))
                 e.Graphics.FillRectangle(bgBrush, ClientRectangle);
 
@@ -1726,7 +1736,7 @@ namespace WordGit
             if (filteredBlocks.Length == 0)
             {
                 var emptyRect = new Rectangle(16, 16, Math.Max(40, ClientSize.Width - 32), Math.Max(40, ClientSize.Height - 32));
-                TextRenderer.DrawText(e.Graphics, UiText.SummaryNoMatches, baseFont, emptyRect, theme.MutedInk,
+                TextRenderer.DrawText(e.Graphics, UiText.SummaryNoMatches, baseFont, emptyRect, highContrast ? SystemColors.GrayText : theme.MutedInk,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
                 return;
             }
@@ -1734,13 +1744,13 @@ namespace WordGit
             var scrollY = AutoScrollPosition.Y;
             var viewHeight = ClientSize.Height;
 
-            var delPillBg = theme.IsDark ? Color.FromArgb(92, 38, 40) : Color.FromArgb(255, 226, 224);
-            var delPillFg = theme.IsDark ? Color.FromArgb(255, 154, 150) : Color.FromArgb(180, 35, 28);
-            var insPillBg = theme.IsDark ? Color.FromArgb(32, 82, 50) : Color.FromArgb(214, 245, 225);
-            var insPillFg = theme.IsDark ? Color.FromArgb(126, 231, 162) : Color.FromArgb(20, 118, 56);
-            var hitBg = theme.IsDark ? Color.FromArgb(138, 98, 18) : Color.FromArgb(255, 230, 118);
-            var hitBorder = theme.IsDark ? Color.FromArgb(230, 178, 60) : Color.FromArgb(224, 168, 24);
-            var hitFg = theme.IsDark ? Color.FromArgb(255, 246, 210) : Color.FromArgb(31, 42, 57);
+            var delPillBg = highContrast ? SystemColors.Window : (theme.IsDark ? Color.FromArgb(92, 38, 40) : Color.FromArgb(255, 226, 224));
+            var delPillFg = highContrast ? SystemColors.WindowText : (theme.IsDark ? Color.FromArgb(255, 154, 150) : Color.FromArgb(180, 35, 28));
+            var insPillBg = highContrast ? SystemColors.Highlight : (theme.IsDark ? Color.FromArgb(32, 82, 50) : Color.FromArgb(214, 245, 225));
+            var insPillFg = highContrast ? SystemColors.HighlightText : (theme.IsDark ? Color.FromArgb(126, 231, 162) : Color.FromArgb(20, 118, 56));
+            var hitBg = highContrast ? SystemColors.Highlight : (theme.IsDark ? Color.FromArgb(138, 98, 18) : Color.FromArgb(255, 230, 118));
+            var hitBorder = highContrast ? SystemColors.HighlightText : (theme.IsDark ? Color.FromArgb(230, 178, 60) : Color.FromArgb(224, 168, 24));
+            var hitFg = highContrast ? SystemColors.HighlightText : (theme.IsDark ? Color.FromArgb(255, 246, 210) : Color.FromArgb(31, 42, 57));
 
             for (var i = 0; i < cards.Count; i++)
             {
@@ -1867,6 +1877,15 @@ namespace WordGit
         private static void ResolveCardColors(PaneTheme theme, string kind,
             out Color cardBg, out Color cardBorder, out Color stripeColor, out Color badgeBg, out Color badgeFg)
         {
+            if (SystemInformation.HighContrast)
+            {
+                cardBg = SystemColors.Window;
+                cardBorder = SystemColors.WindowText;
+                stripeColor = SystemColors.Highlight;
+                badgeBg = SystemColors.Highlight;
+                badgeFg = SystemColors.HighlightText;
+                return;
+            }
             if (theme.IsDark)
             {
                 cardBorder = Color.FromArgb(62, 62, 62);

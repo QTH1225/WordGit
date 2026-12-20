@@ -413,13 +413,14 @@ namespace WordGit
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
                 var badgeExtra = 0;
                 var badges = tab.Badges();
-                if (badges.Length > 0)
+                var maxBadges = Math.Min(2, badges.Length);
+                for (var b = 0; b < maxBadges; b++)
                 {
-                    var primary = badges[0];
-                    var bw = TextRenderer.MeasureText(primary.Text, pillFont, new Size(200, tabHeight),
+                    var bw = TextRenderer.MeasureText(badges[b].Text, pillFont, new Size(200, tabHeight),
                         TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
-                    badgeExtra = bw + 14;
+                    badgeExtra += bw + 12;
                 }
+                if (maxBadges > 0) badgeExtra += 2;
                 var width = Math.Max(minWidth, Math.Min(maxWidth, 28 + textWidth + (tab.IsModified ? 4 : 0) + badgeExtra + 26));
                 tabRects.Add(new Rectangle(x, tabTop, width, tabHeight));
                 x += width + 1;
@@ -554,9 +555,10 @@ namespace WordGit
                 var contentLeft = bounds.X + 28;
                 var contentRight = action.Left - 4;
                 var badges = item.Badges();
-                if (badges.Length > 0 && contentRight - contentLeft > 74)
+                var maxBadges = Math.Min(2, badges.Length);
+                for (var b = 0; b < maxBadges && contentRight - contentLeft > 74; b++)
                 {
-                    var badge = badges[0];
+                    var badge = badges[b];
                     var measured = TextRenderer.MeasureText(g, badge.Text, pillFont, new Size(160, bounds.Height),
                         TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
                     var pillWidth = measured.Width + 8;
@@ -566,6 +568,10 @@ namespace WordGit
                         var pillRect = new Rectangle(contentRight - pillWidth, bounds.Y + (bounds.Height - pillHeight) / 2, pillWidth, pillHeight);
                         DrawTabBadge(g, pillRect, badge, pillFont);
                         contentRight = pillRect.Left - 4;
+                    }
+                    else
+                    {
+                        break;
                     }
                 }
 
@@ -1377,7 +1383,11 @@ namespace WordGit
                 }
                 base.WndProc(ref m);
                 if (m.Msg == WmDestroy || m.Msg == WmNcDestroy)
+                {
+                    var handle = Handle;
                     ReleaseHandle();
+                    owner.RemoveWwbHook(handle);
+                }
             }
         }
 
@@ -1558,6 +1568,11 @@ namespace WordGit
             }
         }
 
+        private void RemoveWwbHook(IntPtr hwnd)
+        {
+            if (hwnd != IntPtr.Zero) wwbHooks.Remove(hwnd);
+        }
+
         private List<IntPtr> SyncWwbHooks()
         {
             var views = new List<IntPtr>();
@@ -1611,10 +1626,12 @@ namespace WordGit
                             {
                                 RECT vs;
                                 GetWindowRect(view, out vs);
+                                var curX = vs.Left - origin.X;
                                 var curY = vs.Top - origin.Y;
+                                var curW = vs.Right - vs.Left;
                                 var curH = vs.Bottom - vs.Top;
                                 if (curY > 0 && curY <= BarHeight + 4)
-                                    SetWindowPos(view, IntPtr.Zero, 0, 0, w, curY + curH, SwpNoZOrder | SwpNoActivate);
+                                    SetWindowPos(view, IntPtr.Zero, curX, 0, curW > 0 ? curW : w, curY + curH, SwpNoZOrder | SwpNoActivate);
                             }
                         }
                     }

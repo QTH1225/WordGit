@@ -124,7 +124,7 @@ namespace WordGit
                 using (var dialog = new HistoryDialog(filename, status.Commits, review == null, activeTip, branch,
                     status.View == null ? null : status.View.BranchFilter, name => client.History(activePath, name), command))
                 {
-                    if (dialog.ShowDialog(Word.Owner) != DialogResult.OK) return false;
+                    if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner)) != DialogResult.OK) return false;
                     action = dialog.Action;
                     basis = dialog.Basis;
                     other = dialog.Other;
@@ -254,10 +254,16 @@ namespace WordGit
             }
         }
 
+        private static string ShortId(string revision)
+        {
+            if (String.IsNullOrEmpty(revision)) return "";
+            return revision.Length <= 8 ? revision : revision.Substring(0, 8);
+        }
+
         // Returns false when the user cancelled the name prompt.
         internal bool CreateBranch(string path, string revision)
         {
-            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.BranchCreateFrom, revision.Substring(0, 8)), "", true);
+            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.BranchCreateFrom, ShortId(revision)), "", true);
             if (name == null) return false;
             using (AddInContext.Busy())
                 context.Notice(Kernel.CreateBranch(path, name, revision, context.Author));
@@ -266,7 +272,7 @@ namespace WordGit
 
         internal bool CreateTag(string path, string revision)
         {
-            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.TagCreatePrompt, revision.Substring(0, 8)), "", true,
+            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.TagCreatePrompt, ShortId(revision)), "", true,
                 null, UiText.TagCreateAccept, UiText.TagNameLabel, UiText.TagCreateTip, "WordGit · " + UiText.TagNameLabel);
             if (name == null) return false;
             using (AddInContext.Busy())
@@ -301,7 +307,7 @@ namespace WordGit
             WordDocuments.SaveDocument(document);
             var author = context.Author;
             var client = Kernel;
-            context.RunInBackground(path, UiText.Format(UiText.VersionRestoreTitle, revision.Substring(0, 8)), async token =>
+            context.RunInBackground(path, UiText.Format(UiText.VersionRestoreTitle, ShortId(revision)), async token =>
             {
                 var prepared = await Task.Run(() => client.RestoreVersion(path, revision, author));
                 if (prepared.Unchanged) return prepared.Message ?? UiText.VersionUnchanged;

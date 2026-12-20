@@ -32,8 +32,13 @@
             this.textContent = WordGit.T("progress.cancelling");
             try { await WordGit.call("cancel", { operation: state.operation }); } catch (e) { /* the operation may be done */ }
         };
-        setInterval(function () {
-            if (read().done) { app.PluginStorage.removeItem(key); window.close(); return; }
+        var pollTimer = setInterval(function () {
+            if (read().done) {
+                clearInterval(pollTimer);
+                try { app.PluginStorage.removeItem(key); } catch (e) { /* ignore */ }
+                try { window.close(); } catch (e) { /* already closed */ }
+                return;
+            }
             ticks += 1;
             if (!state.operation || cancelling || polling || ticks % 2 !== 0) return;
             polling = true;
@@ -41,6 +46,15 @@
                 if (!cancelling && info && info.active && info.message) statusEl.textContent = info.message;
             }, function () { /* best-effort poll */ }).then(function () { polling = false; });
         }, 250);
+        window.addEventListener("pagehide", function () {
+            clearInterval(pollTimer);
+            if (read().done) {
+                try { app.PluginStorage.removeItem(key); } catch (e) { /* ignore */ }
+            }
+        });
+        document.addEventListener("keydown", function (e) {
+            if (e.key === "Escape" && !cancelBtn.hidden && !cancelBtn.disabled) cancelBtn.click();
+        });
     </script>
 </body>
 </html>

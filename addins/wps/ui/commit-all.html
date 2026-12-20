@@ -19,6 +19,7 @@
     <label id="messageLabel" class="hint" for="message" data-text="project.commitAllMessage"></label>
     <input type="text" id="message">
     <div class="buttons">
+        <button id="toggleAll" type="button" style="margin-right:auto"></button>
         <button id="cancel" data-text="common.cancel"></button>
         <button id="ok" class="primary" data-text="project.commitAllOk"></button>
     </div>
@@ -28,7 +29,7 @@
         // { paths, message } or null.
         var data = WordGit.dialogData();
         var $ = function (id) { return document.getElementById(id); };
-        var items = data.items || [], list = $("documents"), message = $("message"), ok = $("ok");
+        var items = data.items || [], list = $("documents"), message = $("message"), ok = $("ok"), toggleAll = $("toggleAll");
         var boxes = [];
         var finished = false;
         function finish(result) {
@@ -66,7 +67,19 @@
                 defaultMessage = WordGit.T("project.commitAllDefault", count);
                 message.value = defaultMessage;
             }
+            if (toggleAll) {
+                var allChecked = boxes.length > 0 && count === boxes.length;
+                toggleAll.disabled = !boxes.length;
+                toggleAll.textContent = WordGit.T(allChecked ? "project.selectNone" : "project.selectAll");
+            }
             ok.disabled = !count || !message.value.trim();
+        }
+        if (toggleAll) {
+            toggleAll.onclick = function () {
+                var check = picked().length < boxes.length;
+                boxes.forEach(function (box) { box.checked = check; });
+                update();
+            };
         }
         list.onchange = update;
         message.oninput = update;

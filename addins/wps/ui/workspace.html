@@ -478,9 +478,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     function folderHints(paths) {
         var groups = {};
         var hints = {};
+        function isCaseInsensitivePath(path) {
+            return WG.isMac || /^[A-Za-z]:/.test(path) || /^\/Users\//.test(path);
+        }
         paths.forEach(function (path) {
             var parts = path.split(/[\\/]/).filter(Boolean);
-            var key = (parts[parts.length - 1] || "").toLowerCase();
+            var leafName = parts[parts.length - 1] || "";
+            var key = isCaseInsensitivePath(path) ? leafName.toLowerCase() : leafName;
             var group = groups[key] || (groups[key] = []);
             if (!group.some(function (item) { return WG.samePath(item.path, path); }))
                 group.push({ path: path, folder: parts.slice(0, -1), separator: path.indexOf("\\") >= 0 ? "\\" : "/" });
@@ -493,7 +497,10 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var depth = 1;
             var distinct = function () {
                 var seen = {};
-                group.forEach(function (item) { seen[tail(item.folder, depth, "\\").toLowerCase()] = true; });
+                group.forEach(function (item) {
+                    var segment = tail(item.folder, depth, item.separator);
+                    seen[isCaseInsensitivePath(item.path) ? segment.toLowerCase() : segment] = true;
+                });
                 return Object.keys(seen).length === group.length;
             };
             while (depth < deepest && !distinct()) depth++;
@@ -1175,7 +1182,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                         if (event.key === "F2") {
                             event.preventDefault();
                             renameTreeItem(entry.path, false, entry.name);
-                        } else if (event.key === "Delete") {
+                        } else if (event.key === "Delete" || (WG.isMac && event.key === "Backspace")) {
                             event.preventDefault();
                             deleteTreeItem(entry.path, false, entry.name);
                         }
@@ -1273,7 +1280,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     else if (event.key === "ArrowRight" && !expanded) { event.preventDefault(); toggleFolder(); }
                     else if (event.key === "ArrowLeft" && expanded) { event.preventDefault(); toggleFolder(); }
                     else if (event.key === "F2") { event.preventDefault(); cancelPendingToggle(); renameTreeItem(entry.path, true, entry.name); }
-                    else if (event.key === "Delete") { event.preventDefault(); cancelPendingToggle(); deleteTreeItem(entry.path, true, entry.name); }
+                    else if (event.key === "Delete" || (WG.isMac && event.key === "Backspace")) { event.preventDefault(); cancelPendingToggle(); deleteTreeItem(entry.path, true, entry.name); }
                 });
                 head.addEventListener("contextmenu", function (event) {
                     showTreeMenu(event, [
@@ -1337,7 +1344,9 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         if (manual) folderManuallyPinned = true;
         treeGeneration++;
         root = path;
-        if (root) app.PluginStorage.setItem(folderKey, root);
+        if (root) {
+            try { app.PluginStorage.setItem(folderKey, root); } catch (e) { /* storage unavailable */ }
+        }
         at("root-path").value = root || "";
         at("root-path").title = root || WG.T("workspace.chooseHint");
         at("refresh").disabled = !root;
@@ -1351,6 +1360,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             destination.id = "tree";
             current.replaceWith(destination);
             pendingList = list(root, destination, true);
+        } else {
+            var emptyTree = at("tree");
+            emptyTree.textContent = "";
+            var hintEl = document.createElement("div");
+            hintEl.className = "tree-note";
+            hintEl.textContent = WG.T("workspace.chooseHint");
+            emptyTree.appendChild(hintEl);
         }
         refreshExternal();
         return pendingList;
@@ -1890,6 +1906,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         }); } catch (e) { /* fallback timer below */ }
     });
     setInterval(function () {
+        if (document.hidden) return;
         refreshExternal();
         try {
             var touch = app.PluginStorage.getItem("wordgit.changed") || "";
@@ -1897,7 +1914,11 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 lastTouch = touch;
                 WG.applyTheme(WG.readStoredTheme(), false);
                 if (typeof WG.readStoredPaneLayout === "function") applyWorkspaceLayout(WG.readStoredPaneLayout());
-                if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
+                if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) {
+                    WG.applyText();
+                    document.title = "WordGit " + WG.T("workspace.title");
+                    at("root-path").title = root || WG.T("workspace.chooseHint");
+                }
                 shown = "";
                 if (root) setFolder(root);
                 else refreshExternal();

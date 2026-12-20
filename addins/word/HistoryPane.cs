@@ -95,7 +95,7 @@ namespace WordGit
         private readonly Panel commitSearchOuter;
         private readonly Panel commitSearchInner;
         private readonly TextBox commitSearch = new TextBox { Name = "commitSearch", BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, AccessibleName = UiText.PaneSearchName };
-        private readonly Label clearSearch = new Label { Name = "clearCommitSearch", Text = "×", Dock = DockStyle.Right, Width = 18, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, Visible = false };
+        private readonly Label clearSearch = new Label { Name = "clearCommitSearch", Text = "×", Dock = DockStyle.Right, Width = 18, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, Visible = false, AccessibleName = UiText.PaneClearSearch };
         private readonly ThemedComboBox commitKindFilter = new ThemedComboBox { Name = "commitKindFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 84, AccessibleName = UiText.PaneKindFilterName };
         private readonly Panel emptyCard;
         private readonly TableLayoutPanel emptyCardLayout;
@@ -730,6 +730,7 @@ namespace WordGit
             hints.SetToolTip(commentsTitle, reviewTip);
             hints.SetToolTip(commitsHeading, UiText.PaneSwapSectionsTip);
             hints.SetToolTip(commitsHeader, UiText.PaneSwapSectionsTip);
+            hints.SetToolTip(clearSearch, UiText.PaneClearSearch);
 
             loadingFrame.ReviewHeight = () => 0;
             loadingFrame.FooterHeight = () => 0;
@@ -1054,18 +1055,19 @@ namespace WordGit
                     return;
                 }
                 var original = String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
+                var writable = original && data.CanResolveRevisions;
                 previewItem.Enabled = count == 1;
                 compareItem.Text = count == 2 ? UiText.PaneCompareSelected : UiText.PaneCompareCurrent;
                 compareItem.Enabled = count == 1 || count == 2;
                 summaryItem.Enabled = count == 1;
                 exportItem.Enabled = count == 1;
-                restoreItem.Enabled = count == 1 && original;
-                branchItem.Enabled = count == 1 && original;
-                tagItem.Enabled = count == 1 && original;
+                restoreItem.Enabled = count == 1 && writable;
+                branchItem.Enabled = count == 1 && writable;
+                tagItem.Enabled = count == 1 && writable;
                 deleteTagItem.DropDownItems.Clear();
                 deleteTagItem.Tag = null;
                 var tags = count == 1 ? MilestoneTags(selected[0]) : new string[0];
-                if (tags.Length == 0 || !original)
+                if (tags.Length == 0 || !writable)
                 {
                     deleteTagItem.Text = UiText.PaneMenuDeleteTag;
                     deleteTagItem.Enabled = false;
@@ -1287,12 +1289,15 @@ namespace WordGit
                     try { surface.Capture = true; } catch { }
                 }
             };
-            surface.MouseUp += (sender, args) =>
+            Action cancelHeaderDrag = () =>
             {
+                if (!draggingSectionHeader) return;
                 draggingSectionHeader = false;
                 SetHistoryDropHint(false);
                 if (surface.Cursor != restingCursor) surface.Cursor = restingCursor;
             };
+            surface.MouseUp += (sender, args) => cancelHeaderDrag();
+            surface.MouseCaptureChanged += (sender, args) => { if (!surface.Capture) cancelHeaderDrag(); };
         }
 
         private void SetReviewExpanded(bool expanded)
@@ -1500,7 +1505,9 @@ namespace WordGit
         private void PostQueuedReload(int generation)
         {
             if (!IsHandleCreated || IsDisposed || Disposing) return;
-            BeginInvoke(new Action(() => StartQueuedReload(generation)));
+            try { BeginInvoke(new Action(() => StartQueuedReload(generation))); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
         }
 
         private void StartQueuedReload(int generation)
@@ -2453,7 +2460,8 @@ namespace WordGit
                 TextRenderer.DrawText(args.Graphics, revision.Meta, Font, new Rectangle(area.X + 3, top + height, area.Width - 8, height),
                     selected ? theme.SelectionStrongFg : theme.MutedInk, flags | TextFormatFlags.PreserveGraphicsClipping);
                 PaintReferences(args.Graphics, revision.References,
-                    new Rectangle(area.X + 3, top + 2 * height + 2, area.Width - 8, height + 2), selected);
+                    new Rectangle(area.X + (int)Math.Round(3 * (args.Graphics.DpiX / 96f)), top + 2 * height + 2,
+                        Math.Max(1, area.Width - (int)Math.Round(8 * (args.Graphics.DpiX / 96f))), height + 2), selected);
             }
             finally { args.Graphics.Restore(saved); }
             args.Handled = true;
@@ -2461,15 +2469,21 @@ namespace WordGit
 
         private void PaintReferences(Graphics graphics, string[] references, Rectangle area, bool selected)
         {
+            var scale = graphics.DpiX / 96f;
+            var minRemaining = (int)Math.Round(30 * scale);
+            var padWidth = (int)Math.Round(34 * scale);
+            var gap = Math.Max(2, (int)Math.Round(3 * scale));
+            var textOffset = (int)Math.Round(20 * scale);
+            var textRightPad = (int)Math.Round(22 * scale);
             var x = area.Left;
             foreach (var reference in references)
             {
                 var isTag = reference.StartsWith("tag: ", StringComparison.Ordinal);
                 var name = reference.Replace("HEAD -> ", "").Replace("tag: ", "");
                 var remaining = area.Right - x;
-                if (remaining < 30) break;
-                var width = Math.Min(remaining, TextRenderer.MeasureText(name, Font).Width + 34);
-                var box = new Rectangle(x, area.Top, width - 3, area.Height - 1);
+                if (remaining < minRemaining) break;
+                var width = Math.Min(remaining, TextRenderer.MeasureText(name, Font).Width + padWidth);
+                var box = new Rectangle(x, area.Top, Math.Max(1, width - gap), area.Height - 1);
                 var bgColor = selected ? theme.SelectionStrongBg : (isTag ? theme.MilestoneBg : theme.RefTagBg);
                 var color = selected ? theme.SelectionStrongFg : (isTag ? theme.MilestoneFg : theme.RefTagFg);
                 var borderColor = selected ? theme.SelectionStrongFg : (isTag ? theme.MilestoneBorder : theme.RefTagBorder);
@@ -2502,10 +2516,10 @@ namespace WordGit
                         graphics.DrawEllipse(pen, left + 2 * unit, top + 3 * unit, 2 * unit, 2 * unit);
                     }
                 }
-                TextRenderer.DrawText(graphics, name, Font, new Rectangle(x + 20, box.Top, Math.Max(1, box.Width - 22), box.Height),
+                TextRenderer.DrawText(graphics, name, Font, new Rectangle(x + textOffset, box.Top, Math.Max(1, box.Width - textRightPad), box.Height),
                     color, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter |
                         TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
-                x += width + 3;
+                x += width + gap;
             }
         }
 

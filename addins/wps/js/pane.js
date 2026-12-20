@@ -144,6 +144,7 @@ window.onerror = function (message, source, line) {
         $("preview").disabled = !ready || graphLoading || ids.length !== 1;
         $("compare").disabled = !ready || graphLoading || !ids.length;
         $("compare").textContent = WG.T(ids.length === 2 ? "pane.compareSelected" : "pane.compareCurrent");
+        $("compare").title = WG.T("pane.compareTip").replace(/\bCtrl\b/, WG.modKey || "Ctrl");
         var hint = $("historyStatus");
         var hintText = graphError || (loading || graphLoading ? WG.T("pane.loadingCommits") :
             isCommitFiltered() ? WG.T("pane.filteredCount", visibleHistory.length, allHistory.length) :
@@ -464,6 +465,22 @@ window.onerror = function (message, source, line) {
     function switchDocument(view) {
         if (currentKey === view.key) return;
         if (status && !status.session && graphView) {
+            // Evict snapshots of documents no longer open so the map does not grow unboundedly.
+            try {
+                var openDocs = app.Documents;
+                if (openDocs && typeof openDocs.Count === "number" && openDocs.Count > 0) {
+                    var openKeys = new Set();
+                    for (var oi = 1; oi <= openDocs.Count; oi++) {
+                        var od = openDocs.Item(oi);
+                        var op = "";
+                        try { op = WG.localPath(od, false); } catch (e0) { op = ""; }
+                        openKeys.add(op || String(od.Name));
+                    }
+                    documentViews.forEach(function (_, k) {
+                        if (k !== view.key && !openKeys.has(k)) documentViews.delete(k);
+                    });
+                }
+            } catch (e) { /* keep cached views */ }
             documentViews.set(currentKey, { branch: $("branchFilter").value, ids: graphView.selected(), scroll: $("graph").scrollTop });
         }
         currentKey = view.key;
@@ -528,11 +545,15 @@ window.onerror = function (message, source, line) {
                 showStatus(active);
                 updateButtons(active);
                 // What the pane shows, for the end-to-end test (addins/wps/test/e2e.js).
-                if (status && !status.session) app.PluginStorage.setItem("wordgit.pane.rendered", JSON.stringify({
-                    commits: (status.history || []).length, branch: status.branch, at: Date.now(),
-                    branchLine: $("branch").textContent, state: $("state").textContent,
-                    remote: $("remoteCaption").textContent, commit: $("commit").textContent
-                }));
+                if (status && !status.session) {
+                    try {
+                        app.PluginStorage.setItem("wordgit.pane.rendered", JSON.stringify({
+                            commits: (status.history || []).length, branch: status.branch, at: Date.now(),
+                            branchLine: $("branch").textContent, state: $("state").textContent,
+                            remote: $("remoteCaption").textContent, commit: $("commit").textContent
+                        }));
+                    } catch (e) { /* storage unavailable */ }
+                }
             } else reloadQueued = true;
             if (reloadQueued) { reloadQueued = false; setTimeout(load, 0); }
         }
@@ -542,7 +563,9 @@ window.onerror = function (message, source, line) {
         if (currentDocument().key !== currentKey) { load(); return; }
         var result = action();
         if (refresh) Promise.resolve(result).then(function () {
-            lastChange = app.PluginStorage.getItem("wordgit.changed") || "";
+            try { lastChange = app.PluginStorage.getItem("wordgit.changed") || ""; } catch (e) { /* ignore */ }
+            load();
+        }).catch(function () {
             load();
         });
     }
@@ -619,9 +642,10 @@ window.onerror = function (message, source, line) {
 
     $("commitSearch").oninput = function () { applyCommitFilter(); };
     $("commitSearch").onkeydown = function (event) {
-        if (event.key === "Escape" && $("commitSearch").value) {
+        if (event.key === "Escape" && isCommitFiltered()) {
             event.preventDefault();
             $("commitSearch").value = "";
+            $("commitKindFilter").value = "all";
             applyCommitFilter();
         }
     };
@@ -737,6 +761,7 @@ window.onerror = function (message, source, line) {
 
     var splitterDragging = false;
     splitter.onpointerdown = function (event) {
+        if (event.button !== 0) return;
         splitterDragging = true;
         try { splitter.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
     };

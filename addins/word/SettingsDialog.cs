@@ -113,6 +113,7 @@ namespace WordGit
         private readonly TextBox aiExtraPromptBox = new TextBox { Name = "aiExtraPrompt", Dock = DockStyle.Top, Multiline = true, ScrollBars = ScrollBars.Vertical, MaxLength = 500 };
         private Label keyKept;
         private bool clearAi, applyingPreset;
+        private string testStatusTone = "muted";
         private readonly Label testStatus = new Label { Name = "aiTestStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
         private Button testButton;
         private CancellationTokenSource testCancel;
@@ -339,6 +340,7 @@ namespace WordGit
             buttons.Controls.Add(save);
             footerBar.Controls.Add(buttons);
             contentShell.Controls.Add(footerBar, 0, 1);
+            AcceptButton = save;
             CancelButton = cancel;
 
             navigation.SelectedIndexChanged += (sender, args) => ShowPage(navigation.SelectedIndex);
@@ -757,10 +759,19 @@ namespace WordGit
             return PageOf(layout);
         }
 
+        private void ApplyTestStatusColor()
+        {
+            var theme = PaneTheme.Current();
+            testStatus.ForeColor = testStatusTone == "ok" ? theme.CleanInk
+                : testStatusTone == "error" ? theme.ErrorInk
+                : theme.MutedInk;
+        }
+
         private void ApplyThemePreview(string preference)
         {
             PaneTheme.Preference = String.IsNullOrEmpty(preference) ? "auto" : preference;
             DialogTheme.Refresh(this);
+            ApplyTestStatusColor();
             navSidebar.Invalidate(true);
             navigation.Invalidate();
         }
@@ -878,7 +889,8 @@ namespace WordGit
             var useStoredKey = candidate.ApiKey.Length == 0 && current.HasApiKey && !clearAi;
             testButton.Enabled = false;
             testButton.Text = UiText.AiTesting;
-            testStatus.ForeColor = PaneTheme.Current().MutedInk;
+            testStatusTone = "muted";
+            ApplyTestStatusColor();
             testStatus.Text = UiText.AiTestSending;
             testStatus.Visible = true;
             try
@@ -886,14 +898,16 @@ namespace WordGit
                 if (useStoredKey) candidate.ApiKey = await Task.Run(() => ServiceClient.Connect().ApiKey());
                 var ok = await CommitAssistant.TestConnectionAsync(candidate, token);
                 if (IsDisposed) return;
-                testStatus.ForeColor = PaneTheme.Current().CleanInk;
+                testStatusTone = "ok";
+                ApplyTestStatusColor();
                 testStatus.Text = "✓ " + ok;
             }
             catch (OperationCanceledException) { }
             catch (Exception error)
             {
                 if (IsDisposed) return;
-                testStatus.ForeColor = PaneTheme.Current().ErrorInk;
+                testStatusTone = "error";
+                ApplyTestStatusColor();
                 testStatus.Text = "✕ " + error.Message;
             }
             finally
@@ -985,7 +999,7 @@ namespace WordGit
             {
                 using (var dialog = new HistoryManagerDialog(host.ActiveDocumentPath()))
                 {
-                    dialog.ShowDialog(this);
+                    dialog.ShowDialog(DialogPlacement.Prepare(dialog, this));
                     if (dialog.Changed)
                     {
                         host.OnDocumentHistoryDeleted();
@@ -1573,7 +1587,10 @@ namespace WordGit
         private static void RevealFile(string file)
         {
             if (String.IsNullOrEmpty(file)) return;
-            try { Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = true }); }
+            try
+            {
+                using (Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = true })) { }
+            }
             catch (Exception error) { AppPaths.LogError("reveal diagnostics: " + error.Message); }
         }
 
@@ -1733,7 +1750,7 @@ namespace WordGit
             bool applied;
             using (var dialog = new SettingsDialog(settings, page, Host))
             {
-                var result = dialog.ShowDialog(owner);
+                var result = dialog.ShowDialog(DialogPlacement.Prepare(dialog, owner));
                 deferred = dialog.DeferredAction;
                 applied = result == DialogResult.OK || dialog.Saved != null;
                 if (applied)

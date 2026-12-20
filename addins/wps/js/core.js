@@ -1370,7 +1370,8 @@
         }
         return new Promise(function (resolve) {
             var timer = setInterval(function () {
-                var raw = app.PluginStorage.getItem(key);
+                var raw = null;
+                try { raw = app.PluginStorage.getItem(key); } catch (e) { return; }
                 var state = null;
                 try { state = JSON.parse(raw); } catch (e) { state = null; }
                 if (state && state.closed) {
@@ -1671,14 +1672,13 @@
 
     function findOpenDocumentByPath(targetPath) {
         if (!targetPath) return null;
-        var want = String(targetPath).toLowerCase();
         try {
             var docs = WG.app().Documents;
             var count = Number(docs.Count) || 0;
             for (var i = 1; i <= count; i++) {
                 var doc = docs.Item(i);
                 try {
-                    if (String(WG.localPath(doc, false)).toLowerCase() === want) return doc;
+                    if (WG.samePath(WG.localPath(doc, false), targetPath)) return doc;
                 } catch (e) { /* skip non-local doc */ }
             }
         } catch (e) { /* ignore */ }
