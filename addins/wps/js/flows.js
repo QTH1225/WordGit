@@ -13,21 +13,30 @@
             return;
         }
         busy = title;
+        var message = null;
+        var failure = null;
+        var missingGit = false;
         try {
-            var message = await body();
+            message = await body();
             WG.touch();
-            if (message) await WG.notify(message, "WordGit · " + title);
         } catch (error) {
             WG.touch();
-            if (WG.isMissingGit(error)) {
-                busy = null;
-                await WG.offerGit(WG.T("git.missing"));
-                return;
-            }
-            await WG.notify(await WG.formatError(error), "WordGit · " + title);
+            if (WG.isMissingGit(error)) missingGit = true;
+            else failure = error;
         } finally {
             busy = null;
         }
+        // Release `busy` before showing outcome dialogs so a dismissed or stuck popup
+        // cannot lock subsequent actions behind an already finished operation.
+        if (missingGit) {
+            await WG.offerGit(WG.T("git.missing"));
+            return;
+        }
+        if (failure) {
+            await WG.notify(await WG.formatError(failure), "WordGit · " + title);
+            return;
+        }
+        if (message) await WG.notify(message, "WordGit · " + title);
     };
 
     WG.isMissingGit = function (error) {

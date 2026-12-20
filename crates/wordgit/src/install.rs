@@ -206,15 +206,24 @@ pub fn enable_autostart(executable: &Path) -> Result<String> {
                 .map_err(|_| Error::invalid(t!("install.gitPathNotUtf8")))?;
             env_entries.push(("WORDGIT_GIT".to_string(), git));
         }
+        let log_file = macos::launchd_log_path(&AppPaths::from_environment());
+        if let Some(logs) = log_file.parent() {
+            std::fs::create_dir_all(logs)?;
+        }
+        let log_path = log_file
+            .to_str()
+            .ok_or_else(|| Error::invalid(t!("install.pathNotUtf8")))?;
         let env_xml: String = env_entries
             .iter()
             .map(|(k, v)| format!("  <key>{}</key><string>{}</string>\n", macos::xml_escape(k), macos::xml_escape(v)))
             .collect();
         let plist = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{}</string>\n<key>ProgramArguments</key><array><string>{}</string><string>serve</string></array>\n<key>EnvironmentVariables</key><dict>\n{}</dict>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n</dict></plist>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{}</string>\n<key>ProgramArguments</key><array><string>{}</string><string>serve</string></array>\n<key>EnvironmentVariables</key><dict>\n{}</dict>\n<key>StandardOutPath</key><string>{}</string>\n<key>StandardErrorPath</key><string>{}</string>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n</dict></plist>\n",
             macos::LAUNCH_AGENT_LABEL,
             macos::xml_escape(installed),
-            env_xml
+            env_xml,
+            macos::xml_escape(log_path),
+            macos::xml_escape(log_path)
         );
         std::fs::write(&file, plist)?;
         Ok(t!("install.autostartAdded", path = file.display()))

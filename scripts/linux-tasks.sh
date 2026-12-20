@@ -29,8 +29,9 @@ case "${1:-}" in
         node scripts/generate-ui.js --check
         step 'WPS add-in scripts parse'
         for f in addins/wps/js/*.js addins/wps/test/*.js; do node --check "$f"; done
-        step 'WPS update tests'
+        step 'WPS add-in tests'
         node addins/wps/test/updates.js
+        node addins/wps/test/dialogs.js
         step 'Clippy'
         cargo clippy --locked --workspace --all-targets -- -D warnings
         step 'Tests'

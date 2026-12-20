@@ -1355,7 +1355,12 @@
         var key = "wordgit.dialog." + WG.newOperationId();
         app.PluginStorage.setItem(key, JSON.stringify({ data: data || {}, result: null }));
         var scale = WG.dialogScale();
-        app.ShowDialog(WG.baseUrl() + "ui/" + page + ".html?key=" + key, title, width * scale, height * scale, modal !== false);
+        try {
+            app.ShowDialog(WG.baseUrl() + "ui/" + page + ".html?key=" + key, title, width * scale, height * scale, modal !== false);
+        } catch (error) {
+            try { app.PluginStorage.removeItem(key); } catch (e) { /* ignore */ }
+            return Promise.reject(error);
+        }
         return new Promise(function (resolve) {
             var timer = setInterval(function () {
                 var raw = app.PluginStorage.getItem(key);
@@ -1363,7 +1368,7 @@
                 try { state = JSON.parse(raw); } catch (e) { state = null; }
                 if (state && state.closed) {
                     clearInterval(timer);
-                    app.PluginStorage.removeItem(key);
+                    try { app.PluginStorage.removeItem(key); } catch (e) { /* ignore */ }
                     resolve(state.result);
                 }
             }, 200);
@@ -1372,7 +1377,8 @@
 
     // Inside a dialog page: input data and a way to finish.
     WG.dialogKey = function () {
-        var match = /[?&]key=([^&]+)/.exec(location.search);
+        var loc = global.location;
+        var match = loc && loc.search ? /[?&]key=([^&]+)/.exec(loc.search) : null;
         return match ? decodeURIComponent(match[1]) : null;
     };
 
@@ -1381,10 +1387,46 @@
         try { return JSON.parse(WG.app().PluginStorage.getItem(key)).data || {}; } catch (e) { return {}; }
     };
 
-    WG.finishDialog = function (result) {
+    var dialogFinished = false;
+
+    function isDialogKey(key) {
+        return typeof key === "string" && key.indexOf("wordgit.dialog.") === 0;
+    }
+
+    function markDialogClosedOnExit() {
+        if (dialogFinished) return;
         var key = WG.dialogKey();
-        if (key) WG.app().PluginStorage.setItem(key, JSON.stringify({ closed: true, result: result === undefined ? null : result }));
-        setTimeout(function () { global.close(); }, 30);
+        if (!isDialogKey(key)) return;
+        dialogFinished = true;
+        try {
+            var store = pluginStorage();
+            if (!store) return;
+            var raw = store.getItem(key);
+            var state = null;
+            try { state = JSON.parse(raw); } catch (e) { state = null; }
+            if (state && state.closed) return;
+            store.setItem(key, JSON.stringify({ closed: true, result: null }));
+        } catch (e) { /* host is closing */ }
+    }
+
+    // Ensure closing any modal dialog via the window close button (e.g. macOS red ×) still
+    // resolves WG.dialog() instead of hanging the caller forever.
+    if (typeof global.addEventListener === "function" && isDialogKey(WG.dialogKey())) {
+        global.addEventListener("pagehide", markDialogClosedOnExit);
+        global.addEventListener("beforeunload", markDialogClosedOnExit);
+    }
+
+    WG.finishDialog = function (result) {
+        dialogFinished = true;
+        var key = WG.dialogKey();
+        if (key) {
+            try {
+                WG.app().PluginStorage.setItem(key, JSON.stringify({ closed: true, result: result === undefined ? null : result }));
+            } catch (e) { /* host is closing */ }
+        }
+        setTimeout(function () {
+            try { global.close(); } catch (e) { /* already closed */ }
+        }, 30);
     };
 
     WG.notify = function (message, title) {
