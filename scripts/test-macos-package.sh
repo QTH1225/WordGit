@@ -75,6 +75,8 @@ plutil -lint "$plist" >/dev/null
 grep -F "<string>$installed</string>" "$plist" >/dev/null
 grep -F "<string>com.qth1225.wordgit</string>" "$plist" >/dev/null
 grep -F "<key>EnvironmentVariables</key>" "$plist" >/dev/null
+grep -F "<key>StandardOutPath</key>" "$plist" >/dev/null
+grep -F "<key>StandardErrorPath</key>" "$plist" >/dev/null
 first_pid=$(service_pid)
 wait_for_pid "$first_pid"
 cp -- "${legacy:-$first/wordgit}" "$scratch/legacy/wordgit"

@@ -258,12 +258,20 @@ fn install(args: &[String]) -> Result<(), String> {
         let executable = platform::install_executable(&executable, &paths).map_err(|error| error.to_string())?;
         println!("{}", install::enable_autostart(&executable).map_err(|e| e.to_string())?);
         #[cfg(target_os = "macos")]
-        let started_by_launchd = if platform::load_launch_agent(&platform::plist_path()) {
-            platform::wait_for_launchd_service(&paths).map_err(|error| error.to_string())?;
-            println!("{}", t!("cli.serviceStarted"));
-            true
-        } else {
-            false
+        let started_by_launchd = match platform::load_launch_agent(&platform::plist_path()) {
+            Ok(()) => {
+                platform::wait_for_launchd_service(&paths).map_err(|error| error.to_string())?;
+                println!("{}", t!("cli.serviceStarted"));
+                true
+            }
+            Err(reason) => {
+                if !reason.is_empty() {
+                    let detail = format!("launchctl failed ({reason})");
+                    paths.log_error(&detail);
+                    eprintln!("Warning: {detail}");
+                }
+                false
+            }
         };
         #[cfg(not(target_os = "macos"))]
         let started_by_launchd = false;
@@ -278,7 +286,16 @@ fn install(args: &[String]) -> Result<(), String> {
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;
-                command.process_group(0);
+                // SAFETY: setsid is async-signal-safe; detaches the fallback service from the
+                // controlling terminal so closing Install.command does not send it SIGHUP.
+                unsafe {
+                    command.pre_exec(|| {
+                        if libc::setsid() == -1 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
             }
             let _child = command.spawn().map_err(|e| t!("cli.startFailed", error = e))?;
             #[cfg(any(target_os = "linux", target_os = "macos"))]

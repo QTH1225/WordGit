@@ -60,54 +60,87 @@ fn gui_domain() -> String {
     format!("gui/{}", unsafe { libc::geteuid() })
 }
 
+pub fn launchd_log_path(paths: &AppPaths) -> PathBuf {
+    paths.root.join("logs").join("launchd.log")
+}
+
+pub fn launchd_log_tail(paths: &AppPaths) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(launchd_log_path(paths)).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > 4096 {
+        let _ = file.seek(SeekFrom::End(-4096));
+    }
+    let mut bytes = Vec::new();
+    file.take(4096).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let from = lines.len().saturating_sub(10);
+    Some(lines[from..].join("\n"))
+}
+
+fn run_launchctl(args: &[&OsStr]) -> std::result::Result<(), String> {
+    match Command::new("launchctl")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            let detail = if !stderr.is_empty() {
+                stderr
+            } else if !stdout.is_empty() {
+                stdout
+            } else {
+                format!("exit status {}", output.status)
+            };
+            Err(detail)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 pub fn unload_launch_agent(plist: &Path) {
     if !should_use_launchctl() {
         return;
     }
     let target = format!("{}/{LAUNCH_AGENT_LABEL}", gui_domain());
-    let booted_out = Command::new("launchctl")
-        .args(["bootout", &target])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
+    let booted_out = run_launchctl(&[OsStr::new("bootout"), OsStr::new(&target)]).is_ok();
     if !booted_out && plist.is_file() {
-        let _ = Command::new("launchctl")
-            .args(["unload", "-w"])
-            .arg(plist)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = run_launchctl(&[OsStr::new("unload"), OsStr::new("-w"), plist.as_os_str()]);
     }
 }
 
-pub fn load_launch_agent(plist: &Path) -> bool {
+/// Returns `Ok(())` when `launchctl` accepted the agent, `Err("")` when launchd interaction is
+/// intentionally skipped (e.g. isolated tests), or `Err(reason)` with captured `launchctl` stderr.
+pub fn load_launch_agent(plist: &Path) -> std::result::Result<(), String> {
     if !should_use_launchctl() {
-        return false;
+        return Err(String::new());
     }
     unload_launch_agent(plist);
     let domain = gui_domain();
-    if Command::new("launchctl")
-        .args(["bootstrap", &domain])
-        .arg(plist)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-    {
-        return true;
+    let mut last_bootstrap = String::new();
+    for attempt in 0..3 {
+        match run_launchctl(&[OsStr::new("bootstrap"), OsStr::new(&domain), plist.as_os_str()]) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_bootstrap = error;
+                // launchd may briefly report EIO while finishing the preceding bootout.
+                if attempt < 2 {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+        }
     }
-    Command::new("launchctl")
-        .args(["load", "-w"])
-        .arg(plist)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    match run_launchctl(&[OsStr::new("load"), OsStr::new("-w"), plist.as_os_str()]) {
+        Ok(()) => Ok(()),
+        Err(load_error) => Err(format!("bootstrap: {last_bootstrap}; load: {load_error}")),
+    }
 }
 
 pub fn lock_installation(paths: &AppPaths) -> Result<FileLock> {
@@ -352,7 +385,12 @@ pub fn wait_for_launchd_service(paths: &AppPaths) -> Result<()> {
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err(Error::Timeout(t!("install.startTimeout")));
+            let base = t!("install.startTimeout");
+            let message = match launchd_log_tail(paths) {
+                Some(tail) => format!("{base}\n{}:\n{tail}", launchd_log_path(paths).display()),
+                None => base,
+            };
+            return Err(Error::Timeout(message));
         }
         std::thread::sleep(POLL);
     }
@@ -374,4 +412,26 @@ pub fn xml_escape(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launchd_log_tail_reads_recent_non_empty_lines() {
+        let root = std::env::temp_dir().join(format!("wg-launchd-log-{}", wordgit_core::random_hex(4)));
+        let paths = AppPaths::new(&root);
+        let log = launchd_log_path(&paths);
+        fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let mut content = String::new();
+        for i in 1..=15 {
+            content.push_str(&format!("line {i}\n\n"));
+        }
+        fs::write(&log, content).unwrap();
+        let tail = launchd_log_tail(&paths).unwrap();
+        assert!(tail.starts_with("line 6\n"));
+        assert!(tail.ends_with("line 15"));
+        let _ = fs::remove_dir_all(&root);
+    }
 }
