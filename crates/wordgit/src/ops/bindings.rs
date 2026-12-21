@@ -108,14 +108,27 @@ impl Context {
         Ok(false)
     }
 
-    fn safe_binding_change(&self, path: &Path) -> Result<()> {
+    fn safe_binding_change(&self, path: &Path, allow_pending_review: bool) -> Result<()> {
         if self.paths.is_session_file(path) || PendingReview::load(&self.paths, path)?.is_some() {
             return Err(Error::invalid(t!("storage.docSession")));
         }
-        if self.has_pending_plan_for(path) || self.has_pending_review_for(path) {
+        if self.has_pending_plan_for(path) {
             return Err(Error::invalid(t!("history.busy")));
         }
+        if !allow_pending_review && self.has_pending_review_for(path) {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            return Err(Error::invalid(t!("binding.pendingMerge", name = name)));
+        }
         Ok(())
+    }
+
+    fn detach_pending_reviews(&self, original: &Path) {
+        // Rename only the `.wordgit` sidecar so the old draft file itself stays untouched in
+        // sessions/ while no longer binding to (or locking) the brand-new document at this path.
+        for meta in self.pending_reviews_for(original) {
+            let detached = meta.with_extension("wordgit.detached");
+            let _ = fs::rename(&meta, &detached);
+        }
     }
 
     fn move_history(&self, repo: &Repo, target: &Path, document: Option<&Path>) -> Result<()> {
@@ -160,8 +173,8 @@ impl Context {
         {
             return Err(stale());
         }
-        self.safe_binding_change(&source)?;
-        self.safe_binding_change(&target)?;
+        self.safe_binding_change(&source, false)?;
+        self.safe_binding_change(&target, false)?;
         let same = fsutil::same_path(&source, &target);
         let repo = self.bound_repo(&source)?;
         if !same && (self.bound_repo(&target)?.is_some() || !missing(self.standalone(&target)?.path())) {
@@ -257,7 +270,8 @@ impl Context {
         if req.token != token {
             return Err(stale());
         }
-        self.safe_binding_change(&doc)?;
+        let allow_detach_reviews = req.action == "start" && conflict;
+        self.safe_binding_change(&doc, allow_detach_reviews)?;
         if current.as_ref().is_some_and(|r| journal::path_for(r).exists()) {
             return Err(Error::invalid(t!("project.recoveryPending")));
         }
@@ -269,10 +283,16 @@ impl Context {
                     identity::bind(&repo, &doc)?;
                 } else if repo.file().is_some() {
                     project.ok_or_else(stale)?.switch_history(&doc, None, &repo.lock()?)?;
+                    if allow_detach_reviews {
+                        self.detach_pending_reviews(&doc);
+                    }
                 } else {
                     identity::remember_legacy(&repo, &doc)?;
                     let target = self.paths.repositories().join("archived").join(format!("{}.git", wordgit_core::random_hex(16)));
                     self.move_history(&repo, &target, None)?;
+                    if allow_detach_reviews {
+                        self.detach_pending_reviews(&doc);
+                    }
                 }
             }
             "link" if can_attach => {
@@ -282,7 +302,7 @@ impl Context {
                         if !missing(old) {
                             return Err(stale());
                         }
-                        self.safe_binding_change(old)?;
+                        self.safe_binding_change(old, false)?;
                     }
                 }
                 match (project, entry.repo.file()) {
@@ -545,6 +565,56 @@ mod tests {
         assert!(identity::conflict(&legacy2, &replaced).unwrap());
         let err = ctx.status(&serde_json::from_value(json!({"document": replaced})).unwrap()).unwrap_err();
         assert_eq!(crate::hints::classify(&err).code, "binding_conflict");
+        fsutil::remove_dir_force(&root).unwrap();
+    }
+
+    #[test]
+    fn conflicting_start_detaches_old_merge_draft_and_non_conflicting_reports_pending_merge() {
+        let (root, ctx) = test_context("stale-merge-draft");
+        let dir = root.join("docs");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("draft.docx");
+        fs::write(&path, make_test_docx("old")).unwrap();
+        let old_head = commit(&ctx, &path).unwrap()["commit"].as_str().unwrap().to_owned();
+
+        let session = ctx.paths.new_session().unwrap();
+        let merge_draft = session.join("draft-分支合并稿.docx");
+        fs::write(&merge_draft, make_test_docx("merge")).unwrap();
+        PendingReview {
+            original: path.clone(),
+            branch: "main".into(),
+            source_branch: Some("review".into()),
+            ..Default::default()
+        }
+        .save(&merge_draft, &old_head)
+        .unwrap();
+
+        // While it is still the SAME document, binding changes must report pending merge (not busy).
+        let list = request(&ctx, &path, "list", "", "").unwrap();
+        assert_eq!(list["conflict"], false);
+        let err = request(&ctx, &path, "start", "", list["token"].as_str().unwrap()).unwrap_err();
+        assert_eq!(err.to_string(), t!("binding.pendingMerge", name = "draft.docx"));
+        assert_ne!(err.to_string(), t!("history.busy"));
+
+        // Once replaced by a genuinely different file at the same path, "start fresh" must succeed,
+        // archive the old history, detach only the `.wordgit` sidecar, and preserve the draft file.
+        fs::rename(&path, dir.join("old.tmp")).unwrap();
+        fs::write(&path, make_test_docx("brand-new")).unwrap();
+        let list = request(&ctx, &path, "list", "", "").unwrap();
+        assert_eq!(list["conflict"], true);
+        request(&ctx, &path, "start", "", list["token"].as_str().unwrap()).unwrap();
+
+        assert!(ctx.pending_reviews_for(&path).is_empty());
+        assert!(merge_draft.is_file());
+        assert!(merge_draft.with_extension("docx.wordgit.detached").is_file());
+        assert!(PendingReview::load(&ctx.paths, &merge_draft).unwrap().is_none());
+        assert_eq!(ctx.paths.clean_sessions(0), 0, "detached merge draft must remain preserved");
+        assert!(merge_draft.is_file());
+
+        // Brand-new document at the same path commits cleanly without stale lock interference.
+        commit(&ctx, &path).unwrap();
+        let repo = ctx.bound_repo(&path).unwrap().unwrap();
+        assert_eq!(repo.history(None).unwrap().len(), 1);
         fsutil::remove_dir_force(&root).unwrap();
     }
 }

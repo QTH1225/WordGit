@@ -581,6 +581,7 @@
   "storage.docDeleted": "已永久删除「{name}」的本地版本历史，释放 {size}（原稿文件保留未动）。",
   "binding.moveHint": "原路径的文件已找不到，另有一份内容相同的历史。可在「设置 → 存储与维护 → 历史仓库管理」中核对并关联。",
   "binding.conflict": "此路径可能已换成另一份文档。请在「设置 → 存储与维护 → 历史仓库管理」中查看旧记录，选择继承历史或作为新文档开始。",
+  "binding.pendingMerge": "「{name}」存在尚未完成的合并审阅稿（位于临时目录 sessions），请先完成或清理该合并稿后再调整历史关联。",
   "binding.suspect": "待确认",
   "binding.current": "当前文档",
   "binding.archived": "已归档",
