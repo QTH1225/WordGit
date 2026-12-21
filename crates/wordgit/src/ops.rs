@@ -661,7 +661,7 @@ impl Context {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    if folder_has_extension(&path, "wordgit") {
+                    if folder_has_extension(&path, "wordgit") || folder_has_extension(&path, "detached") {
                         continue;
                     }
                     let size = directory_size(&path);
@@ -670,7 +670,11 @@ impl Context {
                         freed_bytes = freed_bytes.saturating_add(size);
                     }
                 } else if path.is_file() {
-                    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wordgit")) {
+                    if path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("wordgit") || e.eq_ignore_ascii_case("detached"))
+                    {
                         continue;
                     }
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -965,7 +969,7 @@ impl Context {
         })
     }
 
-    fn has_pending_review_for(&self, original: &Path) -> bool {
+    pub(super) fn pending_reviews_for(&self, original: &Path) -> Vec<PathBuf> {
         fn check_meta(paths: &AppPaths, meta_path: &Path, original: &Path) -> bool {
             if !meta_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wordgit")) {
                 return false;
@@ -979,22 +983,28 @@ impl Context {
                 _ => false,
             }
         }
-        let Ok(entries) = std::fs::read_dir(self.paths.sessions()) else { return false };
+        let mut found = Vec::new();
+        let Ok(entries) = std::fs::read_dir(self.paths.sessions()) else { return found };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
                 if let Ok(inner) = std::fs::read_dir(&path) {
                     for child in inner.flatten() {
-                        if check_meta(&self.paths, &child.path(), original) {
-                            return true;
+                        let child_path = child.path();
+                        if check_meta(&self.paths, &child_path, original) {
+                            found.push(child_path);
                         }
                     }
                 }
             } else if check_meta(&self.paths, &path, original) {
-                return true;
+                found.push(path);
             }
         }
-        false
+        found
+    }
+
+    fn has_pending_review_for(&self, original: &Path) -> bool {
+        !self.pending_reviews_for(original).is_empty()
     }
 
     fn has_pending_plan_for(&self, target: &Path) -> bool {

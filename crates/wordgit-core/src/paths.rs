@@ -81,7 +81,7 @@ impl AppPaths {
                 continue;
             }
             let fresh = fs::metadata(&folder).and_then(|m| m.modified()).map(|t| t >= cutoff).unwrap_or(true);
-            if fresh || contains_extension(&folder, "wordgit") {
+            if fresh || contains_extension(&folder, "wordgit") || contains_extension(&folder, "detached") {
                 continue;
             }
             if fs::remove_dir_all(&folder).is_ok() {

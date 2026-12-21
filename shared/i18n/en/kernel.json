@@ -580,6 +580,7 @@
   "storage.docDeleted": "Permanently deleted the local version history of \"{name}\", freeing {size} (your .docx file was kept intact).",
   "binding.moveHint": "A missing file has matching content. Review and link its history in Settings → Storage & maintenance → History manager.",
   "binding.conflict": "This path may now hold a different document. In Settings → Storage & maintenance → History manager, review the previous history and choose to keep it or start fresh.",
+  "binding.pendingMerge": "\"{name}\" has an unfinished merge draft in the sessions folder. Finish or clear it before changing its history association.",
   "binding.suspect": "Needs review",
   "binding.current": "Current",
   "binding.archived": "Archived",
