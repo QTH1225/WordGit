@@ -297,6 +297,8 @@
   "summary.filterAdded": "Added",
   "summary.filterRemoved": "Deleted",
   "summary.filterComment": "Comments",
+  "summary.filterFormatted": "Formatting",
+  "summary.badgeFormatted": "Format: {0}",
   "summary.badgeModified": "Modified",
   "summary.badgeAdded": "Added",
   "summary.badgeRemoved": "Deleted",

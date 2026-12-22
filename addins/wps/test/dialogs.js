@@ -62,13 +62,16 @@ function loadContext(files, options) {
             if (idx >= 0) timers.splice(idx, 1);
         }
     };
+    vm.createContext(context);
     for (const file of files) {
-        vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8"), context);
+        vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8"), context);
     }
     return {
         win,
         store,
         wg: win.WordGit,
+        // Every script run shares this context, so its clock can be replaced.
+        setNow(now) { vm.runInContext("Date", context).now = now; },
         emit(eventName) {
             for (const fn of listeners.get(eventName) || []) fn();
         },
@@ -169,7 +172,103 @@ async function run() {
         await firstRun;
     }
 
-    console.log("PASS: WPS dialog close fallback, ShowDialog error cleanup, and busy lock release.");
+    // 6. A dialog destroyed without unload events (#13) is released when the next action starts;
+    //    one that still sends heartbeats, or is inside a native file picker, keeps the lock.
+    {
+        const realNow = Date.now;
+        let now = 1000000;
+        const ctx = loadContext(["strings.js", "core.js", "flows.js"]);
+        ctx.setNow(() => now);
+        ctx.wg.settle = () => new Promise(resolve => setImmediate(resolve));
+        const messages = [];
+        const first = ctx.wg.run("关联仓库", async () => {
+            const answer = await ctx.wg.dialog("remote", "关联仓库", 400, 300, {});
+            messages.push("answer:" + answer);
+            return null;
+        });
+        const key = Array.from(ctx.store.map.keys()).find(name => name.startsWith("wordgit.dialog."));
+        assert.ok(key);
+        ctx.wg.notify = async message => { messages.push("notify:" + message); };
+        const second = () => ctx.wg.run("合并分支", async () => { messages.push("merge"); return null; });
+
+        ctx.store.setItem(key + ".alive", String(now));
+        now += 2000;
+        await second();
+        assert.equal(messages.length, 1, "a live dialog keeps the busy lock");
+        assert.match(messages[0], /关联仓库/);
+
+        ctx.store.setItem(key + ".alive", "hold");
+        now += 600000;
+        await second();
+        assert.equal(messages.length, 2, "a native picker keeps the busy lock");
+
+        ctx.store.setItem(key + ".alive", String(now));
+        now += 5000;
+        await second();
+        await first;
+        assert.deepEqual(messages.slice(2), ["answer:null", "merge"]);
+        assert.equal(ctx.store.map.has(key) || ctx.store.map.has(key + ".alive"), false);
+        assert.equal(Date.now, realNow);
+    }
+
+    // 7. The dialog page records heartbeats until it finishes.
+    {
+        const key = "wordgit.dialog.heartbeat";
+        const store = makeStorage();
+        store.setItem(key, JSON.stringify({ data: {}, result: null }));
+        const ctx = loadContext(["strings.js", "core.js"], { store, search: "?key=" + key });
+        assert.ok(Number(store.getItem(key + ".alive")) > 0);
+        assert.equal(ctx.wg.holdDialog(() => store.getItem(key + ".alive")), "hold");
+        assert.ok(Number(store.getItem(key + ".alive")) > 0);
+        ctx.wg.finishDialog(null);
+        store.removeItem(key + ".alive");
+        ctx.tickIntervals();
+        assert.equal(store.getItem(key + ".alive"), null);
+    }
+
+    // 8. Panes stop polling WPS while closed and while a comparison opens and closes documents.
+    {
+        const ctx = loadContext(["strings.js", "core.js"]);
+        const pane = { Visible: true };
+        ctx.win.Application.GetTaskPane = () => pane;
+        ctx.store.setItem("wordgit.pane", "7");
+        assert.equal(ctx.wg.pollingPaused("wordgit.pane"), false);
+        pane.Visible = false;
+        assert.equal(ctx.wg.pollingPaused("wordgit.pane"), true);
+        pane.Visible = true;
+        ctx.store.setItem("wordgit.comparing", String(Date.now()));
+        assert.equal(ctx.wg.pollingPaused("wordgit.pane"), true);
+        ctx.store.setItem("wordgit.comparing", String(Date.now() - 120000));
+        assert.equal(ctx.wg.pollingPaused("wordgit.pane"), false, "an abandoned marker expires");
+
+        assert.equal(ctx.wg.isCompareHelper({ Path: "", Name: "WPS文字文稿13" }), true);
+        assert.equal(ctx.wg.isCompareHelper({ Path: "", Name: "文字文稿1" }), false);
+        assert.equal(ctx.wg.isCompareHelper({ Path: "D:\\a", Name: "WPS文字文稿13" }), false);
+    }
+
+    // 9. A comparison is saved under its own name in the session folder and its inputs are removed,
+    //    also when the host refuses to save it.
+    for (const refuses of [false, true]) {
+        const ctx = loadContext(["strings.js", "core.js", "flows.js"]);
+        const removed = [], saved = [];
+        ctx.wg.setLanguage("zh-CN");
+        let activated = 0;
+        const result = { Activate() { activated++; } };
+        ctx.wg.activeDocument = () => ({ Saved: true });
+        ctx.wg.localPath = () => "D:\\稿件\\论文.docx";
+        ctx.wg.call = async endpoint => endpoint === "status" ? { head: "a1", historyPath: "D:\\稿件\\论文.docx" }
+            : { session: "C:\\s\\01", original: "C:\\s\\01\\基准版本.docx", revised: "C:\\s\\01\\当前稿.docx" };
+        ctx.wg.compare = async () => result;
+        ctx.wg.saveAs = (doc, target) => { if (refuses) throw new Error("refused"); saved.push(target); };
+        ctx.wg.removeComparisonSnapshot = target => { removed.push(target); };
+        ctx.wg.notify = async message => { throw new Error("unexpected message: " + message); };
+        await ctx.wg.compareLatest();
+        assert.deepEqual(saved, refuses ? [] : ["C:\\s\\01\\论文-版本对比.docx"]);
+        assert.deepEqual(removed, ["C:\\s\\01\\基准版本.docx", "C:\\s\\01\\当前稿.docx"]);
+        assert.equal(activated, 1);
+    }
+
+    console.log("PASS: WPS dialog close fallback, lost dialog release, paused polling, comparison files and busy lock release.");
 }
 
 run().catch(error => {

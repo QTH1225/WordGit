@@ -1478,6 +1478,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var docs = app.Documents;
             for (var i = 1; i <= docs.Count; ++i) {
                 var item = docs.Item(i);
+                if (WG.isCompareHelper(item)) continue;
                 var key = String(item.FullName || item.Name || "");
                 if (!key) continue;
                 var name = String(item.Name || leaf(key) || key);
@@ -1902,11 +1903,11 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     }
     ["DocumentOpen", "WindowActivate", "DocumentAfterClose"].forEach(function (event) {
         try { app.ApiEvent.AddApiEventListener(event, function () {
-            setTimeout(refreshExternal, 150);
+            setTimeout(function () { if (!WG.pollingPaused("wordgit.workspace")) refreshExternal(); }, 150);
         }); } catch (e) { /* fallback timer below */ }
     });
     setInterval(function () {
-        if (document.hidden) return;
+        if (document.hidden || WG.pollingPaused("wordgit.workspace")) return;
         refreshExternal();
         try {
             var touch = app.PluginStorage.getItem("wordgit.changed") || "";

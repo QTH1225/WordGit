@@ -12,6 +12,7 @@ window.onerror = function (message, source, line) {
     var documentViews = new Map();
     var loading = false, reloadQueued = false, graphGeneration = 0, graphLoading = false;
     var resolving = false, reviewReady = false, reviewDeferred = false, totalComments = 0, remaining = 0, reviewSignature = "", reviewTicks = 0;
+    var reviewFailures = 0, pollingWasPaused = false;
     var AUTO_EXPAND_REVISION_LIMIT = 30, FAST_RESOLVE_THRESHOLD = 20;
     var reviewUserExpanded = null, reviewExpanded = false;
     var historyOrder = "review-first", historySplit = 42, suppressReviewToggle = false;
@@ -236,7 +237,11 @@ window.onerror = function (message, source, line) {
             reviewDeferred = false;
             reviewSignature = WG.reviewSignature(view.doc);
             reviewReady = true;
-        } catch (error) { reviewReady = false; }
+            reviewFailures = 0;
+        } catch (error) {
+            reviewReady = false;
+            reviewFailures++;
+        }
         renderItems(view);
     }
 
@@ -496,6 +501,7 @@ window.onerror = function (message, source, line) {
         totalComments = 0;
         remaining = 0;
         reviewTicks = 0;
+        reviewFailures = 0;
         reviewUserExpanded = null;
         $("reviewStatus").textContent = "";
         $("commitSearch").value = "";
@@ -806,8 +812,10 @@ window.onerror = function (message, source, line) {
     } catch (error) { /* polling also detects document changes */ }
 
     function checkDocument() {
-        if (document.hidden) return;
+        if (document.hidden || WG.pollingPaused("wordgit.pane")) return;
         var view = currentDocument();
+        // Focus moving inside WPS's comparison view is not a document switch.
+        if (view.doc && WG.isCompareHelper(view.doc)) return;
         if (view.key !== currentKey || (view.saved !== observedSave && view.saved)) { load(); return; }
         // Typing changes the saved indicator immediately; history is re-read only after a save.
         var becameUnsaved = observedSave === true && !view.saved;
@@ -837,6 +845,13 @@ window.onerror = function (message, source, line) {
 
     setInterval(function () {
         if (document.hidden || resolving) return;
+        if (WG.pollingPaused("wordgit.pane")) { pollingWasPaused = true; return; }
+        if (pollingWasPaused) {
+            // Saves and commits made meanwhile were not observed.
+            pollingWasPaused = false;
+            load();
+            return;
+        }
         var changed = app.PluginStorage.getItem("wordgit.changed") || "";
         if (changed !== lastChange) {
             lastChange = changed;
@@ -853,7 +868,10 @@ window.onerror = function (message, source, line) {
         var view = currentDocument();
         if (!view.doc || view.key !== currentKey) return;
         reviewTicks++;
-        if (reviewTicks % 4 === 0 || !reviewReady) {
+        // A document whose comments or revisions cannot be read is retried less and less often
+        // (about 5 s up to 80 s): every attempt walks them on WPS's own thread.
+        var retryTicks = 4 * Math.pow(2, Math.min(4, Math.max(0, reviewFailures - 1)));
+        if (reviewTicks % (reviewReady ? 4 : retryTicks) === 0) {
             var signature;
             try { signature = WG.reviewSignature(view.doc); } catch (error) { signature = null; }
             if (signature !== reviewSignature || !reviewReady) {

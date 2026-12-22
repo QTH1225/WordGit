@@ -783,6 +783,8 @@ namespace WordGit
     internal sealed class DiffBlock
     {
         public string Kind;
+        // What changed on a "formatted" block ("加粗、字号"); null for the other kinds.
+        public string Detail;
         public string Section;
         public DiffSpan[] Spans;
         public double? Position;
@@ -856,6 +858,7 @@ namespace WordGit
                 blocks[i] = new DiffBlock
                 {
                     Kind = Json.String(blockObj, "kind") ?? "note",
+                    Detail = Json.String(blockObj, "detail"),
                     Section = Json.String(blockObj, "section"),
                     Spans = spans,
                     Position = position,

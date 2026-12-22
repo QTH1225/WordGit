@@ -682,7 +682,8 @@ namespace WordGit
                 UiText.SummaryFilterModified,
                 UiText.SummaryFilterAdded,
                 UiText.SummaryFilterRemoved,
-                UiText.SummaryFilterComment
+                UiText.SummaryFilterComment,
+                UiText.SummaryFilterFormatted
             });
             kindFilter.SelectedIndex = 0;
 
@@ -844,6 +845,7 @@ namespace WordGit
                 case 2: return "added";
                 case 3: return "removed";
                 case 4: return "comment";
+                case 5: return "formatted";
                 default: return "all";
             }
         }
@@ -1260,6 +1262,7 @@ namespace WordGit
         {
             if (block == null || block.Spans == null) return "";
             var sb = new StringBuilder();
+            if (block.Kind == "formatted") sb.Append("[").Append(block.Detail).Append("] ");
             for (var i = 0; i < block.Spans.Length; i++)
             {
                 var s = block.Spans[i];
@@ -1434,7 +1437,8 @@ namespace WordGit
                 var lineY = cardTop + 8;
                 var firstLineOffset = 0;
 
-                card.BadgeText = BadgeForKind(block.Kind);
+                card.BadgeText = block.Kind == "formatted"
+                    ? UiText.Format(UiText.SummaryBadgeFormatted, block.Detail ?? "") : BadgeForKind(block.Kind);
                 if (!String.IsNullOrEmpty(card.BadgeText))
                 {
                     var bw = TextRenderer.MeasureText(g, card.BadgeText, badgeFont, Size.Empty, MeasureFlags).Width + 10;

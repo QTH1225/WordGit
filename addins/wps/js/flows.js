@@ -8,6 +8,10 @@
     var busy = null;
 
     WG.run = async function (title, body) {
+        // The running action may be waiting for a dialog window that no longer exists.
+        if (busy && WG.releaseLostDialogs()) {
+            for (var wait = 0; busy && wait < 40; wait++) await WG.settle(50);
+        }
         if (busy) {
             await WG.notify(WG.T("error.busy", busy));
             return;
@@ -272,10 +276,18 @@
         try {
             if (useSnapshot) WG.writeComparisonSnapshot(ctx.doc, files.revised);
             var result = await WG.compare(files.original, files.revised, WG.T(other ? "compare.selected" : "compare.current"), false);
+            // Named and saved in the session folder, so that WPS does not number a new document on
+            // every comparison and the panes recognize it as a comparison instead of a new draft.
+            var source = (ctx.status.historyPath || ctx.path).replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "");
+            var target = files.session ? projectPath(files.session, source + WG.T("version.compareFileSuffix") + ".docx") : "";
+            try { if (target) WG.saveAs(result, target); }
+            catch (e) { /* this host cannot save a comparison view: leave it unsaved */ }
             result.Activate();
             return null;
         } finally {
-            if (useSnapshot) WG.removeComparisonSnapshot(files.revised);
+            // Both inputs are copies made for this comparison and closed by WG.compare.
+            WG.removeComparisonSnapshot(files.original);
+            WG.removeComparisonSnapshot(files.revised);
         }
     }
 

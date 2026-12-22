@@ -819,24 +819,57 @@
     WG.compare = async function (originalPath, revisedPath, author, keepRevisions, options) {
         var app = WG.app();
         var left = null, right = null;
+        setComparing(true);
         try {
             left = await WG.open(originalPath, false);
+            await WG.settle(30);
             right = await WG.open(revisedPath, false);
             if (!keepRevisions) {
                 left.TrackRevisions = false; left.AcceptAllRevisions();
                 right.TrackRevisions = false; right.AcceptAllRevisions();
             }
-            await WG.settle(50);
+            await WG.settle(80);
             var before = openNames();
             var returned = app.CompareDocuments(left, right, 2, options ? options.granularity : 1,
                 true, true, true, true, true, true, true, true, !options || options.comments, !options || options.moves !== false,
                 author || "WordGit", true);
-            await WG.settle(80);
+            await WG.settle(120);
             return produced(returned, before);
         } finally {
-            await WG.close(right);
-            await WG.close(left);
+            try {
+                await WG.close(right);
+                await WG.close(left);
+            } finally { setComparing(false); }
         }
+    };
+
+    // While documents open and close for a comparison the panes must not query WPS on their own.
+    var COMPARING_KEY = "wordgit.comparing", COMPARING_LIMIT = 60000;
+
+    function setComparing(active) {
+        try {
+            if (active) WG.app().PluginStorage.setItem(COMPARING_KEY, String(Date.now()));
+            else WG.app().PluginStorage.removeItem(COMPARING_KEY);
+        } catch (e) { /* storage unavailable */ }
+    }
+
+    // Whether a pane's background refresh should wait: a comparison is running, or the pane was
+    // closed. WPS keeps the page of a closed task pane alive without setting `document.hidden`.
+    WG.pollingPaused = function (paneKey) {
+        try {
+            var app = WG.app();
+            var since = Number(app.PluginStorage.getItem(COMPARING_KEY)) || 0;
+            if (since && Date.now() - since < COMPARING_LIMIT) return true;
+            var id = app.PluginStorage.getItem(paneKey);
+            var pane = id ? app.GetTaskPane(id) : null;
+            return !!pane && (pane.Visible === false || pane.Visible === 0);
+        } catch (e) { return false; }
+    };
+
+    // The unsaved helper documents behind WPS's three-pane comparison view (`WPS文字文稿13`);
+    // a new document the user creates is called `文字文稿1`.
+    WG.isCompareHelper = function (doc) {
+        try { return !doc.Path && /^WPS文字文稿\d+$/.test(String(doc.Name || "")); } catch (e) { return false; }
     };
 
 
@@ -1369,18 +1402,61 @@
             return Promise.reject(error);
         }
         return new Promise(function (resolve) {
+            var entry = { key: key, opened: Date.now(), finish: function (result) {
+                clearInterval(timer);
+                pendingDialogs.splice(pendingDialogs.indexOf(entry), 1);
+                try {
+                    app.PluginStorage.removeItem(key);
+                    app.PluginStorage.removeItem(key + ALIVE_SUFFIX);
+                } catch (e) { /* ignore */ }
+                resolve(result);
+            } };
             var timer = setInterval(function () {
                 var raw = null;
                 try { raw = app.PluginStorage.getItem(key); } catch (e) { return; }
                 var state = null;
                 try { state = JSON.parse(raw); } catch (e) { state = null; }
-                if (state && state.closed) {
-                    clearInterval(timer);
-                    try { app.PluginStorage.removeItem(key); } catch (e) { /* ignore */ }
-                    resolve(state.result);
-                }
+                if (state && state.closed) entry.finish(state.result);
             }, 200);
+            pendingDialogs.push(entry);
         });
+    };
+
+    // A host that destroys the dialog window without unload events never reports it closed. Every
+    // dialog page therefore records a heartbeat; when the user starts another action, dialogs whose
+    // heartbeat stopped are treated as cancelled. Nothing is cancelled on a timer alone, so a slow
+    // or throttled dialog the user is still working in is safe.
+    var ALIVE_SUFFIX = ".alive", HEARTBEAT = 1000, LOST_AFTER = 4000, LOST_UNLOADED_AFTER = 10000;
+    var pendingDialogs = [];
+
+    // Resolves lost dialogs with null; returns how many there were.
+    WG.releaseLostDialogs = function () {
+        var now = Date.now();
+        var lost = pendingDialogs.filter(function (entry) {
+            var beat = null;
+            try { beat = WG.app().PluginStorage.getItem(entry.key + ALIVE_SUFFIX); } catch (e) { return false; }
+            if (beat === "hold") return false;
+            return beat ? now - Number(beat) > LOST_AFTER : now - entry.opened > LOST_UNLOADED_AFTER;
+        });
+        lost.forEach(function (entry) { entry.finish(null); });
+        return lost.length;
+    };
+
+    var heartbeatTimer = null;
+
+    function beat(value) {
+        var key = WG.dialogKey();
+        if (dialogFinished || !isDialogKey(key)) return;
+        try {
+            var store = pluginStorage();
+            if (store && store.getItem(key)) store.setItem(key + ALIVE_SUFFIX, value || String(Date.now()));
+        } catch (e) { /* host is closing */ }
+    }
+
+    // Runs a native modal (file picker, window.confirm) that stops this page's timers while open.
+    WG.holdDialog = function (show) {
+        beat("hold");
+        try { return show(); } finally { beat(); }
     };
 
     // Inside a dialog page: input data and a way to finish.
@@ -1422,6 +1498,11 @@
     if (typeof global.addEventListener === "function" && isDialogKey(WG.dialogKey())) {
         global.addEventListener("pagehide", markDialogClosedOnExit);
         global.addEventListener("beforeunload", markDialogClosedOnExit);
+        beat();
+        heartbeatTimer = setInterval(function () {
+            if (dialogFinished) clearInterval(heartbeatTimer);
+            else beat();
+        }, HEARTBEAT);
     }
 
     WG.finishDialog = function (result) {
@@ -1462,7 +1543,7 @@
             if (!save) {
                 try { dialog.Filters.Clear(); dialog.Filters.Add(WG.T(extensions ? "picker.documentsAndImages" : "picker.wordDocuments"), extensions || "*.docx"); } catch (e) { /* optional */ }
             }
-            if (dialog.Show() === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
+            if (WG.holdDialog(function () { return dialog.Show(); }) === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
         } catch (e) { /* fall back to typing the path */ }
         return null;
     };
@@ -1477,7 +1558,7 @@
             var dialog = WG.app().FileDialog(4);
             try { dialog.Title = title; } catch (e) { /* optional */ }
             if (initial) try { dialog.InitialFileName = initial; } catch (e) { /* optional */ }
-            if (dialog.Show() === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
+            if (WG.holdDialog(function () { return dialog.Show(); }) === -1 && dialog.SelectedItems.Count > 0) return String(dialog.SelectedItems.Item(1));
         } catch (e) { /* fall back to typing the path */ }
         return null;
     };
@@ -1494,6 +1575,7 @@
         if (kind === "modified") return "summary.badgeModified";
         if (kind === "added") return "summary.badgeAdded";
         if (kind === "removed") return "summary.badgeRemoved";
+        if (kind === "formatted") return "summary.badgeFormatted";
         if (kind === "commentAdded") return "summary.badgeCommentAdded";
         if (kind === "commentResolved") return "summary.badgeCommentResolved";
         if (kind === "commentRemoved") return "summary.badgeCommentRemoved";
@@ -1902,6 +1984,7 @@
                     '<option value="added">' + WG.escape(WG.T("summary.filterAdded")) + "</option>" +
                     '<option value="removed">' + WG.escape(WG.T("summary.filterRemoved")) + "</option>" +
                     '<option value="comment">' + WG.escape(WG.T("summary.filterComment")) + "</option>" +
+                    '<option value="formatted">' + WG.escape(WG.T("summary.filterFormatted")) + "</option>" +
                 "</select>" +
             "</div>" +
             '<div class="diff-blocks-scroll" role="region" aria-label="' + WG.escape(WG.T("summary.contentName")) + '"></div>';
@@ -1960,7 +2043,7 @@
                     var kindClass = String(b.kind || "note").indexOf("comment") === 0 ? "comment" : (b.kind || "note");
                     var clickable = !!(onJump && b.kind && b.kind !== "note");
                     var badgeKey = badgeKeyForDiffKind(b.kind);
-                    var badgeHtml = badgeKey ? '<span class="diff-badge badge-' + kindClass + '">' + WG.escape(WG.T(badgeKey)) + "</span>" : "";
+                    var badgeHtml = badgeKey ? '<span class="diff-badge badge-' + kindClass + '">' + WG.escape(WG.T(badgeKey, b.detail || "")) + "</span>" : "";
                     var jumpHtml = clickable ? '<span class="diff-jump-pill" aria-hidden="true">' + WG.escape(WG.T("summary.jumpAction")) + "</span>" : "";
                     var attrs = clickable ? (' data-idx="' + idx + '" role="button" tabindex="0"') : "";
                     html += '<div class="diff-card kind-' + kindClass + (clickable ? " clickable" : "") + '"' + attrs + ">" +
@@ -2044,7 +2127,7 @@
                         lines.push("", "## " + b.section);
                         lastSec = b.section;
                     }
-                    var row = "";
+                    var row = b.kind === "formatted" ? "[" + (b.detail || "") + "] " : "";
                     (b.spans || []).forEach(function (s) {
                         if (!s || !s.text) return;
                         if (b.kind === "modified" && s.op === "del") row += "[-" + s.text + "]";
