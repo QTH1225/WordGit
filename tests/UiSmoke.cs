@@ -1423,6 +1423,9 @@ namespace WordGit
                 var closedTab = "";
                 var closedAfterTab = "";
                 var unlockedTab = "";
+                var detachedTab = "";
+                var reattachedTab = "";
+                var sideBySideTab = "";
                 var newDocCount = 0;
                 using (var topHost = new Form { ClientSize = new Size(760, 34), ShowInTaskbar = false })
                 using (var bar = new TopTabsPane { Dock = DockStyle.Fill })
@@ -1436,6 +1439,9 @@ namespace WordGit
                         CloseFile = p => closedTab = p,
                         CloseAfterFiles = p => closedAfterTab = p,
                         ToggleLockTab = p => { unlockedTab = p; return false; },
+                        DetachFile = p => detachedTab = p,
+                        ReattachFile = p => reattachedTab = p,
+                        SideBySideFile = p => sideBySideTab = p,
                         ReorderTab = (key, idx) => true,
                         NewDocument = () => newDocCount++,
                         PickDocument = () => { },
@@ -1461,18 +1467,44 @@ namespace WordGit
                     var cancel = new System.ComponentModel.CancelEventArgs();
                     var menu = bar.TabMenuFor(bar.OpenTabItems[0], cancel);
                     if (cancel.Cancel ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "saveTab") ||
                         menu.Items.Cast<ToolStripItem>().All(i => i.Name != "lockTab") ||
-                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "closeRightTabs") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "detachTab") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "sideBySideTab") ||
+                        menu.Items.Cast<ToolStripItem>().All(i => i.Name != "closeTab") ||
+                        menu.Items.Cast<ToolStripItem>().Any(i => i.Name == "closeOtherTabs" || i.Name == "closeRightTabs" || i.Name == "closeBelowTabs" || i.Name == "closeAllTabs") ||
                         menu.Items.Cast<ToolStripItem>().All(i => i.Name != "newDocMenu") ||
                         menu.Items.Cast<ToolStripItem>().All(i => i.Name != "openFileMenu") ||
                         menu.Items.Cast<ToolStripItem>().All(i => i.Name != "reopenLastClosed") ||
                         menu.Items.Cast<ToolStripItem>().All(i => i.Name != "recentSubmenu"))
-                        throw new InvalidOperationException("TopTabsPane context menu missing closeRightTabs, reopenLastClosed, or recentSubmenu");
+                        throw new InvalidOperationException("TopTabsPane context menu mismatch (missing expected items or retained redundant close items)");
 
-                    menu.Items.Cast<ToolStripItem>().First(i => i.Name == "closeRightTabs").PerformClick();
+                    menu.Items.Cast<ToolStripItem>().First(i => i.Name == "detachTab").PerformClick();
+                    menu.Items.Cast<ToolStripItem>().First(i => i.Name == "sideBySideTab").PerformClick();
                     Application.DoEvents();
-                    if (closedAfterTab != @"C:\稿件\第一章.docx")
-                        throw new InvalidOperationException("closeRightTabs did not pass clicked tab pivot to CloseAfterFiles");
+                    if (detachedTab != @"C:\稿件\第一章.docx" || sideBySideTab != @"C:\稿件\第一章.docx")
+                        throw new InvalidOperationException("TopTabsPane detach/side-by-side callbacks did not fire for clicked tab");
+
+                    var detachedModel = new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\第三章.docx", DisplayName = "第三章.docx", FullPath = @"C:\稿件\第三章.docx", IsDetached = true }, false);
+                    if (detachedModel.Badges().All(b => b.Text != UiText.WorkspaceBadgeDetached))
+                        throw new InvalidOperationException("Detached tab missing detached badge");
+                    var detachedCancel = new System.ComponentModel.CancelEventArgs();
+                    var detachedMenu = bar.TabMenuFor(detachedModel, detachedCancel);
+                    if (detachedCancel.Cancel || detachedMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "reattachTab"))
+                        throw new InvalidOperationException("TopTabsPane detached tab context menu missing reattachTab");
+                    detachedMenu.Items.Cast<ToolStripItem>().First(i => i.Name == "reattachTab").PerformClick();
+                    Application.DoEvents();
+                    if (reattachedTab != @"C:\稿件\第三章.docx")
+                        throw new InvalidOperationException("TopTabsPane reattachTab callback did not fire");
+
+                    var windowState = new WorkspaceWindows();
+                    var dummyHwnd = topHost.Handle.ToInt32();
+                    windowState.Detach(dummyHwnd);
+                    if (!windowState.IsDetached(dummyHwnd))
+                        throw new InvalidOperationException("WorkspaceWindows.Detach did not record live window handle");
+                    windowState.Reattach(dummyHwnd);
+                    if (windowState.IsDetached(dummyHwnd))
+                        throw new InvalidOperationException("WorkspaceWindows.Reattach did not clear window handle");
 
                     var emptyCancel = new System.ComponentModel.CancelEventArgs();
                     var emptyMenu = bar.TabMenuFor(null, emptyCancel);
@@ -2577,6 +2609,9 @@ namespace WordGit
                     CloseOtherFiles = p => { },
                     CloseAllFiles = () => { },
                     ToggleLockTab = p => true,
+                    DetachFile = p => { },
+                    ReattachFile = p => { },
+                    SideBySideFile = p => { },
                     SaveFile = p => { },
                     SaveFileAs = p => { },
                     EnableEditing = p => { },
@@ -2644,15 +2679,22 @@ namespace WordGit
                 var menuCancel = new System.ComponentModel.CancelEventArgs();
                 var tabMenu = pane.TabMenuFor(tabs[0], menuCancel);
                 var tabMenuNames = tabMenu.Items.Cast<ToolStripItem>().Select(i => i.Name ?? "").ToArray();
-                foreach (var expectedItem in new[] { "saveTab", "saveAsTab", "renameTab", "lockTab", "closeTab", "closeOtherTabs", "closeAllTabs", "revealExplorer", "copyTabPath", "copyFileName" })
+                foreach (var expectedItem in new[] { "saveTab", "saveAsTab", "renameTab", "lockTab", "detachTab", "sideBySideTab", "closeTab", "revealExplorer", "copyTabPath", "copyFileName" })
                     if (!tabMenuNames.Contains(expectedItem))
                         throw new InvalidOperationException("OfficeTab context menu missing item: " + expectedItem);
+                if (tabMenuNames.Any(n => n == "closeOtherTabs" || n == "closeBelowTabs" || n == "closeRightTabs" || n == "closeAllTabs"))
+                    throw new InvalidOperationException("OfficeTab context menu should omit redundant bulk close items");
+                var detachedSidebarTab = new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\独立稿.docx", DisplayName = "独立稿.docx", FullPath = @"C:\稿件\独立稿.docx", IsDetached = true }, false);
+                var detachedSidebarMenu = pane.TabMenuFor(detachedSidebarTab, menuCancel);
+                if (detachedSidebarMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "reattachTab"))
+                    throw new InvalidOperationException("Detached sidebar tab context menu missing reattachTab");
                 var lockedMenu = pane.TabMenuFor(tabs[1], menuCancel);
                 if (lockedMenu.Items.Cast<ToolStripItem>().Single(i => i.Name == "closeTab").Enabled)
                     throw new InvalidOperationException("Locked tab should disable Close in context menu");
                 var protectedMenu = pane.TabMenuFor(tabs[3], menuCancel);
-                if (protectedMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "enableEditing"))
-                    throw new InvalidOperationException("Protected View tab context menu did not include Enable Editing");
+                if (protectedMenu.Items.Cast<ToolStripItem>().All(i => i.Name != "enableEditing") ||
+                    protectedMenu.Items.Cast<ToolStripItem>().Any(i => i.Name == "detachTab" || i.Name == "sideBySideTab"))
+                    throw new InvalidOperationException("Protected View tab context menu did not include Enable Editing or exposed detach actions");
                 var projectButton = Named<Button>(pane, "projectOverview");
                 if (!projectButton.Visible)
                     throw new InvalidOperationException("Workspace project bar should be visible inside a WordGit project");

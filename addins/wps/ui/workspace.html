@@ -973,38 +973,6 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     run: function () { setTabLocked(file.path, !file.locked); shown = ""; refreshExternal(); }
                 });
                 actions.push({ label: WG.T("workspace.closeTab", name), disabled: !!file.locked, run: function () { closeDocTab(file.path); } });
-                var openList = allOpenTabs || [];
-                var selfIdx = openList.findIndex(function (t) { return WG.samePath(t.path, file.path); });
-                var otherUnlocked = openList.filter(function (t) { return !t.locked && !WG.samePath(t.path, file.path); });
-                var belowUnlocked = selfIdx >= 0 ? openList.slice(selfIdx + 1).filter(function (t) { return !t.locked; }) : [];
-                var anyUnlocked = openList.filter(function (t) { return !t.locked; });
-                actions.push({
-                    label: WG.T("workspace.closeOthers"),
-                    disabled: !otherUnlocked.length,
-                    run: function () {
-                        for (var k = 0; k < otherUnlocked.length; k++) {
-                            if (!closeDocTab(otherUnlocked[k].path)) break;
-                        }
-                    }
-                });
-                actions.push({
-                    label: WG.T("workspace.closeBelowTabs"),
-                    disabled: !belowUnlocked.length,
-                    run: function () {
-                        for (var k = 0; k < belowUnlocked.length; k++) {
-                            if (!closeDocTab(belowUnlocked[k].path)) break;
-                        }
-                    }
-                });
-                actions.push({
-                    label: WG.T("workspace.closeAllTabs"),
-                    disabled: !anyUnlocked.length,
-                    run: function () {
-                        for (var k = 0; k < anyUnlocked.length; k++) {
-                            if (!closeDocTab(anyUnlocked[k].path)) break;
-                        }
-                    }
-                });
             } else if (file.history) {
                 actions.push({ label: WG.T("workspace.reopen", name), run: async function () { if (await open(file.path)) refreshExternal(); } });
                 actions.push({
