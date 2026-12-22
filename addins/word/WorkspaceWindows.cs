@@ -21,6 +21,7 @@ namespace WordGit
         private const int DwmwaCloak = 13;
         private const int DwmwaCloaked = 14;
         private readonly HashSet<int> hidden = new HashSet<int>();
+        private readonly HashSet<int> detached = new HashSet<int>();
         private readonly HashSet<int> suppressedTransitions = new HashSet<int>();
         private readonly HashSet<int> cloakedWindows = new HashSet<int>();
         private Timer transitionSafetyTimer;
@@ -364,6 +365,7 @@ namespace WordGit
         internal void Display(object application, int active)
         {
             hidden.RemoveWhere(handle => !IsWindow(new IntPtr(handle)));
+            detached.RemoveWhere(handle => !IsWindow(new IntPtr(handle)));
             var activeReady = false;
             // Pass 1: reveal the active destination window (and any non-document helper windows) FIRST
             // so Word never drops to zero visible windows on screen during a switch.
@@ -394,7 +396,7 @@ namespace WordGit
             {
                 dynamic editor = window;
                 var handle = (int)editor.Hwnd;
-                if (handle == active || !IsDocumentWindow(window)) return;
+                if (handle == active || detached.Contains(handle) || !IsDocumentWindow(window)) return;
                 if ((bool)editor.Visible)
                 {
                     SetTransitionsDisabled(handle, true);
@@ -410,6 +412,58 @@ namespace WordGit
         {
             return handle != 0 && hidden.Contains(handle);
         }
+
+        internal bool IsDetached(int handle)
+        {
+            if (handle == 0) return false;
+            if (!IsWindow(new IntPtr(handle)))
+            {
+                detached.Remove(handle);
+                return false;
+            }
+            return detached.Contains(handle);
+        }
+
+        internal void Detach(int handle)
+        {
+            if (handle == 0 || !IsWindow(new IntPtr(handle))) return;
+            detached.Add(handle);
+            hidden.Remove(handle);
+        }
+
+        internal void Reattach(int handle)
+        {
+            if (handle != 0) detached.Remove(handle);
+        }
+
+        internal void PruneDetached()
+        {
+            detached.RemoveWhere(handle => !IsWindow(new IntPtr(handle)));
+        }
+
+        internal static void BringToFront(int handle)
+        {
+            if (handle == 0) return;
+            var ptr = new IntPtr(handle);
+            if (!IsWindow(ptr)) return;
+            if (IsIconic(ptr)) ShowWindow(ptr, 9); // SW_RESTORE
+            SetForegroundWindow(ptr);
+        }
+
+        internal static void ArrangeSideBySide(int primaryHandle, int secondaryHandle)
+        {
+            if (primaryHandle == 0 || secondaryHandle == 0) return;
+            var primaryPtr = new IntPtr(primaryHandle);
+            if (!IsWindow(primaryPtr)) return;
+            var work = Screen.FromHandle(primaryPtr).WorkingArea;
+            var leftWidth = work.Width / 2;
+            var rightWidth = work.Width - leftWidth;
+            WorkspacePlacement.SetBounds(primaryHandle, new Rectangle(work.X, work.Y, leftWidth, work.Height));
+            WorkspacePlacement.SetBounds(secondaryHandle, new Rectangle(work.X + leftWidth, work.Y, rightWidth, work.Height));
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr handle);
 
         internal void TrackHiddenTarget(object window)
         {
@@ -441,6 +495,7 @@ namespace WordGit
                 transitionSafetyTimer = null;
             }
             if (frame != null) frame.Dispose();
+            detached.Clear();
             if (application == null || hidden.Count == 0) return;
             try
             {

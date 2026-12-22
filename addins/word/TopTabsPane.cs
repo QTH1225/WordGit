@@ -139,8 +139,6 @@ namespace WordGit
             strip.AccessibleName = UiText.WorkspaceTopTabsTitle;
             strip.AccessibleDescription = UiText.WorkspaceTabsDescription;
 
-            tabOptions.Opening += PopulateTabMenu;
-
             strip.Paint += PaintStrip;
             strip.Resize += (sender, args) => { RecalculateLayout(); strip.Invalidate(); };
             strip.MouseDown += OnStripMouseDown;
@@ -910,9 +908,10 @@ namespace WordGit
                     foreach (var badge in item.Badges()) tags.Add(badge.Text);
                     var header = (item.IsModified ? "* " : "") + name +
                         (tags.Count > 0 ? " [" + String.Join(" · ", tags) + "]" : "");
+                    var tipHint = item.IsDetached ? UiText.WorkspaceDetachedTip + "\n" + UiText.WorkspaceTabTipHint : UiText.WorkspaceTabTipHint;
                     tooltip = String.IsNullOrEmpty(item.FullPath)
-                        ? header + "\n" + UiText.WorkspaceTabTipHint
-                        : header + "\n" + item.FullPath + "\n" + UiText.WorkspaceTabTipHint;
+                        ? header + "\n" + tipHint
+                        : header + "\n" + item.FullPath + "\n" + tipHint;
                 }
             }
             if (tips.GetToolTip(strip) != tooltip) tips.SetToolTip(strip, tooltip);
@@ -1159,47 +1158,51 @@ namespace WordGit
                     lockItem.Name = "lockTab";
                     lockItem.Enabled = host != null && host.ToggleLockTab != null;
 
+                    var openRegularItems = openTabs.Where(tab => !tab.IsProtectedView).ToArray();
+                    var attachedRegularCount = openRegularItems.Count(tab => !tab.IsDetached);
+                    if (!target.IsProtectedView && host != null && (host.DetachFile != null || host.ReattachFile != null || host.SideBySideFile != null))
+                    {
+                        if (target.IsDetached)
+                        {
+                            var reattachItem = tabOptions.Items.Add(UiText.WorkspaceReattachWindow, null, (s, e) =>
+                            {
+                                if (host.ReattachFile != null)
+                                {
+                                    if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed) { host.ReattachFile(target.Path); RefreshExternal(); } }));
+                                    else { host.ReattachFile(target.Path); RefreshExternal(); }
+                                }
+                            });
+                            reattachItem.Name = "reattachTab";
+                            reattachItem.Enabled = host.ReattachFile != null;
+                        }
+                        else
+                        {
+                            var detachItem = tabOptions.Items.Add(UiText.WorkspaceDetachWindow, null, (s, e) =>
+                            {
+                                if (host.DetachFile != null)
+                                {
+                                    if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed) { host.DetachFile(target.Path); RefreshExternal(); } }));
+                                    else { host.DetachFile(target.Path); RefreshExternal(); }
+                                }
+                            });
+                            detachItem.Name = "detachTab";
+                            detachItem.Enabled = attachedRegularCount >= 2 && host.DetachFile != null;
+                        }
+                        var sideBySideItem = tabOptions.Items.Add(UiText.WorkspaceSideBySideWindow, null, (s, e) =>
+                        {
+                            if (host.SideBySideFile != null)
+                            {
+                                if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed) { host.SideBySideFile(target.Path); RefreshExternal(); } }));
+                                else { host.SideBySideFile(target.Path); RefreshExternal(); }
+                            }
+                        });
+                        sideBySideItem.Name = "sideBySideTab";
+                        sideBySideItem.Enabled = openRegularItems.Length >= 2 && host.SideBySideFile != null;
+                    }
+
                     var closeItem = tabOptions.Items.Add(UiText.Format(UiText.WorkspaceCloseTab, name), null, (s, e) => CloseTab(target));
                     closeItem.Name = "closeTab";
                     closeItem.Enabled = !target.IsLocked;
-
-                    var targetIndex = openTabs.FindIndex(tab => String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
-                    var hasUnlockedOthers = openTabs.Any(tab => !tab.IsLocked && !String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
-                    var hasUnlockedRight = targetIndex >= 0 && openTabs.Skip(targetIndex + 1).Any(tab => !tab.IsLocked);
-                    var hasUnlockedAny = openTabs.Any(tab => !tab.IsLocked);
-
-                    var closeOthersItem = tabOptions.Items.Add(UiText.WorkspaceCloseOthers, null, (s, e) =>
-                    {
-                        if (host != null && host.CloseOtherFiles != null)
-                        {
-                            if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseOtherFiles(target.Path); RefreshExternal(); } }));
-                            else { host.CloseOtherFiles(target.Path); RefreshExternal(); }
-                        }
-                    });
-                    closeOthersItem.Name = "closeOtherTabs";
-                    closeOthersItem.Enabled = hasUnlockedOthers && host != null && host.CloseOtherFiles != null;
-
-                    var closeRightItem = tabOptions.Items.Add(UiText.WorkspaceCloseRightTabs, null, (s, e) =>
-                    {
-                        if (host != null && host.CloseAfterFiles != null)
-                        {
-                            if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseAfterFiles(target.Path); RefreshExternal(); } }));
-                            else { host.CloseAfterFiles(target.Path); RefreshExternal(); }
-                        }
-                    });
-                    closeRightItem.Name = "closeRightTabs";
-                    closeRightItem.Enabled = hasUnlockedRight && host != null && host.CloseAfterFiles != null;
-
-                    var closeAllItem = tabOptions.Items.Add(UiText.WorkspaceCloseAllTabs, null, (s, e) =>
-                    {
-                        if (host != null && host.CloseAllFiles != null)
-                        {
-                            if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseAllFiles(); RefreshExternal(); } }));
-                            else { host.CloseAllFiles(); RefreshExternal(); }
-                        }
-                    });
-                    closeAllItem.Name = "closeAllTabs";
-                    closeAllItem.Enabled = hasUnlockedAny && host != null && host.CloseAllFiles != null;
                 }
 
                 tabOptions.Items.Add(new ToolStripSeparator());

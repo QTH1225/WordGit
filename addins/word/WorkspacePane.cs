@@ -102,6 +102,7 @@ namespace WordGit
         internal bool IsCompatibility;
         internal bool IsProtectedView;
         internal bool IsUnsavedNew;
+        internal bool IsDetached;
         internal bool EphemeralSession;
         internal WorkspaceDocKind Kind;
 
@@ -181,6 +182,9 @@ namespace WordGit
         internal Action CloseAllFiles;
         internal Func<string, bool> ToggleLockTab;
         internal Func<string, int, bool> ReorderTab;
+        internal Action<string> DetachFile;
+        internal Action<string> ReattachFile;
+        internal Action<string> SideBySideFile;
         internal Action<string> SaveFile;
         internal Action<string> SaveFileAs;
         internal Action<string> EnableEditing;
@@ -216,6 +220,7 @@ namespace WordGit
         internal readonly bool IsCompatibility;
         internal readonly bool IsProtectedView;
         internal readonly bool IsUnsavedNew;
+        internal readonly bool IsDetached;
         internal readonly bool IsLocked;
         internal readonly WorkspaceDocKind Kind;
 
@@ -257,6 +262,7 @@ namespace WordGit
             IsCompatibility = doc.IsCompatibility;
             IsProtectedView = doc.IsProtectedView;
             IsUnsavedNew = doc.IsUnsavedNew;
+            IsDetached = doc.IsDetached;
             IsLocked = locked;
             Kind = doc.Kind;
         }
@@ -291,6 +297,8 @@ namespace WordGit
                     list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeMerge, "warning"));
                     break;
             }
+            if (IsDetached)
+                list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeDetached, "accent"));
             if (IsCompatibility)
                 list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeCompat, "muted"));
             if (IsReadOnly && !IsProtectedView)
@@ -304,7 +312,7 @@ namespace WordGit
                 History == other.History && CanClose == other.CanClose &&
                 IsModified == other.IsModified && IsReadOnly == other.IsReadOnly &&
                 IsCompatibility == other.IsCompatibility && IsProtectedView == other.IsProtectedView &&
-                IsUnsavedNew == other.IsUnsavedNew && IsLocked == other.IsLocked &&
+                IsUnsavedNew == other.IsUnsavedNew && IsDetached == other.IsDetached && IsLocked == other.IsLocked &&
                 Kind == other.Kind && DisplayName == other.DisplayName &&
                 String.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase);
         }
@@ -2469,39 +2477,43 @@ namespace WordGit
                     lockItem.Name = "lockTab";
                     lockItem.Enabled = host != null && host.ToggleLockTab != null;
 
+                    var openRegularItems = outside.Items.Cast<WorkspaceTab>()
+                        .Where(tab => !tab.IsSection && tab.CanClose && !tab.IsProtectedView).ToArray();
+                    var attachedRegularCount = openRegularItems.Count(tab => !tab.IsDetached);
+                    if (!target.IsProtectedView && (host != null && (host.DetachFile != null || host.ReattachFile != null || host.SideBySideFile != null)))
+                    {
+                        if (target.IsDetached)
+                        {
+                            var reattachItem = tabOptions.Items.Add(UiText.WorkspaceReattachWindow, null, (s, e) =>
+                            {
+                                if (host != null && host.ReattachFile != null)
+                                    BeginInvoke(new Action(() => { if (!IsDisposed) { host.ReattachFile(target.Path); RefreshExternal(); } }));
+                            });
+                            reattachItem.Name = "reattachTab";
+                            reattachItem.Enabled = host != null && host.ReattachFile != null;
+                        }
+                        else
+                        {
+                            var detachItem = tabOptions.Items.Add(UiText.WorkspaceDetachWindow, null, (s, e) =>
+                            {
+                                if (host != null && host.DetachFile != null)
+                                    BeginInvoke(new Action(() => { if (!IsDisposed) { host.DetachFile(target.Path); RefreshExternal(); } }));
+                            });
+                            detachItem.Name = "detachTab";
+                            detachItem.Enabled = attachedRegularCount >= 2 && host != null && host.DetachFile != null;
+                        }
+                        var sideBySideItem = tabOptions.Items.Add(UiText.WorkspaceSideBySideWindow, null, (s, e) =>
+                        {
+                            if (host != null && host.SideBySideFile != null)
+                                BeginInvoke(new Action(() => { if (!IsDisposed) { host.SideBySideFile(target.Path); RefreshExternal(); } }));
+                        });
+                        sideBySideItem.Name = "sideBySideTab";
+                        sideBySideItem.Enabled = openRegularItems.Length >= 2 && host != null && host.SideBySideFile != null;
+                    }
+
                     var closeItem = tabOptions.Items.Add(UiText.Format(UiText.WorkspaceCloseTab, name), null, (s, e) => CloseExternal(target));
                     closeItem.Name = "closeTab";
                     closeItem.Enabled = !target.IsLocked;
-
-                    var openItems = outside.Items.Cast<WorkspaceTab>().Where(tab => !tab.IsSection && tab.CanClose).ToArray();
-                    var targetIdx = Array.FindIndex(openItems, tab => String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
-                    var hasUnlockedOthers = openItems.Any(tab => !tab.IsLocked && !String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
-                    var hasUnlockedBelow = targetIdx >= 0 && openItems.Skip(targetIdx + 1).Any(tab => !tab.IsLocked);
-                    var hasUnlockedAny = openItems.Any(tab => !tab.IsLocked);
-
-                    var closeOthersItem = tabOptions.Items.Add(UiText.WorkspaceCloseOthers, null, (s, e) =>
-                    {
-                        if (host != null && host.CloseOtherFiles != null)
-                            BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseOtherFiles(target.Path); RefreshExternal(); } }));
-                    });
-                    closeOthersItem.Name = "closeOtherTabs";
-                    closeOthersItem.Enabled = hasUnlockedOthers && host != null && host.CloseOtherFiles != null;
-
-                    var closeBelowItem = tabOptions.Items.Add(UiText.WorkspaceCloseBelowTabs, null, (s, e) =>
-                    {
-                        if (host != null && host.CloseAfterFiles != null)
-                            BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseAfterFiles(target.Path); RefreshExternal(); } }));
-                    });
-                    closeBelowItem.Name = "closeBelowTabs";
-                    closeBelowItem.Enabled = hasUnlockedBelow && host != null && host.CloseAfterFiles != null;
-
-                    var closeAllItem = tabOptions.Items.Add(UiText.WorkspaceCloseAllTabs, null, (s, e) =>
-                    {
-                        if (host != null && host.CloseAllFiles != null)
-                            BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseAllFiles(); RefreshExternal(); } }));
-                    });
-                    closeAllItem.Name = "closeAllTabs";
-                    closeAllItem.Enabled = hasUnlockedAny && host != null && host.CloseAllFiles != null;
                 }
                 else if (target.History)
                 {
@@ -2722,9 +2734,10 @@ namespace WordGit
                         foreach (var badge in item.Badges()) tags.Add(badge.Text);
                         var header = (item.IsModified ? "* " : "") + name +
                             (tags.Count > 0 ? " [" + String.Join(" · ", tags) + "]" : "");
+                        var tipHint = item.IsDetached ? UiText.WorkspaceDetachedTip + "\n" + UiText.WorkspaceTabTipHint : UiText.WorkspaceTabTipHint;
                         tooltip = String.IsNullOrEmpty(item.FullPath)
-                            ? header + "\n" + UiText.WorkspaceTabTipHint
-                            : header + "\n" + item.FullPath + "\n" + UiText.WorkspaceTabTipHint;
+                            ? header + "\n" + tipHint
+                            : header + "\n" + item.FullPath + "\n" + tipHint;
                     }
                 }
             }

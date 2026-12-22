@@ -454,7 +454,7 @@ namespace WordGit
                     targetWindow = DocumentWindow(document);
                     if (targetWindow == null) return;
                     var nextHwnd = (int)((dynamic)targetWindow).Hwnd;
-                    if (nextHwnd != 0 && nextHwnd != workspaceWindow && !windows.IsHiddenByWorkspace(nextHwnd))
+                    if (nextHwnd != 0 && nextHwnd != workspaceWindow && !windows.IsHiddenByWorkspace(nextHwnd) && !windows.IsDetached(nextHwnd))
                     {
                         windows.DisableTransitionsPendingSwitch(workspaceWindow, nextHwnd);
                         windows.CloakPendingSwitch(nextHwnd);
@@ -474,7 +474,7 @@ namespace WordGit
                 var panes = Panes;
                 if (panes == null || !panes.AnyTabSurfaceVisible(workspaceWindow)) return;
                 var nextHwnd = (int)((dynamic)window).Hwnd;
-                if (nextHwnd == 0 || nextHwnd == workspaceWindow) return;
+                if (nextHwnd == 0 || nextHwnd == workspaceWindow || windows.IsDetached(nextHwnd)) return;
                 windows.DisableTransitionsPendingSwitch(workspaceWindow, nextHwnd);
                 windows.CloakPendingSwitch(nextHwnd);
                 QueueImmediateFollow();
@@ -730,6 +730,7 @@ namespace WordGit
                 int next;
                 bool nextVisible;
                 if (!TryActiveWindowHwnd(out next, out nextVisible)) return;
+                if (windows.IsDetached(next)) return;
                 if (next == workspaceWindow)
                 {
                     if (nextVisible)
@@ -980,6 +981,9 @@ namespace WordGit
                 CloseAllFiles = () => guard(CloseAllFiles),
                 ToggleLockTab = path => tabTracker.ToggleLock(path),
                 ReorderTab = (path, index) => tabTracker.MoveOpenTab(path, index),
+                DetachFile = path => guard(() => DetachFile(path)),
+                ReattachFile = path => guard(() => ReattachFile(path)),
+                SideBySideFile = path => guard(() => SideBySideFile(path)),
                 SaveFile = path => guard(() => SaveFile(path)),
                 SaveFileAs = path => guard(() => SaveFileAs(path)),
                 EnableEditing = path => guard(() => EnableProtectedEditing(path)),
@@ -1156,6 +1160,14 @@ namespace WordGit
                             String.Equals(ext, ".rtf", StringComparison.OrdinalIgnoreCase);
                         var isSession = !unsavedNew && AppPaths.IsSessionFile(fullPath);
                         var kind = WorkspaceOpenDoc.ClassifyKind(fullPath, name, isSession, readOnly);
+                        var isDetached = false;
+                        var docWindow = DocumentWindow(document);
+                        if (docWindow != null)
+                        {
+                            try { isDetached = windows.IsDetached((int)((dynamic)docWindow).Hwnd); }
+                            catch (COMException) { }
+                            finally { WordDocuments.Release(docWindow); }
+                        }
                         list.Add(new WorkspaceOpenDoc
                         {
                             Key = key,
@@ -1166,6 +1178,7 @@ namespace WordGit
                             IsCompatibility = isCompat,
                             IsProtectedView = false,
                             IsUnsavedNew = unsavedNew,
+                            IsDetached = isDetached,
                             EphemeralSession = isSession,
                             Kind = kind,
                         });
@@ -1292,10 +1305,31 @@ namespace WordGit
             }
 
             var selected = FindDocument(path);
-            if (selected != null && IsCurrentWorkspaceWindow(selected))
+            if (selected != null)
             {
-                WordDocuments.Release(selected);
-                return;
+                if (IsCurrentWorkspaceWindow(selected))
+                {
+                    WorkspaceWindows.BringToFront(workspaceWindow);
+                    WordDocuments.Release(selected);
+                    RefreshTabsInPlace();
+                    return;
+                }
+                var existingWindow = DocumentWindow(selected);
+                if (existingWindow != null)
+                {
+                    try
+                    {
+                        var existingHwnd = (int)((dynamic)existingWindow).Hwnd;
+                        if (windows.IsDetached(existingHwnd))
+                        {
+                            WorkspaceWindows.BringToFront(existingHwnd);
+                            WordDocuments.Release(selected);
+                            RefreshTabsInPlace();
+                            return;
+                        }
+                    }
+                    finally { WordDocuments.Release(existingWindow); }
+                }
             }
             if (selected == null)
             {
@@ -2082,6 +2116,145 @@ namespace WordGit
             catch (InvalidComObjectException) { }
         }
 
+        private void DetachFile(string path)
+        {
+            if (String.IsNullOrEmpty(path) || WorkspaceOpenDoc.IsProtectedKey(path)) return;
+            var attached = EnumerateOpenDocuments()
+                .Where(doc => !doc.IsProtectedView && !doc.IsDetached)
+                .Select(doc => doc.Key)
+                .ToList();
+            if (attached.Count < 2) return;
+            var document = FindDocument(path);
+            if (document == null) return;
+            try
+            {
+                if (IsCurrentWorkspaceWindow(document))
+                {
+                    var replacement = attached.FirstOrDefault(key => !String.Equals(key, path, StringComparison.OrdinalIgnoreCase));
+                    if (String.IsNullOrEmpty(replacement)) return;
+                    OpenFile(replacement, workspaceFolder);
+                }
+                var targetWindow = DocumentWindow(document);
+                if (targetWindow == null)
+                {
+                    word.ActivateIfNeeded(document);
+                    targetWindow = DocumentWindow(document);
+                }
+                if (targetWindow == null) return;
+                try
+                {
+                    var targetHwnd = EnsureDetachedWindowVisible(document, targetWindow, true);
+                    WorkspaceWindows.BringToFront(targetHwnd);
+                }
+                finally { WordDocuments.Release(targetWindow); }
+                RefreshTabsInPlace();
+            }
+            finally { WordDocuments.Release(document); }
+        }
+
+        private void ReattachIfDetached(string path)
+        {
+            if (String.IsNullOrEmpty(path) || WorkspaceOpenDoc.IsProtectedKey(path)) return;
+            var document = FindDocument(path);
+            if (document == null) return;
+            try
+            {
+                var targetWindow = DocumentWindow(document);
+                if (targetWindow == null) return;
+                try { windows.Reattach((int)((dynamic)targetWindow).Hwnd); }
+                finally { WordDocuments.Release(targetWindow); }
+            }
+            finally { WordDocuments.Release(document); }
+        }
+
+        private void ReattachFile(string path)
+        {
+            if (String.IsNullOrEmpty(path) || WorkspaceOpenDoc.IsProtectedKey(path)) return;
+            var document = FindDocument(path);
+            if (document == null) return;
+            try
+            {
+                var targetWindow = DocumentWindow(document);
+                if (targetWindow == null) return;
+                try
+                {
+                    var hwnd = (int)((dynamic)targetWindow).Hwnd;
+                    windows.Reattach(hwnd);
+                }
+                finally { WordDocuments.Release(targetWindow); }
+                if (WorkspaceWindows.IsAlive(workspaceWindow))
+                    windows.Display((object)application, workspaceWindow);
+                RefreshTabsInPlace();
+            }
+            finally { WordDocuments.Release(document); }
+        }
+
+        private void SideBySideFile(string path)
+        {
+            if (String.IsNullOrEmpty(path) || WorkspaceOpenDoc.IsProtectedKey(path)) return;
+            var allRegular = EnumerateOpenDocuments().Where(doc => !doc.IsProtectedView).ToList();
+            if (allRegular.Count < 2) return;
+            var targetDoc = FindDocument(path);
+            if (targetDoc == null) return;
+            object partnerDoc = null;
+            try
+            {
+                object secondaryDoc = targetDoc;
+                if (IsCurrentWorkspaceWindow(targetDoc))
+                {
+                    var partnerKey = allRegular
+                        .OrderByDescending(doc => doc.IsDetached)
+                        .Select(doc => doc.Key)
+                        .FirstOrDefault(key => !String.Equals(key, path, StringComparison.OrdinalIgnoreCase));
+                    if (String.IsNullOrEmpty(partnerKey)) return;
+                    partnerDoc = FindDocument(partnerKey);
+                    if (partnerDoc == null) return;
+                    secondaryDoc = partnerDoc;
+                }
+                var secondaryWindow = DocumentWindow(secondaryDoc);
+                if (secondaryWindow == null)
+                {
+                    word.ActivateIfNeeded(secondaryDoc);
+                    secondaryWindow = DocumentWindow(secondaryDoc);
+                }
+                if (secondaryWindow == null || !WorkspaceWindows.IsAlive(workspaceWindow)) return;
+                try
+                {
+                    var secondaryHwnd = EnsureDetachedWindowVisible(secondaryDoc, secondaryWindow, false);
+                    WorkspaceWindows.ArrangeSideBySide(workspaceWindow, secondaryHwnd);
+                    placement = WorkspacePlacement.Capture(workspaceWindow) ?? placement;
+                    WorkspaceWindows.BringToFront(secondaryHwnd);
+                }
+                finally { WordDocuments.Release(secondaryWindow); }
+                RefreshTabsInPlace();
+            }
+            finally
+            {
+                WordDocuments.Release(partnerDoc);
+                WordDocuments.Release(targetDoc);
+            }
+        }
+
+        private int EnsureDetachedWindowVisible(object document, object targetWindow, bool cascade)
+        {
+            var hwnd = (int)((dynamic)targetWindow).Hwnd;
+            if (hwnd == 0 || hwnd == workspaceWindow) return hwnd;
+            windows.Detach(hwnd);
+            try
+            {
+                EnsureDocumentWindowMounted(document, targetWindow, workspaceWindow, hwnd);
+                if (!(bool)((dynamic)targetWindow).Visible)
+                    ((dynamic)targetWindow).Visible = true;
+            }
+            finally { windows.Uncloak(hwnd); }
+            if (cascade && WorkspaceWindows.IsAlive(workspaceWindow))
+            {
+                var work = Screen.FromHandle(new IntPtr(workspaceWindow)).WorkingArea;
+                WorkspacePlacement.CascadeFrom(workspaceWindow, hwnd, work);
+            }
+            return hwnd;
+        }
+
         private bool CloseFile(string path, bool quitWhenEmpty = false)
         {
             const int promptToSaveChanges = -2;
@@ -2114,21 +2287,26 @@ namespace WordGit
             closingWorkspaceDocument = true;
             try
             {
-                var active = IsCurrentWorkspaceWindow(document) ||
-                    String.Equals(path, SafeActiveFile(), StringComparison.OrdinalIgnoreCase);
+                var active = IsCurrentWorkspaceWindow(document);
                 var saved = (bool)((dynamic)document).Saved;
                 var openRegular = OpenRegularDocumentKeys();
+                var attachedRegular = EnumerateOpenDocuments()
+                    .Where(d => !d.IsProtectedView && !d.IsDetached)
+                    .Select(d => d.Key)
+                    .ToList();
+                var nextCandidates = attachedRegular.Count > 1 ? attachedRegular : openRegular;
                 if (!saved && !active)
                 {
                     // Keep Word's save prompt on the document being closed.
                     OpenFile(path, workspaceFolder);
-                    active = true;
+                    active = IsCurrentWorkspaceWindow(document);
                 }
                 else if (saved && active)
                 {
-                    var next = tabTracker.NextOpenAfterClosing(openRegular, path);
+                    var next = tabTracker.NextOpenAfterClosing(nextCandidates, path);
                     if (next != null)
                     {
+                        ReattachIfDetached(next);
                         OpenFile(next, workspaceFolder);
                         active = false;
                     }
@@ -2143,13 +2321,25 @@ namespace WordGit
                 finally { WorkspaceWindows.RestoreTransitionsSoon(closingHwnd); }
                 var remainingRegular = application == null ? new List<string>() : OpenRegularDocumentKeys();
                 var closed = application == null || !remainingRegular.Contains(path, StringComparer.OrdinalIgnoreCase);
-                if (closed) tabTracker.RecordClosed(path);
+                if (closed)
+                {
+                    windows.PruneDetached();
+                    tabTracker.RecordClosed(path);
+                }
                 if (closed && active && application != null)
                 {
                     // Closing an unsaved active document destroys workspaceWindow while other
                     // tabs are still hidden; hand off immediately to the next open tab.
-                    var next = tabTracker.NextOpenAfterClosing(remainingRegular, path);
-                    if (next != null) OpenFile(next, workspaceFolder);
+                    var attachedRemaining = EnumerateOpenDocuments()
+                        .Where(d => !d.IsProtectedView && !d.IsDetached)
+                        .Select(d => d.Key)
+                        .ToList();
+                    var next = tabTracker.NextOpenAfterClosing(attachedRemaining.Count > 0 ? attachedRemaining : remainingRegular, path);
+                    if (next != null)
+                    {
+                        ReattachIfDetached(next);
+                        OpenFile(next, workspaceFolder);
+                    }
                     else Stop();
                 }
                 else if (panes != null && WorkspaceWindows.IsAlive(workspaceWindow))
