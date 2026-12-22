@@ -299,6 +299,8 @@
   "summary.filterAdded": "仅新增",
   "summary.filterRemoved": "仅删除",
   "summary.filterComment": "仅批注",
+  "summary.filterFormatted": "仅格式",
+  "summary.badgeFormatted": "格式：{0}",
   "summary.badgeModified": "修改",
   "summary.badgeAdded": "新增",
   "summary.badgeRemoved": "删除",

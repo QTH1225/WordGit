@@ -553,6 +553,23 @@ namespace WordGit
                 if (diffDialog.VisibleBlockCount != 5)
                     throw new InvalidOperationException("Resetting kind filter did not restore all diff blocks");
             }
+            // Formatting-only paragraphs (#12): parsed from the kernel's JSON, badge measured, own filter entry.
+            var formatted = DiffSummary.From(Json.Parse("{\"hasHead\":true,\"formatOnly\":true,\"blocks\":[" +
+                "{\"kind\":\"formatted\",\"detail\":\"加粗、字号\",\"spans\":[{\"op\":\"eq\",\"text\":\"这是一段正文\"}]}," +
+                "{\"kind\":\"added\",\"spans\":[{\"op\":\"ins\",\"text\":\"新增段\"}]}]}"));
+            if (formatted.Blocks[0].Detail != "加粗、字号" || formatted.Blocks[1].Detail != null)
+                throw new InvalidOperationException("Formatting details were not read from the kernel");
+            using (var formatDialog = new DiffSummaryDialog(formatted))
+            {
+                formatDialog.Show();
+                Application.DoEvents();
+                Named<ComboBox>(formatDialog, "summaryKindFilter").SelectedIndex = 5; // 仅格式
+                Application.DoEvents();
+                if (formatDialog.VisibleBlockCount != 1 || formatDialog.VisibleBlocks[0].Kind != "formatted")
+                    throw new InvalidOperationException("Kind filter did not isolate formatting blocks");
+                Render(formatDialog, Path.Combine(output, "diff-summary-dialog-format.png"));
+                VerifyNoOverlap(formatDialog);
+            }
             // Verify pure jump helpers (whitespace normalization, offset mapping, exact first inline edit)
             // and clickable DiffSummaryDialog card activation + footer status feedback.
             string newText, firstIns;

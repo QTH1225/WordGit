@@ -7,8 +7,9 @@ use crate::zipread::{read_central_directory, seek_to_data, ZipCentralEntry};
 use crate::{docx, Error, Result};
 use flate2::read::DeflateDecoder;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -33,6 +34,45 @@ pub struct Paragraph {
     pub heading: bool,
     pub level: u8,
     pub text: String,
+    /// Direct formatting as `(key, values)`, keys in [`FORMAT_KEYS`] order and only when set. Text
+    /// runs that differ list every value they use. Volatile markup such as `w14:paraId`, `w:rsid*`,
+    /// `w:lang` and `w:rFonts/@w:hint` is never part of it.
+    pub format: Vec<(&'static str, String)>,
+}
+
+/// Formatting compared between two versions of a paragraph: the first [`RUN_FORMATS`] entries come
+/// from the text runs (`w:rPr`), the rest from the paragraph properties (`w:pPr`).
+const FORMAT_KEYS: [&str; 13] = [
+    "bold", "italic", "underline", "strike", "size", "color", "font", "highlight", "vertAlign", "style", "align", "spacing", "indent",
+];
+const RUN_FORMATS: usize = 9;
+const FORMAT_STYLE: usize = 9;
+
+fn format_label(key: &str) -> String {
+    match key {
+        "bold" => t!("diff.formatBold"),
+        "italic" => t!("diff.formatItalic"),
+        "underline" => t!("diff.formatUnderline"),
+        "strike" => t!("diff.formatStrike"),
+        "size" => t!("diff.formatSize"),
+        "color" => t!("diff.formatColor"),
+        "font" => t!("diff.formatFont"),
+        "highlight" => t!("diff.formatHighlight"),
+        "vertAlign" => t!("diff.formatVertAlign"),
+        "style" => t!("diff.formatStyle"),
+        "align" => t!("diff.formatAlign"),
+        "spacing" => t!("diff.formatSpacing"),
+        _ => t!("diff.formatIndent"),
+    }
+}
+
+/// Keys of [`FORMAT_KEYS`] whose values differ between two versions of the same paragraph.
+fn changed_formats(old: &Paragraph, new: &Paragraph) -> Vec<&'static str> {
+    if old.format == new.format {
+        return Vec::new();
+    }
+    let value = |p: &Paragraph, key: &str| p.format.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
+    FORMAT_KEYS.into_iter().filter(|key| value(old, key) != value(new, key)).collect()
 }
 
 /// One review comment: who wrote it, its plain text and whether it was marked done.
@@ -51,6 +91,12 @@ pub struct DocContent {
     pub equations: usize,
     /// Map from lowercase media path (e.g. `word/media/image1.png`) to content fingerprint.
     pub media: BTreeMap<String, u64>,
+    /// Paragraphs outside tables without text, pictures, objects or equations (e.g. an Enter at the end).
+    pub empty_paragraphs: usize,
+    /// Fingerprint of every part that affects the document's content or look, with volatile markup
+    /// (`w:rsid*`, `w14:paraId`, proofing marks, `_GoBack`) removed: equal fingerprints mean only
+    /// document metadata (properties, save ids, edit time) changed.
+    pub layout_fingerprint: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -80,8 +126,12 @@ pub struct DiffSpan {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffBlock {
-    /// `"modified"`, `"added"`, `"removed"`, `"commentAdded"`, `"commentResolved"`, `"commentRemoved"`, or `"note"`.
+    /// `"modified"`, `"added"`, `"removed"`, `"formatted"`, `"commentAdded"`, `"commentResolved"`,
+    /// `"commentRemoved"`, or `"note"`.
     pub kind: &'static str,
+    /// What changed on a `formatted` block (e.g. `加粗、字号`); its spans hold the unchanged text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
     pub spans: Vec<DiffSpan>,
@@ -103,6 +153,7 @@ impl DiffBlock {
     fn single(kind: &'static str, section: Option<String>, op: &'static str, text: String) -> Self {
         Self {
             kind,
+            detail: None,
             section,
             spans: vec![DiffSpan { op, text }],
             position: None,
@@ -115,6 +166,7 @@ impl DiffBlock {
     fn single_at(kind: &'static str, section: Option<String>, op: &'static str, text: String, position: Option<f64>, anchor: Option<String>) -> Self {
         Self {
             kind,
+            detail: None,
             section,
             spans: vec![DiffSpan { op, text }],
             position,
@@ -127,6 +179,7 @@ impl DiffBlock {
     fn comment(kind: &'static str, section: Option<String>, op: &'static str, display: String, author: String, text: String) -> Self {
         Self {
             kind,
+            detail: None,
             section,
             spans: vec![DiffSpan { op, text: display }],
             position: None,
@@ -146,7 +199,16 @@ impl DiffBlock {
 pub struct DiffSummary {
     pub has_head: bool,
     pub unchanged: bool,
+    /// Text, pictures, tables and comments are the same, but the look of the document changed.
     pub format_only: bool,
+    /// The file differs only in metadata (properties, save ids, edit time): nothing a reader sees.
+    pub metadata_only: bool,
+    /// Blank paragraphs added (positive) or removed (negative) outside tables.
+    pub empty_paragraphs_delta: i64,
+    /// Paragraphs whose text is unchanged but whose formatting differs.
+    pub formatting_changes: usize,
+    /// What changed on those paragraphs, e.g. `加粗`, `字号`.
+    pub format_labels: Vec<String>,
     pub added_paragraphs: usize,
     pub removed_paragraphs: usize,
     pub modified_paragraphs: usize,
@@ -178,6 +240,10 @@ impl DiffSummary {
             has_head: true,
             unchanged: true,
             format_only: false,
+            metadata_only: false,
+            empty_paragraphs_delta: 0,
+            formatting_changes: 0,
+            format_labels: Vec::new(),
             added_paragraphs: 0,
             removed_paragraphs: 0,
             modified_paragraphs: 0,
@@ -233,7 +299,10 @@ impl DiffSummary {
             }
             return t!("diff.glanceInitialSections", counts = counts_str, sections = sections);
         }
-        if self.format_only {
+        if self.metadata_only {
+            return t!("diff.glanceMetadataOnly");
+        }
+        if self.format_only && self.formatting_changes == 0 {
             return t!("diff.glanceFormatOnly");
         }
         let comments = CommentChanges {
@@ -252,6 +321,7 @@ impl DiffSummary {
             self.equations_delta,
             &comments,
         );
+        let stats = with_layout_stats(stats, self.empty_paragraphs_delta, self.formatting_changes, &self.format_labels);
         let sections = format_glance_sections(&self.changed_sections);
         if stats.is_empty() {
             return if sections.is_empty() { t!("diff.glanceFormatOnly") } else { sections };
@@ -364,9 +434,16 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
     let mut comments_xml: Option<String> = None;
     let mut comments_extended_xml: Option<String> = None;
     let mut media = BTreeMap::new();
+    let mut layout = BTreeMap::new();
 
     for entry in &entries {
         let lower = entry.name.to_ascii_lowercase();
+        let raw_fingerprint = ((entry.crc as u64) << 32) ^ entry.uncompressed_size;
+        if affects_layout(&lower) && !matches!(lower.as_str(), "word/document.xml" | "word/styles.xml" | "word/comments.xml" | "word/commentsextended.xml") {
+            let text = if is_xml_part(&lower) { read_zip_member(stream, entry, MAX_AUX_XML_BYTES).ok() } else { None };
+            let fingerprint = text.map_or(raw_fingerprint, |bytes| markup_fingerprint(&String::from_utf8_lossy(&bytes)));
+            layout.insert(lower.clone(), fingerprint);
+        }
         if lower == "word/document.xml" {
             let bytes = read_zip_member(stream, entry, MAX_DOCUMENT_XML_BYTES)?;
             document_xml = Some(String::from_utf8_lossy(&bytes).into_owned());
@@ -383,19 +460,104 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
                 comments_extended_xml = Some(String::from_utf8_lossy(&bytes).into_owned());
             }
         } else if lower.starts_with("word/media/") && !lower.ends_with('/') {
-            let fp = ((entry.crc as u64) << 32) ^ entry.uncompressed_size;
-            media.insert(lower, fp);
+            media.insert(lower, raw_fingerprint);
         }
     }
 
     let document_xml = document_xml.ok_or_else(|| Error::data(t!("diff.noDocumentPart")))?;
     let heading_styles = styles_xml.as_deref().map(parse_heading_styles).unwrap_or_default();
-    let (paragraphs, tables, equations) = parse_document_xml(&document_xml, &heading_styles);
+    let ParsedBody { paragraphs, tables, equations, empty_paragraphs } = parse_document_xml(&document_xml, &heading_styles);
+    let layout_fingerprint = layout_fingerprint(
+        layout,
+        [Some(document_xml.as_str()), styles_xml.as_deref(), comments_xml.as_deref(), comments_extended_xml.as_deref()],
+    );
     let comments = comments_xml
         .as_deref()
         .map(|xml| parse_comments(xml, comments_extended_xml.as_deref()))
         .unwrap_or_default();
-    Ok(DocContent { paragraphs, tables, comments, equations, media })
+    Ok(DocContent { paragraphs, tables, comments, equations, media, empty_paragraphs, layout_fingerprint })
+}
+
+// ---- Layout fingerprint ------------------------------------------------------------------------
+
+/// Parts under `word/` that decide what a reader sees. Properties (`docProps/`), font tables, web
+/// settings and comment bookkeeping ids are metadata; pictures are compared on their own.
+fn affects_layout(lower: &str) -> bool {
+    lower.starts_with("word/")
+        && !lower.ends_with('/')
+        && !lower.starts_with("word/media/")
+        && !matches!(
+            lower,
+            "word/fonttable.xml"
+                | "word/_rels/fonttable.xml.rels"
+                | "word/websettings.xml"
+                | "word/people.xml"
+                | "word/commentsids.xml"
+                | "word/commentsextensible.xml"
+        )
+}
+
+fn is_xml_part(lower: &str) -> bool {
+    lower.ends_with(".xml") || lower.ends_with(".rels")
+}
+
+/// Combines the other parts' fingerprints with the four parts the caller already holds as text.
+fn layout_fingerprint(parts: BTreeMap<String, u64>, main: [Option<&str>; 4]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    parts.hash(&mut hasher);
+    main.map(|xml| xml.map(markup_fingerprint)).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Hashes XML without the markup Word and WPS rewrite on every save: revision save ids, paragraph
+/// ids, proofing state, zoom, cached page breaks and the `_GoBack` cursor bookmark.
+fn markup_fingerprint(xml: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    let mut go_back: HashSet<String> = HashSet::new();
+    let mut pos = 0usize;
+    while let Some(rel) = xml[pos..].find('<') {
+        let text = &xml[pos..pos + rel];
+        if !text.trim().is_empty() {
+            text.hash(&mut hasher);
+        }
+        let start = pos + rel;
+        let Some(end) = xml[start..].find('>').map(|end| start + end) else { break };
+        pos = end + 1;
+        let tag = &xml[start + 1..end];
+        let closing = tag.starts_with('/');
+        let body = tag.trim_start_matches('/');
+        let name = body.split(|c: char| c.is_ascii_whitespace() || c == '/').next().unwrap_or("");
+        if name.starts_with("w:rsid") || matches!(name, "w:proofErr" | "w:proofState" | "w:zoom" | "w:lastRenderedPageBreak") {
+            continue;
+        }
+        if name == "w:bookmarkStart" && attr_value(tag, "w:name").as_deref() == Some("_GoBack") {
+            go_back.extend(attr_value(tag, "w:id"));
+            continue;
+        }
+        if name == "w:bookmarkEnd" && attr_value(tag, "w:id").is_some_and(|id| go_back.remove(&id)) {
+            continue;
+        }
+        closing.hash(&mut hasher);
+        name.hash(&mut hasher);
+        let mut rest = &body[name.len()..];
+        while let Some(eq) = rest.find('=') {
+            let attr = rest[..eq].trim();
+            let value = rest[eq + 1..].trim_start();
+            let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else { break };
+            let Some(close) = value[1..].find(quote) else { break };
+            if !(attr.starts_with("w:rsid") || attr.ends_with(":paraId") || attr.ends_with(":textId") || attr.ends_with(":paraIdParent")) {
+                attr.hash(&mut hasher);
+                value[1..1 + close].hash(&mut hasher);
+            }
+            rest = &value[close + 2..];
+        }
+        // `<w:b/>` and `<w:b></w:b>` are the same element.
+        if tag.ends_with('/') {
+            true.hash(&mut hasher);
+            name.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 pub(crate) fn read_zip_member<R: Read + Seek>(stream: &mut R, entry: &ZipCentralEntry, max_bytes: usize) -> Result<Vec<u8>> {
@@ -428,6 +590,7 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
     let mut comments_xml: Option<&str> = None;
     let mut comments_extended_xml: Option<&str> = None;
     let mut media = BTreeMap::new();
+    let mut layout = BTreeMap::new();
 
     let mut cursor = 0usize;
     while let Some(rel) = xml[cursor..].find("<pkg:part") {
@@ -452,6 +615,12 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
         } else if lower.starts_with("word/media/") && !lower.ends_with('/') {
             let payload = inner_tag_slice(part_body, "<pkg:binaryData>", "</pkg:binaryData>").unwrap_or("");
             media.insert(lower, base64_media_fingerprint(payload));
+        } else if affects_layout(&lower) {
+            let fingerprint = match inner_tag_slice(part_body, "<pkg:binaryData>", "</pkg:binaryData>") {
+                Some(payload) => base64_media_fingerprint(payload),
+                None => markup_fingerprint(inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>").unwrap_or(part_body)),
+            };
+            layout.insert(lower, fingerprint);
         }
     }
 
@@ -461,9 +630,10 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
         None => return Err(Error::data(t!("diff.snapshotNoBody"))),
     };
     let heading_styles = styles_xml.map(parse_heading_styles).unwrap_or_default();
-    let (paragraphs, tables, equations) = parse_document_xml(document_xml, &heading_styles);
+    let ParsedBody { paragraphs, tables, equations, empty_paragraphs } = parse_document_xml(document_xml, &heading_styles);
+    let layout_fingerprint = layout_fingerprint(layout, [Some(document_xml), styles_xml, comments_xml, comments_extended_xml]);
     let comments = comments_xml.map(|xml| parse_comments(xml, comments_extended_xml)).unwrap_or_default();
-    Ok(DocContent { paragraphs, tables, comments, equations, media })
+    Ok(DocContent { paragraphs, tables, comments, equations, media, empty_paragraphs, layout_fingerprint })
 }
 
 fn inner_tag_slice<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
@@ -638,14 +808,84 @@ fn heading_level_from_style(style_id: &str, heading_styles: &HashSet<String>) ->
     None
 }
 
+#[derive(Default)]
 struct ParagraphBuilder {
     text: String,
     heading: bool,
     level: u8,
+    /// Holds something other than text (picture, field, page break, tracked deletion): not blank.
+    has_object: bool,
+    /// Values seen per [`FORMAT_KEYS`] entry; an empty string stands for "not set".
+    formats: [BTreeSet<String>; FORMAT_KEYS.len()],
 }
 
-fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> (Vec<Paragraph>, usize, usize) {
+impl ParagraphBuilder {
+    fn add_run_formats(&mut self, run: &[String; RUN_FORMATS]) {
+        for (values, value) in self.formats.iter_mut().zip(run) {
+            if !values.contains(value) {
+                values.insert(value.clone());
+            }
+        }
+    }
+
+    fn format(&self) -> Vec<(&'static str, String)> {
+        let set = |values: &BTreeSet<String>| values.iter().any(|v| !v.is_empty());
+        let join = |values: &BTreeSet<String>| values.iter().map(String::as_str).collect::<Vec<_>>().join("|");
+        FORMAT_KEYS.into_iter().zip(&self.formats).filter(|(_, v)| set(v)).map(|(key, v)| (key, join(v))).collect()
+    }
+}
+
+/// `(index in FORMAT_KEYS, value)` of a run property; an empty value means "not set".
+fn run_format(name: &str, tag: &str) -> Option<(usize, String)> {
+    let value = || attr_value(tag, "w:val").unwrap_or_default();
+    let toggle = || if matches!(value().as_str(), "0" | "false" | "off") { String::new() } else { "on".to_string() };
+    let unless = |none: &str| Some(value()).filter(|v| v != none).unwrap_or_default();
+    Some(match name {
+        "w:b" => (0, toggle()),
+        "w:i" => (1, toggle()),
+        "w:u" => (2, unless("none")),
+        "w:strike" | "w:dstrike" => (3, toggle()),
+        "w:sz" => (4, value()),
+        "w:color" => (5, unless("auto")),
+        "w:rFonts" => (6, joined_attrs(tag, &["w:ascii", "w:hAnsi", "w:eastAsia", "w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme"])),
+        "w:highlight" => (7, unless("none")),
+        "w:vertAlign" => (8, unless("baseline")),
+        _ => return None,
+    })
+}
+
+/// `(index in FORMAT_KEYS, value)` of a paragraph property.
+fn paragraph_format(name: &str, tag: &str) -> Option<(usize, String)> {
+    Some(match name {
+        "w:pStyle" => (FORMAT_STYLE, attr_value(tag, "w:val").unwrap_or_default()),
+        "w:jc" => (10, attr_value(tag, "w:val").filter(|v| v != "left" && v != "start").unwrap_or_default()),
+        "w:spacing" => (11, joined_attrs(tag, &["w:before", "w:after", "w:line", "w:lineRule", "w:beforeLines", "w:afterLines"])),
+        "w:ind" => (12, joined_attrs(tag, &["w:left", "w:start", "w:right", "w:end", "w:firstLine", "w:hanging", "w:firstLineChars", "w:leftChars"])),
+        _ => return None,
+    })
+}
+
+fn joined_attrs(tag: &str, names: &[&str]) -> String {
+    names.iter().filter_map(|name| attr_value(tag, name).map(|v| format!("{name}={v}"))).collect::<Vec<_>>().join(",")
+}
+
+struct ParsedBody {
+    paragraphs: Vec<Paragraph>,
+    tables: usize,
+    equations: usize,
+    empty_paragraphs: usize,
+}
+
+fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody {
     let mut paragraphs = Vec::new();
+    let mut empty_paragraphs = 0usize;
+    let mut table_depth = 0usize;
+    // Property containers: `w:pPr` / `w:rPr` being read, and the `*Change` elements inside them that
+    // keep the formatting from before a tracked change.
+    let mut in_paragraph_props = false;
+    let mut in_run_props = false;
+    let mut old_props = 0usize;
+    let mut run: [String; RUN_FORMATS] = Default::default();
     let mut stack: Vec<ParagraphBuilder> = Vec::new();
     let mut tables = 0usize;
     let mut equations = 0usize;
@@ -711,31 +951,77 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> (Vec<Parag
                                 paragraphs.push(Paragraph {
                                     heading: builder.heading,
                                     level: builder.level,
+                                    format: builder.format(),
                                     text: normalized,
                                 });
+                            } else if !builder.has_object && table_depth == 0 && stack.is_empty() {
+                                empty_paragraphs += 1;
                             }
                         }
                     }
+                    "w:tbl" => table_depth = table_depth.saturating_sub(1),
+                    "w:pPr" if old_props == 0 => in_paragraph_props = false,
+                    "w:rPr" if old_props == 0 => in_run_props = false,
+                    "w:pPrChange" | "w:rPrChange" => old_props = old_props.saturating_sub(1),
                     _ => {}
                 }
                 continue;
             }
 
             // Opening or self-closing tag
+            if old_props == 0 {
+                if in_run_props && !in_paragraph_props {
+                    if let Some((index, value)) = run_format(name, tag) {
+                        run[index] = value;
+                    }
+                } else if in_paragraph_props && !in_run_props {
+                    if let (Some(top), Some((index, value))) = (stack.last_mut(), paragraph_format(name, tag)) {
+                        top.formats[index] = BTreeSet::from([value]);
+                    }
+                }
+            }
+            match name {
+                "w:pPr" if old_props == 0 && !is_self_closing => in_paragraph_props = true,
+                "w:rPr" if old_props == 0 && !is_self_closing => in_run_props = true,
+                "w:pPrChange" | "w:rPrChange" if !is_self_closing => old_props += 1,
+                "w:r" | "m:r" => run = Default::default(),
+                "w:drawing" | "w:pict" | "w:object" | "w:fldChar" | "w:fldSimple" | "w:sectPr" | "w:footnoteReference" | "w:endnoteReference" => {
+                    if let Some(top) = stack.last_mut() {
+                        top.has_object = true;
+                    }
+                }
+                _ => {}
+            }
             match name {
                 "w:del" | "w:moveFrom" | "w:instrText" | "w:delInstrText" | "w:delText" if !is_self_closing => {
                     skip_depth += 1;
+                    if let Some(top) = stack.last_mut() {
+                        top.has_object = true;
+                    }
                 }
-                "w:tbl" if skip_depth == 0 => {
-                    tables += 1;
+                "w:tbl" if !is_self_closing => {
+                    table_depth += 1;
+                    if skip_depth == 0 {
+                        tables += 1;
+                    }
                 }
                 "m:oMath" if skip_depth == 0 => {
                     equations += 1;
+                    if let Some(top) = stack.last_mut() {
+                        top.has_object = true;
+                    }
                 }
-                "w:p" if !is_self_closing => {
-                    stack.push(ParagraphBuilder { text: String::new(), heading: false, level: 0 });
+                "w:p" if is_self_closing => {
+                    if table_depth == 0 && stack.is_empty() {
+                        empty_paragraphs += 1;
+                    }
                 }
-                "w:pStyle" if skip_depth == 0 => {
+                "w:p" => {
+                    in_paragraph_props = false;
+                    in_run_props = false;
+                    stack.push(ParagraphBuilder::default());
+                }
+                "w:pStyle" if skip_depth == 0 && old_props == 0 => {
                     if let (Some(top), Some(val)) = (stack.last_mut(), attr_value(tag, "w:val")) {
                         if let Some(level) = heading_level_from_style(&val, heading_styles) {
                             top.heading = true;
@@ -757,8 +1043,10 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> (Vec<Parag
                     in_text = true;
                 }
                 "w:tab" | "w:br" | "w:cr" if skip_depth == 0 => {
-                    if let Some(top) = stack.last_mut() {
+                    // Tab stops (`w:tabs/w:tab`) are formatting, not content.
+                    if let (Some(top), false) = (stack.last_mut(), in_paragraph_props) {
                         top.text.push(' ');
+                        top.has_object |= name == "w:br";
                     }
                 }
                 _ => {}
@@ -767,14 +1055,18 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> (Vec<Parag
             let next_tag = xml[pos..].find('<').map(|rel| pos + rel).unwrap_or(len);
             if in_text && skip_depth == 0 {
                 if let Some(top) = stack.last_mut() {
-                    decode_xml_entities_into(&xml[pos..next_tag], &mut top.text);
+                    let text = &xml[pos..next_tag];
+                    if !text.trim().is_empty() {
+                        top.add_run_formats(&run);
+                    }
+                    decode_xml_entities_into(text, &mut top.text);
                 }
             }
             pos = next_tag;
         }
     }
 
-    (paragraphs, tables, equations)
+    ParsedBody { paragraphs, tables, equations, empty_paragraphs }
 }
 
 /// Finds every `<name ...>` opening tag (exact element name, not a longer one sharing the prefix),
@@ -823,7 +1115,7 @@ fn parse_comments(comments_xml: &str, extended_xml: Option<&str>) -> Vec<Comment
                 None => &comments_xml[end..],
             }
         };
-        let (paragraphs, _, _) = parse_document_xml(body, &HashSet::new());
+        let paragraphs = parse_document_xml(body, &HashSet::new()).paragraphs;
         let text = paragraphs.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
         let last_para = element_tags(body, "w:p")
             .filter_map(|(s, e)| attr_value(&body[s..e], "w14:paraId"))
@@ -1078,8 +1370,25 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
     let comments_delta = new.comments.len() as i64 - old.comments.len() as i64;
     let equations_delta = new.equations as i64 - old.equations as i64;
     let comment_changes = compare_comments(&old.comments, &new.comments);
+    let empty_paragraphs_delta = new.empty_paragraphs as i64 - old.empty_paragraphs as i64;
+
+    // Paragraphs with the same text whose formatting differs: (new index, changed keys).
+    let formatted: Vec<(usize, Vec<&'static str>)> = ops
+        .iter()
+        .filter_map(|op| match *op {
+            DiffOp::Equal(oi, ni) => Some((ni, changed_formats(&old.paragraphs[oi], &new.paragraphs[ni]))),
+            _ => None,
+        })
+        .filter(|(_, keys)| !keys.is_empty())
+        .collect();
+    let formatting_changes = formatted.len();
+    let format_labels: Vec<String> =
+        FORMAT_KEYS.into_iter().filter(|key| formatted.iter().any(|(_, keys)| keys.contains(key))).map(format_label).collect();
+    let label_separator = t!("diff.listSeparator");
+    let labels_of = |keys: &[&'static str]| keys.iter().map(|key| format_label(key)).collect::<Vec<_>>().join(&label_separator);
 
     let has_semantic_change = added_paragraphs > 0
+        || empty_paragraphs_delta != 0
         || removed_paragraphs > 0
         || modified_paragraphs > 0
         || media_added > 0
@@ -1090,7 +1399,8 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         || !comment_changes.is_empty()
         || equations_delta != 0;
 
-    let format_only = !has_semantic_change;
+    let metadata_only = !has_semantic_change && formatting_changes == 0 && old.layout_fingerprint == new.layout_fingerprint;
+    let format_only = !has_semantic_change && !metadata_only;
 
     let stats_line = format_stats_line(
         modified_paragraphs,
@@ -1103,15 +1413,37 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         equations_delta,
         &comment_changes,
     );
+    let stats_line = with_layout_stats(stats_line, empty_paragraphs_delta, formatting_changes, &format_labels);
 
-    let diff_text = if format_only {
+    let mut diff_text = if metadata_only {
+        t!("diff.metadataOnly")
+    } else if format_only {
         t!("diff.formatOnly")
     } else {
         build_diff_text(&changed_sections, &stats_line, &comment_changes, &hunks)
     };
+    if formatting_changes > 0 {
+        diff_text.push_str("\n\n## ");
+        diff_text.push_str(&t!("diff.formatHeading"));
+        let mut used = diff_text.chars().count();
+        for (index, (ni, keys)) in formatted.iter().enumerate() {
+            let text = truncate_chars(&new.paragraphs[*ni].text, MAX_COMMENT_SNIPPET_CHARS);
+            let line = t!("diff.formatLine", labels = labels_of(keys), text);
+            used += line.chars().count() + 1;
+            diff_text.push('\n');
+            if used > MAX_DIFF_TEXT_CHARS {
+                diff_text.push_str(&t!("diff.hunksOmitted", n = formatting_changes - index));
+                break;
+            }
+            diff_text.push_str(&line);
+        }
+    }
 
-    let (suggested_subject, suggested_body) = if format_only {
-        (t!("diff.formatSubject"), t!("diff.formatBody"))
+    let (suggested_subject, suggested_body) = if metadata_only {
+        (t!("diff.metadataSubject"), t!("diff.metadataBody"))
+    } else if format_only {
+        let body = if formatting_changes > 0 { t!("diff.bodyStats", stats = stats_line) } else { t!("diff.formatBody") };
+        (t!("diff.formatSubject"), body)
     } else {
         build_local_suggestion(
             &changed_sections,
@@ -1129,7 +1461,9 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         )
     };
 
-    let (blocks, omitted_blocks) = if format_only {
+    let (blocks, omitted_blocks) = if metadata_only {
+        (vec![DiffBlock::note(t!("diff.metadataOnly"))], 0)
+    } else if format_only && formatting_changes == 0 {
         (vec![DiffBlock::note(t!("diff.formatOnly"))], 0)
     } else {
         let mut blocks = Vec::new();
@@ -1146,7 +1480,17 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
                 .collect();
             pair_hunk_into_blocks(&hunk.section, &del_slice, &ins_slice, hunk.anchor.as_deref(), &mut blocks);
         }
+        for (ni, keys) in &formatted {
+            let text = truncate_chars(&new.paragraphs[*ni].text, MAX_BLOCK_PARAGRAPH_CHARS);
+            let position = Some(*ni as f64 / new_total as f64);
+            let mut block = DiffBlock::single_at("formatted", new_sections[*ni].clone(), "eq", text, position, None);
+            block.detail = Some(labels_of(keys));
+            blocks.push(block);
+        }
         append_comment_blocks(&comment_changes, &mut blocks);
+        if empty_paragraphs_delta != 0 && !blocks.is_empty() {
+            blocks.push(DiffBlock::note(with_layout_stats(String::new(), empty_paragraphs_delta, 0, &[])));
+        }
         if blocks.is_empty() && !stats_line.is_empty() {
             blocks.push(DiffBlock::note(stats_line.to_string()));
         }
@@ -1159,6 +1503,10 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         has_head: true,
         unchanged: false,
         format_only,
+        metadata_only,
+        empty_paragraphs_delta,
+        formatting_changes,
+        format_labels,
         added_paragraphs,
         removed_paragraphs,
         modified_paragraphs,
@@ -1328,6 +1676,10 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         has_head: false,
         unchanged: false,
         format_only: false,
+        metadata_only: false,
+        empty_paragraphs_delta: 0,
+        formatting_changes: 0,
+        format_labels: Vec::new(),
         added_paragraphs: doc.paragraphs.len(),
         removed_paragraphs: 0,
         modified_paragraphs: 0,
@@ -1411,6 +1763,23 @@ fn format_stats_line(
     }
     if !comments.removed.is_empty() {
         parts.push(t!("diff.statCommentsRemoved", n = comments.removed.len()));
+    }
+    parts.join(&t!("diff.separator"))
+}
+
+/// Appends blank-paragraph and formatting counts to a [`format_stats_line`] result.
+fn with_layout_stats(stats: String, empty_delta: i64, formatted: usize, labels: &[String]) -> String {
+    let mut parts = Vec::new();
+    if !stats.is_empty() {
+        parts.push(stats);
+    }
+    if empty_delta > 0 {
+        parts.push(t!("diff.statEmptyAdded", n = empty_delta));
+    } else if empty_delta < 0 {
+        parts.push(t!("diff.statEmptyRemoved", n = -empty_delta));
+    }
+    if formatted > 0 {
+        parts.push(t!("diff.statFormatted", n = formatted, labels = labels.join(&t!("diff.listSeparator"))));
     }
     parts.join(&t!("diff.separator"))
 }
@@ -1652,6 +2021,7 @@ fn pair_hunk_into_blocks(
     let n = ins.len();
     let make_modified = |old_text: &str, new_pos: Option<f64>, new_text: &str| DiffBlock {
         kind: "modified",
+        detail: None,
         section: section.clone(),
         spans: inline_diff_spans(old_text, new_text),
         position: new_pos,
@@ -2232,7 +2602,85 @@ mod tests {
         );
         let summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2).unwrap(), false);
         assert!(summary.format_only);
+        assert!(!summary.metadata_only);
+        assert_eq!(summary.formatting_changes, 1);
         assert_eq!(summary.suggested_subject, "调整格式与排版");
+        assert_eq!(summary.glance_summary(), "1 段格式变更（加粗）");
+    }
+
+    fn compare_bodies(old: &str, new: &str) -> DiffSummary {
+        let doc = |body: &str| extract_from_bytes(&build_docx(&format!("<w:document><w:body>{body}</w:body></w:document>"), None, None, &[])).unwrap();
+        summarize(Some(&doc(old)), &doc(new), false)
+    }
+
+    // Issue #12: typing a space or Enter and deleting it again only rewrites ids.
+    #[test]
+    fn rewritten_save_ids_are_metadata_only() {
+        let old = r#"<w:p w14:paraId="7D45AC70" w:rsidR="00A1"><w:r><w:t>这是产生bug后的一段</w:t></w:r></w:p>"#;
+        let new = r#"<w:p w14:paraId="3042AD90" w:rsidR="00B2"><w:bookmarkStart w:id="0" w:name="_GoBack"/><w:bookmarkEnd w:id="0"/><w:r w:rsidRPr="00C3"><w:t>这是产生bug后的一段</w:t></w:r></w:p>"#;
+        let summary = compare_bodies(old, new);
+        assert!(summary.metadata_only);
+        assert!(!summary.format_only && !summary.unchanged);
+        assert_eq!(summary.blocks.len(), 1);
+        assert_eq!(summary.blocks[0].kind, "note");
+
+        // A layout change outside the tracked formats must not pass for metadata.
+        let summary = compare_bodies(old, &format!(r#"{old}<w:sectPr><w:pgMar w:top="720"/></w:sectPr>"#));
+        assert!(summary.format_only && !summary.metadata_only);
+    }
+
+    #[test]
+    fn settings_save_ids_are_metadata_but_other_parts_are_not() {
+        let body = r#"<w:document><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>"#;
+        let doc = |settings: &[u8], footer: &[u8]| {
+            let parts = [("word/settings.xml", settings), ("word/footer1.xml", footer), ("docProps/app.xml", settings)];
+            extract_from_bytes(&build_docx(body, None, None, &parts)).unwrap()
+        };
+        let old = doc(b"<w:settings><w:rsids><w:rsid w:val=\"1\"/></w:rsids></w:settings>", b"<w:ftr>1</w:ftr>");
+        let resaved = doc(b"<w:settings><w:rsids><w:rsid w:val=\"1\"/><w:rsid w:val=\"2\"/></w:rsids></w:settings>", b"<w:ftr>1</w:ftr>");
+        let footer = doc(b"<w:settings><w:rsids><w:rsid w:val=\"1\"/></w:rsids></w:settings>", b"<w:ftr>2</w:ftr>");
+        assert!(summarize(Some(&old), &resaved, false).metadata_only);
+        assert!(!summarize(Some(&old), &footer, false).metadata_only);
+    }
+
+    #[test]
+    fn counts_blank_paragraphs_outside_tables() {
+        let text = "<w:p><w:r><w:t>正文</w:t></w:r></w:p>";
+        let blank = r#"<w:p w14:paraId="24D04BF6"><w:pPr><w:rPr><w:rFonts w:hint="default"/></w:rPr></w:pPr><w:bookmarkStart w:id="0" w:name="_GoBack"/><w:bookmarkEnd w:id="0"/></w:p>"#;
+        let summary = compare_bodies(text, &format!("{text}{blank}<w:p/>"));
+        assert_eq!(summary.empty_paragraphs_delta, 2);
+        assert_eq!(summary.added_paragraphs, 0);
+        assert!(!summary.format_only && !summary.metadata_only);
+        assert_eq!(summary.glance_summary(), "新增 2 个空段");
+        assert_eq!(compare_bodies(&format!("{text}{blank}"), text).glance_summary(), "删除 1 个空段");
+
+        let cells = "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p><w:r><w:drawing/></w:r></w:p>";
+        assert_eq!(compare_bodies(text, &format!("{text}{cells}")).empty_paragraphs_delta, 0);
+    }
+
+    #[test]
+    fn reports_formatting_next_to_added_text() {
+        let old = r#"<w:p><w:r><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr><w:t>这是产生bug后的一段</w:t></w:r></w:p>"#;
+        let new = r#"<w:p><w:pPr><w:rPr><w:b/><w:sz w:val="52"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:b/><w:bCs/><w:sz w:val="52"/><w:szCs w:val="52"/><w:lang w:val="en-US"/></w:rPr><w:t>这是产生bug后的一段</w:t></w:r></w:p>
+            <w:p><w:r><w:t>这是产生bug后的第二段</w:t></w:r></w:p>"#;
+        let summary = compare_bodies(old, new);
+        assert_eq!((summary.added_paragraphs, summary.modified_paragraphs, summary.formatting_changes), (1, 0, 1));
+        assert_eq!(summary.format_labels, ["加粗", "字号"]);
+        assert_eq!(summary.glance_summary(), "新增 1 段，1 段格式变更（加粗、字号）");
+        assert!(summary.diff_text.contains("加粗、字号：这是产生bug后的一段"));
+        let block = summary.blocks.iter().find(|b| b.kind == "formatted").unwrap();
+        assert_eq!(block.detail.as_deref(), Some("加粗、字号"));
+        assert_eq!(block.spans, [DiffSpan { op: "eq", text: "这是产生bug后的一段".into() }]);
+    }
+
+    #[test]
+    fn formatting_ignores_disabled_toggles_and_tracked_old_properties() {
+        let old = "<w:p><w:r><w:t>甲乙</w:t></w:r></w:p>";
+        let off = r#"<w:p><w:pPr><w:pPrChange><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange></w:pPr><w:r><w:rPr><w:b w:val="0"/><w:u w:val="none"/><w:rPrChange><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>甲乙</w:t></w:r></w:p>"#;
+        assert_eq!(compare_bodies(old, off).formatting_changes, 0);
+        // Only part of the paragraph became bold, and the paragraph was centred.
+        let part = r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>甲</w:t></w:r><w:r><w:t>乙</w:t></w:r></w:p>"#;
+        assert_eq!(compare_bodies(old, part).format_labels, ["加粗", "对齐方式"]);
     }
 
     #[test]

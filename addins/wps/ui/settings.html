@@ -928,7 +928,7 @@
                 if (!bindingList || bindingRows.selectedIndex < 0 || !bindingRows.options[bindingRows.selectedIndex]) return;
                 var doc = bindingList.document;
                 var label = bindingRows.options[bindingRows.selectedIndex].textContent;
-                if (!window.confirm(action === "start" ? WordGit.T("binding.startConfirm",doc) : WordGit.T("binding.linkConfirm",doc,label))) return;
+                if (!WordGit.holdDialog(function () { return window.confirm(action === "start" ? WordGit.T("binding.startConfirm",doc) : WordGit.T("binding.linkConfirm",doc,label)); })) return;
                 disableBindings();
                 bindingRows.disabled = $("bindingSearch").disabled = true;
                 try {
@@ -1166,7 +1166,7 @@
         bindLink("linkIssues", "https://github.com/QTH1225/WordGit/issues");
 
         $("resetSettings").onclick = async function () {
-            if (!window.confirm(WordGit.T("settings.resetConfirm"))) return;
+            if (!WordGit.holdDialog(function () { return window.confirm(WordGit.T("settings.resetConfirm")); })) return;
             var button = this;
             button.disabled = true;
             try {
