@@ -273,6 +273,7 @@
         var useSnapshot = !other && !ctx.doc.Saved;
         var files = await WG.call("version/compare", { document: ctx.path, revision: revision,
             other: other || null, currentInMemory: useSnapshot });
+        var savedResult = false;
         try {
             if (useSnapshot) WG.writeComparisonSnapshot(ctx.doc, files.revised);
             var result = await WG.compare(files.original, files.revised, WG.T(other ? "compare.selected" : "compare.current"), false);
@@ -280,7 +281,7 @@
             // every comparison and the panes recognize it as a comparison instead of a new draft.
             var source = (ctx.status.historyPath || ctx.path).replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "");
             var target = files.session ? projectPath(files.session, source + WG.T("version.compareFileSuffix") + ".docx") : "";
-            try { if (target) WG.saveAs(result, target); }
+            try { if (target) { WG.saveAs(result, target); savedResult = true; } }
             catch (e) { /* this host cannot save a comparison view: leave it unsaved */ }
             result.Activate();
             return null;
@@ -288,6 +289,7 @@
             // Both inputs are copies made for this comparison and closed by WG.compare.
             WG.removeComparisonSnapshot(files.original);
             WG.removeComparisonSnapshot(files.revised);
+            if (!savedResult && files.session && WG.removeEmptySession) WG.removeEmptySession(files.session);
         }
     }
 

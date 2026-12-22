@@ -5,8 +5,8 @@
 //  - In WPS's default single-window mode, opening/closing several documents in one synchronous
 //    run crashes WPS. Every document operation here is async and yields to the event loop
 //    between steps (`settle()`).
-//  - JS can only pass positional arguments; CompareDocuments follows Word's order exactly,
-//    including CompareMoves at index 13.
+//  - JS can only pass positional arguments; CompareDocuments follows Word's order exactly
+//    (CompareComments at arg 13, CompareMoves at arg 14 / 0-based index 13).
 (function (global) {
     "use strict";
 
@@ -584,6 +584,13 @@
 
     WG.removeComparisonSnapshot = function (path) {
         try { if (fs().Exists(path)) fs().Remove(path); } catch (e) { /* the service cleans old sessions */ }
+    };
+
+    WG.removeEmptySession = function (folder) {
+        try {
+            var files = fs();
+            if (files && typeof files.rmdirSync === "function" && files.Exists(folder)) files.rmdirSync(folder);
+        } catch (e) { /* non-empty or unsupported rmdirSync; the service cleans old sessions */ }
     };
 
     function decodeFileUrlPath(url) {
