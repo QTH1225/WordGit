@@ -24,6 +24,8 @@ const MAX_SECTIONS_REPORTED: usize = 6;
 const MAX_SECTION_STATS: usize = 12;
 const MAX_COMMENTS_REPORTED: usize = 20;
 const MAX_COMMENT_SNIPPET_CHARS: usize = 80;
+const MAX_NON_BODY_ITEMS: usize = 20;
+const MAX_CHART_VALUES_SHOWN: usize = 20;
 /// Label for paragraphs that come before the document's first heading.
 fn leading_section() -> String {
     t!("diff.leadingSection")
@@ -83,6 +85,29 @@ pub struct Comment {
     pub resolved: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SectionLayout {
+    pub orient: String,
+    pub cols: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChartInfo {
+    pub title: String,
+    pub series: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StructuralInfo {
+    pub page_breaks: usize,
+    pub sections: Vec<SectionLayout>,
+    /// Bookmark names excluding Word's cursor marker `_GoBack`.
+    pub bookmarks: BTreeSet<String>,
+    pub hyperlink_anchors: Vec<String>,
+    /// Normalized `REF`, `PAGEREF` and `HYPERLINK` field instructions.
+    pub field_instructions: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DocContent {
     pub paragraphs: Vec<Paragraph>,
@@ -93,6 +118,21 @@ pub struct DocContent {
     pub media: BTreeMap<String, u64>,
     /// Paragraphs outside tables without text, pictures, objects or equations (e.g. an Enter at the end).
     pub empty_paragraphs: usize,
+    /// Header paragraph texts keyed by lowercase part name (e.g. `word/header1.xml`).
+    pub headers: BTreeMap<String, Vec<String>>,
+    /// Footer paragraph texts keyed by lowercase part name (e.g. `word/footer1.xml`).
+    pub footers: BTreeMap<String, Vec<String>>,
+    /// Footnote text keyed by `w:id`, excluding separator/continuationSeparator entries.
+    pub footnotes: BTreeMap<String, String>,
+    /// Endnote text keyed by `w:id`, excluding separator/continuationSeparator entries.
+    pub endnotes: BTreeMap<String, String>,
+    /// DrawingML chart title and series summaries keyed by lowercase part name.
+    pub charts: BTreeMap<String, ChartInfo>,
+    /// Embedded workbook/object fingerprints keyed by lowercase path under `word/embeddings/`.
+    pub embeddings: BTreeMap<String, u64>,
+    /// Hyperlink relationship targets keyed by lowercase `.rels` part name, then `Id -> Target`.
+    pub hyperlink_rels: BTreeMap<String, BTreeMap<String, String>>,
+    pub structural: StructuralInfo,
     /// Fingerprint of every part that affects the document's content or look, with volatile markup
     /// (`w:rsid*`, `w14:paraId`, proofing marks, `_GoBack`) removed: equal fingerprints mean only
     /// document metadata (properties, save ids, edit time) changed.
@@ -230,6 +270,8 @@ pub struct DiffSummary {
     pub diff_text: String,
     pub suggested_subject: String,
     pub suggested_body: String,
+    #[serde(skip)]
+    non_body_stats: String,
 }
 
 impl DiffSummary {
@@ -263,6 +305,7 @@ impl DiffSummary {
             diff_text: msg,
             suggested_subject: String::new(),
             suggested_body: String::new(),
+            non_body_stats: String::new(),
         }
     }
 
@@ -286,8 +329,8 @@ impl DiffSummary {
             if self.equations_delta > 0 {
                 counts.push(t!("diff.countEquations", n = self.equations_delta));
             }
-            if !self.comments_added.is_empty() {
-                counts.push(t!("diff.countComments", n = self.comments_added.len()));
+            if self.comments_delta > 0 {
+                counts.push(t!("diff.countComments", n = self.comments_delta));
             }
             if counts.is_empty() {
                 return t!("diff.glanceInitialBlank");
@@ -310,16 +353,22 @@ impl DiffSummary {
             removed: self.comments_removed.clone(),
             resolved: self.comments_resolved.clone(),
         };
-        let stats = format_stats_line(
-            self.modified_paragraphs,
-            self.added_paragraphs,
-            self.removed_paragraphs,
-            self.media_added,
-            self.media_removed,
-            self.media_modified,
-            self.tables_delta,
-            self.equations_delta,
-            &comments,
+        let stats = join_non_empty(
+            [
+                format_stats_line(
+                    self.modified_paragraphs,
+                    self.added_paragraphs,
+                    self.removed_paragraphs,
+                    self.media_added,
+                    self.media_removed,
+                    self.media_modified,
+                    self.tables_delta,
+                    self.equations_delta,
+                    &comments,
+                ),
+                self.non_body_stats.clone(),
+            ],
+            &t!("diff.separator"),
         );
         let stats = with_layout_stats(stats, self.empty_paragraphs_delta, self.formatting_changes, &self.format_labels);
         let sections = format_glance_sections(&self.changed_sections);
@@ -427,6 +476,40 @@ pub fn extract_from_bytes(bytes: &[u8]) -> Result<DocContent> {
 
 // ---- ZIP parts ---------------------------------------------------------------------------------
 
+#[derive(Default)]
+struct AuxParts {
+    headers: BTreeMap<String, Vec<String>>,
+    footers: BTreeMap<String, Vec<String>>,
+    footnotes: BTreeMap<String, String>,
+    endnotes: BTreeMap<String, String>,
+    charts: BTreeMap<String, ChartInfo>,
+    embeddings: BTreeMap<String, u64>,
+    hyperlink_rels: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl AuxParts {
+    fn collect_xml(&mut self, lower: &str, xml: &str) {
+        if lower.starts_with("word/header") && lower.ends_with(".xml") {
+            let lines = extract_part_paragraphs(xml);
+            self.headers.insert(lower.to_string(), lines);
+        } else if lower.starts_with("word/footer") && lower.ends_with(".xml") {
+            let lines = extract_part_paragraphs(xml);
+            self.footers.insert(lower.to_string(), lines);
+        } else if lower == "word/footnotes.xml" {
+            self.footnotes = parse_notes_xml(xml, "w:footnote");
+        } else if lower == "word/endnotes.xml" {
+            self.endnotes = parse_notes_xml(xml, "w:endnote");
+        } else if lower.starts_with("word/charts/chart") && lower.ends_with(".xml") {
+            self.charts.insert(lower.to_string(), parse_chart_xml(xml));
+        } else if lower.starts_with("word/_rels/") && lower.ends_with(".rels") {
+            let rels = parse_hyperlink_rels(xml);
+            if !rels.is_empty() {
+                self.hyperlink_rels.insert(lower.to_string(), rels);
+            }
+        }
+    }
+}
+
 fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
     let entries = read_central_directory(stream).map_err(|_| Error::data(t!("docx.notDocx")))?;
     let mut document_xml: Option<String> = None;
@@ -434,14 +517,25 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
     let mut comments_xml: Option<String> = None;
     let mut comments_extended_xml: Option<String> = None;
     let mut media = BTreeMap::new();
+    let mut aux = AuxParts::default();
     let mut layout = BTreeMap::new();
 
     for entry in &entries {
         let lower = entry.name.to_ascii_lowercase();
         let raw_fingerprint = ((entry.crc as u64) << 32) ^ entry.uncompressed_size;
+        if lower.starts_with("word/embeddings/") && !lower.ends_with('/') {
+            aux.embeddings.insert(lower.clone(), raw_fingerprint);
+        }
         if affects_layout(&lower) && !matches!(lower.as_str(), "word/document.xml" | "word/styles.xml" | "word/comments.xml" | "word/commentsextended.xml") {
             let text = if is_xml_part(&lower) { read_zip_member(stream, entry, MAX_AUX_XML_BYTES).ok() } else { None };
-            let fingerprint = text.map_or(raw_fingerprint, |bytes| markup_fingerprint(&String::from_utf8_lossy(&bytes)));
+            let fingerprint = match text {
+                Some(bytes) => {
+                    let xml = String::from_utf8_lossy(&bytes);
+                    aux.collect_xml(&lower, &xml);
+                    markup_fingerprint(&xml)
+                }
+                None => raw_fingerprint,
+            };
             layout.insert(lower.clone(), fingerprint);
         }
         if lower == "word/document.xml" {
@@ -466,7 +560,7 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
 
     let document_xml = document_xml.ok_or_else(|| Error::data(t!("diff.noDocumentPart")))?;
     let heading_styles = styles_xml.as_deref().map(parse_heading_styles).unwrap_or_default();
-    let ParsedBody { paragraphs, tables, equations, empty_paragraphs } = parse_document_xml(&document_xml, &heading_styles);
+    let ParsedBody { paragraphs, tables, equations, empty_paragraphs, structural } = parse_document_xml(&document_xml, &heading_styles);
     let layout_fingerprint = layout_fingerprint(
         layout,
         [Some(document_xml.as_str()), styles_xml.as_deref(), comments_xml.as_deref(), comments_extended_xml.as_deref()],
@@ -475,7 +569,23 @@ fn extract_from_zip<R: Read + Seek>(stream: &mut R) -> Result<DocContent> {
         .as_deref()
         .map(|xml| parse_comments(xml, comments_extended_xml.as_deref()))
         .unwrap_or_default();
-    Ok(DocContent { paragraphs, tables, comments, equations, media, empty_paragraphs, layout_fingerprint })
+    Ok(DocContent {
+        paragraphs,
+        tables,
+        comments,
+        equations,
+        media,
+        empty_paragraphs,
+        headers: aux.headers,
+        footers: aux.footers,
+        footnotes: aux.footnotes,
+        endnotes: aux.endnotes,
+        charts: aux.charts,
+        embeddings: aux.embeddings,
+        hyperlink_rels: aux.hyperlink_rels,
+        structural,
+        layout_fingerprint,
+    })
 }
 
 // ---- Layout fingerprint ------------------------------------------------------------------------
@@ -590,6 +700,7 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
     let mut comments_xml: Option<&str> = None;
     let mut comments_extended_xml: Option<&str> = None;
     let mut media = BTreeMap::new();
+    let mut aux = AuxParts::default();
     let mut layout = BTreeMap::new();
 
     let mut cursor = 0usize;
@@ -617,8 +728,18 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
             media.insert(lower, base64_media_fingerprint(payload));
         } else if affects_layout(&lower) {
             let fingerprint = match inner_tag_slice(part_body, "<pkg:binaryData>", "</pkg:binaryData>") {
-                Some(payload) => base64_media_fingerprint(payload),
-                None => markup_fingerprint(inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>").unwrap_or(part_body)),
+                Some(payload) => {
+                    let fp = base64_media_fingerprint(payload);
+                    if lower.starts_with("word/embeddings/") && !lower.ends_with('/') {
+                        aux.embeddings.insert(lower.clone(), fp);
+                    }
+                    fp
+                }
+                None => {
+                    let inner = inner_tag_slice(part_body, "<pkg:xmlData>", "</pkg:xmlData>").unwrap_or(part_body);
+                    aux.collect_xml(&lower, inner);
+                    markup_fingerprint(inner)
+                }
             };
             layout.insert(lower, fingerprint);
         }
@@ -630,10 +751,26 @@ fn extract_from_flat_opc(xml: &str) -> Result<DocContent> {
         None => return Err(Error::data(t!("diff.snapshotNoBody"))),
     };
     let heading_styles = styles_xml.map(parse_heading_styles).unwrap_or_default();
-    let ParsedBody { paragraphs, tables, equations, empty_paragraphs } = parse_document_xml(document_xml, &heading_styles);
+    let ParsedBody { paragraphs, tables, equations, empty_paragraphs, structural } = parse_document_xml(document_xml, &heading_styles);
     let layout_fingerprint = layout_fingerprint(layout, [Some(document_xml), styles_xml, comments_xml, comments_extended_xml]);
     let comments = comments_xml.map(|xml| parse_comments(xml, comments_extended_xml)).unwrap_or_default();
-    Ok(DocContent { paragraphs, tables, comments, equations, media, empty_paragraphs, layout_fingerprint })
+    Ok(DocContent {
+        paragraphs,
+        tables,
+        comments,
+        equations,
+        media,
+        empty_paragraphs,
+        headers: aux.headers,
+        footers: aux.footers,
+        footnotes: aux.footnotes,
+        endnotes: aux.endnotes,
+        charts: aux.charts,
+        embeddings: aux.embeddings,
+        hyperlink_rels: aux.hyperlink_rels,
+        structural,
+        layout_fingerprint,
+    })
 }
 
 fn inner_tag_slice<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
@@ -874,6 +1011,157 @@ struct ParsedBody {
     tables: usize,
     equations: usize,
     empty_paragraphs: usize,
+    structural: StructuralInfo,
+}
+
+enum OmmlFrame {
+    Frac { num: String, den: String, part: u8 },
+    Sup { base: String, sup: String, part: u8 },
+    Sub { base: String, sub: String, part: u8 },
+    SubSup { base: String, sub: String, sup: String, part: u8 },
+    Pass(String),
+}
+
+impl OmmlFrame {
+    fn active_buf(&mut self) -> Option<&mut String> {
+        match self {
+            OmmlFrame::Frac { num, part: 1, .. } => Some(num),
+            OmmlFrame::Frac { den, part: 2, .. } => Some(den),
+            OmmlFrame::Sup { base, part: 1, .. } => Some(base),
+            OmmlFrame::Sup { sup, part: 2, .. } => Some(sup),
+            OmmlFrame::Sub { base, part: 1, .. } => Some(base),
+            OmmlFrame::Sub { sub, part: 2, .. } => Some(sub),
+            OmmlFrame::SubSup { base, part: 1, .. } => Some(base),
+            OmmlFrame::SubSup { sub, part: 2, .. } => Some(sub),
+            OmmlFrame::SubSup { sup, part: 3, .. } => Some(sup),
+            _ => None,
+        }
+    }
+
+    fn set_part(&mut self, tag: &str) {
+        match (self, tag) {
+            (OmmlFrame::Frac { part, .. }, "m:num") => *part = 1,
+            (OmmlFrame::Frac { part, .. }, "m:den") => *part = 2,
+            (OmmlFrame::Sup { part, .. }, "m:e") => *part = 1,
+            (OmmlFrame::Sup { part, .. }, "m:sup") => *part = 2,
+            (OmmlFrame::Sub { part, .. }, "m:e") => *part = 1,
+            (OmmlFrame::Sub { part, .. }, "m:sub") => *part = 2,
+            (OmmlFrame::SubSup { part, .. }, "m:e") => *part = 1,
+            (OmmlFrame::SubSup { part, .. }, "m:sub") => *part = 2,
+            (OmmlFrame::SubSup { part, .. }, "m:sup") => *part = 3,
+            _ => {}
+        }
+    }
+
+    fn clear_part(&mut self, tag: &str) {
+        match (self, tag) {
+            (OmmlFrame::Frac { part: p @ 1, .. }, "m:num")
+            | (OmmlFrame::Frac { part: p @ 2, .. }, "m:den")
+            | (OmmlFrame::Sup { part: p @ 1, .. }, "m:e")
+            | (OmmlFrame::Sup { part: p @ 2, .. }, "m:sup")
+            | (OmmlFrame::Sub { part: p @ 1, .. }, "m:e")
+            | (OmmlFrame::Sub { part: p @ 2, .. }, "m:sub")
+            | (OmmlFrame::SubSup { part: p @ 1, .. }, "m:e")
+            | (OmmlFrame::SubSup { part: p @ 2, .. }, "m:sub")
+            | (OmmlFrame::SubSup { part: p @ 3, .. }, "m:sup") => *p = 0,
+            _ => {}
+        }
+    }
+
+    fn format(self) -> String {
+        match self {
+            OmmlFrame::Frac { num, den, .. } => {
+                let n = wrap_omml_part(&num, false);
+                let d = wrap_omml_part(&den, true);
+                if n.is_empty() && d.is_empty() {
+                    String::new()
+                } else {
+                    format!("{n}/{d}")
+                }
+            }
+            OmmlFrame::Sup { base, sup, .. } => {
+                let b = wrap_omml_part(&base, true);
+                let s = wrap_omml_part(&sup, true);
+                if s.is_empty() { b } else { format!("{b}^{s}") }
+            }
+            OmmlFrame::Sub { base, sub, .. } => {
+                let b = wrap_omml_part(&base, true);
+                let s = wrap_omml_part(&sub, true);
+                if s.is_empty() { b } else { format!("{b}_{s}") }
+            }
+            OmmlFrame::SubSup { base, sub, sup, .. } => {
+                let b = wrap_omml_part(&base, true);
+                let sb = wrap_omml_part(&sub, true);
+                let sp = wrap_omml_part(&sup, true);
+                let mut out = b;
+                if !sb.is_empty() {
+                    out.push('_');
+                    out.push_str(&sb);
+                }
+                if !sp.is_empty() {
+                    out.push('^');
+                    out.push_str(&sp);
+                }
+                out
+            }
+            OmmlFrame::Pass(_) => String::new(),
+        }
+    }
+}
+
+fn wrap_omml_part(raw: &str, wrap_scripts: bool) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.chars().count() == 1 || (trimmed.starts_with('(') && trimmed.ends_with(')') && has_outer_parens(trimmed)) {
+        return trimmed.to_string();
+    }
+    let needs_parens = trimmed.chars().any(|c| {
+        c.is_whitespace() || matches!(c, '+' | '-' | '−' | '*' | '×' | '/' | '÷' | '=') || (wrap_scripts && matches!(c, '^' | '_'))
+    });
+    if needs_parens {
+        format!("({trimmed})")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn has_outer_parens(text: &str) -> bool {
+    let mut depth = 0i32;
+    for (idx, ch) in text.char_indices() {
+        if ch == '(' {
+            depth += 1;
+        } else if ch == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return idx + ch.len_utf8() == text.len();
+            }
+        }
+    }
+    false
+}
+
+fn omml_target_buf<'a>(omml_stack: &'a mut [OmmlFrame], para_stack: &'a mut [ParagraphBuilder]) -> Option<&'a mut String> {
+    for frame in omml_stack.iter_mut().rev() {
+        if !matches!(frame, OmmlFrame::Pass(_)) {
+            if let Some(buf) = frame.active_buf() {
+                return Some(buf);
+            }
+        }
+    }
+    para_stack.last_mut().map(|top| &mut top.text)
+}
+
+fn record_field_instruction(raw: &str, out: &mut Vec<String>) {
+    let normalized = normalize_whitespace(raw);
+    if normalized.is_empty() {
+        return;
+    }
+    let verb = normalized.split(' ').next().unwrap_or("").to_ascii_uppercase();
+    if matches!(verb.as_str(), "REF" | "PAGEREF" | "HYPERLINK") {
+        out.push(normalized);
+    }
 }
 
 fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody {
@@ -887,6 +1175,12 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
     let mut old_props = 0usize;
     let mut run: [String; RUN_FORMATS] = Default::default();
     let mut stack: Vec<ParagraphBuilder> = Vec::new();
+    let mut omml_depth = 0usize;
+    let mut omml_stack: Vec<OmmlFrame> = Vec::new();
+    let mut field_stack: Vec<Option<String>> = Vec::new();
+    let mut in_instr_text = false;
+    let mut current_section: Option<SectionLayout> = None;
+    let mut structural = StructuralInfo::default();
     let mut tables = 0usize;
     let mut equations = 0usize;
     let mut in_text = false;
@@ -909,9 +1203,14 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
             if xml[pos..].starts_with("<![CDATA[") {
                 let content_start = pos + 9;
                 if let Some(end) = xml[content_start..].find("]]>") {
-                    if in_text && skip_depth == 0 {
-                        if let Some(top) = stack.last_mut() {
-                            top.text.push_str(&xml[content_start..content_start + end]);
+                    let cdata = &xml[content_start..content_start + end];
+                    if in_instr_text && skip_depth == 0 {
+                        if let Some(Some(buf)) = field_stack.last_mut() {
+                            buf.push_str(cdata);
+                        }
+                    } else if in_text && skip_depth == 0 {
+                        if let Some(buf) = omml_target_buf(&mut omml_stack, &mut stack) {
+                            buf.push_str(cdata);
                         }
                     }
                     pos = content_start + end + 3;
@@ -937,14 +1236,66 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
 
             if is_closing {
                 match name {
-                    "w:del" | "w:moveFrom" | "w:instrText" | "w:delInstrText" | "w:delText" => {
+                    "w:del" | "w:moveFrom" | "w:delInstrText" | "w:delText" => {
                         skip_depth = skip_depth.saturating_sub(1);
+                    }
+                    "w:instrText" => {
+                        in_instr_text = false;
                     }
                     "w:t" | "m:t" => {
                         in_text = false;
                     }
+                    "m:num" | "m:den" | "m:e" | "m:sup" | "m:sub" => {
+                        if let Some(frame) = omml_stack.last_mut() {
+                            if !matches!(frame, OmmlFrame::Pass(_)) {
+                                frame.clear_part(name);
+                            }
+                        }
+                    }
+                    "m:f" | "m:sSup" | "m:sSub" | "m:sSubSup" => {
+                        if let Some(pos_idx) = omml_stack.iter().rposition(|f| match (f, name) {
+                            (OmmlFrame::Frac { .. }, "m:f")
+                            | (OmmlFrame::Sup { .. }, "m:sSup")
+                            | (OmmlFrame::Sub { .. }, "m:sSub")
+                            | (OmmlFrame::SubSup { .. }, "m:sSubSup") => true,
+                            _ => false,
+                        }) {
+                            let frame = omml_stack.remove(pos_idx);
+                            let rendered = frame.format();
+                            if !rendered.is_empty() {
+                                if let Some(buf) = omml_target_buf(&mut omml_stack, &mut stack) {
+                                    buf.push_str(&rendered);
+                                }
+                            }
+                        }
+                    }
+                    "m:oMath" => {
+                        while let Some(frame) = omml_stack.pop() {
+                            let rendered = frame.format();
+                            if !rendered.is_empty() {
+                                if let Some(buf) = omml_target_buf(&mut omml_stack, &mut stack) {
+                                    buf.push_str(&rendered);
+                                }
+                            }
+                        }
+                        omml_depth = omml_depth.saturating_sub(1);
+                    }
+                    "w:sectPr" => {
+                        if let Some(sec) = current_section.take() {
+                            structural.sections.push(sec);
+                        }
+                    }
                     "w:p" => {
                         in_text = false;
+                        in_instr_text = false;
+                        while let Some(frame) = omml_stack.pop() {
+                            let rendered = frame.format();
+                            if !rendered.is_empty() {
+                                if let Some(top) = stack.last_mut() {
+                                    top.text.push_str(&rendered);
+                                }
+                            }
+                        }
                         if let Some(builder) = stack.pop() {
                             let normalized = normalize_whitespace(&builder.text);
                             if !normalized.is_empty() {
@@ -962,7 +1313,12 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
                     "w:tbl" => table_depth = table_depth.saturating_sub(1),
                     "w:pPr" if old_props == 0 => in_paragraph_props = false,
                     "w:rPr" if old_props == 0 => in_run_props = false,
-                    "w:pPrChange" | "w:rPrChange" => old_props = old_props.saturating_sub(1),
+                    "w:pPrChange" | "w:rPrChange" | "w:sectPrChange" => old_props = old_props.saturating_sub(1),
+                    other if other.starts_with("m:") && !omml_stack.is_empty() => {
+                        if matches!(omml_stack.last(), Some(OmmlFrame::Pass(t)) if t == other) {
+                            omml_stack.pop();
+                        }
+                    }
                     _ => {}
                 }
                 continue;
@@ -983,7 +1339,7 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
             match name {
                 "w:pPr" if old_props == 0 && !is_self_closing => in_paragraph_props = true,
                 "w:rPr" if old_props == 0 && !is_self_closing => in_run_props = true,
-                "w:pPrChange" | "w:rPrChange" if !is_self_closing => old_props += 1,
+                "w:pPrChange" | "w:rPrChange" | "w:sectPrChange" if !is_self_closing => old_props += 1,
                 "w:r" | "m:r" => run = Default::default(),
                 "w:drawing" | "w:pict" | "w:object" | "w:fldChar" | "w:fldSimple" | "w:sectPr" | "w:footnoteReference" | "w:endnoteReference" => {
                     if let Some(top) = stack.last_mut() {
@@ -993,10 +1349,79 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
                 _ => {}
             }
             match name {
-                "w:del" | "w:moveFrom" | "w:instrText" | "w:delInstrText" | "w:delText" if !is_self_closing => {
+                "w:del" | "w:moveFrom" | "w:delInstrText" | "w:delText" if !is_self_closing => {
                     skip_depth += 1;
                     if let Some(top) = stack.last_mut() {
                         top.has_object = true;
+                    }
+                }
+                "w:instrText" if !is_self_closing => {
+                    in_instr_text = true;
+                    if let Some(top) = stack.last_mut() {
+                        top.has_object = true;
+                    }
+                }
+                "w:fldChar" if skip_depth == 0 => {
+                    if let Some(kind) = attr_value(tag, "w:fldCharType") {
+                        match kind.as_str() {
+                            "begin" => field_stack.push(Some(String::new())),
+                            "separate" => {
+                                if let Some(slot) = field_stack.last_mut() {
+                                    if let Some(instr) = slot.take() {
+                                        record_field_instruction(&instr, &mut structural.field_instructions);
+                                    }
+                                }
+                            }
+                            "end" => {
+                                if let Some(Some(instr)) = field_stack.pop() {
+                                    record_field_instruction(&instr, &mut structural.field_instructions);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "w:fldSimple" if skip_depth == 0 => {
+                    if let Some(instr) = attr_value(tag, "w:instr") {
+                        record_field_instruction(&instr, &mut structural.field_instructions);
+                    }
+                }
+                "w:hyperlink" if skip_depth == 0 => {
+                    if let Some(anchor) = attr_value(tag, "w:anchor") {
+                        let trimmed = anchor.trim();
+                        if !trimmed.is_empty() {
+                            structural.hyperlink_anchors.push(trimmed.to_string());
+                        }
+                    }
+                }
+                "w:bookmarkStart" if skip_depth == 0 => {
+                    if let Some(bname) = attr_value(tag, "w:name") {
+                        let trimmed = bname.trim();
+                        if !trimmed.is_empty() && trimmed != "_GoBack" {
+                            structural.bookmarks.insert(trimmed.to_string());
+                        }
+                    }
+                }
+                "w:sectPr" if skip_depth == 0 && old_props == 0 => {
+                    let sec = SectionLayout { orient: "portrait".to_string(), cols: 1 };
+                    if is_self_closing {
+                        structural.sections.push(sec);
+                    } else {
+                        current_section = Some(sec);
+                    }
+                }
+                "w:pgSz" if skip_depth == 0 && old_props == 0 => {
+                    if let Some(sec) = current_section.as_mut() {
+                        if attr_value(tag, "w:orient").is_some_and(|v| v.eq_ignore_ascii_case("landscape")) {
+                            sec.orient = "landscape".to_string();
+                        }
+                    }
+                }
+                "w:cols" if skip_depth == 0 && old_props == 0 => {
+                    if let Some(sec) = current_section.as_mut() {
+                        if let Some(num) = attr_value(tag, "w:num").and_then(|v| v.trim().parse::<u32>().ok()).filter(|&n| n >= 1) {
+                            sec.cols = num;
+                        }
                     }
                 }
                 "w:tbl" if !is_self_closing => {
@@ -1007,9 +1432,37 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
                 }
                 "m:oMath" if skip_depth == 0 => {
                     equations += 1;
+                    if !is_self_closing {
+                        omml_depth += 1;
+                    }
                     if let Some(top) = stack.last_mut() {
                         top.has_object = true;
                     }
+                }
+                "m:f" if skip_depth == 0 && !is_self_closing => {
+                    omml_stack.push(OmmlFrame::Frac { num: String::new(), den: String::new(), part: 0 });
+                }
+                "m:sSup" if skip_depth == 0 && !is_self_closing => {
+                    omml_stack.push(OmmlFrame::Sup { base: String::new(), sup: String::new(), part: 0 });
+                }
+                "m:sSub" if skip_depth == 0 && !is_self_closing => {
+                    omml_stack.push(OmmlFrame::Sub { base: String::new(), sub: String::new(), part: 0 });
+                }
+                "m:sSubSup" if skip_depth == 0 && !is_self_closing => {
+                    omml_stack.push(OmmlFrame::SubSup { base: String::new(), sub: String::new(), sup: String::new(), part: 0 });
+                }
+                "m:num" | "m:den" | "m:e" | "m:sup" | "m:sub" if skip_depth == 0 && !is_self_closing => {
+                    if let Some(frame) = omml_stack.last_mut() {
+                        if !matches!(frame, OmmlFrame::Pass(_)) {
+                            frame.set_part(name);
+                        }
+                    }
+                }
+                other if omml_depth > 0 && !is_self_closing && other.starts_with("m:") && !matches!(
+                    other,
+                    "m:oMathPara" | "m:r" | "m:t" | "m:rPr" | "m:fPr" | "m:sSupPr" | "m:sSubPr" | "m:sSubSupPr" | "m:ctrlPr"
+                ) => {
+                    omml_stack.push(OmmlFrame::Pass(other.to_string()));
                 }
                 "w:p" if is_self_closing => {
                     if table_depth == 0 && stack.is_empty() {
@@ -1043,6 +1496,9 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
                     in_text = true;
                 }
                 "w:tab" | "w:br" | "w:cr" if skip_depth == 0 => {
+                    if name == "w:br" && attr_value(tag, "w:type").is_some_and(|v| v.eq_ignore_ascii_case("page")) {
+                        structural.page_breaks += 1;
+                    }
                     // Tab stops (`w:tabs/w:tab`) are formatting, not content.
                     if let (Some(top), false) = (stack.last_mut(), in_paragraph_props) {
                         top.text.push(' ');
@@ -1053,20 +1509,180 @@ fn parse_document_xml(xml: &str, heading_styles: &HashSet<String>) -> ParsedBody
             }
         } else {
             let next_tag = xml[pos..].find('<').map(|rel| pos + rel).unwrap_or(len);
-            if in_text && skip_depth == 0 {
-                if let Some(top) = stack.last_mut() {
-                    let text = &xml[pos..next_tag];
-                    if !text.trim().is_empty() {
+            let text = &xml[pos..next_tag];
+            if in_instr_text && skip_depth == 0 {
+                if let Some(Some(buf)) = field_stack.last_mut() {
+                    decode_xml_entities_into(text, buf);
+                }
+            } else if in_text && skip_depth == 0 {
+                if !text.trim().is_empty() {
+                    if let Some(top) = stack.last_mut() {
                         top.add_run_formats(&run);
                     }
-                    decode_xml_entities_into(text, &mut top.text);
+                }
+                if let Some(buf) = omml_target_buf(&mut omml_stack, &mut stack) {
+                    decode_xml_entities_into(text, buf);
                 }
             }
             pos = next_tag;
         }
     }
 
-    ParsedBody { paragraphs, tables, equations, empty_paragraphs }
+    ParsedBody { paragraphs, tables, equations, empty_paragraphs, structural }
+}
+
+fn extract_part_paragraphs(xml: &str) -> Vec<String> {
+    parse_document_xml(xml, &HashSet::new()).paragraphs.into_iter().map(|p| p.text).collect()
+}
+
+/// Extracts `<w:footnote>` or `<w:endnote>` text keyed by `w:id`, skipping Word's built-in
+/// separator/continuationSeparator/continuationNotice elements.
+fn parse_notes_xml(xml: &str, element_name: &str) -> BTreeMap<String, String> {
+    let close_tag = format!("</{element_name}>");
+    let mut notes = BTreeMap::new();
+    for (start, end) in element_tags(xml, element_name) {
+        let tag = &xml[start..end];
+        if tag.ends_with("/>") {
+            continue;
+        }
+        if let Some(note_type) = attr_value(tag, "w:type") {
+            if matches!(
+                note_type.to_ascii_lowercase().as_str(),
+                "separator" | "continuationseparator" | "continuationnotice"
+            ) {
+                continue;
+            }
+        }
+        let id = attr_value(tag, "w:id").unwrap_or_default().trim().to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let body = match xml[end..].find(&close_tag) {
+            Some(close) => &xml[end..end + close],
+            None => &xml[end..],
+        };
+        let text = extract_part_paragraphs(body).join(" ");
+        if !text.is_empty() {
+            notes.insert(id, text);
+        }
+    }
+    notes
+}
+
+fn extract_element_texts(xml: &str, tag_name: &str, limit: usize) -> Vec<String> {
+    let close_tag = format!("</{tag_name}>");
+    let mut out = Vec::new();
+    for (start, end) in element_tags(xml, tag_name) {
+        let tag = &xml[start..end];
+        if tag.ends_with("/>") {
+            continue;
+        }
+        let body = match xml[end..].find(&close_tag) {
+            Some(close) => &xml[end..end + close],
+            None => continue,
+        };
+        let mut decoded = String::new();
+        decode_xml_entities_into(body, &mut decoded);
+        let norm = normalize_whitespace(&decoded);
+        if !norm.is_empty() {
+            out.push(norm);
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn extract_first_inner<'a>(xml: &'a str, tag_name: &str) -> Option<&'a str> {
+    let close_tag = format!("</{tag_name}>");
+    let (start, end) = element_tags(xml, tag_name).next()?;
+    if xml[start..end].ends_with("/>") {
+        return None;
+    }
+    let close = xml[end..].find(&close_tag)?;
+    Some(&xml[end..end + close])
+}
+
+fn parse_chart_xml(xml: &str) -> ChartInfo {
+    let title = extract_first_inner(xml, "c:title")
+        .map(|slice| {
+            let rich = extract_element_texts(slice, "a:t", 20);
+            if !rich.is_empty() {
+                normalize_whitespace(&rich.join(" "))
+            } else {
+                normalize_whitespace(&extract_element_texts(slice, "c:v", 20).join(" "))
+            }
+        })
+        .unwrap_or_default();
+
+    let mut series = Vec::new();
+    for (start, end) in element_tags(xml, "c:ser") {
+        if xml[start..end].ends_with("/>") {
+            continue;
+        }
+        let body = match xml[end..].find("</c:ser>") {
+            Some(close) => &xml[end..end + close],
+            None => &xml[end..],
+        };
+        let name = extract_first_inner(body, "c:tx")
+            .map(|tx| {
+                let cv = extract_element_texts(tx, "c:v", 10);
+                if !cv.is_empty() {
+                    cv.join(" ")
+                } else {
+                    extract_element_texts(tx, "a:t", 10).join(" ")
+                }
+            })
+            .unwrap_or_default();
+        let cats = extract_first_inner(body, "c:cat")
+            .map(|cat| extract_element_texts(cat, "c:v", MAX_CHART_VALUES_SHOWN))
+            .unwrap_or_default();
+        let vals = extract_first_inner(body, "c:val")
+            .map(|val| extract_element_texts(val, "c:v", MAX_CHART_VALUES_SHOWN))
+            .unwrap_or_default();
+        let mut desc = String::new();
+        if !name.is_empty() {
+            desc.push_str(&name);
+        }
+        if !cats.is_empty() {
+            if !desc.is_empty() {
+                desc.push(' ');
+            }
+            desc.push('[');
+            desc.push_str(&cats.join(", "));
+            desc.push(']');
+        }
+        if !vals.is_empty() {
+            if !desc.is_empty() {
+                desc.push_str(": ");
+            }
+            desc.push_str(&vals.join(", "));
+        }
+        if !desc.is_empty() {
+            series.push(desc);
+        }
+    }
+    ChartInfo { title, series }
+}
+
+fn parse_hyperlink_rels(xml: &str) -> BTreeMap<String, String> {
+    let mut rels = BTreeMap::new();
+    for (start, end) in element_tags(xml, "Relationship") {
+        let tag = &xml[start..end];
+        let is_hyperlink = attr_value(tag, "Type").is_some_and(|ty| ty.to_ascii_lowercase().ends_with("/hyperlink"));
+        if !is_hyperlink {
+            continue;
+        }
+        if let (Some(id), Some(target)) = (attr_value(tag, "Id"), attr_value(tag, "Target")) {
+            let id = id.trim().to_string();
+            let target = target.trim().to_string();
+            if !id.is_empty() && !target.is_empty() {
+                rels.insert(id, target);
+            }
+        }
+    }
+    rels
 }
 
 /// Finds every `<name ...>` opening tag (exact element name, not a longer one sharing the prefix),
@@ -1370,6 +1986,7 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
     let comments_delta = new.comments.len() as i64 - old.comments.len() as i64;
     let equations_delta = new.equations as i64 - old.equations as i64;
     let comment_changes = compare_comments(&old.comments, &new.comments);
+    let non_body = compare_non_body(old, new);
     let empty_paragraphs_delta = new.empty_paragraphs as i64 - old.empty_paragraphs as i64;
 
     // Paragraphs with the same text whose formatting differs: (new index, changed keys).
@@ -1397,12 +2014,13 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         || tables_delta != 0
         || comments_delta != 0
         || !comment_changes.is_empty()
-        || equations_delta != 0;
+        || equations_delta != 0
+        || !non_body.is_empty();
 
     let metadata_only = !has_semantic_change && formatting_changes == 0 && old.layout_fingerprint == new.layout_fingerprint;
     let format_only = !has_semantic_change && !metadata_only;
 
-    let stats_line = format_stats_line(
+    let base_stats = format_stats_line(
         modified_paragraphs,
         added_paragraphs,
         removed_paragraphs,
@@ -1413,7 +2031,19 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         equations_delta,
         &comment_changes,
     );
+    let stats_line = join_non_empty([base_stats, non_body.stats_line.clone()], &t!("diff.separator"));
     let stats_line = with_layout_stats(stats_line, empty_paragraphs_delta, formatting_changes, &format_labels);
+    let element_stats_line = format_stats_line(
+        0,
+        0,
+        0,
+        media_added,
+        media_removed,
+        media_modified,
+        tables_delta,
+        equations_delta,
+        &CommentChanges::default(),
+    );
 
     let mut diff_text = if metadata_only {
         t!("diff.metadataOnly")
@@ -1422,6 +2052,20 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
     } else {
         build_diff_text(&changed_sections, &stats_line, &comment_changes, &hunks)
     };
+    if !non_body.lines.is_empty() {
+        diff_text.push_str("\n\n## ");
+        diff_text.push_str(&t!("diff.nonBodyHeading"));
+        let mut used = diff_text.chars().count();
+        for (index, line) in non_body.lines.iter().enumerate() {
+            used += line.chars().count() + 1;
+            diff_text.push('\n');
+            if used > MAX_DIFF_TEXT_CHARS {
+                diff_text.push_str(&t!("diff.nonBodyOmitted", n = non_body.lines.len() - index));
+                break;
+            }
+            diff_text.push_str(line);
+        }
+    }
     if formatting_changes > 0 {
         diff_text.push_str("\n\n## ");
         diff_text.push_str(&t!("diff.formatHeading"));
@@ -1456,6 +2100,7 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
             tables_delta,
             equations_delta,
             &comment_changes,
+            &non_body,
             &hunks,
             &stats_line,
         )
@@ -1488,6 +2133,10 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
             blocks.push(block);
         }
         append_comment_blocks(&comment_changes, &mut blocks);
+        blocks.extend(non_body.blocks);
+        if !blocks.is_empty() && !element_stats_line.is_empty() {
+            blocks.push(DiffBlock::note(element_stats_line));
+        }
         if empty_paragraphs_delta != 0 && !blocks.is_empty() {
             blocks.push(DiffBlock::note(with_layout_stats(String::new(), empty_paragraphs_delta, 0, &[])));
         }
@@ -1526,7 +2175,489 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         diff_text,
         suggested_subject,
         suggested_body,
+        non_body_stats: non_body.stats_line,
     }
+}
+
+fn join_non_empty<const N: usize>(parts: [String; N], sep: &str) -> String {
+    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(sep)
+}
+
+#[derive(Default)]
+struct NonBodyDiff {
+    headers_footers: usize,
+    notes: usize,
+    charts: usize,
+    hyperlinks: usize,
+    fields: usize,
+    structure: usize,
+    stats_line: String,
+    blocks: Vec<DiffBlock>,
+    lines: Vec<String>,
+}
+
+impl NonBodyDiff {
+    fn is_empty(&self) -> bool {
+        self.headers_footers == 0
+            && self.notes == 0
+            && self.charts == 0
+            && self.hyperlinks == 0
+            && self.fields == 0
+            && self.structure == 0
+    }
+
+    fn push_block(&mut self, block: DiffBlock, line: String) {
+        if self.blocks.len() < MAX_NON_BODY_ITEMS * 4 {
+            self.blocks.push(block);
+        }
+        if self.lines.len() < MAX_NON_BODY_ITEMS * 4 {
+            self.lines.push(line);
+        }
+    }
+
+    fn push_single(&mut self, kind: &'static str, section: &str, op: &'static str, text: String) {
+        let prefix = match kind {
+            "added" => "+",
+            "removed" => "-",
+            _ => "~",
+        };
+        let line = format!("{prefix} [{section}] {}", truncate_chars(&text, MAX_PARAGRAPH_SNIPPET_CHARS));
+        self.push_block(
+            DiffBlock::single(kind, Some(section.to_string()), op, truncate_chars(&text, MAX_BLOCK_PARAGRAPH_CHARS)),
+            line,
+        );
+    }
+
+    fn push_modified(&mut self, section: &str, old_text: &str, new_text: &str) {
+        let spans = inline_diff_spans(old_text, new_text);
+        let line = format!(
+            "~ [{section}] {} → {}",
+            truncate_chars(old_text, 100),
+            truncate_chars(new_text, 100)
+        );
+        self.push_block(
+            DiffBlock {
+                kind: "modified",
+                detail: None,
+                section: Some(section.to_string()),
+                spans,
+                position: None,
+                anchor: None,
+                comment_author: None,
+                comment_text: None,
+            },
+            line,
+        );
+    }
+
+    fn single_subject(&self) -> Option<String> {
+        let kinds = [
+            (self.headers_footers > 0, t!("diff.subjectHeadersFooters")),
+            (self.charts > 0, t!("diff.subjectCharts")),
+            (self.notes > 0, t!("diff.subjectNotes")),
+            (self.hyperlinks > 0, t!("diff.subjectHyperlinks")),
+            (self.fields > 0, t!("diff.subjectFields")),
+            (self.structure > 0, t!("diff.subjectStructure")),
+        ];
+        let mut active = kinds.into_iter().filter(|(present, _)| *present);
+        let (_, only) = active.next()?;
+        if active.next().is_some() {
+            None
+        } else {
+            Some(only)
+        }
+    }
+}
+
+fn short_part_name(path: &str) -> &str {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    base.strip_suffix(".xml").unwrap_or(base)
+}
+
+fn diff_line_list(old_lines: &[String], new_lines: &[String], section: &str, out: &mut NonBodyDiff) -> usize {
+    let old_refs: Vec<&str> = old_lines.iter().map(String::as_str).collect();
+    let new_refs: Vec<&str> = new_lines.iter().map(String::as_str).collect();
+    let ops = diff_lines(&old_refs, &new_refs);
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i < ops.len() {
+        if matches!(ops[i], DiffOp::Equal(_, _)) {
+            i += 1;
+            continue;
+        }
+        let mut dels = Vec::new();
+        let mut ins = Vec::new();
+        while i < ops.len() && !matches!(ops[i], DiffOp::Equal(_, _)) {
+            match ops[i] {
+                DiffOp::Delete(oi) => dels.push(old_refs[oi]),
+                DiffOp::Insert(ni) => ins.push(new_refs[ni]),
+                DiffOp::Equal(_, _) => unreachable!(),
+            }
+            i += 1;
+        }
+        let paired = dels.len().min(ins.len());
+        for k in 0..paired {
+            out.push_modified(section, dels[k], ins[k]);
+            count += 1;
+        }
+        for line in &dels[paired..] {
+            out.push_single("removed", section, "del", (*line).to_string());
+            count += 1;
+        }
+        for line in &ins[paired..] {
+            out.push_single("added", section, "ins", (*line).to_string());
+            count += 1;
+        }
+    }
+    count
+}
+
+fn diff_notes_map(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>, is_endnote: bool, out: &mut NonBodyDiff) -> usize {
+    let mut count = 0usize;
+    let mut unmatched_old: Vec<(&str, &str)> = Vec::new();
+    let mut unmatched_new: Vec<(&str, &str)> = Vec::new();
+    let all_ids: BTreeSet<&str> = old.keys().chain(new.keys()).map(String::as_str).collect();
+    for id in all_ids {
+        match (old.get(id), new.get(id)) {
+            (Some(o), Some(n)) if o == n => {}
+            (Some(o), Some(n)) => {
+                let sec = if is_endnote {
+                    t!("diff.sectionEndnoteId", id)
+                } else {
+                    t!("diff.sectionFootnoteId", id)
+                };
+                out.push_modified(&sec, o, n);
+                count += 1;
+            }
+            (Some(o), None) => unmatched_old.push((id, o.as_str())),
+            (None, Some(n)) => unmatched_new.push((id, n.as_str())),
+            (None, None) => {}
+        }
+    }
+    // Cancel identical note texts whose IDs were renumbered on save.
+    let mut new_remaining: HashMap<&str, usize> = HashMap::new();
+    for &(_, text) in &unmatched_new {
+        *new_remaining.entry(text).or_insert(0) += 1;
+    }
+    let mut final_old = Vec::new();
+    let mut matched_texts: HashMap<&str, usize> = HashMap::new();
+    for (id, text) in unmatched_old {
+        if let Some(rem) = new_remaining.get_mut(text) {
+            if *rem > 0 {
+                *rem -= 1;
+                *matched_texts.entry(text).or_insert(0) += 1;
+                continue;
+            }
+        }
+        final_old.push((id, text));
+    }
+    let mut final_new = Vec::new();
+    for (id, text) in unmatched_new {
+        if let Some(rem) = matched_texts.get_mut(text) {
+            if *rem > 0 {
+                *rem -= 1;
+                continue;
+            }
+        }
+        final_new.push((id, text));
+    }
+    let sec = if is_endnote { t!("diff.sectionEndnote") } else { t!("diff.sectionFootnote") };
+    for (_, text) in final_old {
+        out.push_single("removed", &sec, "del", text.to_string());
+        count += 1;
+    }
+    for (_, text) in final_new {
+        out.push_single("added", &sec, "ins", text.to_string());
+        count += 1;
+    }
+    count
+}
+
+fn diff_multiset_paired(old_items: &[String], new_items: &[String], prefix: &str, section: &str, out: &mut NonBodyDiff) -> usize {
+    let mut new_counts: HashMap<&str, usize> = HashMap::new();
+    for item in new_items {
+        *new_counts.entry(item.as_str()).or_insert(0) += 1;
+    }
+    let mut old_left = Vec::new();
+    let mut old_seen: HashMap<&str, usize> = HashMap::new();
+    for item in old_items {
+        if let Some(rem) = new_counts.get_mut(item.as_str()) {
+            if *rem > 0 {
+                *rem -= 1;
+                *old_seen.entry(item.as_str()).or_insert(0) += 1;
+                continue;
+            }
+        }
+        old_left.push(item.as_str());
+    }
+    let mut new_left = Vec::new();
+    for item in new_items {
+        if let Some(rem) = old_seen.get_mut(item.as_str()) {
+            if *rem > 0 {
+                *rem -= 1;
+                continue;
+            }
+        }
+        new_left.push(item.as_str());
+    }
+    let mut count = 0usize;
+    let paired = old_left.len().min(new_left.len());
+    for k in 0..paired {
+        out.push_modified(section, &format!("{prefix}{}", old_left[k]), &format!("{prefix}{}", new_left[k]));
+        count += 1;
+    }
+    for item in &old_left[paired..] {
+        out.push_single("removed", section, "del", format!("{prefix}{item}"));
+        count += 1;
+    }
+    for item in &new_left[paired..] {
+        out.push_single("added", section, "ins", format!("{prefix}{item}"));
+        count += 1;
+    }
+    count
+}
+
+fn compare_non_body(old: &DocContent, new: &DocContent) -> NonBodyDiff {
+    let mut out = NonBodyDiff::default();
+
+    // 1. Headers & footers
+    for (old_map, new_map, is_footer) in [(&old.headers, &new.headers, false), (&old.footers, &new.footers, true)] {
+        let keys: BTreeSet<&str> = old_map.keys().chain(new_map.keys()).map(String::as_str).collect();
+        for key in keys {
+            let empty = Vec::new();
+            let o = old_map.get(key).unwrap_or(&empty);
+            let n = new_map.get(key).unwrap_or(&empty);
+            if o == n {
+                continue;
+            }
+            let name = short_part_name(key);
+            let sec = if is_footer { t!("diff.sectionFooter", name) } else { t!("diff.sectionHeader", name) };
+            out.headers_footers += diff_line_list(o, n, &sec, &mut out);
+        }
+    }
+
+    // 2. Footnotes & endnotes
+    out.notes += diff_notes_map(&old.footnotes, &new.footnotes, false, &mut out);
+    out.notes += diff_notes_map(&old.endnotes, &new.endnotes, true, &mut out);
+
+    // 3. Charts & embedded workbooks
+    let chart_keys: BTreeSet<&str> = old.charts.keys().chain(new.charts.keys()).map(String::as_str).collect();
+    for key in chart_keys {
+        let sec = t!("diff.sectionChart", name = short_part_name(key));
+        match (old.charts.get(key), new.charts.get(key)) {
+            (Some(o), Some(n)) => {
+                if o.title != n.title {
+                    let old_t = if o.title.is_empty() { String::new() } else { t!("diff.chartTitlePrefix", title = o.title) };
+                    let new_t = if n.title.is_empty() { String::new() } else { t!("diff.chartTitlePrefix", title = n.title) };
+                    if old_t.is_empty() {
+                        out.push_single("added", &sec, "ins", new_t);
+                    } else if new_t.is_empty() {
+                        out.push_single("removed", &sec, "del", old_t);
+                    } else {
+                        out.push_modified(&sec, &old_t, &new_t);
+                    }
+                    out.charts += 1;
+                }
+                if o.series != n.series {
+                    out.charts += diff_line_list(&o.series, &n.series, &sec, &mut out);
+                }
+            }
+            (None, Some(n)) => {
+                let mut desc = Vec::new();
+                if !n.title.is_empty() {
+                    desc.push(t!("diff.chartTitlePrefix", title = n.title));
+                }
+                desc.extend(n.series.iter().cloned());
+                out.push_single("added", &sec, "ins", desc.join(" · "));
+                out.charts += 1;
+            }
+            (Some(o), None) => {
+                let mut desc = Vec::new();
+                if !o.title.is_empty() {
+                    desc.push(t!("diff.chartTitlePrefix", title = o.title));
+                }
+                desc.extend(o.series.iter().cloned());
+                out.push_single("removed", &sec, "del", desc.join(" · "));
+                out.charts += 1;
+            }
+            (None, None) => {}
+        }
+    }
+    let emb_keys: BTreeSet<&str> = old.embeddings.keys().chain(new.embeddings.keys()).map(String::as_str).collect();
+    for key in emb_keys {
+        let file = key.rsplit('/').next().unwrap_or(key);
+        let sec = t!("diff.sectionChart", name = file);
+        match (old.embeddings.get(key), new.embeddings.get(key)) {
+            (Some(o), Some(n)) if o != n => {
+                out.push_single("note", &sec, "eq", t!("diff.embeddingModified", name = file));
+                out.charts += 1;
+            }
+            (None, Some(_)) => {
+                out.push_single("added", &sec, "ins", t!("diff.embeddingAdded", name = file));
+                out.charts += 1;
+            }
+            (Some(_), None) => {
+                out.push_single("removed", &sec, "del", t!("diff.embeddingRemoved", name = file));
+                out.charts += 1;
+            }
+            _ => {}
+        }
+    }
+
+    // 4. Hyperlink relationship targets & internal anchors
+    let link_sec = t!("diff.sectionHyperlink");
+    let rel_parts: BTreeSet<&str> = old.hyperlink_rels.keys().chain(new.hyperlink_rels.keys()).map(String::as_str).collect();
+    for part in rel_parts {
+        let empty = BTreeMap::new();
+        let o_map = old.hyperlink_rels.get(part).unwrap_or(&empty);
+        let n_map = new.hyperlink_rels.get(part).unwrap_or(&empty);
+        if o_map == n_map {
+            continue;
+        }
+        // First compare targets as multisets so pure rId renumbering does not produce noise.
+        let mut old_unmatched: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut new_unmatched: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut new_target_counts: HashMap<&str, usize> = HashMap::new();
+        for target in n_map.values() {
+            *new_target_counts.entry(target.as_str()).or_insert(0) += 1;
+        }
+        let mut matched_targets: HashMap<&str, usize> = HashMap::new();
+        for (id, target) in o_map {
+            if let Some(rem) = new_target_counts.get_mut(target.as_str()) {
+                if *rem > 0 {
+                    *rem -= 1;
+                    *matched_targets.entry(target.as_str()).or_insert(0) += 1;
+                    continue;
+                }
+            }
+            old_unmatched.insert(id.as_str(), target.as_str());
+        }
+        for (id, target) in n_map {
+            if let Some(rem) = matched_targets.get_mut(target.as_str()) {
+                if *rem > 0 {
+                    *rem -= 1;
+                    continue;
+                }
+            }
+            new_unmatched.insert(id.as_str(), target.as_str());
+        }
+        // Pair matching rIds first, then remaining removed/added targets.
+        let shared_ids: Vec<&str> = old_unmatched.keys().copied().filter(|id| new_unmatched.contains_key(id)).collect();
+        for id in shared_ids {
+            if let (Some(o_target), Some(n_target)) = (old_unmatched.remove(id), new_unmatched.remove(id)) {
+                out.push_modified(&link_sec, o_target, n_target);
+                out.hyperlinks += 1;
+            }
+        }
+        let rem_old: Vec<String> = old_unmatched.into_values().map(str::to_string).collect();
+        let rem_new: Vec<String> = new_unmatched.into_values().map(str::to_string).collect();
+        out.hyperlinks += diff_multiset_paired(&rem_old, &rem_new, "", &link_sec, &mut out);
+    }
+    if old.structural.hyperlink_anchors != new.structural.hyperlink_anchors {
+        out.hyperlinks += diff_multiset_paired(
+            &old.structural.hyperlink_anchors,
+            &new.structural.hyperlink_anchors,
+            "#",
+            &link_sec,
+            &mut out,
+        );
+    }
+
+    // 5. Cross-reference & HYPERLINK field instructions
+    if old.structural.field_instructions != new.structural.field_instructions {
+        let field_sec = t!("diff.sectionField");
+        out.fields += diff_multiset_paired(
+            &old.structural.field_instructions,
+            &new.structural.field_instructions,
+            "",
+            &field_sec,
+            &mut out,
+        );
+    }
+
+    // 6. Page breaks, section breaks / orientation / columns, non-_GoBack bookmarks
+    let struct_sec = t!("diff.sectionStructure");
+    if old.structural.page_breaks != new.structural.page_breaks {
+        let delta = new.structural.page_breaks as i64 - old.structural.page_breaks as i64;
+        let msg = if delta > 0 {
+            t!("diff.pageBreaksAdded", n = delta)
+        } else {
+            t!("diff.pageBreaksRemoved", n = -delta)
+        };
+        out.push_single("note", &struct_sec, "eq", msg);
+        out.structure += 1;
+    }
+    if old.structural.sections.len() != new.structural.sections.len() {
+        out.push_single(
+            "note",
+            &struct_sec,
+            "eq",
+            t!("diff.sectionCountChanged", old = old.structural.sections.len(), new = new.structural.sections.len()),
+        );
+        out.structure += 1;
+    }
+    let orient_label = |orient: &str| {
+        if orient == "landscape" { t!("diff.orientLandscape") } else { t!("diff.orientPortrait") }
+    };
+    for idx in 0..old.structural.sections.len().min(new.structural.sections.len()) {
+        let o = &old.structural.sections[idx];
+        let n = &new.structural.sections[idx];
+        if o.orient != n.orient {
+            out.push_single(
+                "note",
+                &struct_sec,
+                "eq",
+                t!("diff.sectionOrientChanged", index = idx + 1, old = orient_label(&o.orient), new = orient_label(&n.orient)),
+            );
+            out.structure += 1;
+        }
+        if o.cols != n.cols {
+            out.push_single(
+                "note",
+                &struct_sec,
+                "eq",
+                t!("diff.sectionColsChanged", index = idx + 1, old = o.cols, new = n.cols),
+            );
+            out.structure += 1;
+        }
+    }
+    let bm_removed: Vec<&str> = old.structural.bookmarks.difference(&new.structural.bookmarks).map(String::as_str).collect();
+    let bm_added: Vec<&str> = new.structural.bookmarks.difference(&old.structural.bookmarks).map(String::as_str).collect();
+    if bm_removed.len() == 1 && bm_added.len() == 1 {
+        out.push_modified(&struct_sec, bm_removed[0], bm_added[0]);
+        out.structure += 1;
+    } else {
+        for name in bm_removed {
+            out.push_single("removed", &struct_sec, "del", t!("diff.bookmarkRemoved", name));
+            out.structure += 1;
+        }
+        for name in bm_added {
+            out.push_single("added", &struct_sec, "ins", t!("diff.bookmarkAdded", name));
+            out.structure += 1;
+        }
+    }
+
+    let mut stat_parts = Vec::new();
+    if out.headers_footers > 0 {
+        stat_parts.push(t!("diff.statHeadersFooters", n = out.headers_footers));
+    }
+    if out.notes > 0 {
+        stat_parts.push(t!("diff.statNotes", n = out.notes));
+    }
+    if out.charts > 0 {
+        stat_parts.push(t!("diff.statCharts", n = out.charts));
+    }
+    if out.hyperlinks > 0 {
+        stat_parts.push(t!("diff.statHyperlinks", n = out.hyperlinks));
+    }
+    if out.fields > 0 {
+        stat_parts.push(t!("diff.statFields", n = out.fields));
+    }
+    if out.structure > 0 {
+        stat_parts.push(t!("diff.statStructure", n = out.structure));
+    }
+    out.stats_line = stat_parts.join(&t!("diff.separator"));
+    out
 }
 
 #[derive(Default)]
@@ -1699,6 +2830,7 @@ fn summarize_initial(doc: &DocContent) -> DiffSummary {
         diff_text: diff_text.trim_end().to_string(),
         suggested_subject,
         suggested_body: body_parts.join("\n"),
+        non_body_stats: String::new(),
     }
 }
 
@@ -1727,7 +2859,9 @@ fn format_stats_line(
     comments: &CommentChanges,
 ) -> String {
     let mut parts = Vec::new();
-    if modified > 0 {
+    if modified == 1 {
+        parts.push(t!("diff.statModifiedOne"));
+    } else if modified > 1 {
         parts.push(t!("diff.statModified", n = modified));
     }
     if added > 0 {
@@ -1870,6 +3004,7 @@ fn build_local_suggestion(
     tables_delta: i64,
     equations_delta: i64,
     comments: &CommentChanges,
+    non_body: &NonBodyDiff,
     hunks: &[(Option<String>, Vec<&str>, Vec<&str>)],
     stats_line: &str,
 ) -> (String, String) {
@@ -1918,6 +3053,10 @@ fn build_local_suggestion(
             t!("diff.subjectTables")
         } else if equations_delta != 0 {
             t!("diff.subjectEquations")
+        } else if let Some(subject) = non_body.single_subject() {
+            subject
+        } else if !non_body.is_empty() && !stats_line.is_empty() {
+            t!("diff.subjectStats", stats = stats_line)
         } else {
             t!("diff.subjectContent")
         }
@@ -2624,8 +3763,10 @@ mod tests {
         assert_eq!(summary.blocks.len(), 1);
         assert_eq!(summary.blocks[0].kind, "note");
 
-        // A layout change outside the tracked formats must not pass for metadata.
-        let summary = compare_bodies(old, &format!(r#"{old}<w:sectPr><w:pgMar w:top="720"/></w:sectPr>"#));
+        // A margin-only layout change outside the tracked formats must not pass for metadata.
+        let old_with_sect = format!(r#"{old}<w:sectPr><w:pgMar w:top="1440"/></w:sectPr>"#);
+        let new_with_sect = format!(r#"{old}<w:sectPr><w:pgMar w:top="720"/></w:sectPr>"#);
+        let summary = compare_bodies(&old_with_sect, &new_with_sect);
         assert!(summary.format_only && !summary.metadata_only);
     }
 
@@ -2941,5 +4082,238 @@ mod tests {
         assert_eq!(summary.blocks[2].kind, "commentAdded");
         assert_eq!(summary.blocks[2].comment_author.as_deref(), Some("审稿人"));
         assert_eq!(summary.blocks[2].comment_text.as_deref(), Some("请补充数据"));
+    }
+
+    fn build_docx_parts(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Vec::new());
+        let mut all: Vec<(&str, &[u8])> = vec![
+            ("[Content_Types].xml", b"<Types/>"),
+            ("_rels/.rels", b"<Relationships/>"),
+        ];
+        all.extend_from_slice(parts);
+        for (name, body) in all {
+            let mut entry = zip.start_entry(name).unwrap();
+            zip.write_entry(&mut entry, body).unwrap();
+            zip.end_entry(entry).unwrap();
+        }
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn reports_headers_footers_and_footnotes_endnotes_changes() {
+        let body = r#"<w:document><w:body><w:p><w:r><w:t>正文不变</w:t></w:r></w:p></w:body></w:document>"#.as_bytes();
+        let v1 = build_docx_parts(&[
+            ("word/document.xml", body),
+            ("word/header1.xml", r#"<w:hdr><w:p><w:r><w:t>草稿 v1</w:t></w:r></w:p></w:hdr>"#.as_bytes()),
+            ("word/footer1.xml", r#"<w:ftr><w:p><w:r><w:t>内部审阅</w:t></w:r></w:p></w:ftr>"#.as_bytes()),
+            (
+                "word/footnotes.xml",
+                r#"<w:footnotes>
+                    <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>SEP</w:t></w:r></w:p></w:footnote>
+                    <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:t>CSEP</w:t></w:r></w:p></w:footnote>
+                    <w:footnote w:id="1"><w:p><w:r><w:t>旧脚注说明</w:t></w:r></w:p></w:footnote>
+                </w:footnotes>"#.as_bytes(),
+            ),
+            (
+                "word/endnotes.xml",
+                r#"<w:endnotes>
+                    <w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:t>ESEP</w:t></w:r></w:p></w:endnote>
+                    <w:endnote w:id="1"><w:p><w:r><w:t>旧尾注引用</w:t></w:r></w:p></w:endnote>
+                </w:endnotes>"#.as_bytes(),
+            ),
+        ]);
+        let v2 = build_docx_parts(&[
+            ("word/document.xml", body),
+            ("word/header1.xml", r#"<w:hdr><w:p><w:r><w:t>定稿 v2</w:t></w:r></w:p></w:hdr>"#.as_bytes()),
+            ("word/footer1.xml", r#"<w:ftr><w:p><w:r><w:t>对外发布</w:t></w:r></w:p></w:ftr>"#.as_bytes()),
+            (
+                "word/footnotes.xml",
+                r#"<w:footnotes>
+                    <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>CHANGED_SEP</w:t></w:r></w:p></w:footnote>
+                    <w:footnote w:id="1"><w:p><w:r><w:t>新脚注说明</w:t></w:r></w:p></w:footnote>
+                </w:footnotes>"#.as_bytes(),
+            ),
+            (
+                "word/endnotes.xml",
+                r#"<w:endnotes>
+                    <w:endnote w:id="1"><w:p><w:r><w:t>新尾注引用</w:t></w:r></w:p></w:endnote>
+                </w:endnotes>"#.as_bytes(),
+            ),
+        ]);
+        let summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2).unwrap(), false);
+        assert!(!summary.format_only && !summary.metadata_only);
+        assert!(summary.glance_summary().contains("页眉/页脚"));
+        assert!(summary.glance_summary().contains("脚注/尾注"));
+        assert!(summary.blocks.iter().any(|b| b.kind == "modified" && b.section.as_deref() == Some("页眉 · header1")));
+        assert!(summary.blocks.iter().any(|b| b.kind == "modified" && b.section.as_deref() == Some("页脚 · footer1")));
+        assert!(summary.blocks.iter().any(|b| b.kind == "modified" && b.section.as_deref() == Some("脚注 #1")));
+        assert!(summary.blocks.iter().any(|b| b.kind == "modified" && b.section.as_deref() == Some("尾注 #1")));
+        // Separators must be excluded from parsed footnotes/endnotes.
+        assert!(!summary.diff_text.contains("CHANGED_SEP"));
+    }
+
+    #[test]
+    fn reports_chart_title_series_and_embedded_xlsx_changes() {
+        let body = r#"<w:document><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>"#.as_bytes();
+        let chart_v1 = r#"<c:chartSpace>
+            <c:chart>
+                <c:title><c:tx><c:rich><a:p><a:r><a:t>季度营收</a:t></a:r></a:p></c:rich></c:tx></c:title>
+                <c:plotArea><c:barChart><c:ser>
+                    <c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>2025</c:v></c:pt></c:strCache></c:strRef></c:tx>
+                    <c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strCache></c:strRef></c:cat>
+                    <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:val>
+                </c:ser></c:barChart></c:plotArea>
+            </c:chart>
+        </c:chartSpace>"#.as_bytes();
+        let chart_v2 = r#"<c:chartSpace>
+            <c:chart>
+                <c:title><c:tx><c:rich><a:p><a:r><a:t>年度营收</a:t></a:r></a:p></c:rich></c:tx></c:title>
+                <c:plotArea><c:barChart><c:ser>
+                    <c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>2025</c:v></c:pt></c:strCache></c:strRef></c:tx>
+                    <c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strCache></c:strRef></c:cat>
+                    <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>35</c:v></c:pt></c:numCache></c:numRef></c:val>
+                </c:ser></c:barChart></c:plotArea>
+            </c:chart>
+        </c:chartSpace>"#.as_bytes();
+        let v1 = build_docx_parts(&[
+            ("word/document.xml", body),
+            ("word/charts/chart1.xml", chart_v1),
+            ("word/embeddings/chart1.xlsx", b"xlsx-v1"),
+        ]);
+        let v2 = build_docx_parts(&[
+            ("word/document.xml", body),
+            ("word/charts/chart1.xml", chart_v2),
+            ("word/embeddings/chart1.xlsx", b"xlsx-v2-updated"),
+        ]);
+        let summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2).unwrap(), false);
+        assert!(!summary.format_only && !summary.metadata_only);
+        assert!(!summary.glance_summary().contains("图表未变"));
+        assert!(summary.glance_summary().contains("图表变更"));
+        assert_eq!(summary.suggested_subject, "更新图表");
+        assert!(summary.diff_text.contains("年度营收"));
+        assert!(summary.diff_text.contains("35"));
+        assert!(summary.blocks.iter().any(|b| b.section.as_deref() == Some("图表 · chart1.xlsx")));
+    }
+
+    #[test]
+    fn reports_hyperlink_targets_anchors_and_ref_field_changes() {
+        let doc_v1 = r#"<w:document><w:body>
+            <w:p><w:hyperlink w:anchor="sec_old"><w:r><w:t>跳转到章节</w:t></w:r></w:hyperlink></w:p>
+            <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF fig_arch \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>图 1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+            <w:p><w:fldSimple w:instr=" PAGEREF sec_old "><w:r><w:t>3</w:t></w:r></w:fldSimple></w:p>
+        </w:body></w:document>"#.as_bytes();
+        let doc_v2 = r#"<w:document><w:body>
+            <w:p><w:hyperlink w:anchor="sec_new"><w:r><w:t>跳转到章节</w:t></w:r></w:hyperlink></w:p>
+            <w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF tbl_perf \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>图 1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+            <w:p><w:fldSimple w:instr=" PAGEREF sec_new "><w:r><w:t>3</w:t></w:r></w:fldSimple></w:p>
+        </w:body></w:document>"#.as_bytes();
+        let rels_v1 = br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://old.example/a" TargetMode="External"/></Relationships>"#;
+        let rels_v2 = br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://new.example/b" TargetMode="External"/></Relationships>"#;
+        let v1 = build_docx_parts(&[("word/document.xml", doc_v1), ("word/_rels/document.xml.rels", rels_v1)]);
+        let v2 = build_docx_parts(&[("word/document.xml", doc_v2), ("word/_rels/document.xml.rels", rels_v2)]);
+        let summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2).unwrap(), false);
+        assert!(!summary.format_only && !summary.metadata_only);
+        assert!(summary.glance_summary().contains("超链接目标"));
+        assert!(summary.glance_summary().contains("交叉引用/域"));
+        assert!(summary.diff_text.contains("https://new.example/b"));
+        assert!(summary.diff_text.contains("#sec_new"));
+        assert!(summary.diff_text.contains("REF tbl_perf"));
+        assert!(summary.diff_text.contains("PAGEREF sec_new"));
+
+        // Pure rId renumbering with identical Target URL must stay metadata_only.
+        let rels_renumbered = br#"<Relationships><Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://old.example/a" TargetMode="External"/></Relationships>"#;
+        let v1_renum = build_docx_parts(&[("word/document.xml", doc_v1), ("word/_rels/document.xml.rels", rels_renumbered)]);
+        let renum_summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v1_renum).unwrap(), false);
+        assert_eq!(renum_summary.blocks.iter().filter(|b| b.section.as_deref() == Some("超链接")).count(), 0);
+    }
+
+    #[test]
+    fn reports_page_breaks_sections_orientation_cols_and_bookmarks() {
+        let old = r#"<w:p><w:bookmarkStart w:id="1" w:name="bm_alpha"/><w:bookmarkEnd w:id="1"/><w:r><w:t>正文</w:t></w:r></w:p>
+            <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:cols w:num="1"/></w:sectPr>"#;
+        let new = r#"<w:p><w:bookmarkStart w:id="0" w:name="_GoBack"/><w:bookmarkEnd w:id="0"/><w:bookmarkStart w:id="1" w:name="bm_beta"/><w:bookmarkEnd w:id="1"/><w:r><w:t>正文</w:t></w:r><w:r><w:br w:type="page"/></w:r></w:p>
+            <w:p><w:pPr><w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>
+            <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:cols w:num="1"/></w:sectPr>"#;
+        let summary = compare_bodies(old, new);
+        assert!(!summary.format_only && !summary.metadata_only);
+        assert!(summary.glance_summary().contains("分页/分节或书签"));
+        assert!(summary.diff_text.contains("分页符"));
+        assert!(summary.diff_text.contains("分节数量：1 → 2"));
+        assert!(summary.diff_text.contains("横向"));
+        assert!(summary.diff_text.contains("分栏：1 → 2"));
+        assert!(summary.diff_text.contains("bm_beta"));
+        assert!(!summary.diff_text.contains("_GoBack"));
+    }
+
+    #[test]
+    fn flattens_omml_fractions_and_scripts_readably() {
+        let doc = r#"<w:document><w:body><w:p><m:oMath>
+            <m:r><m:t>E=</m:t></m:r>
+            <m:f><m:num><m:r><m:t>a+b</m:t></m:r></m:num><m:den><m:r><m:t>c</m:t></m:r></m:den></m:f>
+            <m:r><m:t>+m</m:t></m:r>
+            <m:sSup><m:e><m:r><m:t>c</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+            <m:r><m:t>+</m:t></m:r>
+            <m:sSub><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub>
+            <m:r><m:t>+</m:t></m:r>
+            <m:sSubSup><m:e><m:r><m:t>y</m:t></m:r></m:e><m:sub><m:r><m:t>k</m:t></m:r></m:sub><m:sup><m:r><m:t>n+1</m:t></m:r></m:sup></m:sSubSup>
+        </m:oMath></w:p></w:body></w:document>"#;
+        let content = extract_from_bytes(&build_docx(doc, None, None, &[])).unwrap();
+        assert_eq!(content.equations, 1);
+        assert_eq!(content.paragraphs[0].text, "E=(a+b)/c+mc^2+x_i+y_k^(n+1)");
+    }
+
+    #[test]
+    fn keeps_element_stats_note_when_paragraph_blocks_exist() {
+        let v1 = build_docx(
+            r#"<w:document><w:body><w:p><w:r><w:t>原正文</w:t></w:r></w:p></w:body></w:document>"#,
+            None,
+            None,
+            &[("word/media/image1.png", b"old-img")],
+        );
+        let v2 = build_docx(
+            r#"<w:document><w:body>
+                <w:p><w:r><w:t>改后正文</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>新表单元格</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                <w:p><m:oMath><m:r><m:t>x=1</m:t></w:r></m:oMath></w:p>
+            </w:body></w:document>"#,
+            None,
+            None,
+            &[("word/media/image1.png", b"new-img"), ("word/media/image2.png", b"added-img")],
+        );
+        let summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2).unwrap(), false);
+        assert!(summary.blocks.iter().any(|b| b.kind == "modified"));
+        let note = summary.blocks.iter().find(|b| b.kind == "note").expect("element stats note must be present");
+        let text = &note.spans[0].text;
+        assert!(text.contains("新增 1 张图片"), "missing mediaAdded: {text}");
+        assert!(text.contains("替换 1 张图片"), "missing mediaModified: {text}");
+        assert!(text.contains("新增 1 个表格"), "missing tablesDelta: {text}");
+        assert!(text.contains("新增 1 处公式"), "missing equationsDelta: {text}");
+    }
+
+    #[test]
+    fn initial_glance_uses_true_comment_count_above_twenty() {
+        let mut comments_xml = String::from("<w:comments>");
+        for idx in 0..30 {
+            comments_xml.push_str(&comment(&idx.to_string(), "审稿人", &format!("{idx:08X}"), &format!("意见 {idx}")));
+        }
+        comments_xml.push_str("</w:comments>");
+        let doc = r#"<w:document><w:body><w:p><w:r><w:t>大文档</w:t></w:r></w:p></w:body></w:document>"#;
+        let content = extract_from_bytes(&build_docx(doc, None, Some(&comments_xml), &[])).unwrap();
+        let summary = summarize(None, &content, false);
+        assert_eq!(summary.comments_delta, 30);
+        assert_eq!(summary.comments_added.len(), MAX_COMMENTS_REPORTED);
+        assert!(summary.glance_summary().contains("30 条批注"), "got: {}", summary.glance_summary());
+    }
+
+    #[test]
+    fn singular_modified_paragraph_and_format_only_wording_are_accurate() {
+        assert_eq!(crate::i18n::text_in("en", "diff.statModifiedOne"), Some("1 paragraph modified"));
+        assert_eq!(crate::i18n::text_in("en", "diff.statModified"), Some("{n} paragraphs modified"));
+        for key in ["diff.formatOnly", "diff.formatBody", "diff.glanceFormatOnly"] {
+            assert!(!crate::i18n::text_in("en", key).unwrap().contains("figures"), "unexpected figures claim in {key}");
+            assert!(!crate::i18n::text_in("zh-CN", key).unwrap().contains("图表"), "unexpected 图表 claim in {key}");
+        }
+        assert_eq!(format_stats_line(1, 0, 0, 0, 0, 0, 0, 0, &CommentChanges::default()), t!("diff.statModifiedOne"));
+        assert_eq!(format_stats_line(2, 0, 0, 0, 0, 0, 0, 0, &CommentChanges::default()), t!("diff.statModified", n = 2));
     }
 }

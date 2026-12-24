@@ -203,11 +203,11 @@
         return {
             workspaceDock: wsDock === "right" ? "right" : "left",
             historyDock: histDock === "left" ? "left" : "right",
-            tabsPosition: tabsPos === "top" ? "top" : "sidebar",
+            tabsPosition: tabsPos === "sidebar" ? "sidebar" : "top",
             hideSingleTopTab: hideSingle,
             workspaceOrder: wsOrder === "tabs-first" ? "tabs-first" : "files-first",
             workspaceSplit: Math.max(MIN_PANE_SPLIT, Math.min(MAX_PANE_SPLIT, rawWsSplit)),
-            historyOrder: histOrder === "commits-first" ? "commits-first" : "review-first",
+            historyOrder: histOrder === "review-first" ? "review-first" : "commits-first",
             historySplit: Math.max(MIN_PANE_SPLIT, Math.min(MAX_PANE_SPLIT, rawHistSplit))
         };
     };
@@ -1362,6 +1362,64 @@
         return doc.Comments.Count + ":" + doc.Revisions.Count;
     };
 
+    var AUTO_LIVE_DIFF_CHAR_LIMIT = 60000;
+    var AUTO_LIVE_DIFF_IMAGE_LIMIT = 15;
+
+    function diskSignatureOf(path) {
+        if (!path) return "0:0";
+        try {
+            var files = fs();
+            if (!files || typeof files.statSync !== "function") return "0:0";
+            if (typeof files.Exists === "function" && !files.Exists(path)) return "0:0";
+            var info = files.statSync(path);
+            if (!info) return "0:0";
+            var mtime = 0;
+            if (typeof info.mtimeMs === "number" && isFinite(info.mtimeMs)) mtime = Math.round(info.mtimeMs);
+            else if (info.mtime && typeof info.mtime.getTime === "function") mtime = info.mtime.getTime();
+            else if (typeof info.mtime === "number" && isFinite(info.mtime)) mtime = Math.round(info.mtime);
+            var size = typeof info.size === "number" && isFinite(info.size) ? info.size : 0;
+            return mtime + ":" + size;
+        } catch (e) {
+            return "0:0";
+        }
+    }
+
+    // Cheap O(1) document probe mirroring Word's WordDocuments.ProbeLiveDiff.
+    WG.probeLiveDiff = function (doc, head, path) {
+        if (!doc) return { available: false, saved: true, heavyForAutoXml: false, signature: "" };
+        function countOf(getter) {
+            try {
+                var col = getter();
+                return col ? (Number(col.Count) || 0) : 0;
+            } catch (e) { return 0; }
+        }
+        try {
+            var saved = !!doc.Saved;
+            var charEnd = 0;
+            try { if (doc.Content) charEnd = Number(doc.Content.End) || 0; } catch (e) { /* optional */ }
+            var paraCount = countOf(function () { return doc.Paragraphs; });
+            var commentCount = countOf(function () { return doc.Comments; });
+            var revCount = countOf(function () { return doc.Revisions; });
+            var inlineShapeCount = countOf(function () { return doc.InlineShapes; });
+            var floatingShapeCount = countOf(function () { return doc.Shapes; });
+            var tableCount = countOf(function () { return doc.Tables; });
+            var fieldCount = countOf(function () { return doc.Fields; });
+            var footnoteCount = countOf(function () { return doc.Footnotes; });
+            var endnoteCount = countOf(function () { return doc.Endnotes; });
+            var sectionCount = countOf(function () { return doc.Sections; });
+            var totalShapes = inlineShapeCount + Math.max(0, floatingShapeCount);
+            var heavy = charEnd > AUTO_LIVE_DIFF_CHAR_LIMIT || totalShapes > AUTO_LIVE_DIFF_IMAGE_LIMIT;
+            var diskSig = saved && path ? diskSignatureOf(path) : "0:0";
+            var signature = (saved ? "S:" : "U:") + String(head || "") + ":" + charEnd + ":" +
+                paraCount + ":" + commentCount + ":" + revCount + ":" + inlineShapeCount + ":" +
+                floatingShapeCount + ":" + tableCount + ":" + fieldCount + ":" + footnoteCount + ":" +
+                endnoteCount + ":" + sectionCount + ":" + diskSig;
+            return { available: true, saved: saved, heavyForAutoXml: heavy, signature: signature };
+        } catch (e) {
+            return { available: false, saved: true, heavyForAutoXml: false, signature: "" };
+        }
+    };
+
     function findRevision(doc, item) {
         var revisions = doc.Revisions;
         var count = Number(revisions.Count) || 0;
@@ -2043,6 +2101,7 @@
             jumpFeedback = "";
             activeCardIdx = -1;
             clearBtn.hidden = !input.value;
+            list.classList.toggle("searching", !!query);
             visibleBlocks = allBlocks.filter(function (b) { return diffBlockMatches(b, query, kind); });
 
             if (!visibleBlocks.length) {
@@ -2061,11 +2120,11 @@
                     var jumpHtml = clickable ? '<span class="diff-jump-pill" aria-hidden="true">' + WG.escape(WG.T("summary.jumpAction")) + "</span>" : "";
                     var attrs = clickable ? (' data-idx="' + idx + '" role="button" tabindex="0"') : "";
                     html += '<div class="diff-card kind-' + kindClass + (clickable ? " clickable" : "") + '"' + attrs + ">" +
-                        badgeHtml + '<span class="diff-card-body">' + renderDiffSpansHtml(b.spans, b.kind, query) + "</span>" + jumpHtml + "</div>";
+                        '<div class="diff-card-content">' + badgeHtml + '<span class="diff-card-body">' + renderDiffSpansHtml(b.spans, b.kind, query) + "</span></div>" + jumpHtml + "</div>";
                 });
                 if (omitted > 0 && !query && kind === "all") {
-                    html += '<div class="diff-card kind-note"><span class="diff-card-body">' +
-                        WG.escape(WG.T("summary.omitted", omitted)) + "</span></div>";
+                    html += '<div class="diff-card kind-note"><div class="diff-card-content"><span class="diff-card-body">' +
+                        WG.escape(WG.T("summary.omitted", omitted)) + "</span></div></div>";
                 }
                 list.innerHTML = html;
             }
@@ -2130,6 +2189,21 @@
                     return true;
                 }
                 return false;
+            },
+            update: function (next, preserveScroll) {
+                next = next || {};
+                allBlocks = Array.isArray(next.blocks) && next.blocks.length
+                    ? next.blocks
+                    : [{ kind: "note", spans: [{ op: "eq", text: String(next.text || "") }] }];
+                omitted = Number(next.omittedBlocks) || 0;
+                if (typeof next.text === "string") rawPlainText = next.text;
+                if (typeof next.heading === "string") headingText = next.heading;
+                if (typeof next.onJump === "function" || next.onJump === null) onJump = next.onJump;
+                var prevTop = preserveScroll !== false ? list.scrollTop : 0;
+                render();
+                if (preserveScroll !== false && prevTop > 0) {
+                    list.scrollTop = Math.min(prevTop, Math.max(0, list.scrollHeight - list.clientHeight));
+                }
             },
             getCopyText: function () {
                 var query = (input.value || "").trim(), kind = select.value || "all";

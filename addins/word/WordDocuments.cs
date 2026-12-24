@@ -225,6 +225,76 @@ namespace WordGit
         internal const int MaxPaneRevisions = 80;
         internal const int MaxPaneComments = 80;
         private const int MaxPaneCollectionScan = 400;
+        private const int AutoLiveDiffCharLimit = 60000;
+        private const int AutoLiveDiffImageLimit = 15;
+
+        private static int SafeCollectionCount(Func<object> getter)
+        {
+            object collection = null;
+            try
+            {
+                collection = getter();
+                return collection == null ? 0 : (int)((dynamic)collection).Count;
+            }
+            catch (COMException) { return -1; }
+            catch (InvalidComObjectException) { return -1; }
+            finally { Release(collection); }
+        }
+
+        internal static LiveDiffProbe ProbeLiveDiff(object value, string path)
+        {
+            if (value == null) return new LiveDiffProbe();
+            dynamic document = value;
+            object content = null, paragraphs = null, comments = null, revisions = null, shapes = null, tables = null;
+            try
+            {
+                var saved = (bool)document.Saved;
+                content = (object)document.Content;
+                var charEnd = content == null ? 0 : (int)((dynamic)content).End;
+                paragraphs = (object)document.Paragraphs;
+                var paraCount = paragraphs == null ? 0 : (int)((dynamic)paragraphs).Count;
+                comments = (object)document.Comments;
+                var commentCount = comments == null ? 0 : (int)((dynamic)comments).Count;
+                revisions = (object)document.Revisions;
+                var revCount = revisions == null ? 0 : (int)((dynamic)revisions).Count;
+                shapes = (object)document.InlineShapes;
+                var shapeCount = shapes == null ? 0 : (int)((dynamic)shapes).Count;
+                tables = (object)document.Tables;
+                var tableCount = tables == null ? 0 : (int)((dynamic)tables).Count;
+                var floatingCount = SafeCollectionCount(() => (object)document.Shapes);
+                var fieldCount = SafeCollectionCount(() => (object)document.Fields);
+                var footnoteCount = SafeCollectionCount(() => (object)document.Footnotes);
+                var endnoteCount = SafeCollectionCount(() => (object)document.Endnotes);
+                var sectionCount = SafeCollectionCount(() => (object)document.Sections);
+                var totalShapes = shapeCount + Math.Max(0, floatingCount);
+                var heavy = charEnd > AutoLiveDiffCharLimit || totalShapes > AutoLiveDiffImageLimit;
+                long diskTicks = 0, diskLen = 0;
+                if (saved && !String.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    var info = new FileInfo(path);
+                    diskTicks = info.LastWriteTimeUtc.Ticks;
+                    diskLen = info.Length;
+                }
+                var sig = (saved ? "S:" : "U:") + charEnd + ":" + paraCount + ":" + commentCount + ":" +
+                    revCount + ":" + shapeCount + ":" + floatingCount + ":" + tableCount + ":" +
+                    fieldCount + ":" + footnoteCount + ":" + endnoteCount + ":" + sectionCount + ":" +
+                    diskTicks + ":" + diskLen;
+                return new LiveDiffProbe
+                {
+                    Available = true,
+                    Saved = saved,
+                    HeavyForAutoXml = heavy,
+                    Signature = sig
+                };
+            }
+            catch (COMException) { return new LiveDiffProbe(); }
+            catch (InvalidComObjectException) { return new LiveDiffProbe(); }
+            finally
+            {
+                Release(tables); Release(shapes); Release(revisions);
+                Release(comments); Release(paragraphs); Release(content);
+            }
+        }
         private const int FastPageNumberItemLimit = 24;
         private const int FastPageNumberCharLimit = 40000;
         private const int FastPageNumberImageLimit = 12;

@@ -341,6 +341,7 @@ namespace WordGit
             strip.BackColor = theme.Canvas;
             strip.ForeColor = theme.Ink;
             PaneTheme.ApplyMenuTheme(tabOptions, theme);
+            PaneTheme.ApplyToolTipTheme(tips, () => theme);
             strip.Invalidate();
             Invalidate(true);
         }
@@ -908,10 +909,14 @@ namespace WordGit
                     foreach (var badge in item.Badges()) tags.Add(badge.Text);
                     var header = (item.IsModified ? "* " : "") + name +
                         (tags.Count > 0 ? " [" + String.Join(" · ", tags) + "]" : "");
+                    string hint;
+                    var shortLoc = tabHints.TryGetValue(item.Path, out hint) && !String.IsNullOrEmpty(hint)
+                        ? hint
+                        : WorkspaceTab.ShortLocation(item.FullPath);
                     var tipHint = item.IsDetached ? UiText.WorkspaceDetachedTip + "\n" + UiText.WorkspaceTabTipHint : UiText.WorkspaceTabTipHint;
-                    tooltip = String.IsNullOrEmpty(item.FullPath)
+                    tooltip = String.IsNullOrEmpty(shortLoc)
                         ? header + "\n" + tipHint
-                        : header + "\n" + item.FullPath + "\n" + tipHint;
+                        : header + "\n" + shortLoc + "\n" + tipHint;
                 }
             }
             if (tips.GetToolTip(strip) != tooltip) tips.SetToolTip(strip, tooltip);
@@ -1066,6 +1071,7 @@ namespace WordGit
         {
             if (closedTabs.Count == 0) return;
             var recentRoot = new ToolStripMenuItem(UiText.Format(UiText.WorkspaceRecentButton, closedTabs.Count)) { Name = "recentSubmenu" };
+            recentRoot.DropDown.ShowItemToolTips = false;
             foreach (var closed in closedTabs)
             {
                 var target = closed;
@@ -1074,7 +1080,7 @@ namespace WordGit
                 var label = tabHints.TryGetValue(target.Path, out hint) && !String.IsNullOrEmpty(hint)
                     ? name + "  (" + hint + ")"
                     : name;
-                var sub = recentRoot.DropDownItems.Add(label, null, (s, e) =>
+                recentRoot.DropDownItems.Add(label, null, (s, e) =>
                 {
                     if (host == null || host.OpenFile == null) return;
                     if (IsHandleCreated)
@@ -1082,7 +1088,6 @@ namespace WordGit
                     else
                         host.OpenFile(target.Path, root);
                 });
-                sub.ToolTipText = target.FullPath ?? target.Path;
             }
             if (host != null && host.ClearHistory != null)
             {
@@ -1264,6 +1269,7 @@ namespace WordGit
                 tabOptions.Items.Add(UiText.WorkspaceRestoreClosePrompt, null, (s, e) => WorkspaceClosePreferences.Action = WorkspaceCloseAction.Ask);
             }
             PaneTheme.ApplyMenuTheme(tabOptions, theme);
+            PaneTheme.ApplyToolTipTheme(tips, () => theme);
             contextTab = null;
             args.Cancel = tabOptions.Items.Count == 0;
         }

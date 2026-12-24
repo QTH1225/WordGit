@@ -176,8 +176,29 @@ fn configure_directory(args: &[String]) -> Result<(), String> {
 fn serve(args: &[String]) -> Result<(), String> {
     let port: u16 = option(args, "--port").map(|p| p.parse().map_err(|_| t!("cli.badPort"))).transpose()?.unwrap_or(service::DEFAULT_PORT);
     let base = AppPaths::from_environment();
+    let service_file = base.root.join("service.json");
     if let Some(running_version) = service::running_service_version(port) {
-        if service::version_older(&running_version, env!("CARGO_PKG_VERSION")) {
+        let stale_version = service::version_older(&running_version, env!("CARGO_PKG_VERSION"));
+        if !stale_version {
+            if service::service_matches_file(&service_file, port) {
+                println!("{}", t!("cli.alreadyRunning", port));
+                return Ok(());
+            }
+            // Give a sibling process holding `service.lock` a brief window to finish writing `service.json`.
+            if wordgit_core::fsutil::try_lock(&base.root.join("service.lock")).ok().flatten().is_none() {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    if service::service_matches_file(&service_file, port) {
+                        println!("{}", t!("cli.alreadyRunning", port));
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        // Replace an older service, or an orphaned same-version service whose token no longer matches `service.json`.
+        // Never kill a strictly newer version.
+        if stale_version || service::version_equal_or_older(&running_version, env!("CARGO_PKG_VERSION")) {
             #[cfg(windows)]
             install::stop_windows_service(&base, port);
             #[cfg(target_os = "linux")]
@@ -186,8 +207,11 @@ fn serve(args: &[String]) -> Result<(), String> {
             let _ = install::macos::stop_service(&base);
         }
         if service::service_running(port) {
-            println!("{}", t!("cli.alreadyRunning", port));
-            return Ok(());
+            if service::service_matches_file(&service_file, port) {
+                println!("{}", t!("cli.alreadyRunning", port));
+                return Ok(());
+            }
+            return Err(t!("cli.serviceRunning"));
         }
     }
     let _service = service_lock(&base)?;

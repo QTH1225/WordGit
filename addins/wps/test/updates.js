@@ -269,6 +269,37 @@ async function run() {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/flows.js"), "utf8"), dockCtx);
 
     assert.deepEqual(
+        JSON.parse(JSON.stringify(dockCtx.WordGit.normalizePaneLayout(null))),
+        {
+            workspaceDock: "left",
+            historyDock: "right",
+            tabsPosition: "top",
+            hideSingleTopTab: false,
+            workspaceOrder: "files-first",
+            workspaceSplit: 66,
+            historyOrder: "commits-first",
+            historySplit: 42
+        },
+        "normalizePaneLayout defaults to top tabs and commits-first history order"
+    );
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(dockCtx.WordGit.normalizePaneLayout({
+            tabsPosition: "sidebar",
+            historyOrder: "review-first"
+        }))),
+        {
+            workspaceDock: "left",
+            historyDock: "right",
+            tabsPosition: "sidebar",
+            hideSingleTopTab: false,
+            workspaceOrder: "files-first",
+            workspaceSplit: 66,
+            historyOrder: "review-first",
+            historySplit: 42
+        },
+        "normalizePaneLayout preserves explicit sidebar and review-first overrides"
+    );
+    assert.deepEqual(
         JSON.parse(JSON.stringify(dockCtx.WordGit.normalizePaneLayout({
             workspaceDock: "right",
             historyDock: "left",
@@ -332,9 +363,11 @@ async function run() {
 
     // Settings option label & wheel guard: no OfficeTab suffix, and wheel over <select>/<input type=number> scrolls container
     wg.setLanguage("en");
-    assert.equal(wg.T("settings.tabsTop"), "Top horizontal bar");
+    assert.equal(wg.T("settings.tabsTop"), "Top horizontal bar (default)");
+    assert.equal(wg.T("settings.tabsSidebar"), "Inside Project Panel");
     wg.setLanguage("zh-CN");
-    assert.equal(wg.T("settings.tabsTop"), "窗口顶部横排");
+    assert.equal(wg.T("settings.tabsTop"), "窗口顶部横排（默认）");
+    assert.equal(wg.T("settings.tabsSidebar"), "项目管理侧栏内");
     const scroller = {
         tagName: "DIV",
         style: {overflowY: "auto"},

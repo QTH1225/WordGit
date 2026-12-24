@@ -49,7 +49,7 @@ fn default_history_dock() -> String {
 }
 
 fn default_tabs_position() -> String {
-    "sidebar".into()
+    "top".into()
 }
 
 fn default_workspace_order() -> String {
@@ -61,7 +61,7 @@ fn default_workspace_split() -> u32 {
 }
 
 fn default_history_order() -> String {
-    "review-first".into()
+    "commits-first".into()
 }
 
 fn default_history_split() -> u32 {
@@ -664,11 +664,11 @@ mod tests {
         assert_eq!(reset["panes"]["recentClosedLimit"], DEFAULT_RECENT_CLOSED_LIMIT);
         assert_eq!(reset["panes"]["workspaceDock"], "left");
         assert_eq!(reset["panes"]["historyDock"], "right");
-        assert_eq!(reset["panes"]["tabsPosition"], "sidebar");
+        assert_eq!(reset["panes"]["tabsPosition"], "top");
         assert_eq!(reset["panes"]["hideSingleTopTab"], false);
         assert_eq!(reset["panes"]["workspaceOrder"], "files-first");
         assert_eq!(reset["panes"]["workspaceSplit"], DEFAULT_WORKSPACE_SPLIT);
-        assert_eq!(reset["panes"]["historyOrder"], "review-first");
+        assert_eq!(reset["panes"]["historyOrder"], "commits-first");
         assert_eq!(reset["panes"]["historySplit"], DEFAULT_HISTORY_SPLIT);
         let _ = std::fs::remove_dir_all(root);
     }

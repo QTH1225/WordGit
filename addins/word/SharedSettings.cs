@@ -19,8 +19,8 @@ namespace WordGit
         internal string AiBaseUrl = "", AiModel = "", AiStyle = "detailed", AiLanguage = "auto", AiExtraPrompt = "";
         internal bool HasApiKey, BetaUpdates, AutoCheckUpdates = true, ReminderEnabled = true;
         internal bool AutoOpenWorkspace, AutoOpenHistory, HideSingleTopTab;
-        internal string WorkspaceDock = "left", HistoryDock = "right", TabsPosition = "sidebar";
-        internal string WorkspaceOrder = "files-first", HistoryOrder = "review-first";
+        internal string WorkspaceDock = "left", HistoryDock = "right", TabsPosition = "top";
+        internal string WorkspaceOrder = "files-first", HistoryOrder = "commits-first";
         internal int WorkspaceSplit = DefaultWorkspaceSplit, HistorySplit = DefaultHistorySplit;
         internal int MinPaneSplit = MinSplit, MaxPaneSplit = MaxSplit;
         internal int RecentClosedLimit = 10, MinRecentClosedLimit = 0, MaxRecentClosedLimit = 50;
@@ -37,7 +37,7 @@ namespace WordGit
 
         internal static string NormalizeTabsPosition(string value)
         {
-            return String.Equals(value, "top", StringComparison.OrdinalIgnoreCase) ? "top" : "sidebar";
+            return String.Equals(value, "sidebar", StringComparison.OrdinalIgnoreCase) ? "sidebar" : "top";
         }
 
         internal static string NormalizeWorkspaceOrder(string value)
@@ -47,7 +47,7 @@ namespace WordGit
 
         internal static string NormalizeHistoryOrder(string value)
         {
-            return String.Equals(value, "commits-first", StringComparison.OrdinalIgnoreCase) ? "commits-first" : "review-first";
+            return String.Equals(value, "review-first", StringComparison.OrdinalIgnoreCase) ? "review-first" : "commits-first";
         }
 
         internal static int ClampPaneSplit(int value, int fallback)
@@ -398,7 +398,7 @@ namespace WordGit
                 var panes = Json.Object(ReadSettingsJson(System.IO.Path.Combine(ServiceClient.Root, "settings.json")), "panes");
                 return AppSettings.NormalizeTabsPosition(Json.String(panes, "tabsPosition"));
             }
-            catch (Exception) { return "sidebar"; }
+            catch (Exception) { return "top"; }
         }
 
         internal static bool ReadHideSingleTopTab()
@@ -427,7 +427,7 @@ namespace WordGit
             }
             order = "files-first";
             split = AppSettings.DefaultWorkspaceSplit;
-            hideTabs = false;
+            hideTabs = true;
             try
             {
                 var panes = Json.Object(ReadSettingsJson(System.IO.Path.Combine(ServiceClient.Root, "settings.json")), "panes");
@@ -450,7 +450,7 @@ namespace WordGit
                 split = AppSettings.ClampPaneSplit(snapshot.HistorySplit, AppSettings.DefaultHistorySplit);
                 return;
             }
-            order = "review-first";
+            order = "commits-first";
             split = AppSettings.DefaultHistorySplit;
             try
             {
