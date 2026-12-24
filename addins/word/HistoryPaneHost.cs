@@ -75,7 +75,7 @@ namespace WordGit
             finally { WordDocuments.Release(paneDocument); }
             context.Panes.Show(window, panePath, async () =>
             {
-                var data = await LoadPaneAsync(DocumentForWindow(handle));
+                var data = await LoadPaneAsync(DocumentForWindow(handle), Word);
                 if (!String.Equals(WordDocuments.LocalPath(DocumentForWindow(handle)), data.DocumentPath, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException(UiText.PaneDocumentChangedGraph);
                 data.NavigateReviewItem = item => context.Guard(() => Word.GoToReviewItem(DocumentForWindow(handle), item));
@@ -191,7 +191,7 @@ namespace WordGit
             throw new InvalidOperationException(UiText.PaneWindowClosed);
         }
 
-        private static async Task<HistoryPaneData> LoadPaneAsync(object document)
+        private static async Task<HistoryPaneData> LoadPaneAsync(object document, WordDocuments word)
         {
             // Capture Word COM values on its UI thread; discovery, the service round trip and
             // the history read all run in the worker so nothing blocks Word before the pane paints.
@@ -223,23 +223,23 @@ namespace WordGit
             if (!AppPaths.IsSessionFile(path))
             {
                 result.ProbeLiveDiff = () => WordDocuments.ProbeLiveDiff(document, path);
-                result.LoadWorkingDiffAsync = allowHeavyUnsaved => LoadWorkingDiffForPaneAsync(document, path, allowHeavyUnsaved);
+                result.LoadWorkingDiffAsync = allowHeavyUnsaved => LoadWorkingDiffForPaneAsync(word, document, path, allowHeavyUnsaved);
             }
             return result;
         }
 
-        private static Task<DiffSummary> LoadWorkingDiffForPaneAsync(object document, string path, bool allowHeavyUnsaved)
+        private static async Task<DiffSummary> LoadWorkingDiffForPaneAsync(WordDocuments word, object document, string path, bool allowHeavyUnsaved)
         {
             bool saved;
             try
             {
                 if (!String.Equals(WordDocuments.LocalPath(document), path, StringComparison.OrdinalIgnoreCase))
-                    return Task.FromResult<DiffSummary>(null);
+                    return null;
                 saved = (bool)((dynamic)document).Saved;
             }
-            catch (COMException) { return Task.FromResult<DiffSummary>(null); }
-            catch (InvalidComObjectException) { return Task.FromResult<DiffSummary>(null); }
-            catch (InvalidOperationException) { return Task.FromResult<DiffSummary>(null); }
+            catch (COMException) { return null; }
+            catch (InvalidComObjectException) { return null; }
+            catch (InvalidOperationException) { return null; }
 
             string snapshot = null;
             if (!saved)
@@ -248,11 +248,11 @@ namespace WordGit
                 {
                     var probe = WordDocuments.ProbeLiveDiff(document, path);
                     if (!probe.Available || probe.HeavyForAutoXml)
-                        return Task.FromResult<DiffSummary>(null);
+                        return null;
                 }
                 snapshot = AddInContext.TryCaptureUnsavedSnapshot(document);
             }
-            return Task.Run(() =>
+            var summary = await Task.Run(() =>
             {
                 try
                 {
@@ -264,6 +264,18 @@ namespace WordGit
                         AddInContext.DiscardReviewOutput(snapshot);
                 }
             });
+            if (summary != null && summary.Blocks != null && summary.Blocks.Length > 0)
+            {
+                try
+                {
+                    if (String.Equals(WordDocuments.LocalPath(document), path, StringComparison.OrdinalIgnoreCase))
+                        DiffNavigation.EnrichBlockPages(word, document, summary.Blocks);
+                }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+                catch (InvalidOperationException) { }
+            }
+            return summary;
         }
     }
 }

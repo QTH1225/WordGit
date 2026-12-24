@@ -89,6 +89,7 @@ namespace WordGit
                 VerifyPaneDocking();
                 VerifyFlexiblePanesAndTopTabs(args[0]);
                 VerifyEmbeddedLiveDiff();
+                VerifyJumpableObjectCards(args[0]);
                 VerifyDarkScrollbars(args[0]);
                 VerifySeamlessWindowSwitch();
                 VerifyMergeDraftPane(args[0], one, three);
@@ -2150,6 +2151,236 @@ namespace WordGit
                 if (lines.Count != 4)
                     throw new InvalidOperationException("Clearing search filter did not restore compact 4-line cap (lines=" + lines.Count + ")");
             }
+        }
+
+        private static void VerifyJumpableObjectCards(string output)
+        {
+            // 1. DiffNavigation.CanJump accepts table/image/chart blocks including kind == "note" with TargetType.
+            if (DiffNavigation.CanJump(null) ||
+                DiffNavigation.CanJump(new DiffBlock { Kind = "note" }) ||
+                !DiffNavigation.CanJump(new DiffBlock { Kind = "note", TargetType = "table", TargetIndex = 1 }) ||
+                !DiffNavigation.CanJump(new DiffBlock { Kind = "note", TargetType = "image", TargetIndex = 1 }) ||
+                !DiffNavigation.CanJump(new DiffBlock { Kind = "note", TargetType = "chart", TargetIndex = 1 }) ||
+                !DiffNavigation.CanJump(new DiffBlock { Kind = "added", TargetType = "image", TargetIndex = 2 }) ||
+                !DiffNavigation.CanJump(new DiffBlock { Kind = "modified" }))
+                throw new InvalidOperationException("DiffNavigation.CanJump did not handle note/object blocks properly");
+
+            // 2. DiffNavigation.PickObjectByStart sorts mixed inline + floating objects by Start (IsInline wins ties).
+            var logo1 = new DiffNavigation.ObjectAnchorItem { Start = 100, Target = "logo-p1", IsInline = true };
+            var floatTie = new DiffNavigation.ObjectAnchorItem { Start = 120, Target = "float-tie", IsInline = false };
+            var inlineTie = new DiffNavigation.ObjectAnchorItem { Start = 120, Target = "inline-tie", IsInline = true };
+            var logo2 = new DiffNavigation.ObjectAnchorItem { Start = 350, Target = "logo-p2", IsInline = false };
+            var mixed = new List<DiffNavigation.ObjectAnchorItem> { logo2, floatTie, logo1, inlineTie };
+            if (!ReferenceEquals(DiffNavigation.PickObjectByStart(mixed, 1), logo1) ||
+                !ReferenceEquals(DiffNavigation.PickObjectByStart(mixed, 2), inlineTie) ||
+                !ReferenceEquals(DiffNavigation.PickObjectByStart(mixed, 3), floatTie) ||
+                !ReferenceEquals(DiffNavigation.PickObjectByStart(mixed, 4), logo2) ||
+                DiffNavigation.PickObjectByStart(mixed, 0) != null ||
+                DiffNavigation.PickObjectByStart(mixed, -1) != null ||
+                DiffNavigation.PickObjectByStart(mixed, 5) != null ||
+                DiffNavigation.PickObjectByStart(null, 1) != null ||
+                DiffNavigation.PickObjectByStart(new List<DiffNavigation.ObjectAnchorItem>(), 1) != null)
+                throw new InvalidOperationException("DiffNavigation.PickObjectByStart sort/tie-break/range check failed");
+
+            // Repeated logos at distinct positions map deterministically to 1-based indices 1 and 2.
+            var logos = new List<DiffNavigation.ObjectAnchorItem>
+            {
+                new DiffNavigation.ObjectAnchorItem { Start = 400, Target = "logo-dup-2", IsInline = false },
+                new DiffNavigation.ObjectAnchorItem { Start = 50, Target = "logo-dup-1", IsInline = true }
+            };
+            if (!String.Equals(DiffNavigation.PickObjectByStart(logos, 1).Target as string, "logo-dup-1", StringComparison.Ordinal) ||
+                !String.Equals(DiffNavigation.PickObjectByStart(logos, 2).Target as string, "logo-dup-2", StringComparison.Ordinal))
+                throw new InvalidOperationException("DiffNavigation.PickObjectByStart did not preserve repeated logo ordering");
+
+            // 3. DiffNavigation.EnrichBlockPages fast-exits cleanly on null/empty/no-target blocks (never touches doc).
+            var nonComDoc = new object();
+            DiffNavigation.EnrichBlockPages(null, null, null);
+            DiffNavigation.EnrichBlockPages(null, nonComDoc, null);
+            DiffNavigation.EnrichBlockPages(null, nonComDoc, new DiffBlock[0]);
+            DiffNavigation.EnrichBlockPages(null, nonComDoc, new[]
+            {
+                new DiffBlock { Kind = "modified", Section = "1 绪论" },
+                new DiffBlock { Kind = "note", TargetType = "image", TargetIndex = 0 }
+            });
+
+            // 4. DiffSummary.From parses targetType/targetIndex/page and drops non-positive indices/pages.
+            var parsed = DiffSummary.From(KernelJson(
+                "{ 'hasHead': true, 'blocks': [ " +
+                "{ 'kind': 'added', 'targetType': 'image', 'targetIndex': 1, 'page': 2, 'spans': [ { 'op': 'ins', 'text': '图片 1 · logo.png' } ] }, " +
+                "{ 'kind': 'note', 'targetType': 'table', 'targetIndex': 0, 'page': 0, 'spans': [ { 'op': 'eq', 'text': '忽略零值' } ] } ] }"));
+            if (parsed.Blocks.Length != 2 || parsed.Blocks[0].TargetType != "image" || parsed.Blocks[0].TargetIndex != 1 || parsed.Blocks[0].Page != 2 ||
+                parsed.Blocks[1].TargetIndex.HasValue || parsed.Blocks[1].Page.HasValue)
+                throw new InvalidOperationException("DiffSummary.From did not parse targetType/targetIndex/page properly");
+
+            // 5. DiffBlocksView renders page labels in BOTH compact sidebar and full DiffSummaryDialog modes,
+            //    preserves repeated logo cards, stays overlap-free & truncation-safe, and matches "第 2 页" in ApplyFilter.
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var ensureLayout = typeof(DiffBlocksView).GetMethod("EnsureLayout", flags);
+            var cardsField = typeof(DiffBlocksView).GetField("cards", flags);
+            if (ensureLayout == null || cardsField == null)
+                throw new InvalidOperationException("DiffBlocksView missing EnsureLayout or cards field");
+
+            var pageOneLabel = UiText.Format(UiText.SummaryPageLabel, 1);
+            var pageTwoLabel = UiText.Format(UiText.SummaryPageLabel, 2);
+            var longChartText = "图表 1 · 温度曲线" + String.Concat(Enumerable.Repeat("😀𝐀数据", 28));
+            var summary = new DiffSummary
+            {
+                HasHead = true,
+                Title = "WordGit · 变更摘要",
+                Heading = "论文.docx · 当前稿",
+                Subtitle = "新增 2 张图片、1 个表格，更新 1 个图表",
+                Glance = "表格/图片/图表共 4 处",
+                Blocks = new[]
+                {
+                    new DiffBlock
+                    {
+                        Kind = "note",
+                        TargetType = "table",
+                        TargetIndex = 1,
+                        Page = 1,
+                        Spans = new[] { new DiffSpan { Op = "eq", Text = "表格 1（3×4） · 实验参数" } }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "added",
+                        TargetType = "image",
+                        TargetIndex = 1,
+                        Page = 1,
+                        Spans = new[] { new DiffSpan { Op = "ins", Text = "图片 1 · logo.png" } }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "added",
+                        TargetType = "image",
+                        TargetIndex = 2,
+                        Page = 2,
+                        Spans = new[] { new DiffSpan { Op = "ins", Text = "图片 2 · logo.png" } }
+                    },
+                    new DiffBlock
+                    {
+                        Kind = "modified",
+                        TargetType = "chart",
+                        TargetIndex = 1,
+                        Page = 2,
+                        Spans = new[] { new DiffSpan { Op = "ins", Text = longChartText } }
+                    }
+                }
+            };
+            var expectedPages = new[] { pageOneLabel, pageOneLabel, pageTwoLabel, pageTwoLabel };
+
+            Action<DiffBlocksView, bool, bool> assertView = (view, compact, allowOmitPageTag) =>
+            {
+                ensureLayout.Invoke(view, null);
+                var cardList = (System.Collections.IList)cardsField.GetValue(view);
+                if (cardList.Count != 4)
+                    throw new InvalidOperationException("DiffBlocksView dropped a repeated logo or object card: count=" + cardList.Count);
+                var outerPadX = compact ? 4 : 10;
+                var cardWidth = Math.Max(120, view.ClientSize.Width - outerPadX * 2);
+                var textRight = outerPadX + cardWidth - (compact ? 7 : 10);
+                for (var i = 0; i < cardList.Count; i++)
+                {
+                    var card = cardList[i];
+                    var displayIndex = (int)card.GetType().GetField("DisplayIndex", flags).GetValue(card);
+                    if (displayIndex != i + 1)
+                        throw new InvalidOperationException("Expected 1-based DisplayIndex " + (i + 1) + " including note+TargetType, got " + displayIndex);
+                    var pageText = (string)card.GetType().GetField("PageText", flags).GetValue(card);
+                    var pageBounds = (Rectangle)card.GetType().GetField("PageBounds", flags).GetValue(card);
+                    var badgeBounds = (Rectangle)card.GetType().GetField("BadgeBounds", flags).GetValue(card);
+                    if (pageText != expectedPages[i])
+                        throw new InvalidOperationException("Card " + i + " page label mismatch: expected '" + expectedPages[i] + "', got '" + pageText + "'");
+                    if (!allowOmitPageTag && pageBounds.IsEmpty)
+                        throw new InvalidOperationException("Card " + i + " omitted page label unexpectedly (compact=" + compact + ", width=" + view.ClientSize.Width + ")");
+                    if (!pageBounds.IsEmpty && (pageBounds.Left < badgeBounds.Right || pageBounds.Right > textRight))
+                        throw new InvalidOperationException("Card " + i + " page bounds overlapped badge or exceeded textRight: badge=" + badgeBounds + " page=" + pageBounds + " textRight=" + textRight);
+                    var lines = (System.Collections.IList)card.GetType().GetField("Lines", flags).GetValue(card);
+                    if (compact && lines.Count > 4)
+                        throw new InvalidOperationException("Compact card " + i + " exceeded 4-line cap: lines=" + lines.Count);
+                    foreach (var line in lines)
+                    {
+                        var runs = (System.Collections.IList)line.GetType().GetField("Runs", flags).GetValue(line);
+                        foreach (var run in runs)
+                        {
+                            var text = (string)run.GetType().GetField("Text", flags).GetValue(run);
+                            if (HasLoneSurrogate(text))
+                                throw new InvalidOperationException("Card " + i + " rendered a lone UTF-16 surrogate");
+                        }
+                    }
+                }
+            };
+
+            var savedTheme = PaneTheme.Override;
+            try
+            {
+                foreach (var theme in new[] { PaneTheme.Light, PaneTheme.Dark })
+                {
+                    PaneTheme.Override = theme;
+                    var tag = theme == PaneTheme.Dark ? "dark" : "light";
+
+                    // Compact sidebar view (standard 280px & narrow 150px)
+                    using (var host = new Form { ClientSize = new Size(280, 420), Opacity = 0, ShowInTaskbar = false })
+                    using (var compactView = new DiffBlocksView(summary.Blocks, 0, true, true) { Dock = DockStyle.Fill })
+                    {
+                        host.Controls.Add(compactView);
+                        host.Show();
+                        compactView.CreateControl();
+                        Application.DoEvents();
+                        assertView(compactView, true, false);
+                        Render(host, Path.Combine(output, "diff-object-cards-compact-" + tag + ".png"));
+
+                        compactView.ApplyFilter(pageTwoLabel, "all");
+                        ensureLayout.Invoke(compactView, null);
+                        var filtered = (System.Collections.IList)cardsField.GetValue(compactView);
+                        if (filtered.Count != 2)
+                            throw new InvalidOperationException("Compact ApplyFilter('" + pageTwoLabel + "') expected 2 cards, got " + filtered.Count);
+                        for (var i = 0; i < filtered.Count; i++)
+                        {
+                            var hit = (bool)filtered[i].GetType().GetField("PageSearchHit", flags).GetValue(filtered[i]);
+                            if (!hit)
+                                throw new InvalidOperationException("Compact filtered card did not set PageSearchHit=true");
+                        }
+                        compactView.ApplyFilter("", "all");
+                        assertView(compactView, true, false);
+                    }
+
+                    using (var narrowHost = new Form { ClientSize = new Size(150, 420), Opacity = 0, ShowInTaskbar = false })
+                    using (var narrowView = new DiffBlocksView(summary.Blocks, 0, true, true) { Dock = DockStyle.Fill })
+                    {
+                        narrowHost.Controls.Add(narrowView);
+                        narrowHost.Show();
+                        narrowView.CreateControl();
+                        Application.DoEvents();
+                        assertView(narrowView, true, true);
+                    }
+
+                    // Full DiffSummaryDialog view + jump callback on note+TargetType table card
+                    DiffBlock jumped = null;
+                    var jumpedDisplayIdx = -1;
+                    using (var dlg = new DiffSummaryDialog(summary, (block, idx) =>
+                    {
+                        jumped = block;
+                        jumpedDisplayIdx = idx;
+                        return DiffJumpResult.Success(UiText.Format(UiText.SummaryJumpedPage, block.Page ?? 1, idx));
+                    }))
+                    {
+                        dlg.Show();
+                        Application.DoEvents();
+                        VerifyNoOverlap(dlg);
+                        var fullView = Descendants(dlg).OfType<DiffBlocksView>().Single();
+                        assertView(fullView, false, false);
+                        Render(dlg, Path.Combine(output, "diff-summary-objects-" + tag + ".png"));
+                        if (!fullView.ActivateBlockAtIndex(0) || jumped == null || jumped.TargetType != "table" || jumpedDisplayIdx != 1)
+                            throw new InvalidOperationException("DiffSummaryDialog did not jump to note+TargetType table card with DisplayIndex=1");
+                        fullView.ApplyFilter(pageTwoLabel, "all");
+                        ensureLayout.Invoke(fullView, null);
+                        var fullFiltered = (System.Collections.IList)cardsField.GetValue(fullView);
+                        if (fullFiltered.Count != 2)
+                            throw new InvalidOperationException("Full DiffSummaryDialog ApplyFilter('" + pageTwoLabel + "') expected 2 cards, got " + fullFiltered.Count);
+                    }
+                }
+            }
+            finally { PaneTheme.Override = savedTheme; }
+
+            Console.WriteLine("PASS: jumpable table/image/chart cards, repeated logos, PickObjectByStart, EnrichBlockPages fast-exit, and page tag layout/search.");
         }
 
         private static Bitmap CaptureWindow(Control control)
