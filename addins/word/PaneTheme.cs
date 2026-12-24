@@ -360,6 +360,82 @@ namespace WordGit
             menu.Renderer = theme.IsDark ? (ToolStripRenderer)new DarkMenuRenderer(theme) : new ToolStripProfessionalRenderer();
         }
 
+        private sealed class ToolTipThemeState
+        {
+            internal Func<PaneTheme> GetTheme;
+            internal bool Hooked;
+        }
+
+        private static readonly ConditionalWeakTable<ToolTip, ToolTipThemeState> ToolTipStates =
+            new ConditionalWeakTable<ToolTip, ToolTipThemeState>();
+
+        internal static void ApplyToolTipTheme(ToolTip tip, Func<PaneTheme> getTheme)
+        {
+            if (tip == null || getTheme == null) return;
+            var state = ToolTipStates.GetOrCreateValue(tip);
+            state.GetTheme = getTheme;
+            var current = getTheme() ?? PaneTheme.Current();
+            tip.OwnerDraw = true;
+            tip.UseFading = false;
+            tip.UseAnimation = false;
+            tip.BackColor = current.IsDark ? current.CardBg : Color.White;
+            tip.ForeColor = current.Ink;
+            if (state.Hooked) return;
+            state.Hooked = true;
+            const TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak;
+            tip.Popup += (sender, args) =>
+            {
+                var control = args.AssociatedControl;
+                if (control == null || control.IsDisposed) return;
+                var text = tip.GetToolTip(control);
+                if (String.IsNullOrEmpty(text)) return;
+                var scale = 1f;
+                Graphics g = null;
+                try
+                {
+                    if (control.IsHandleCreated)
+                    {
+                        g = control.CreateGraphics();
+                        if (g.DpiX > 0) scale = g.DpiX / 96f;
+                    }
+                    var maxW = Math.Max(180, (int)Math.Round(420 * scale));
+                    var padX = Math.Max(6, (int)Math.Round(9 * scale));
+                    var padY = Math.Max(4, (int)Math.Round(6 * scale));
+                    using (var font = SystemFonts.MessageBoxFont)
+                    {
+                        var measured = g != null
+                            ? TextRenderer.MeasureText(g, text, font, new Size(maxW, 4096), flags)
+                            : TextRenderer.MeasureText(text, font, new Size(maxW, 4096), flags);
+                        args.ToolTipSize = new Size(
+                            Math.Max(24, measured.Width + padX * 2 + 2),
+                            Math.Max(20, measured.Height + padY * 2 + 2));
+                    }
+                }
+                finally
+                {
+                    if (g != null) g.Dispose();
+                }
+            };
+            tip.Draw += (sender, args) =>
+            {
+                var theme = state.GetTheme == null ? PaneTheme.Current() : (state.GetTheme() ?? PaneTheme.Current());
+                var bg = theme.IsDark ? theme.CardBg : Color.White;
+                var border = theme.IsDark ? theme.Border : Color.FromArgb(196, 202, 212);
+                var bounds = args.Bounds;
+                using (var fill = new SolidBrush(bg))
+                    args.Graphics.FillRectangle(fill, bounds);
+                using (var pen = new Pen(border))
+                    args.Graphics.DrawRectangle(pen, bounds.X, bounds.Y, Math.Max(0, bounds.Width - 1), Math.Max(0, bounds.Height - 1));
+                var scale = args.Graphics.DpiX > 0 ? args.Graphics.DpiX / 96f : 1f;
+                var padX = Math.Max(6, (int)Math.Round(9 * scale));
+                var padY = Math.Max(4, (int)Math.Round(6 * scale));
+                var textRect = new Rectangle(bounds.X + padX + 1, bounds.Y + padY + 1,
+                    Math.Max(0, bounds.Width - padX * 2 - 2), Math.Max(0, bounds.Height - padY * 2 - 2));
+                using (var font = SystemFonts.MessageBoxFont)
+                    TextRenderer.DrawText(args.Graphics, args.ToolTipText ?? "", font, textRect, theme.Ink, flags);
+            };
+        }
+
         private const uint SwpNoSize = 0x0001;
         private const uint SwpNoMove = 0x0002;
         private const uint SwpNoZOrder = 0x0004;

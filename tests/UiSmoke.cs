@@ -88,6 +88,7 @@ namespace WordGit
                 VerifyPaneReuse(graph);
                 VerifyPaneDocking();
                 VerifyFlexiblePanesAndTopTabs(args[0]);
+                VerifyEmbeddedLiveDiff();
                 VerifyDarkScrollbars(args[0]);
                 VerifySeamlessWindowSwitch();
                 VerifyMergeDraftPane(args[0], one, three);
@@ -402,6 +403,10 @@ namespace WordGit
                 var autoWs = Named<CheckBox>(dialog, "autoOpenWorkspace");
                 var autoHist = Named<CheckBox>(dialog, "autoOpenHistory");
                 var recentCombo = Named<ComboBox>(dialog, "recentClosedLimit");
+                var defaultTabsPos = Named<ComboBox>(dialog, "tabsPosition");
+                var defaultHideSingle = Named<CheckBox>(dialog, "hideSingleTopTab");
+                if (defaultTabsPos.SelectedIndex != 0 || !defaultHideSingle.Enabled)
+                    throw new InvalidOperationException("SettingsDialog default tabsPosition should be top (first item) with hideSingleTopTab enabled");
                 if (!autoWs.Checked || autoHist.Checked || recentCombo.Text != "5")
                     throw new InvalidOperationException("Startup pane checkboxes or recent closed limit did not reflect initial settings");
                 autoWs.Checked = false;
@@ -433,7 +438,9 @@ namespace WordGit
                     Named<TextBox>(dialog, "authorEmail").Text.Length != 0 ||
                     Named<CheckBox>(dialog, "autoOpenWorkspace").Checked ||
                     Named<CheckBox>(dialog, "autoOpenHistory").Checked ||
-                    Named<ComboBox>(dialog, "recentClosedLimit").Text != "10")
+                    Named<ComboBox>(dialog, "recentClosedLimit").Text != "10" ||
+                    Named<ComboBox>(dialog, "tabsPosition").SelectedIndex != 0 ||
+                    !Named<CheckBox>(dialog, "hideSingleTopTab").Enabled)
                     throw new InvalidOperationException("Reset to defaults did not send reset patch or clear form fields");
             }
             VerifyDeleteDocumentHistoryDialogs(output);
@@ -450,6 +457,8 @@ namespace WordGit
                 File.WriteAllText(tempSettings, "{\"panes\":{\"autoOpenWorkspace\":false}}");
                 if (SharedSettings.ReadRecentClosedLimitFromFile(tempSettings) != 10)
                     throw new InvalidOperationException("SharedSettings.ReadRecentClosedLimitFromFile did not default to 10 when absent");
+                if (AppSettings.NormalizeTabsPosition(null) != "top" || AppSettings.NormalizeHistoryOrder(null) != "commits-first")
+                    throw new InvalidOperationException("Pane layout defaults should normalize to top and commits-first");
             }
             finally { if (File.Exists(tempSettings)) File.Delete(tempSettings); }
             var summary = new DiffSummary
@@ -763,7 +772,7 @@ namespace WordGit
                     throw new InvalidOperationException("The pane inherited dark theme text on its light surface");
                 if (Descendants(pane).Any(control => (control.Text ?? "").Contains(AppInfo.Author)))
                     throw new InvalidOperationException("The history pane should not display the author footer");
-                if (Descendants(pane).OfType<SplitContainer>().Single().Panel1Collapsed)
+                if (Descendants(pane).OfType<SplitContainer>().Single().Panel2Collapsed)
                     throw new InvalidOperationException("Review section should auto-expand when items are present");
                 if (new[] { "fetchRemote", "pullRemote", "pushRemote" }.Any(name => Named<Button>(pane, name).Visible))
                     throw new InvalidOperationException("Unlinked remote should collapse sync buttons to one row");
@@ -831,7 +840,8 @@ namespace WordGit
                     {
                         Render(host, Path.Combine(output, "history-pane-hidpi.png"));
                         var hiSplit = Descendants(pane).OfType<SplitContainer>().Single();
-                        if (hiSplit.SplitterDistance < (int)(hiSplit.Height * 0.35))
+                        var reviewHeight = hiSplit.Height - hiSplit.SplitterWidth - hiSplit.SplitterDistance;
+                        if (reviewHeight < (int)(hiSplit.Height * 0.35))
                             throw new InvalidOperationException("Expanded review height did not scale proportionally on tall pane");
                         foreach (var button in Descendants(pane).OfType<Button>().Where(b => b.Visible))
                         {
@@ -858,7 +868,7 @@ namespace WordGit
                 }, (path, action, first, second) => { });
                 host.Show();
                 pane.Reload();
-                if (!Descendants(pane).OfType<SplitContainer>().Single().Panel1Collapsed)
+                if (!Descendants(pane).OfType<SplitContainer>().Single().Panel2Collapsed)
                     throw new InvalidOperationException("Empty review section did not auto-collapse");
                 if (Named<Label>(pane, "paneWorkingState").Text != "尚无提交" || Named<Label>(pane, "remoteStatus").Text != "尚未关联远程仓库" ||
                     Named<Label>(pane, "remoteStatus").ForeColor != PaneTheme.Light.MutedInk || Named<ComboBox>(pane, "branchFilter").Enabled)
@@ -1300,10 +1310,12 @@ namespace WordGit
             try
             {
                 // 1. SettingsDialog General page layout pickers & BuildPatch
+                var defaultSettings = DemoSettings();
+                if (defaultSettings.TabsPosition != "top" || defaultSettings.HistoryOrder != "commits-first")
+                    throw new InvalidOperationException("AppSettings defaults mismatch: expected tabsPosition=top and historyOrder=commits-first");
                 var initial = DemoSettings();
                 initial.WorkspaceDock = "right";
                 initial.HistoryDock = "left";
-                initial.TabsPosition = "top";
                 initial.HideSingleTopTab = true;
                 using (var dlg = new SettingsDialog(initial, SettingsPage.General))
                 {
@@ -1313,11 +1325,11 @@ namespace WordGit
                     var histDock = Named<ComboBox>(dlg, "historyDock");
                     var tabsPos = Named<ComboBox>(dlg, "tabsPosition");
                     var hideSingle = Named<CheckBox>(dlg, "hideSingleTopTab");
-                    if (wsDock.SelectedIndex != 1 || histDock.SelectedIndex != 1 || tabsPos.SelectedIndex != 1 ||
+                    if (wsDock.SelectedIndex != 1 || histDock.SelectedIndex != 1 || tabsPos.SelectedIndex != 0 ||
                         !hideSingle.Checked || !hideSingle.Enabled)
                         throw new InvalidOperationException("SettingsDialog did not select saved dock sides, tabsPosition, and hideSingleTopTab");
-                    if (tabsPos.Items[1].ToString() != "窗口顶部横排")
-                        throw new InvalidOperationException("tabsPosition top label still contains OfficeTab suffix: " + tabsPos.Items[1]);
+                    if (tabsPos.Items[0].ToString() != "窗口顶部横排（默认）" || tabsPos.Items[1].ToString() != "项目管理侧栏内")
+                        throw new InvalidOperationException("tabsPosition default labels mismatch: " + tabsPos.Items[0] + " / " + tabsPos.Items[1]);
 
                     // Mouse wheel over focused/hovered settings dropdowns must scroll the page instead of flipping options.
                     dlg.ClientSize = new Size(dlg.ClientSize.Width, 430);
@@ -1327,13 +1339,13 @@ namespace WordGit
                     Application.DoEvents();
                     SendMessage(tabsPos.Handle, 0x020A, (IntPtr)unchecked((int)((-240) << 16)), IntPtr.Zero);
                     Application.DoEvents();
-                    if (tabsPos.SelectedIndex != 1)
+                    if (tabsPos.SelectedIndex != 0)
                         throw new InvalidOperationException("Mouse wheel down accidentally changed tabsPosition selection");
                     if (generalPage.VerticalScroll.Visible && generalPage.VerticalScroll.Value <= 0)
                         throw new InvalidOperationException("Mouse wheel over dropdown did not forward scroll to settings page");
                     SendMessage(tabsPos.Handle, 0x020A, (IntPtr)(120 << 16), IntPtr.Zero);
                     Application.DoEvents();
-                    if (tabsPos.SelectedIndex != 1)
+                    if (tabsPos.SelectedIndex != 0)
                         throw new InvalidOperationException("Mouse wheel up accidentally changed tabsPosition selection");
                     var patch = dlg.BuildPatch();
                     var panesPatch = Json.Object(patch, "panes");
@@ -1344,15 +1356,72 @@ namespace WordGit
                         throw new InvalidOperationException("SettingsDialog.BuildPatch did not serialize pane dock, tabsPosition & hideSingleTopTab fields");
                 }
 
-                // 2. WorkspacePane section swapping, splitter ratio persistence, and tabsPosition == "top" collapse
+                // 2. WorkspacePane defaults (tabsPosition == "top" recent-closed mode), empty collapse, and sidebar-mode swap/split
                 using (var host = new Form { ClientSize = new Size(340, 620), Opacity = 0, ShowInTaskbar = false })
                 using (var wsPane = new WorkspacePane { Dock = DockStyle.Fill })
                 {
                     host.Controls.Add(wsPane);
                     host.Show();
                     Application.DoEvents();
-                    if (wsPane.SectionOrder != "files-first" || wsPane.FilesSplitPercent != 66 || wsPane.TabsHidden)
+                    var split = Named<SplitContainer>(wsPane, "workspaceSectionSplit");
+                    var newDocBtn = Named<Button>(wsPane, "newDocument");
+                    var openFileBtn = Named<Button>(wsPane, "openFile");
+                    var clearRecentBtn = Named<Button>(wsPane, "clearRecentClosed");
+                    var outsideList = Descendants(wsPane).OfType<ListBox>().Single();
+                    if (wsPane.SectionOrder != "files-first" || wsPane.FilesSplitPercent != 66 || !wsPane.TabsHidden)
                         throw new InvalidOperationException("WorkspacePane initial layout defaults mismatch");
+                    if (!split.Panel2Collapsed || split.Panel1Collapsed)
+                        throw new InvalidOperationException("WorkspacePane did not collapse bottom recent-closed panel when empty in top-tabs mode");
+
+                    var recentTabs = new[]
+                    {
+                        new WorkspaceTab(new WorkspaceOpenDoc { Key = @"C:\稿件\打开中.docx", DisplayName = "打开中.docx", FullPath = @"C:\稿件\打开中.docx", Kind = WorkspaceDocKind.Normal }, false),
+                        WorkspaceTab.Section(UiText.WorkspaceRecent),
+                        new WorkspaceTab(@"C:\稿件\已关闭.docx", false),
+                    };
+                    var clearedRecent = 0;
+                    var emptyCache = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                    var emptyExpanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    wsPane.Configure(@"C:\稿件", emptyExpanded, emptyCache, new WorkspaceHost
+                    {
+                        ReadFolder = p => new WorkspaceListing(),
+                        ReadTabs = () => recentTabs,
+                        ActiveFile = () => @"C:\稿件\打开中.docx",
+                        ClearHistory = () =>
+                        {
+                            clearedRecent++;
+                            recentTabs = new[] { recentTabs[0] };
+                        }
+                    }, null);
+                    Application.DoEvents();
+                    if (split.Panel1Collapsed || split.Panel2Collapsed)
+                        throw new InvalidOperationException("WorkspacePane collapsed bottom recent-closed panel even though recent-closed items exist");
+                    if (newDocBtn.Visible || openFileBtn.Visible || !clearRecentBtn.Visible)
+                        throw new InvalidOperationException("WorkspacePane top-tabs mode did not hide newDoc/add and show clearRecentClosed");
+                    if (outsideList.AccessibleName != UiText.WorkspaceRecent)
+                        throw new InvalidOperationException("WorkspacePane top-tabs mode did not relabel bottom section to recent closed");
+                    if (outsideList.Items.Count != 1 || !((WorkspaceTab)outsideList.Items[0]).History ||
+                        ((WorkspaceTab)outsideList.Items[0]).Path != @"C:\稿件\已关闭.docx")
+                        throw new InvalidOperationException("WorkspacePane top-tabs mode did not filter list to tab.History items");
+
+                    clearRecentBtn.PerformClick();
+                    Application.DoEvents();
+                    if (clearedRecent != 1 || outsideList.Items.Count != 0 || clearRecentBtn.Visible || !split.Panel2Collapsed)
+                        throw new InvalidOperationException("Clearing recent-closed items did not hide clearRecentClosed and collapse bottom panel");
+
+                    File.WriteAllText(settingsFile,
+                        "{\"panes\":{\"tabsPosition\":\"top\",\"workspaceOrder\":\"tabs-first\",\"workspaceSplit\":38}}");
+                    SharedSettings.InvalidateCache();
+                    wsPane.ApplyLayoutFromSettings(true);
+                    if (!wsPane.TabsHidden || !split.Panel1Collapsed || split.Panel2Collapsed)
+                        throw new InvalidOperationException("WorkspacePane did not collapse empty recent-closed panel when tabs-first and tabsPosition is top");
+
+                    File.WriteAllText(settingsFile, "{\"panes\":{\"tabsPosition\":\"sidebar\"}}");
+                    SharedSettings.InvalidateCache();
+                    wsPane.ApplyLayoutFromSettings(true);
+                    Application.DoEvents();
+                    if (wsPane.TabsHidden || !newDocBtn.Visible || !openFileBtn.Visible || clearRecentBtn.Visible)
+                        throw new InvalidOperationException("WorkspacePane sidebar mode did not restore newDoc/add buttons and hide clearRecentClosed");
 
                     wsPane.SwapSections();
                     Application.DoEvents();
@@ -1364,13 +1433,6 @@ namespace WordGit
                     if (wsPane.FilesSplitPercent != 38 || (int)layoutPatches.Last()["workspaceSplit"] != 38)
                         throw new InvalidOperationException("WorkspacePane splitter ratio did not clamp/persist workspaceSplit");
 
-                    File.WriteAllText(settingsFile,
-                        "{\"panes\":{\"tabsPosition\":\"top\",\"workspaceOrder\":\"tabs-first\",\"workspaceSplit\":38}}");
-                    SharedSettings.InvalidateCache();
-                    wsPane.ApplyLayoutFromSettings(true);
-                    var split = Named<SplitContainer>(wsPane, "workspaceSectionSplit");
-                    if (!wsPane.TabsHidden || !split.Panel1Collapsed || split.Panel2Collapsed)
-                        throw new InvalidOperationException("WorkspacePane did not collapse tabs panel when tabsPosition is top");
                     File.Delete(settingsFile);
                     SharedSettings.InvalidateCache();
                     wsPane.ApplyLayoutFromSettings(true);
@@ -1396,14 +1458,20 @@ namespace WordGit
                     host.Show();
                     histPane.Reload();
                     Application.DoEvents();
-                    if (histPane.SectionOrder != "review-first" || !histPane.IsReviewExpanded)
-                        throw new InvalidOperationException("HistoryPane did not start expanded in review-first order");
+                    if (histPane.SectionOrder != "commits-first" || !histPane.IsReviewExpanded)
+                        throw new InvalidOperationException("HistoryPane did not start expanded in commits-first order");
+
+                    histPane.SwapSections();
+                    Application.DoEvents();
+                    if (histPane.SectionOrder != "review-first" ||
+                        (string)layoutPatches.Last()["historyOrder"] != "review-first")
+                        throw new InvalidOperationException("HistoryPane vertical header drag swap did not switch to review-first and persist");
 
                     histPane.SwapSections();
                     Application.DoEvents();
                     if (histPane.SectionOrder != "commits-first" ||
                         (string)layoutPatches.Last()["historyOrder"] != "commits-first")
-                        throw new InvalidOperationException("HistoryPane vertical header drag swap did not switch to commits-first and persist");
+                        throw new InvalidOperationException("HistoryPane vertical header drag swap did not switch back to commits-first and persist");
 
                     histPane.SetReviewSplitPercent(52, true);
                     if (histPane.ReviewSplitPercent != 52 || (int)layoutPatches.Last()["historySplit"] != 52)
@@ -1478,6 +1546,25 @@ namespace WordGit
                         menu.Items.Cast<ToolStripItem>().All(i => i.Name != "reopenLastClosed") ||
                         menu.Items.Cast<ToolStripItem>().All(i => i.Name != "recentSubmenu"))
                         throw new InvalidOperationException("TopTabsPane context menu mismatch (missing expected items or retained redundant close items)");
+                    var recentMenu = (ToolStripMenuItem)menu.Items.Cast<ToolStripItem>().First(i => i.Name == "recentSubmenu");
+                    if (recentMenu.DropDown.ShowItemToolTips || recentMenu.DropDownItems.Cast<ToolStripItem>().Any(i => !String.IsNullOrEmpty(i.ToolTipText)))
+                        throw new InvalidOperationException("TopTabsPane recentSubmenu should not attach native full-path ToolTipText");
+                    if (WorkspaceTab.ShortLocation(@"F:\005OneDrive\OneDrive - cumt.edu.cn\桌面\论文独创性声明-1 - 副本 - 副本.docx") != "桌面" ||
+                        WorkspaceTab.ShortLocation(@"F:\稿件\2026-12\模板.docx") != @"稿件\2026-12" ||
+                        WorkspaceTab.ShortLocation(@"D:\Research\Papers\2026-12\模板.docx") != @"…\Papers\2026-12" ||
+                        WorkspaceTab.ShortLocation(@"F:\桌面\foo.docx") != "桌面" ||
+                        !String.IsNullOrEmpty(WorkspaceTab.ShortLocation("https://example.com/a/b.docx")) ||
+                        !String.IsNullOrEmpty(WorkspaceTab.ShortLocation("doc.docx")))
+                        throw new InvalidOperationException("WorkspaceTab.ShortLocation returned unexpected shortened directory");
+                    if (WorkspaceTab.ParentFolder(@"F:\005OneDrive\OneDrive - cumt.edu.cn\桌面\论文独创性声明-1 - 副本 - 副本.docx") != "桌面" ||
+                        WorkspaceTab.ParentFolder(@"F:\稿件\2026-12\模板.docx") != "2026-12" ||
+                        WorkspaceTab.ParentFolder(@"C:\foo.docx") != @"C:\" ||
+                        !String.IsNullOrEmpty(WorkspaceTab.ParentFolder("https://example.com/a/b.docx")) ||
+                        !String.IsNullOrEmpty(WorkspaceTab.ParentFolder("doc.docx")))
+                        throw new InvalidOperationException("WorkspaceTab.ParentFolder returned unexpected parent directory");
+                    var barTips = (ToolTip)typeof(TopTabsPane).GetField("tips", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(bar);
+                    if (!barTips.OwnerDraw || barTips.UseFading)
+                        throw new InvalidOperationException("TopTabsPane ToolTip should use themed owner draw without fading");
 
                     menu.Items.Cast<ToolStripItem>().First(i => i.Name == "detachTab").PerformClick();
                     menu.Items.Cast<ToolStripItem>().First(i => i.Name == "sideBySideTab").PerformClick();
@@ -1606,6 +1693,462 @@ namespace WordGit
             {
                 SharedSettings.PersistPaneLayoutOverride = null;
                 if (File.Exists(settingsFile)) File.Delete(settingsFile);
+            }
+        }
+
+        private static void VerifyEmbeddedLiveDiff()
+        {
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var timerField = typeof(HistoryPane).GetField("liveDiffTimer", flags);
+            var hintsField = typeof(HistoryPane).GetField("hints", flags);
+            if (timerField == null || hintsField == null)
+                throw new InvalidOperationException("HistoryPane missing liveDiffTimer or hints field");
+
+            // 1. First commit (!HasHead) defaults collapsed with glance (or subtitle fallback) preview and click-to-expand.
+            using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                var loadCalls = 0;
+                var summary = new DiffSummary
+                {
+                    HasHead = false,
+                    Unchanged = false,
+                    Glance = "初稿 12 段",
+                    Subtitle = "建议标题：初稿"
+                };
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\首稿.docx",
+                    HistoryPath = @"C:\test\首稿.docx",
+                    Head = null,
+                    View = PaneView("当前分支  main", filter: "[ { 'value': '', 'label': '全部分支' } ]"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => NoCommitCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>(),
+                    ProbeLiveDiff = () => new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "first-1" },
+                    LoadWorkingDiffAsync = allowHeavy => { loadCalls++; return System.Threading.Tasks.Task.FromResult(summary); }
+                }, (p, a, r1, r2) => { });
+                host.Show();
+                pane.Reload();
+                PumpUntil(() => loadCalls == 1 && pane.IsChangesVisible &&
+                    pane.ChangesTitleText == UiText.Format(UiText.PaneChangesTitleDetail, "初稿 12 段"));
+                if (pane.IsChangesExpanded || pane.IsChangesHeavyHintVisible || pane.IsChangesHintVisible)
+                    throw new InvalidOperationException("First-commit embedded changes section should default collapsed without visible hint banner");
+                var collapsedHints = (ToolTip)hintsField.GetValue(pane);
+                var collapsedTitle = Named<Label>(pane, "changesTitle");
+                if (!collapsedHints.GetToolTip(collapsedTitle).Contains(UiText.PaneChangesManualHint))
+                    throw new InvalidOperationException("Collapsed light-doc changes header tooltip did not note manual refresh hint");
+
+                // Click header to expand preview.
+                var titleLabel = Named<Label>(pane, "changesTitle");
+                typeof(Control).GetMethod("OnClick", flags).Invoke(titleLabel, new object[] { EventArgs.Empty });
+                Application.DoEvents();
+                if (!pane.IsChangesExpanded)
+                    throw new InvalidOperationException("Clicking collapsed first-commit changes header did not expand preview");
+
+                // Subtitle fallback when Glance is empty.
+                summary = new DiffSummary
+                {
+                    HasHead = false,
+                    Unchanged = false,
+                    Glance = "",
+                    Subtitle = "建议标题：仅副标题"
+                };
+                var subtitleRefresh = pane.RefreshWorkingDiffNowAsync(true, true);
+                PumpUntil(() => subtitleRefresh.IsCompleted && loadCalls == 2 &&
+                    pane.ChangesTitleText == UiText.Format(UiText.PaneChangesTitleDetail, "建议标题：仅副标题"));
+            }
+
+            // 2. Clean (Unchanged) defaults collapsed with clean text.
+            using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                var loadCalls = 0;
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\干净稿.docx",
+                    HistoryPath = @"C:\test\干净稿.docx",
+                    Head = new string('a', 40),
+                    View = PaneView("当前分支  main"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => CleanCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>(),
+                    ProbeLiveDiff = () => new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "clean-1" },
+                    LoadWorkingDiffAsync = allowHeavy =>
+                    {
+                        loadCalls++;
+                        return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = true });
+                    }
+                }, (p, a, r1, r2) => { });
+                host.Show();
+                pane.Reload();
+                PumpUntil(() => loadCalls == 1 && pane.IsChangesVisible &&
+                    pane.ChangesTitleText == UiText.Format(UiText.PaneChangesTitleDetail, UiText.PaneChangesClean));
+                if (pane.IsChangesExpanded || pane.IsChangesHeavyHintVisible || pane.IsChangesHintVisible)
+                    throw new InvalidOperationException("Clean embedded changes section should default collapsed without visible hint banner");
+                var cleanHints = (ToolTip)hintsField.GetValue(pane);
+                if (!cleanHints.GetToolTip(Named<Label>(pane, "changesTitle")).Contains(UiText.PaneChangesManualHint))
+                    throw new InvalidOperationException("Collapsed clean changes header tooltip did not note manual refresh hint");
+            }
+
+            // 3. Modified (HasHead && !Unchanged) expands with compact diff cards and invokes NavigateDiffBlock on jump.
+            // 5. Debounced auto-refresh skips duplicate ProbeLiveDiff.Signature.
+            using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                var loadCalls = 0;
+                var returnNull = false;
+                var probe = new LiveDiffProbe { Available = true, Saved = false, HeavyForAutoXml = false, Signature = "sig-1" };
+                DiffBlock jumpedBlock = null;
+                var jumpedIndex = -1;
+                var modifiedSummary = new DiffSummary
+                {
+                    HasHead = true,
+                    Unchanged = false,
+                    Glance = "修改 1 段",
+                    Blocks = new[]
+                    {
+                        new DiffBlock
+                        {
+                            Kind = "modified",
+                            Section = "1 绪论",
+                            Anchor = "anchor-intro-2",
+                            Spans = new[]
+                            {
+                                new DiffSpan { Op = "del", Text = "旧句" },
+                                new DiffSpan { Op = "ins", Text = "新句" }
+                            }
+                        }
+                    }
+                };
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\修改稿.docx",
+                    HistoryPath = @"C:\test\修改稿.docx",
+                    Head = new string('a', 40),
+                    View = PaneView("当前分支  main"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => ChangedCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>(),
+                    ProbeLiveDiff = () => probe,
+                    LoadWorkingDiffAsync = allowHeavy =>
+                    {
+                        loadCalls++;
+                        return System.Threading.Tasks.Task.FromResult(returnNull ? null : modifiedSummary);
+                    },
+                    NavigateDiffBlock = (block, index) =>
+                    {
+                        jumpedBlock = block;
+                        jumpedIndex = index;
+                        return DiffJumpResult.Success("已定位到修改处");
+                    }
+                }, (p, a, r1, r2) => { });
+                host.Show();
+                pane.Reload();
+                PumpUntil(() => loadCalls == 1 && pane.IsChangesExpanded && pane.ChangesView.TotalBlockCount == 1);
+                if (pane.ChangesTitleText != UiText.Format(UiText.PaneChangesTitleDetail, "修改 1 段"))
+                    throw new InvalidOperationException("Modified embedded changes title mismatch: " + pane.ChangesTitleText);
+                if (pane.IsChangesHeavy || pane.IsChangesManualOnly || pane.IsChangesHintVisible || pane.ChangesHintText != "")
+                    throw new InvalidOperationException("Live-polling light doc should hide refresh-only hint banner");
+                if (!pane.ChangesView.ActivateBlockAtIndex(0) || jumpedBlock == null || jumpedBlock.Anchor != "anchor-intro-2" || jumpedIndex != 1)
+                    throw new InvalidOperationException("Clicking compact embedded diff card did not invoke NavigateDiffBlock (jumpedIndex=" + jumpedIndex + ")");
+                var feedback = Named<Label>(pane, "changesFeedback");
+                if (!feedback.Visible || feedback.Text != "已定位到修改处")
+                    throw new InvalidOperationException("Embedded diff jump feedback was not shown");
+
+                var timer = (Timer)timerField.GetValue(pane);
+                if (timer.Interval != 2500)
+                    throw new InvalidOperationException("Live diff debounce timer interval should be 2500ms, got " + timer.Interval);
+
+                // Same signature must not arm debounce timer or reload.
+                pane.PollLiveDiffNow();
+                if (timer.Enabled || loadCalls != 1)
+                    throw new InvalidOperationException("Duplicate ProbeLiveDiff.Signature armed debounce timer or triggered reload");
+                var skipRefresh = pane.RefreshWorkingDiffNowAsync(false, true);
+                PumpUntil(() => skipRefresh.IsCompleted);
+                if (loadCalls != 1)
+                    throw new InvalidOperationException("Non-manual RefreshWorkingDiffNowAsync did not skip duplicate signature");
+
+                // Changed signature arms debounce timer without immediate reload; reverting stops timer.
+                probe = new LiveDiffProbe { Available = true, Saved = false, HeavyForAutoXml = false, Signature = "sig-2" };
+                pane.PollLiveDiffNow();
+                if (!timer.Enabled || loadCalls != 1)
+                    throw new InvalidOperationException("Changed ProbeLiveDiff.Signature did not arm debounce timer");
+                probe = new LiveDiffProbe { Available = true, Saved = false, HeavyForAutoXml = false, Signature = "sig-1" };
+                pane.PollLiveDiffNow();
+                if (timer.Enabled || loadCalls != 1)
+                    throw new InvalidOperationException("Reverting ProbeLiveDiff.Signature did not stop debounce timer");
+
+                // Manual refresh bypasses signature dedup and records new signature.
+                probe = new LiveDiffProbe { Available = true, Saved = false, HeavyForAutoXml = false, Signature = "sig-2" };
+                var manualRefresh = pane.RefreshWorkingDiffNowAsync(true, true);
+                PumpUntil(() => manualRefresh.IsCompleted && loadCalls == 2);
+
+                // Transitioning Saved false -> true triggers immediate refresh without waiting for timer.
+                probe = new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "sig-2" };
+                pane.PollLiveDiffNow();
+                PumpUntil(() => loadCalls == 3 && !timer.Enabled);
+
+                // Manual refresh clears jump feedback immediately even when refresh returns null.
+                if (!pane.ChangesView.ActivateBlockAtIndex(0) || !feedback.Visible)
+                    throw new InvalidOperationException("Expected jump feedback before testing manual refresh clear");
+                returnNull = true;
+                Named<Button>(pane, "changesRefresh").PerformClick();
+                PumpUntil(() => loadCalls == 4);
+                if (feedback.Visible || feedback.Text.Length != 0)
+                    throw new InvalidOperationException("Manual refresh did not clear changesFeedback when refresh returned null");
+            }
+
+            // 4. Heavy doc (HeavyForAutoXml && !Saved and HeavyForAutoXml && Saved) shows heavy hint without auto-polling.
+            using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                var loadCalls = 0;
+                var allowHeavyArgs = new List<bool>();
+                var probe = new LiveDiffProbe { Available = true, Saved = false, HeavyForAutoXml = true, Signature = "heavy-1" };
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\超长图文稿.docx",
+                    HistoryPath = @"C:\test\超长图文稿.docx",
+                    Head = new string('a', 40),
+                    View = PaneView("当前分支  main"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => ChangedCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>(),
+                    ProbeLiveDiff = () => probe,
+                    LoadWorkingDiffAsync = allowHeavy =>
+                    {
+                        loadCalls++;
+                        allowHeavyArgs.Add(allowHeavy);
+                        return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = false, Glance = "手动刷新 1 段" });
+                    }
+                }, (p, a, r1, r2) => { });
+                host.Show();
+                pane.Reload();
+                Application.DoEvents();
+                var heavyTimer = (Timer)timerField.GetValue(pane);
+                var heavyHints = (ToolTip)hintsField.GetValue(pane);
+                if (loadCalls != 0 || !pane.IsChangesHeavy || !pane.IsChangesHeavyHintVisible || !pane.IsChangesHintVisible ||
+                    pane.IsChangesManualOnly || pane.ChangesHintText != UiText.PaneChangesHeavyHint || heavyTimer.Enabled ||
+                    Named<Label>(pane, "changesHeavyHint").Text != UiText.PaneChangesHeavyHint ||
+                    !heavyHints.GetToolTip(Named<Label>(pane, "changesTitle")).Contains(UiText.PaneChangesHeavyHint))
+                    throw new InvalidOperationException("Heavy unsaved document did not show heavy hint, tooltip, and skip auto snapshot");
+                pane.PollLiveDiffNow();
+                Application.DoEvents();
+                if (loadCalls != 0 || heavyTimer.Enabled)
+                    throw new InvalidOperationException("Polling a heavy unsaved document scheduled or ran an automatic snapshot");
+
+                // Manual refresh button explicitly passes allowHeavyUnsaved = true.
+                Named<Button>(pane, "changesRefresh").PerformClick();
+                PumpUntil(() => loadCalls == 1 && allowHeavyArgs.Count == 1 && allowHeavyArgs[0]);
+
+                // Heavy saved doc keeps heavy hint visible and does not arm liveDiffTimer on edits.
+                probe = new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = true, Signature = "heavy-saved-1" };
+                pane.PollLiveDiffNow();
+                PumpUntil(() => loadCalls == 2);
+                probe = new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = true, Signature = "heavy-saved-2" };
+                pane.PollLiveDiffNow();
+                Application.DoEvents();
+                if (!pane.IsChangesHeavy || !pane.IsChangesHeavyHintVisible || !pane.IsChangesHintVisible ||
+                    pane.ChangesHintText != UiText.PaneChangesHeavyHint || heavyTimer.Enabled || loadCalls != 2)
+                    throw new InvalidOperationException("Heavy saved document hid heavy hint or armed auto-polling timer");
+            }
+
+            // 5. Unavailable probe (Available == false and ProbeLiveDiff == null) shows manual-only hint without auto-polling.
+            foreach (var nullProbeDelegate in new[] { false, true })
+            {
+                using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+                using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+                {
+                    var loadCalls = 0;
+                    host.Controls.Add(pane);
+                    Func<LiveDiffProbe> probeFunc = nullProbeDelegate
+                        ? (Func<LiveDiffProbe>)null
+                        : () => new LiveDiffProbe { Available = false, Saved = true, HeavyForAutoXml = false, Signature = "na-1" };
+                    pane.Bind(() => new HistoryPaneData
+                    {
+                        DocumentPath = @"C:\test\手动刷新稿.docx",
+                        HistoryPath = @"C:\test\手动刷新稿.docx",
+                        Head = new string('a', 40),
+                        View = PaneView("当前分支  main"),
+                        Load = b => CommitHistory.Empty,
+                        WorkingState = () => ChangedCopy,
+                        LoadReviewItems = () => new List<DocumentReviewItem>(),
+                        ProbeLiveDiff = probeFunc,
+                        LoadWorkingDiffAsync = allowHeavy =>
+                        {
+                            loadCalls++;
+                            return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = false, Glance = "手动 1 段" });
+                        }
+                    }, (p, a, r1, r2) => { });
+                    host.Show();
+                    pane.Reload();
+                    PumpUntil(() => loadCalls == 1 && pane.IsChangesExpanded);
+                    var manualTimer = (Timer)timerField.GetValue(pane);
+                    var manualHints = (ToolTip)hintsField.GetValue(pane);
+                    if (!pane.IsChangesManualOnly || pane.IsChangesHeavy || pane.IsChangesHeavyHintVisible ||
+                        !pane.IsChangesHintVisible || pane.ChangesHintText != UiText.PaneChangesManualHint ||
+                        manualTimer.Enabled || !manualHints.GetToolTip(Named<Label>(pane, "changesTitle")).Contains(UiText.PaneChangesManualHint))
+                        throw new InvalidOperationException("Unavailable probe (null=" + nullProbeDelegate + ") did not show manual-only hint and disable polling");
+                }
+            }
+
+            VerifyCompactDiffTruncation();
+            Console.WriteLine("PASS: embedded live diff (first-commit collapsed, clean collapsed, modified jump, refresh-only hints, signature dedup, compact truncation).");
+        }
+
+        private static bool HasLoneSurrogate(string text)
+        {
+            if (String.IsNullOrEmpty(text)) return false;
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (Char.IsHighSurrogate(text[i]))
+                {
+                    if (i + 1 >= text.Length || !Char.IsLowSurrogate(text[i + 1])) return true;
+                    i++;
+                }
+                else if (Char.IsLowSurrogate(text[i]))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void VerifyCompactDiffTruncation()
+        {
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var ensureLayout = typeof(DiffBlocksView).GetMethod("EnsureLayout", flags);
+            var cardsField = typeof(DiffBlocksView).GetField("cards", flags);
+            if (ensureLayout == null || cardsField == null)
+                throw new InvalidOperationException("DiffBlocksView missing EnsureLayout or cards field");
+
+            var emojiRepeat = String.Concat(Enumerable.Repeat("😀𝐀测试", 40));
+            var narrowRepeat = String.Concat(Enumerable.Repeat("ii11", 70));
+            var testBlocks = new[]
+            {
+                new DiffBlock
+                {
+                    Kind = "modified",
+                    Anchor = "surrogate-1",
+                    Spans = new[]
+                    {
+                        new DiffSpan { Op = "eq", Text = emojiRepeat },
+                        new DiffSpan { Op = "del", Text = "😀𝐀" },
+                        new DiffSpan { Op = "ins", Text = "😀𝐀尾端关键词" }
+                    }
+                },
+                new DiffBlock
+                {
+                    Kind = "modified",
+                    Anchor = "narrow-1",
+                    Spans = new[]
+                    {
+                        new DiffSpan { Op = "eq", Text = narrowRepeat },
+                        new DiffSpan { Op = "ins", Text = "ii" },
+                        new DiffSpan { Op = "del", Text = "1" }
+                    }
+                },
+                new DiffBlock
+                {
+                    Kind = "modified",
+                    Anchor = "narrow-tail-short",
+                    Spans = new[]
+                    {
+                        new DiffSpan { Op = "eq", Text = narrowRepeat },
+                        new DiffSpan { Op = "del", Text = "x" }
+                    }
+                }
+            };
+
+            foreach (var block in testBlocks)
+            {
+                foreach (var width in new[] { 180, 200, 220, 240, 260 })
+                {
+                    using (var host = new Form { ClientSize = new Size(width, 260), Opacity = 0, ShowInTaskbar = false })
+                    using (var view = new DiffBlocksView(new[] { block }, 0, true, true) { Dock = DockStyle.Fill })
+                    {
+                        host.Controls.Add(view);
+                        host.Show();
+                        view.CreateControl();
+                        Application.DoEvents();
+                        ensureLayout.Invoke(view, null);
+
+                        var cardList = (System.Collections.IList)cardsField.GetValue(view);
+                        if (cardList.Count != 1)
+                            throw new InvalidOperationException("Compact DiffBlocksView did not lay out 1 card");
+                        var card = cardList[0];
+                        var lines = (System.Collections.IList)card.GetType().GetField("Lines", flags).GetValue(card);
+                        if (lines.Count != 4)
+                            throw new InvalidOperationException("Compact block " + block.Anchor + " at width " + width + " expected 4 lines, got " + lines.Count);
+
+                        var outerPadX = 4;
+                        var cardWidth = Math.Max(120, view.ClientSize.Width - outerPadX * 2);
+                        var textLeft = outerPadX + 9;
+                        var textRight = outerPadX + cardWidth - 7;
+
+                        for (var li = 0; li < lines.Count; li++)
+                        {
+                            var line = lines[li];
+                            var runs = (System.Collections.IList)line.GetType().GetField("Runs", flags).GetValue(line);
+                            for (var ri = 0; ri < runs.Count; ri++)
+                            {
+                                var run = runs[ri];
+                                var text = (string)run.GetType().GetField("Text", flags).GetValue(run);
+                                var op = (string)run.GetType().GetField("Op", flags).GetValue(run);
+                                var x = (int)run.GetType().GetField("X", flags).GetValue(run);
+                                var w = (int)run.GetType().GetField("Width", flags).GetValue(run);
+                                if (HasLoneSurrogate(text))
+                                    throw new InvalidOperationException("Lone UTF-16 surrogate in compact block " + block.Anchor + " width=" + width + " line=" + li);
+                                if (li == 3 && ri == runs.Count - 1)
+                                {
+                                    if (op != "eq" || text != "…")
+                                        throw new InvalidOperationException("Compact truncation tail run should be eq ellipsis, got op=" + op + " text=" + text);
+                                    var isLoneAtLeft = runs.Count == 1 && x == textLeft;
+                                    if (!isLoneAtLeft && x + w > textRight)
+                                        throw new InvalidOperationException("Compact ellipsis overflowed textRight in " + block.Anchor + " width=" + width + ": " + (x + w) + " > " + textRight);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Search query lifts compact 4-line truncation cleanly; clearing restores 4-line cap.
+            using (var host = new Form { ClientSize = new Size(220, 260), Opacity = 0, ShowInTaskbar = false })
+            using (var view = new DiffBlocksView(new[] { testBlocks[0] }, 0, true, true) { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(view);
+                host.Show();
+                view.CreateControl();
+                Application.DoEvents();
+                view.ApplyFilter("尾端关键词", "all");
+                ensureLayout.Invoke(view, null);
+                var cardList = (System.Collections.IList)cardsField.GetValue(view);
+                var card = cardList[0];
+                var lines = (System.Collections.IList)card.GetType().GetField("Lines", flags).GetValue(card);
+                if (lines.Count <= 4)
+                    throw new InvalidOperationException("Search query did not lift compact 4-line truncation (lines=" + lines.Count + ")");
+                var joined = new System.Text.StringBuilder();
+                foreach (var line in lines)
+                {
+                    var runs = (System.Collections.IList)line.GetType().GetField("Runs", flags).GetValue(line);
+                    foreach (var run in runs)
+                        joined.Append((string)run.GetType().GetField("Text", flags).GetValue(run));
+                }
+                if (!joined.ToString().Contains("尾端关键词"))
+                    throw new InvalidOperationException("Search-expanded compact block did not render matched tail keyword");
+
+                view.ApplyFilter("", "all");
+                ensureLayout.Invoke(view, null);
+                cardList = (System.Collections.IList)cardsField.GetValue(view);
+                lines = (System.Collections.IList)cardList[0].GetType().GetField("Lines", flags).GetValue(cardList[0]);
+                if (lines.Count != 4)
+                    throw new InvalidOperationException("Clearing search filter did not restore compact 4-line cap (lines=" + lines.Count + ")");
             }
         }
 
@@ -2586,6 +3129,12 @@ namespace WordGit
         {
             VerifyWorkspaceTabTracker();
             VerifySmartWorkspaceFolderFollow();
+            var settingsFile = Path.Combine(ServiceClient.Root, "settings.json");
+            Directory.CreateDirectory(ServiceClient.Root);
+            File.WriteAllText(settingsFile, "{\"panes\":{\"tabsPosition\":\"sidebar\"}}");
+            SharedSettings.InvalidateCache();
+            try
+            {
             using (var host = new Form { ClientSize = new Size(340, 620), ShowInTaskbar = false })
             using (var pane = new WorkspacePane { Dock = DockStyle.Fill })
             {
@@ -2869,6 +3418,12 @@ namespace WordGit
                 PumpUntil(() => tree.Nodes[0].Nodes.Count == 5 && !projectButton.Visible);
                 Render(host, Path.Combine(output, "workspace-pane-plain.png"));
                 Console.WriteLine("PASS: workspace pane renders tree parent node, wide path bar, conditional project bar, git badges, truncation note, and history divider.");
+            }
+            }
+            finally
+            {
+                if (File.Exists(settingsFile)) File.Delete(settingsFile);
+                SharedSettings.InvalidateCache();
             }
         }
 

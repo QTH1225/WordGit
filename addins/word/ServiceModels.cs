@@ -810,6 +810,14 @@ namespace WordGit
         }
     }
 
+    internal sealed class LiveDiffProbe
+    {
+        internal bool Available;
+        internal bool Saved;
+        internal bool HeavyForAutoXml;
+        internal string Signature;
+    }
+
     internal sealed class DiffSummary
     {
         public bool HasHead, Unchanged, FormatOnly;

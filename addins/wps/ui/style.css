@@ -49,7 +49,19 @@ input[readonly], textarea[readonly] { background: var(--soft); color: var(--mute
 .diff-search-clear { border: none !important; background: transparent !important; padding: 0 5px !important; height: 22px !important; color: var(--muted); font-size: 15px; line-height: 1; }
 .diff-kind-select { width: 108px; flex-shrink: 0; }
 .diff-blocks-scroll { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); padding: 8px 10px; }
-.diff-blocks-scroll.compact { max-height: 190px; }
+.diff-blocks-scroll.compact { max-height: 190px; padding: 6px 4px; border-radius: 4px; }
+.diff-blocks-scroll.compact .diff-section-title { font-size: 12px; margin: 6px 2px 4px; }
+.diff-blocks-scroll.compact .diff-card { padding: 5px 7px 5px 10px; margin-bottom: 5px; font-size: 12px; line-height: 1.48; }
+.diff-blocks-scroll.compact .diff-card.kind-note { padding: 5px 8px; }
+.diff-blocks-scroll.compact .diff-card-content { min-width: 0; overflow-wrap: anywhere; }
+.diff-blocks-scroll.compact .diff-badge { font-size: 11px; padding: 1px 5px; margin-right: 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: text-bottom; }
+.diff-blocks-scroll.compact:not(.searching) .diff-card-content {
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.diff-blocks-scroll.compact .diff-jump-pill { top: 4px; right: 4px; padding: 0 5px; font-size: 10.5px; }
 .diff-section-title { font-weight: 600; color: var(--accent); font-size: 12.5px; margin: 8px 2px 5px; }
 .diff-section-title:first-child { margin-top: 0; }
 .diff-card { position: relative; padding: 7px 10px 7px 13px; margin-bottom: 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg);
@@ -192,7 +204,7 @@ body.pane {
     color: #7c8da3;
 }
 .pane button:focus-visible, .pane select:focus-visible, .pane-splitter:focus-visible,
-.pane-review-bar:focus-visible, .pane .commit:focus-visible, .pane .review-item:focus-visible {
+.pane-changes-bar:focus-visible, .pane-review-bar:focus-visible, .pane .commit:focus-visible, .pane .review-item:focus-visible {
     outline: 2px solid var(--pane-highlight);
     outline-offset: -2px;
 }
@@ -243,6 +255,86 @@ body.pane {
     line-height: 1.4;
 }
 .pane-notice[hidden] { display: none; }
+
+.pane-changes-section {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 0 0 auto;
+}
+.pane-changes-section[hidden] { display: none; }
+.pane-changes-section.expanded {
+    height: var(--changes-height, 210px);
+    min-height: 112px;
+}
+.pane-changes-section.expanded.has-hint {
+    min-height: 148px;
+}
+.pane-changes-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    min-height: 29px;
+    background: var(--pane-strip);
+    border-top: 1px solid var(--pane-border);
+    border-bottom: 1px solid var(--pane-border);
+    cursor: pointer;
+    user-select: none;
+    flex-shrink: 0;
+    color: var(--pane-muted);
+}
+.pane-changes-bar.emphasized { color: var(--pane-ink); }
+.pane-changes-bar #changesTitle { flex: 1; min-width: 0; font-weight: 500; }
+.pane button.pane-changes-refresh {
+    width: 24px;
+    min-width: 24px;
+    height: 22px;
+    padding: 0;
+    line-height: 1;
+    font-size: 13px;
+    flex-shrink: 0;
+    border-radius: 3px;
+}
+.pane-changes-hint {
+    margin: 5px 10px 0;
+    flex-shrink: 0;
+}
+.pane-changes-hint[hidden] { display: none; }
+.pane-changes-body {
+    flex: 1;
+    min-height: 74px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 10px 5px;
+    overflow: hidden;
+}
+.pane-changes-body[hidden] { display: none; }
+.pane-changes-viewer {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.pane-changes-viewer[hidden] { display: none; }
+.pane-changes-viewer .diff-toolbar { gap: 5px; margin-bottom: 5px; flex-shrink: 0; }
+.pane-changes-viewer .diff-search-box { height: 24px; padding-right: 2px; border-color: var(--pane-btn-border); background: var(--input-bg); }
+.pane-changes-viewer .diff-search-box input { height: 22px; padding: 0 4px 0 6px; font-size: 12px; }
+.pane-changes-viewer .diff-kind-select { width: 92px; height: 24px; font-size: 12px; padding-inline: 5px 3px; }
+.pane-changes-viewer .diff-blocks-scroll.compact {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    border-color: var(--pane-border);
+    background: var(--bg);
+}
+.pane-changes-viewer .diff-empty { padding: 14px 10px; font-size: 12px; }
+.pane-changes-splitter { flex: 0 0 5px; }
+.pane-changes-splitter[hidden] { display: none; }
+.pane-changes-section:not(.expanded) + .pane-changes-splitter + .pane-content:not(.commits-first) .pane-review-bar {
+    border-top: none;
+}
 
 .pane-review-bar {
     display: flex;
@@ -521,6 +613,8 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
     }
     :root:not([data-theme="light"]) .pane-remote { background: #2d2d2d; }
     :root:not([data-theme="light"]) .pane-notice { background: #382e1a; border-color: #765c2a; color: #f2c672; }
+    :root:not([data-theme="light"]) .pane-changes-viewer .diff-blocks-scroll.compact { background: #1e1e1e; border-color: var(--pane-border); }
+    :root:not([data-theme="light"]) .pane-changes-viewer .diff-search-box { background: #1e1e1e; border-color: var(--pane-btn-border); }
     :root:not([data-theme="light"]) .pane-search-box { background: #1e1e1e; border-color: #525252; }
     :root:not([data-theme="light"]) .pane .items,
     :root:not([data-theme="light"]) .pane .graph { background: #1e1e1e; }
@@ -636,6 +730,8 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
 }
 :root[data-theme="dark"] .pane-remote { background: #2d2d2d; }
 :root[data-theme="dark"] .pane-notice { background: #382e1a; border-color: #765c2a; color: #f2c672; }
+:root[data-theme="dark"] .pane-changes-viewer .diff-blocks-scroll.compact { background: #1e1e1e; border-color: var(--pane-border); }
+:root[data-theme="dark"] .pane-changes-viewer .diff-search-box { background: #1e1e1e; border-color: var(--pane-btn-border); }
 :root[data-theme="dark"] .pane-search-box { background: #1e1e1e; border-color: #525252; }
 :root[data-theme="dark"] .pane .items,
 :root[data-theme="dark"] .pane .graph { background: #1e1e1e; }

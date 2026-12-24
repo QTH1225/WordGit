@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 namespace WordGit
@@ -78,6 +79,8 @@ namespace WordGit
                 if (!String.Equals(WordDocuments.LocalPath(DocumentForWindow(handle)), data.DocumentPath, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException(UiText.PaneDocumentChangedGraph);
                 data.NavigateReviewItem = item => context.Guard(() => Word.GoToReviewItem(DocumentForWindow(handle), item));
+                data.NavigateDiffBlock = (block, index) =>
+                    DiffNavigation.JumpToDiffBlock(Word, context.App, data.DocumentPath, block, index);
                 data.ResolveReviewItem = (item, accept) =>
                 {
                     var resolved = false;
@@ -217,7 +220,50 @@ namespace WordGit
             result.DocumentCommentCount = () => WordDocuments.DocumentCommentCount(document);
             result.DocumentRevisionCount = () => WordDocuments.DocumentRevisionCount(document);
             result.CanResolveRevisions = !readOnly;
+            if (!AppPaths.IsSessionFile(path))
+            {
+                result.ProbeLiveDiff = () => WordDocuments.ProbeLiveDiff(document, path);
+                result.LoadWorkingDiffAsync = allowHeavyUnsaved => LoadWorkingDiffForPaneAsync(document, path, allowHeavyUnsaved);
+            }
             return result;
+        }
+
+        private static Task<DiffSummary> LoadWorkingDiffForPaneAsync(object document, string path, bool allowHeavyUnsaved)
+        {
+            bool saved;
+            try
+            {
+                if (!String.Equals(WordDocuments.LocalPath(document), path, StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult<DiffSummary>(null);
+                saved = (bool)((dynamic)document).Saved;
+            }
+            catch (COMException) { return Task.FromResult<DiffSummary>(null); }
+            catch (InvalidComObjectException) { return Task.FromResult<DiffSummary>(null); }
+            catch (InvalidOperationException) { return Task.FromResult<DiffSummary>(null); }
+
+            string snapshot = null;
+            if (!saved)
+            {
+                if (!allowHeavyUnsaved)
+                {
+                    var probe = WordDocuments.ProbeLiveDiff(document, path);
+                    if (!probe.Available || probe.HeavyForAutoXml)
+                        return Task.FromResult<DiffSummary>(null);
+                }
+                snapshot = AddInContext.TryCaptureUnsavedSnapshot(document);
+            }
+            return Task.Run(() =>
+            {
+                try
+                {
+                    return ServiceClient.Connect().DiffSummary(path, null, snapshot);
+                }
+                finally
+                {
+                    if (!String.IsNullOrEmpty(snapshot))
+                        AddInContext.DiscardReviewOutput(snapshot);
+                }
+            });
         }
     }
 }

@@ -268,6 +268,139 @@ async function run() {
         assert.equal(activated, 1);
     }
 
+    // 10. Live diff probe detects heavy unsaved docs and signature changes, and compact diff viewer
+    //     toggles .compact / .searching and preserves scroll/filter across update().
+    {
+        const ctx = loadContext(["strings.js", "core.js"]);
+        ctx.wg.setLanguage("zh-CN");
+        assert.equal(ctx.wg.probeLiveDiff(null, "h1").available, false);
+        assert.equal(ctx.wg.probeLiveDiff({ get Saved() { throw new Error("com fail"); } }, "h1").available, false);
+        const lightDoc = {
+            Saved: true, Content: { End: 1200 }, Paragraphs: { Count: 8 },
+            Comments: { Count: 1 }, Revisions: { Count: 0 },
+            InlineShapes: { Count: 2 }, Shapes: { Count: 1 }, Tables: { Count: 1 },
+            Fields: { Count: 3 }, Footnotes: { Count: 0 }, Endnotes: { Count: 0 }, Sections: { Count: 2 }
+        };
+        const p1 = ctx.wg.probeLiveDiff(lightDoc, "abc123");
+        assert.equal(p1.available, true);
+        assert.equal(p1.saved, true);
+        assert.equal(p1.heavyForAutoXml, false);
+        lightDoc.Saved = false;
+        lightDoc.Paragraphs.Count = 9;
+        const p2 = ctx.wg.probeLiveDiff(lightDoc, "abc123");
+        assert.equal(p2.saved, false);
+        assert.notEqual(p2.signature, p1.signature);
+        assert.notEqual(ctx.wg.probeLiveDiff(lightDoc, "def456").signature, p2.signature);
+        for (const [prop, val] of [["Shapes", 2], ["Fields", 4], ["Footnotes", 1], ["Endnotes", 1], ["Sections", 3]]) {
+            const mutated = Object.assign({}, lightDoc, { [prop]: { Count: val } });
+            assert.notEqual(ctx.wg.probeLiveDiff(mutated, "abc123").signature, p2.signature, prop + " change must update signature");
+        }
+        const heavyChars = Object.assign({}, lightDoc, { Content: { End: 60001 } });
+        assert.equal(ctx.wg.probeLiveDiff(heavyChars, "abc123").heavyForAutoXml, true);
+        const heavyImages = Object.assign({}, lightDoc, { InlineShapes: { Count: 15 }, Shapes: { Count: 1 } });
+        assert.equal(ctx.wg.probeLiveDiff(heavyImages, "abc123").heavyForAutoXml, true, "inline + floating shapes > 15 triggers heavy");
+        // Inline and floating shape counts remain distinct in the signature even when their sum is unchanged.
+        const swapA = Object.assign({}, lightDoc, { InlineShapes: { Count: 2 }, Shapes: { Count: 1 } });
+        const swapB = Object.assign({}, lightDoc, { InlineShapes: { Count: 1 }, Shapes: { Count: 2 } });
+        assert.notEqual(
+            ctx.wg.probeLiveDiff(swapA, "abc123").signature,
+            ctx.wg.probeLiveDiff(swapB, "abc123").signature,
+            "inline vs floating shape counts must be distinct in signature"
+        );
+        // Saved-file mtime/size updates signature when statSync is available and fails gracefully otherwise.
+        let diskMeta = { mtimeMs: 1700000000123, size: 4096 };
+        ctx.win.wps.FileSystem.Exists = p => p === "D:\\doc.docx";
+        ctx.win.wps.FileSystem.statSync = p => (p === "D:\\doc.docx" ? diskMeta : null);
+        const savedDoc = Object.assign({}, lightDoc, { Saved: true });
+        const d1 = ctx.wg.probeLiveDiff(savedDoc, "abc123", "D:\\doc.docx");
+        diskMeta = { mtimeMs: 1700000000999, size: 4096 };
+        const d2 = ctx.wg.probeLiveDiff(savedDoc, "abc123", "D:\\doc.docx");
+        diskMeta = { mtimeMs: 1700000000999, size: 8192 };
+        const d3 = ctx.wg.probeLiveDiff(savedDoc, "abc123", "D:\\doc.docx");
+        assert.notEqual(d2.signature, d1.signature, "saved-file mtime change must update signature");
+        assert.notEqual(d3.signature, d2.signature, "saved-file size change must update signature");
+        const unsavedDoc = Object.assign({}, lightDoc, { Saved: false });
+        assert.ok(ctx.wg.probeLiveDiff(unsavedDoc, "abc123", "D:\\doc.docx").signature.endsWith(":0:0"),
+            "unsaved doc must not stat disk file");
+        ctx.win.wps.FileSystem.statSync = () => { throw new Error("unsupported"); };
+        assert.ok(ctx.wg.probeLiveDiff(savedDoc, "abc123", "D:\\doc.docx").signature.endsWith(":0:0"),
+            "throwing statSync must fall back cleanly to 0:0");
+        delete ctx.win.wps.FileSystem.statSync;
+        ctx.win.wps.FileSystem.Exists = () => false;
+
+        // Verify refresh-only i18n keys exist in both zh-CN and en.
+        ctx.wg.setLanguage("zh-CN");
+        assert.ok(ctx.wg.T("pane.changesManualHint").length > 0);
+        assert.match(ctx.wg.T("pane.changesRefreshTip"), /页眉页脚/);
+        ctx.wg.setLanguage("en");
+        assert.ok(ctx.wg.T("pane.changesManualHint").length > 0);
+        assert.match(ctx.wg.T("pane.changesRefreshTip"), /headers, footers/i);
+        ctx.wg.setLanguage("zh-CN");
+
+        const makeEl = () => {
+            const classes = new Set();
+            return {
+                value: "", innerHTML: "", hidden: false, scrollTop: 0, scrollHeight: 400, clientHeight: 150,
+                classList: {
+                    add: c => classes.add(c),
+                    remove: c => classes.delete(c),
+                    toggle: (c, f) => { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+                    contains: c => classes.has(c)
+                },
+                querySelectorAll: () => []
+            };
+        };
+        const input = makeEl(), clearBtn = makeEl(), select = makeEl(), list = makeEl();
+        select.value = "all";
+        const host = {
+            innerHTML: "",
+            querySelector: sel => ({
+                ".diff-search-input": input,
+                ".diff-search-clear": clearBtn,
+                ".diff-kind-select": select,
+                ".diff-blocks-scroll": list
+            })[sel] || null
+        };
+        const jumped = [];
+        const viewer = ctx.wg.mountDiffViewer(host, {
+            compact: true,
+            blocks: [{ kind: "modified", section: "1. 引言", spans: [{ op: "del", text: "旧" }, { op: "ins", text: "新" }] }],
+            onJump: (block, idx) => { jumped.push({ block, idx }); return { ok: true, message: "ok" }; }
+        });
+        assert.equal(list.classList.contains("compact"), true);
+        assert.equal(list.classList.contains("searching"), false);
+        assert.match(list.innerHTML, /class="diff-card-content"/);
+        input.value = "新";
+        list.scrollTop = 48;
+        viewer.update({
+            blocks: [
+                { kind: "added", section: "2. 方法", spans: [{ op: "ins", text: "新段落" }] },
+                { kind: "removed", section: "2. 方法", spans: [{ op: "del", text: "无关" }] }
+            ],
+            omittedBlocks: 0
+        }, true);
+        assert.equal(list.classList.contains("searching"), true);
+        assert.equal(list.scrollTop, 48, "update() preserves scrollTop when preserveScroll is true");
+        assert.match(list.innerHTML, /<mark class="diff-hit">新<\/mark>段落/);
+        assert.doesNotMatch(list.innerHTML, /无关/);
+        input.value = "";
+        const card = { getAttribute: () => "0", classList: { add() {} } };
+        list.onclick({ target: { closest: () => card } });
+        assert.equal(jumped.length, 1);
+        assert.equal(jumped[0].idx, 1);
+
+        // Surrogate-pair / math-bold / combining-mark content stays intact with search highlighting.
+        input.value = "𝐀";
+        viewer.update({
+            blocks: [{ kind: "modified", section: "3. Emoji 😀", spans: [{ op: "ins", text: "😀 𝐀 e\u0301 https://example.com/" + "a".repeat(80) }] }],
+            omittedBlocks: 0
+        }, false);
+        assert.match(list.innerHTML, /<mark class="diff-hit">𝐀<\/mark>/);
+        assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(list.innerHTML), false,
+            "compact diff viewer output must not contain lone UTF-16 surrogates");
+        assert.equal(list.scrollTop, 0, "update() resets scrollTop when preserveScroll is false");
+    }
+
     console.log("PASS: WPS dialog close fallback, lost dialog release, paused polling, comparison files and busy lock release.");
 }
 

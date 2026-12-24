@@ -1111,9 +1111,11 @@ namespace WordGit
             internal readonly List<LayoutLine> Lines = new List<LayoutLine>();
         }
 
-        private readonly DiffBlock[] allBlocks;
-        private readonly int omittedBlocks;
+        private DiffBlock[] allBlocks;
+        private int omittedBlocks;
         private readonly bool jumpEnabled;
+        private readonly bool compactSidebar;
+        private const int CompactMaxLines = 4;
         private DiffBlock[] filteredBlocks;
         private readonly List<LayoutCard> cards = new List<LayoutCard>();
         private string searchQuery = "";
@@ -1132,17 +1134,48 @@ namespace WordGit
         internal int TotalBlockCount { get { return allBlocks.Length; } }
         internal DiffBlock[] CurrentVisibleBlocks { get { return filteredBlocks ?? new DiffBlock[0]; } }
 
-        internal DiffBlocksView(DiffBlock[] blocks, int omitted, bool canJump = false)
+        internal DiffBlocksView(DiffBlock[] blocks, int omitted, bool canJump = false, bool compact = false)
         {
             allBlocks = blocks ?? new DiffBlock[0];
             omittedBlocks = Math.Max(0, omitted);
             jumpEnabled = canJump;
+            compactSidebar = compact;
             filteredBlocks = allBlocks;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             AutoScroll = true;
             TabStop = true;
             RebuildDerivedFonts();
+        }
+
+        internal void UpdateBlocks(DiffBlock[] blocks, int omitted, bool preserveScroll = true)
+        {
+            var prevScrollY = preserveScroll ? -AutoScrollPosition.Y : 0;
+            allBlocks = blocks ?? new DiffBlock[0];
+            omittedBlocks = Math.Max(0, omitted);
+            var list = new List<DiffBlock>(allBlocks.Length);
+            for (var i = 0; i < allBlocks.Length; i++)
+            {
+                var block = allBlocks[i];
+                if (block != null && MatchesFilter(block, searchQuery, kindFilter))
+                    list.Add(block);
+            }
+            filteredBlocks = list.ToArray();
+            hoveredCardIndex = -1;
+            activeCardIndex = -1;
+            Cursor = Cursors.Default;
+            layoutDirty = true;
+            EnsureLayout();
+            if (preserveScroll && prevScrollY > 0)
+            {
+                var maxScroll = Math.Max(0, AutoScrollMinSize.Height - ClientSize.Height);
+                AutoScrollPosition = new Point(0, Math.Min(prevScrollY, maxScroll));
+            }
+            else
+            {
+                AutoScrollPosition = new Point(0, 0);
+            }
+            Invalidate();
         }
 
         internal bool ActivateBlockAtIndex(int visibleIndex)
@@ -1383,10 +1416,12 @@ namespace WordGit
             layoutDirty = false;
 
             var baseFont = Font ?? DialogLayout.UiFont;
-            var lineHeight = baseFont.Height + 8;
-            var outerPadX = 10;
+            var lineHeight = baseFont.Height + (compactSidebar ? 6 : 8);
+            var outerPadX = compactSidebar ? 4 : 10;
+            var cardPadY = compactSidebar ? 12 : 16;
+            var cardGapY = compactSidebar ? 6 : 8;
             var cardWidth = Math.Max(120, viewportWidth - outerPadX * 2);
-            var y = 10;
+            var y = compactSidebar ? 6 : 10;
             string lastSection = null;
 
             if (filteredBlocks.Length == 0)
@@ -1431,10 +1466,10 @@ namespace WordGit
                 }
 
                 var cardTop = y;
-                var textLeft = outerPadX + 12;
-                var textRight = outerPadX + cardWidth - 10;
+                var textLeft = outerPadX + (compactSidebar ? 9 : 12);
+                var textRight = outerPadX + cardWidth - (compactSidebar ? 7 : 10);
                 var maxTextWidth = Math.Max(60, textRight - textLeft);
-                var lineY = cardTop + 8;
+                var lineY = cardTop + (compactSidebar ? 6 : 8);
                 var firstLineOffset = 0;
 
                 card.BadgeText = block.Kind == "formatted"
@@ -1450,11 +1485,16 @@ namespace WordGit
                 var segments = SliceSearchHits(block.Spans, searchQuery);
                 var rightInset = (jumpEnabled && DiffNavigation.CanJump(block) && maxTextWidth - jumpPillReserve >= 80) ? jumpPillReserve : 0;
                 WrapSegmentsIntoLines(g, baseFont, segments, textLeft, firstLineOffset, maxTextWidth, lineY, lineHeight, card.Lines, rightInset);
+                if (compactSidebar && String.IsNullOrEmpty(searchQuery) && card.Lines.Count > CompactMaxLines)
+                {
+                    card.Lines.RemoveRange(CompactMaxLines, card.Lines.Count - CompactMaxLines);
+                    AppendCompactEllipsis(g, baseFont, card.Lines[CompactMaxLines - 1], textLeft, textRight);
+                }
                 var lineCount = Math.Max(1, card.Lines.Count);
-                var cardHeight = 16 + lineCount * lineHeight - 4;
+                var cardHeight = cardPadY + lineCount * lineHeight - 4;
                 card.CardBounds = new Rectangle(outerPadX, cardTop, cardWidth, cardHeight);
                 cards.Add(card);
-                y = cardTop + cardHeight + 8;
+                y = cardTop + cardHeight + cardGapY;
             }
 
             if (omittedBlocks > 0 && String.IsNullOrEmpty(searchQuery) && kindFilter == "all")
@@ -1465,16 +1505,67 @@ namespace WordGit
                     Spans = new[] { new DiffSpan { Op = "eq", Text = UiText.Format(UiText.SummaryOmitted, omittedBlocks) } }
                 };
                 var noteCard = new LayoutCard { Block = noteBlock };
-                var textLeft = outerPadX + 12;
-                var maxTextWidth = Math.Max(60, cardWidth - 22);
-                WrapSegmentsIntoLines(g, baseFont, SliceSearchHits(noteBlock.Spans, ""), textLeft, 0, maxTextWidth, y + 8, lineHeight, noteCard.Lines);
-                var cardHeight = 16 + Math.Max(1, noteCard.Lines.Count) * lineHeight - 4;
+                var notePadX = compactSidebar ? 9 : 12;
+                var notePadRight = compactSidebar ? 7 : 10;
+                var noteTopPad = compactSidebar ? 6 : 8;
+                var textLeft = outerPadX + notePadX;
+                var maxTextWidth = Math.Max(60, cardWidth - notePadX - notePadRight);
+                WrapSegmentsIntoLines(g, baseFont, SliceSearchHits(noteBlock.Spans, ""), textLeft, 0, maxTextWidth, y + noteTopPad, lineHeight, noteCard.Lines);
+                var cardHeight = cardPadY + Math.Max(1, noteCard.Lines.Count) * lineHeight - 4;
                 noteCard.CardBounds = new Rectangle(outerPadX, y, cardWidth, cardHeight);
                 cards.Add(noteCard);
-                y += cardHeight + 8;
+                y += cardHeight + cardGapY;
             }
 
             AutoScrollMinSize = new Size(0, y + 4);
+        }
+
+        private static int PreviousTextElementBoundary(string text, int length)
+        {
+            if (String.IsNullOrEmpty(text) || length <= 0) return 0;
+            if (length >= 2 && Char.IsLowSurrogate(text[length - 1]) && Char.IsHighSurrogate(text[length - 2]))
+                return length - 2;
+            var starts = System.Globalization.StringInfo.ParseCombiningCharacters(text.Substring(0, length));
+            if (starts.Length == 0) return 0;
+            return starts[starts.Length - 1];
+        }
+
+        private static void AppendCompactEllipsis(Graphics g, Font baseFont, LayoutLine tailLine, int textLeft, int textRight)
+        {
+            if (tailLine == null) return;
+            const string Ellipsis = "…";
+            var ellipsisW = TextRenderer.MeasureText(g, Ellipsis, baseFont, Size.Empty, MeasureFlags).Width;
+            var runs = tailLine.Runs;
+            while (runs.Count > 0)
+            {
+                var tailRun = runs[runs.Count - 1];
+                var isPill = tailRun.Op == "del" || tailRun.Op == "ins" || tailRun.SearchHit;
+                var gap = isPill ? 1 : 0;
+                if (tailRun.X + tailRun.Width + gap + ellipsisW <= textRight)
+                {
+                    runs.Add(new StyledRun { Op = "eq", Text = Ellipsis, X = tailRun.X + tailRun.Width + gap, Width = ellipsisW });
+                    return;
+                }
+                var text = tailRun.Text ?? "";
+                var len = text.Length;
+                while (len > 0)
+                {
+                    len = PreviousTextElementBoundary(text, len);
+                    if (len <= 0) break;
+                    var trimmed = text.Substring(0, len).TrimEnd();
+                    if (trimmed.Length == 0) continue;
+                    var trimmedW = MeasureRunWidth(g, baseFont, trimmed, isPill);
+                    if (tailRun.X + trimmedW + gap + ellipsisW <= textRight)
+                    {
+                        tailRun.Text = trimmed;
+                        tailRun.Width = trimmedW;
+                        runs.Add(new StyledRun { Op = "eq", Text = Ellipsis, X = tailRun.X + trimmedW + gap, Width = ellipsisW });
+                        return;
+                    }
+                }
+                runs.RemoveAt(runs.Count - 1);
+            }
+            runs.Add(new StyledRun { Op = "eq", Text = Ellipsis, X = textLeft, Width = ellipsisW });
         }
 
         private static string BadgeForKind(string kind)

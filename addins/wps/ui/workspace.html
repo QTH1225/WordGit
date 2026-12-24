@@ -475,6 +475,37 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     // Documents with the same file name get the shortest trailing part of their folder that tells
     // them apart ("资料", "甲方\资料"); a name that appears once gets no hint. Mirrors
     // WorkspaceTab.FolderHints in the Word add-in.
+    function parentFolder(fullPath) {
+        if (!fullPath) return "";
+        if (fullPath.indexOf("://") >= 0) return "";
+        if (fullPath.indexOf("\\") < 0 && fullPath.indexOf("/") < 0) return "";
+        var sep = fullPath.indexOf("\\") >= 0 ? "\\" : "/";
+        var parts = fullPath.split(/[\\/]+/).filter(Boolean);
+        if (parts.length < 2) return "";
+        var last = parts[parts.length - 2];
+        return /^[A-Za-z]:$/.test(last) ? last + sep : last;
+    }
+    function shortLocation(fullPath, maxTwoFolderChars) {
+        if (!fullPath) return "";
+        if (fullPath.indexOf("://") >= 0) return "";
+        if (fullPath.indexOf("\\") < 0 && fullPath.indexOf("/") < 0) return "";
+        var sep = fullPath.indexOf("\\") >= 0 ? "\\" : "/";
+        var parts = fullPath.split(/[\\/]+/).filter(Boolean);
+        if (parts.length < 2) return "";
+        var folders = parts.slice(0, parts.length - 1);
+        var last = folders[folders.length - 1];
+        if (folders.length === 1) return /^[A-Za-z]:$/.test(last) ? last + sep : last;
+        var prev = folders[folders.length - 2];
+        var limit = typeof maxTwoFolderChars === "number" ? maxTwoFolderChars : 24;
+        if (!/^[A-Za-z]:$/.test(prev)) {
+            var pair = prev + sep + last;
+            if (pair.length <= limit) {
+                var hiddenFolders = folders.length - 2 - (/^[A-Za-z]:$/.test(folders[0]) ? 1 : 0);
+                return hiddenFolders > 0 ? "…" + sep + pair : pair;
+            }
+        }
+        return last;
+    }
     function folderHints(paths) {
         var groups = {};
         var hints = {};
@@ -907,7 +938,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             row.insertBefore(star, nameEl);
         }
         var hint = hints && hints[file.path];
-        if (hint) {
+        if (!file.history && hint) {
             var folder = document.createElement("span");
             folder.className = "folder-hint";
             folder.textContent = hint;
@@ -925,14 +956,15 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             });
             row.appendChild(badgeWrap);
         }
+        var shortLoc = hint || shortLocation(file.fullPath || file.path);
         if (file.open) {
             var tipTags = [];
             if (file.modified || file.unsavedNew) tipTags.push(WG.T("workspace.badgeUnsaved"));
             badges.forEach(function (b) { tipTags.push(b.text); });
             var tipHead = (file.modified ? "* " : "") + name + (tipTags.length ? " [" + tipTags.join(" · ") + "]" : "");
-            row.title = (file.fullPath ? tipHead + "\n" + file.fullPath + "\n" : tipHead + "\n") + WG.T("workspace.tabTipHint");
+            row.title = (shortLoc ? tipHead + "\n" + shortLoc + "\n" : tipHead + "\n") + WG.T("workspace.tabTipHint");
         } else if (file.history) {
-            row.title = (file.path ? file.path + "\n" : "") + WG.T("workspace.historyTabTip");
+            row.title = parentFolder(file.fullPath || file.path);
         }
         container.addEventListener("mousedown", function (event) {
             if (event.button === 1) event.preventDefault();

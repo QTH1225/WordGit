@@ -710,13 +710,14 @@ namespace WordGit
 
             Add(layout, Field(UiText.SettingsTabsPosition));
             tabsPositionPicker.AccessibleName = UiText.SettingsTabsPosition;
-            tabsPositionPicker.Items.Add(new Choice("sidebar", UiText.SettingsTabsSidebar));
             tabsPositionPicker.Items.Add(new Choice("top", UiText.SettingsTabsTop));
+            tabsPositionPicker.Items.Add(new Choice("sidebar", UiText.SettingsTabsSidebar));
             tabsPositionPicker.SelectedIndex = Math.Max(0, IndexOf(tabsPositionPicker, AppSettings.NormalizeTabsPosition(current.TabsPosition)));
             Add(layout, tabsPositionPicker);
             hideSingleTopTab.Text = UiText.SettingsHideSingleTopTab;
             hideSingleTopTab.Checked = current.HideSingleTopTab;
-            hideSingleTopTab.Enabled = tabsPositionPicker.SelectedIndex == 1;
+            var initialTabsChoice = tabsPositionPicker.SelectedItem as Choice;
+            hideSingleTopTab.Enabled = initialTabsChoice != null && initialTabsChoice.Value == "top";
             tabsPositionPicker.SelectedIndexChanged += (sender, args) =>
             {
                 var picked = tabsPositionPicker.SelectedItem as Choice;
@@ -1534,7 +1535,8 @@ namespace WordGit
             historyDockPicker.SelectedIndex = Math.Max(0, IndexOf(historyDockPicker, AppSettings.NormalizeDock(current.HistoryDock, "right")));
             tabsPositionPicker.SelectedIndex = Math.Max(0, IndexOf(tabsPositionPicker, AppSettings.NormalizeTabsPosition(current.TabsPosition)));
             hideSingleTopTab.Checked = current.HideSingleTopTab;
-            hideSingleTopTab.Enabled = tabsPositionPicker.SelectedIndex == 1;
+            var pickedTabsChoice = tabsPositionPicker.SelectedItem as Choice;
+            hideSingleTopTab.Enabled = pickedTabsChoice != null && pickedTabsChoice.Value == "top";
             PopulateRecentClosedChoices();
             authorName.Text = current.AuthorName ?? "";
             authorEmail.Text = current.AuthorEmail ?? "";
@@ -1645,7 +1647,7 @@ namespace WordGit
                 "autoOpenHistory", autoOpenHistory.Checked,
                 "workspaceDock", workspaceDock == null ? "left" : workspaceDock.Value,
                 "historyDock", historyDock == null ? "right" : historyDock.Value,
-                "tabsPosition", tabsPosition == null ? "sidebar" : tabsPosition.Value,
+                "tabsPosition", tabsPosition == null ? "top" : tabsPosition.Value,
                 "hideSingleTopTab", hideSingleTopTab.Checked);
             if (recentClosed != null) panes["recentClosedLimit"] = Int32.Parse(recentClosed.Value, System.Globalization.CultureInfo.InvariantCulture);
             return ServiceClient.Args(
