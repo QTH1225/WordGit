@@ -14,10 +14,384 @@ namespace WordGit
         private const int MaxSelectionLength = 160;
         private const int ParagraphWindowRadius = 120;
         private const int FullScanParagraphLimit = 400;
+        private const int WdActiveEndPageNumber = 3;
+        private const int WdInlineShapePicture = 3;
+        private const int WdInlineShapeLinkedPicture = 4;
+        private const int WdInlineShapeChart = 12;
+        private const int MsoLinkedPicture = 11;
+        private const int MsoPicture = 13;
+        private const int MsoChart = 3;
+        private const int MaxEnrichScanCount = 300;
+
+        internal sealed class ObjectAnchorItem
+        {
+            internal int Start;
+            internal object Target;
+            internal bool IsInline;
+        }
 
         internal static bool CanJump(DiffBlock block)
         {
-            return block != null && !String.Equals(block.Kind, "note", StringComparison.Ordinal);
+            if (block == null) return false;
+            return !String.Equals(block.Kind, "note", StringComparison.Ordinal) ||
+                !String.IsNullOrEmpty(block.TargetType);
+        }
+
+        internal static ObjectAnchorItem PickObjectByStart(IList<ObjectAnchorItem> items, int targetIndex)
+        {
+            if (items == null || items.Count == 0 || targetIndex <= 0) return null;
+            var sorted = SortObjectAnchors(items);
+            if (targetIndex > sorted.Count) return null;
+            return sorted[targetIndex - 1];
+        }
+
+        private static List<ObjectAnchorItem> SortObjectAnchors(IList<ObjectAnchorItem> items)
+        {
+            var indexed = new List<KeyValuePair<int, ObjectAnchorItem>>(items == null ? 0 : items.Count);
+            if (items != null)
+            {
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (items[i] != null) indexed.Add(new KeyValuePair<int, ObjectAnchorItem>(i, items[i]));
+                }
+            }
+            indexed.Sort((a, b) =>
+            {
+                var cmp = a.Value.Start.CompareTo(b.Value.Start);
+                if (cmp != 0) return cmp;
+                if (a.Value.IsInline != b.Value.IsInline) return a.Value.IsInline ? -1 : 1;
+                return a.Key.CompareTo(b.Key);
+            });
+            var result = new List<ObjectAnchorItem>(indexed.Count);
+            for (var i = 0; i < indexed.Count; i++) result.Add(indexed[i].Value);
+            return result;
+        }
+
+        private static bool IsTrueComFlag(object value)
+        {
+            if (value == null) return false;
+            if (value is bool) return (bool)value;
+            try { return Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture) != 0; }
+            catch { return false; }
+        }
+
+        private static int TryReadPageNumber(dynamic range)
+        {
+            if (range == null) return 0;
+            try
+            {
+                var page = Convert.ToInt32(range.Information(WdActiveEndPageNumber), System.Globalization.CultureInfo.InvariantCulture);
+                return page > 0 ? page : 0;
+            }
+            catch (COMException) { return 0; }
+            catch (InvalidComObjectException) { return 0; }
+            catch (FormatException) { return 0; }
+            catch (InvalidCastException) { return 0; }
+        }
+
+        private static bool MatchesShapeTarget(dynamic shape, string targetType, bool isInline)
+        {
+            if (shape == null) return false;
+            var type = 0;
+            try { type = Convert.ToInt32(shape.Type, System.Globalization.CultureInfo.InvariantCulture); }
+            catch (COMException) { return false; }
+            catch (InvalidComObjectException) { return false; }
+            if (String.Equals(targetType, "image", StringComparison.Ordinal))
+            {
+                return isInline
+                    ? (type == WdInlineShapePicture || type == WdInlineShapeLinkedPicture)
+                    : (type == MsoPicture || type == MsoLinkedPicture);
+            }
+            if (String.Equals(targetType, "chart", StringComparison.Ordinal))
+            {
+                var hasChart = false;
+                try { hasChart = IsTrueComFlag(shape.HasChart); }
+                catch (COMException) { }
+                catch (InvalidComObjectException) { }
+                catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+                return hasChart || (isInline ? type == WdInlineShapeChart : type == MsoChart);
+            }
+            return false;
+        }
+
+        private static List<ObjectAnchorItem> CollectShapeAnchors(dynamic doc, string targetType, int scanLimit)
+        {
+            var items = new List<ObjectAnchorItem>();
+            object inlineObj = null, shapesObj = null;
+            try
+            {
+                inlineObj = (object)doc.InlineShapes;
+                if (inlineObj != null)
+                {
+                    dynamic inlineShapes = inlineObj;
+                    var count = Math.Min(scanLimit, (int)inlineShapes.Count);
+                    for (var i = 1; i <= count; i++)
+                    {
+                        object shapeObj = null;
+                        object rangeObj = null;
+                        var kept = false;
+                        try
+                        {
+                            shapeObj = (object)inlineShapes[i];
+                            if (MatchesShapeTarget((dynamic)shapeObj, targetType, true))
+                            {
+                                rangeObj = (object)((dynamic)shapeObj).Range;
+                                var start = rangeObj == null ? 0 : (int)((dynamic)rangeObj).Start;
+                                items.Add(new ObjectAnchorItem { Start = start, Target = shapeObj, IsInline = true });
+                                kept = true;
+                            }
+                        }
+                        catch (COMException) { }
+                        catch (InvalidComObjectException) { }
+                        finally
+                        {
+                            WordDocuments.Release(rangeObj);
+                            if (!kept) WordDocuments.Release(shapeObj);
+                        }
+                    }
+                }
+            }
+            catch (COMException) { }
+            catch (InvalidComObjectException) { }
+            finally { WordDocuments.Release(inlineObj); }
+
+            try
+            {
+                shapesObj = (object)doc.Shapes;
+                if (shapesObj != null)
+                {
+                    dynamic shapes = shapesObj;
+                    var count = Math.Min(scanLimit, (int)shapes.Count);
+                    for (var i = 1; i <= count; i++)
+                    {
+                        object shapeObj = null;
+                        object anchorObj = null;
+                        var kept = false;
+                        try
+                        {
+                            shapeObj = (object)shapes[i];
+                            if (MatchesShapeTarget((dynamic)shapeObj, targetType, false))
+                            {
+                                anchorObj = (object)((dynamic)shapeObj).Anchor;
+                                var start = anchorObj == null ? 0 : (int)((dynamic)anchorObj).Start;
+                                items.Add(new ObjectAnchorItem { Start = start, Target = shapeObj, IsInline = false });
+                                kept = true;
+                            }
+                        }
+                        catch (COMException) { }
+                        catch (InvalidComObjectException) { }
+                        finally
+                        {
+                            WordDocuments.Release(anchorObj);
+                            if (!kept) WordDocuments.Release(shapeObj);
+                        }
+                    }
+                }
+            }
+            catch (COMException) { }
+            catch (InvalidComObjectException) { }
+            finally { WordDocuments.Release(shapesObj); }
+
+            return SortObjectAnchors(items);
+        }
+
+        private static void ReleaseAnchors(List<ObjectAnchorItem> items, object keep)
+        {
+            if (items == null) return;
+            for (var i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (item != null && item.Target != null && !ReferenceEquals(item.Target, keep))
+                    WordDocuments.Release(item.Target);
+            }
+        }
+
+        internal static void EnrichBlockPages(WordDocuments word, dynamic doc, DiffBlock[] blocks)
+        {
+            if (doc == null || blocks == null || blocks.Length == 0) return;
+            var needTables = false;
+            var needImages = false;
+            var needCharts = false;
+            for (var i = 0; i < blocks.Length; i++)
+            {
+                var b = blocks[i];
+                if (b == null || String.IsNullOrEmpty(b.TargetType) || !b.TargetIndex.HasValue || b.TargetIndex.Value <= 0)
+                    continue;
+                if (String.Equals(b.TargetType, "table", StringComparison.Ordinal)) needTables = true;
+                else if (String.Equals(b.TargetType, "image", StringComparison.Ordinal)) needImages = true;
+                else if (String.Equals(b.TargetType, "chart", StringComparison.Ordinal)) needCharts = true;
+            }
+            if (!needTables && !needImages && !needCharts) return;
+
+            object tablesObj = null;
+            List<ObjectAnchorItem> images = null;
+            List<ObjectAnchorItem> charts = null;
+            try
+            {
+                var tableCount = 0;
+                if (needTables)
+                {
+                    try
+                    {
+                        tablesObj = (object)doc.Tables;
+                        if (tablesObj != null) tableCount = (int)((dynamic)tablesObj).Count;
+                    }
+                    catch (COMException) { tableCount = 0; }
+                    catch (InvalidComObjectException) { tableCount = 0; }
+                }
+                if (needImages) images = CollectShapeAnchors(doc, "image", MaxEnrichScanCount);
+                if (needCharts) charts = CollectShapeAnchors(doc, "chart", MaxEnrichScanCount);
+
+                for (var i = 0; i < blocks.Length; i++)
+                {
+                    var b = blocks[i];
+                    if (b == null || String.IsNullOrEmpty(b.TargetType) || !b.TargetIndex.HasValue || b.TargetIndex.Value <= 0)
+                        continue;
+                    var idx = b.TargetIndex.Value;
+                    var page = 0;
+                    if (String.Equals(b.TargetType, "table", StringComparison.Ordinal))
+                    {
+                        if (tablesObj != null && idx <= tableCount && idx <= MaxEnrichScanCount)
+                        {
+                            object tbl = null, rng = null;
+                            try
+                            {
+                                tbl = (object)((dynamic)tablesObj)[idx];
+                                rng = tbl == null ? null : (object)((dynamic)tbl).Range;
+                                page = TryReadPageNumber((dynamic)rng);
+                            }
+                            catch (COMException) { }
+                            catch (InvalidComObjectException) { }
+                            finally
+                            {
+                                WordDocuments.Release(rng);
+                                WordDocuments.Release(tbl);
+                            }
+                        }
+                    }
+                    else if (String.Equals(b.TargetType, "image", StringComparison.Ordinal) && images != null && idx <= images.Count)
+                    {
+                        page = ReadAnchorItemPage(images[idx - 1]);
+                    }
+                    else if (String.Equals(b.TargetType, "chart", StringComparison.Ordinal) && charts != null && idx <= charts.Count)
+                    {
+                        page = ReadAnchorItemPage(charts[idx - 1]);
+                    }
+                    if (page > 0) b.Page = page;
+                }
+            }
+            finally
+            {
+                ReleaseAnchors(images, null);
+                ReleaseAnchors(charts, null);
+                WordDocuments.Release(tablesObj);
+            }
+        }
+
+        private static int ReadAnchorItemPage(ObjectAnchorItem item)
+        {
+            if (item == null || item.Target == null) return 0;
+            object rng = null;
+            try
+            {
+                rng = item.IsInline ? (object)((dynamic)item.Target).Range : (object)((dynamic)item.Target).Anchor;
+                return TryReadPageNumber((dynamic)rng);
+            }
+            catch (COMException) { return 0; }
+            catch (InvalidComObjectException) { return 0; }
+            finally { WordDocuments.Release(rng); }
+        }
+
+        private static bool TryJumpToObject(WordDocuments word, dynamic doc, DiffBlock block, out int resolvedPage)
+        {
+            resolvedPage = 0;
+            if (block == null || String.IsNullOrEmpty(block.TargetType) || !block.TargetIndex.HasValue || block.TargetIndex.Value <= 0)
+                return false;
+            var targetIndex = block.TargetIndex.Value;
+            if (String.Equals(block.TargetType, "table", StringComparison.Ordinal))
+            {
+                object tablesObj = null, tableObj = null;
+                try
+                {
+                    tablesObj = (object)doc.Tables;
+                    if (tablesObj == null) return false;
+                    var count = (int)((dynamic)tablesObj).Count;
+                    if (targetIndex > count) return false;
+                    tableObj = (object)((dynamic)tablesObj)[targetIndex];
+                    if (tableObj == null) return false;
+                    dynamic range = ((dynamic)tableObj).Range;
+                    resolvedPage = TryReadPageNumber(range);
+                    word.ActivateIfNeeded((object)doc);
+                    range.Select();
+                    word.ScrollRangeIntoView(range);
+                    return true;
+                }
+                catch (COMException) { return false; }
+                catch (InvalidComObjectException) { return false; }
+                finally
+                {
+                    WordDocuments.Release(tableObj);
+                    WordDocuments.Release(tablesObj);
+                }
+            }
+            if (String.Equals(block.TargetType, "image", StringComparison.Ordinal) ||
+                String.Equals(block.TargetType, "chart", StringComparison.Ordinal))
+            {
+                List<ObjectAnchorItem> items = null;
+                object keep = null;
+                try
+                {
+                    items = CollectShapeAnchors(doc, block.TargetType, MaxEnrichScanCount * 4);
+                    if (targetIndex > items.Count) return false;
+                    var chosen = items[targetIndex - 1];
+                    keep = chosen.Target;
+                    if (chosen.IsInline)
+                    {
+                        dynamic range = ((dynamic)chosen.Target).Range;
+                        resolvedPage = TryReadPageNumber(range);
+                        word.ActivateIfNeeded((object)doc);
+                        range.Select();
+                        word.ScrollRangeIntoView(range);
+                        return true;
+                    }
+                    object anchorObj = null;
+                    try { anchorObj = (object)((dynamic)chosen.Target).Anchor; }
+                    catch (COMException) { }
+                    catch (InvalidComObjectException) { }
+                    resolvedPage = TryReadPageNumber((dynamic)anchorObj);
+                    word.ActivateIfNeeded((object)doc);
+                    var selected = false;
+                    try
+                    {
+                        ((dynamic)chosen.Target).Select();
+                        selected = true;
+                    }
+                    catch (COMException) { }
+                    if (!selected && anchorObj != null)
+                        ((dynamic)anchorObj).Select();
+                    if (anchorObj != null)
+                        word.ScrollRangeIntoView((dynamic)anchorObj);
+                    return selected || anchorObj != null;
+                }
+                catch (COMException) { return false; }
+                catch (InvalidComObjectException) { return false; }
+                finally
+                {
+                    ReleaseAnchors(items, keep);
+                }
+            }
+            return false;
+        }
+
+        private static DiffJumpResult FormatJumpSuccess(DiffBlock block, int displayIndex, int livePage)
+        {
+            var page = livePage > 0 ? livePage : (block != null && block.Page.HasValue && block.Page.Value > 0 ? block.Page.Value : 0);
+            if (page > 0)
+            {
+                if (block != null) block.Page = page;
+                return DiffJumpResult.Success(UiText.Format(UiText.SummaryJumpedPage, page, displayIndex));
+            }
+            return DiffJumpResult.Success(UiText.Format(UiText.SummaryJumped, displayIndex));
         }
 
         internal static string NormalizeWhitespace(string text)
@@ -225,21 +599,36 @@ namespace WordGit
                 if (String.Equals(block.Kind, "commentRemoved", StringComparison.Ordinal))
                     return DiffJumpResult.Failure(UiText.SummaryJumpCommentRemoved);
 
+                var resolvedPage = 0;
+                if (!String.IsNullOrEmpty(block.TargetType) && block.TargetIndex.HasValue && block.TargetIndex.Value > 0)
+                {
+                    if (TryJumpToObject(word, doc, block, out resolvedPage))
+                        return FormatJumpSuccess(block, displayIndex, resolvedPage);
+                    var objectAnchor = StripTrailingEllipsis(block.Anchor);
+                    if (objectAnchor.Length > 0 && TryJumpToText(word, doc, objectAnchor, 0, 0, "", block.Position, false, out resolvedPage))
+                        return FormatJumpSuccess(block, displayIndex, resolvedPage);
+                    var objectSection = StripTrailingEllipsis(block.Section);
+                    if (objectSection.Length > 0 && TryJumpToText(word, doc, objectSection, 0, 0, "", block.Position, true, out resolvedPage))
+                        return DiffJumpResult.Success(UiText.SummaryJumpedDeletedSection, true);
+                    if (String.Equals(block.Kind, "note", StringComparison.Ordinal))
+                        return DiffJumpResult.Failure(UiText.SummaryJumpNotFound);
+                }
+
                 if (String.Equals(block.Kind, "commentAdded", StringComparison.Ordinal) ||
                     String.Equals(block.Kind, "commentResolved", StringComparison.Ordinal))
                 {
-                    if (TryJumpToComment(word, doc, block))
-                        return DiffJumpResult.Success(UiText.Format(UiText.SummaryJumped, displayIndex));
+                    if (TryJumpToComment(word, doc, block, out resolvedPage))
+                        return FormatJumpSuccess(block, displayIndex, resolvedPage);
                     return DiffJumpResult.Failure(UiText.SummaryJumpNotFound);
                 }
 
                 if (String.Equals(block.Kind, "removed", StringComparison.Ordinal))
                 {
                     var anchor = StripTrailingEllipsis(block.Anchor);
-                    if (anchor.Length > 0 && TryJumpToText(word, doc, anchor, 0, 0, "", block.Position, false))
+                    if (anchor.Length > 0 && TryJumpToText(word, doc, anchor, 0, 0, "", block.Position, false, out resolvedPage))
                         return DiffJumpResult.Success(UiText.SummaryJumpedDeletedNeighbor, true);
                     var section = StripTrailingEllipsis(block.Section);
-                    if (section.Length > 0 && TryJumpToText(word, doc, section, 0, 0, "", block.Position, true))
+                    if (section.Length > 0 && TryJumpToText(word, doc, section, 0, 0, "", block.Position, true, out resolvedPage))
                         return DiffJumpResult.Success(UiText.SummaryJumpedDeletedSection, true);
                     return DiffJumpResult.Failure(UiText.SummaryJumpNotFound);
                 }
@@ -248,12 +637,12 @@ namespace WordGit
                 int changeStart, changeLen;
                 BuildNewParagraphTarget(block, out newText, out changeStart, out changeLen, out firstInsert);
                 var highlightSpan = String.Equals(block.Kind, "modified", StringComparison.Ordinal);
-                if (newText.Length > 0 && TryJumpToText(word, doc, newText, changeStart, highlightSpan ? changeLen : 0, firstInsert, block.Position, !highlightSpan))
-                    return DiffJumpResult.Success(UiText.Format(UiText.SummaryJumped, displayIndex));
+                if (newText.Length > 0 && TryJumpToText(word, doc, newText, changeStart, highlightSpan ? changeLen : 0, firstInsert, block.Position, !highlightSpan, out resolvedPage))
+                    return FormatJumpSuccess(block, displayIndex, resolvedPage);
 
                 // Fallback: jump to the owning section heading if the exact text changed after opening the summary.
                 var fallbackSection = StripTrailingEllipsis(block.Section);
-                if (fallbackSection.Length > 0 && TryJumpToText(word, doc, fallbackSection, 0, 0, "", block.Position, true))
+                if (fallbackSection.Length > 0 && TryJumpToText(word, doc, fallbackSection, 0, 0, "", block.Position, true, out resolvedPage))
                     return DiffJumpResult.Success(UiText.SummaryJumpedDeletedSection, true);
 
                 return DiffJumpResult.Failure(UiText.SummaryJumpNotFound);
@@ -291,8 +680,9 @@ namespace WordGit
             return null;
         }
 
-        private static bool TryJumpToComment(WordDocuments word, dynamic doc, DiffBlock block)
+        private static bool TryJumpToComment(WordDocuments word, dynamic doc, DiffBlock block, out int resolvedPage)
         {
+            resolvedPage = 0;
             var author = block.CommentAuthor;
             var targetText = StripTrailingEllipsis(block.CommentText);
             if (String.IsNullOrEmpty(targetText) && block.Spans != null && block.Spans.Length > 0)
@@ -338,6 +728,7 @@ namespace WordGit
             if (bestComment == null) return false;
             word.ActivateIfNeeded((object)doc);
             dynamic scope = ((dynamic)bestComment).Scope;
+            resolvedPage = TryReadPageNumber(scope);
             scope.Select();
             word.ScrollRangeIntoView(scope);
             return true;
@@ -353,8 +744,9 @@ namespace WordGit
         }
 
         private static bool TryJumpToText(WordDocuments word, dynamic doc, string targetText, int changeStart, int changeLen,
-            string firstInsert, double? expectedPosition, bool selectParagraph)
+            string firstInsert, double? expectedPosition, bool selectParagraph, out int resolvedPage)
         {
+            resolvedPage = 0;
             var normTarget = NormalizeWhitespace(targetText);
             if (normTarget.Length == 0) return false;
 
@@ -384,6 +776,7 @@ namespace WordGit
                 : BuildFallbackRange(content, best.Start, best.End);
 
             word.ActivateIfNeeded((object)doc);
+            resolvedPage = TryReadPageNumber(selectionRange);
             selectionRange.Select();
             word.ScrollRangeIntoView(selectionRange);
             return true;

@@ -1739,6 +1739,154 @@
         return html;
     }
 
+    var MAX_PAGE_ENRICH_OBJECTS = 300;
+
+    function isDiffBlockJumpable(block) {
+        return !!(block && (block.kind !== "note" || !!block.targetType));
+    }
+
+    function pageLabelOf(block) {
+        var page = Number(block && block.page) || 0;
+        return page > 0 ? WG.T("summary.pageLabel", page) : "";
+    }
+
+    function formatJumpSuccess(block, displayIndex, livePage) {
+        var page = livePage > 0 ? livePage : (Number(block && block.page) || 0);
+        return page > 0
+            ? WG.T("summary.jumpedPage", page, displayIndex)
+            : WG.T("summary.jumped", displayIndex);
+    }
+
+    function isImageObject(shape, isInline) {
+        var type = 0;
+        try { type = Number(shape.Type) || 0; } catch (e) { type = 0; }
+        return isInline ? (type === 3 || type === 4) : (type === 11 || type === 13);
+    }
+
+    function isChartObject(shape, isInline) {
+        try {
+            var hasChart = shape.HasChart;
+            if (hasChart === true || hasChart === -1) return true;
+        } catch (e) { /* older hosts may lack HasChart */ }
+        var type = 0;
+        try { type = Number(shape.Type) || 0; } catch (e) { type = 0; }
+        return isInline ? (type === 12) : (type === 3);
+    }
+
+    function collectDiffObjects(doc, targetType) {
+        var items = [], seq = 0;
+        var wantChart = targetType === "chart";
+        function scan(collection, isInline) {
+            if (!collection) return;
+            var count = Math.min(Number(collection.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+            for (var i = 1; i <= count; i++) {
+                try {
+                    var shape = collection.Item(i);
+                    if (!shape) continue;
+                    var match = wantChart ? isChartObject(shape, isInline) : isImageObject(shape, isInline);
+                    if (!match) continue;
+                    var range = isInline ? shape.Range : shape.Anchor;
+                    var start = range ? (Number(range.Start) || 0) : 0;
+                    items.push({ start: start, isInline: isInline, seq: seq++, range: range || null, target: shape });
+                } catch (e) { /* skip inaccessible shape */ }
+            }
+        }
+        try { scan(doc.InlineShapes, true); } catch (e) { /* optional */ }
+        try { scan(doc.Shapes, false); } catch (e) { /* optional */ }
+        items.sort(function (a, b) {
+            if (a.start !== b.start) return a.start - b.start;
+            if (a.isInline !== b.isInline) return a.isInline ? -1 : 1;
+            return a.seq - b.seq;
+        });
+        return items;
+    }
+
+    function activateDocument(doc) {
+        try {
+            var active = WG.activeDocument();
+            if (!active || String(active.FullName) !== String(doc.FullName)) doc.Activate();
+        } catch (e) { try { doc.Activate(); } catch (e2) { /* ignore */ } }
+    }
+
+    function jumpToDiffObject(doc, block) {
+        var idx = Number(block && block.targetIndex) || 0;
+        var type = block && block.targetType;
+        if (!doc || !type || idx < 1) return null;
+        try {
+            if (type === "table") {
+                var tables = doc.Tables;
+                var count = Number(tables && tables.Count) || 0;
+                if (idx > count) return null;
+                var table = tables.Item(idx);
+                var range = table && table.Range;
+                if (!range) return null;
+                selectAndScrollRange(doc, range);
+                return { ok: true, page: Number(pageOf(range)) || 0 };
+            }
+            if (type === "image" || type === "chart") {
+                var items = collectDiffObjects(doc, type);
+                if (idx > items.length) return null;
+                var picked = items[idx - 1];
+                if (picked.isInline && picked.range) {
+                    selectAndScrollRange(doc, picked.range);
+                } else {
+                    activateDocument(doc);
+                    var selected = false;
+                    if (picked.target && typeof picked.target.Select === "function") {
+                        try { picked.target.Select(); selected = true; } catch (e) { selected = false; }
+                    }
+                    if (!selected && picked.range) picked.range.Select();
+                    if (picked.range) {
+                        try { WG.app().ActiveWindow.ScrollIntoView(picked.range, true); } catch (e) { /* ignore */ }
+                    }
+                }
+                return { ok: true, page: picked.range ? (Number(pageOf(picked.range)) || 0) : 0 };
+            }
+        } catch (e) {
+            return null;
+        }
+        return null;
+    }
+
+    // Fills missing or live page numbers on targetType/targetIndex blocks using Information(3).
+    WG.enrichDiffBlockPages = function (doc, blocks) {
+        if (!doc || !Array.isArray(blocks) || !blocks.length) return;
+        var needTable = false, needImage = false, needChart = false;
+        for (var i = 0; i < blocks.length; i++) {
+            var b = blocks[i];
+            if (!b || !b.targetType || !(Number(b.targetIndex) >= 1)) continue;
+            if (b.targetType === "table") needTable = true;
+            else if (b.targetType === "image") needImage = true;
+            else if (b.targetType === "chart") needChart = true;
+        }
+        if (!needTable && !needImage && !needChart) return;
+        var tableRanges = null, images = null, charts = null;
+        if (needTable) {
+            tableRanges = [];
+            try {
+                var tables = doc.Tables;
+                var tCount = Math.min(Number(tables && tables.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+                for (var t = 1; t <= tCount; t++) {
+                    try { tableRanges.push(tables.Item(t).Range); } catch (e) { tableRanges.push(null); }
+                }
+            } catch (e) { tableRanges = []; }
+        }
+        if (needImage) images = collectDiffObjects(doc, "image");
+        if (needChart) charts = collectDiffObjects(doc, "chart");
+        for (var j = 0; j < blocks.length; j++) {
+            var item = blocks[j];
+            var idx = Number(item && item.targetIndex) || 0;
+            if (!item || !item.targetType || idx < 1) continue;
+            var range = null;
+            if (item.targetType === "table" && tableRanges && idx <= tableRanges.length) range = tableRanges[idx - 1];
+            else if (item.targetType === "image" && images && idx <= images.length) range = images[idx - 1].range;
+            else if (item.targetType === "chart" && charts && idx <= charts.length) range = charts[idx - 1].range;
+            if (!range) continue;
+            var page = Number(pageOf(range)) || 0;
+            if (page > 0) item.page = page;
+        }
+    };
+
     function diffBlockMatches(block, query, kind) {
         if (!block) return false;
         if (kind && kind !== "all") {
@@ -1751,6 +1899,8 @@
         if (!query) return true;
         var q = query.toLowerCase();
         if (block.section && String(block.section).toLowerCase().indexOf(q) >= 0) return true;
+        var pageText = pageLabelOf(block);
+        if (pageText && pageText.toLowerCase().indexOf(q) >= 0) return true;
         var full = "", oldText = "", newText = "";
         (block.spans || []).forEach(function (s) {
             if (!s || !s.text) return;
@@ -1971,12 +2121,12 @@
             range.SetRange(best.start, best.end);
         }
         selectAndScrollRange(doc, range);
-        return true;
+        return { page: Number(pageOf(range)) || 0 };
     }
 
-    // Jumps to the paragraph, inline edit, or comment represented by a DiffBlock inside an open WPS document.
+    // Jumps to the paragraph, inline edit, table, image, chart, or comment represented by a DiffBlock inside an open WPS document.
     WG.jumpToDiffBlock = function (targetPath, block, displayIndex) {
-        if (!block || block.kind === "note") return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
+        if (!isDiffBlockJumpable(block)) return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
         var doc = findOpenDocumentByPath(targetPath);
         if (!doc) return { ok: false, warning: true, message: WG.T("summary.jumpDocClosed") };
         try {
@@ -1998,7 +2148,18 @@
                 }
                 if (!bestComment) return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
                 selectAndScrollRange(doc, bestComment.Scope);
-                return { ok: true, warning: false, message: WG.T("summary.jumped", displayIndex) };
+                return { ok: true, warning: false, message: formatJumpSuccess(block, displayIndex, Number(pageOf(bestComment.Scope)) || 0) };
+            }
+            if (block.targetType) {
+                var objectHit = jumpToDiffObject(doc, block);
+                if (objectHit) return { ok: true, warning: false, message: formatJumpSuccess(block, displayIndex, objectHit.page) };
+                var objAnchor = stripEllipsis(block.anchor || "");
+                if (objAnchor && jumpToDiffText(doc, objAnchor, 0, 0, "", block.position, false))
+                    return { ok: true, warning: true, message: WG.T("summary.jumpedDeletedNeighbor") };
+                var objSec = stripEllipsis(block.section || "");
+                if (objSec && jumpToDiffText(doc, objSec, 0, 0, "", block.position, true))
+                    return { ok: true, warning: true, message: WG.T("summary.jumpedDeletedSection") };
+                return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
             }
             if (block.kind === "removed") {
                 var anchor = stripEllipsis(block.anchor || "");
@@ -2023,8 +2184,9 @@
             });
             if (newText.length >= 1200 && newText.slice(-1) === "…") newText = newText.slice(0, -1);
             var isMod = block.kind === "modified";
-            if (newText && jumpToDiffText(doc, newText, changeStart, isMod ? changeLen : 0, firstInsert, block.position, !isMod))
-                return { ok: true, warning: false, message: WG.T("summary.jumped", displayIndex) };
+            var textHit = newText ? jumpToDiffText(doc, newText, changeStart, isMod ? changeLen : 0, firstInsert, block.position, !isMod) : null;
+            if (textHit)
+                return { ok: true, warning: false, message: formatJumpSuccess(block, displayIndex, textHit.page) };
             var fbSec = stripEllipsis(block.section || "");
             if (fbSec && jumpToDiffText(doc, fbSec, 0, 0, "", block.position, true))
                 return { ok: true, warning: true, message: WG.T("summary.jumpedDeletedSection") };
@@ -2071,14 +2233,14 @@
         var jumpFeedback = "";
 
         function countable(items) {
-            return items.filter(function (b) { return b && b.kind !== "note"; }).length;
+            return items.filter(isDiffBlockJumpable).length;
         }
 
         function stableDisplayNumber(block) {
-            if (!block || block.kind === "note") return 0;
+            if (!isDiffBlockJumpable(block)) return 0;
             var n = 0;
             for (var i = 0; i < allBlocks.length; i++) {
-                if (allBlocks[i] && allBlocks[i].kind !== "note") n++;
+                if (isDiffBlockJumpable(allBlocks[i])) n++;
                 if (allBlocks[i] === block) return n;
             }
             return n;
@@ -2114,13 +2276,15 @@
                         html += '<div class="diff-section-title">' + renderHighlightedText(b.section, query) + "</div>";
                     }
                     var kindClass = String(b.kind || "note").indexOf("comment") === 0 ? "comment" : (b.kind || "note");
-                    var clickable = !!(onJump && b.kind && b.kind !== "note");
+                    var clickable = !!(onJump && isDiffBlockJumpable(b));
                     var badgeKey = badgeKeyForDiffKind(b.kind);
                     var badgeHtml = badgeKey ? '<span class="diff-badge badge-' + kindClass + '">' + WG.escape(WG.T(badgeKey, b.detail || "")) + "</span>" : "";
+                    var pageText = pageLabelOf(b);
+                    var pageHtml = pageText ? '<span class="diff-page-tag">' + renderHighlightedText(pageText, query) + "</span>" : "";
                     var jumpHtml = clickable ? '<span class="diff-jump-pill" aria-hidden="true">' + WG.escape(WG.T("summary.jumpAction")) + "</span>" : "";
                     var attrs = clickable ? (' data-idx="' + idx + '" role="button" tabindex="0"') : "";
                     html += '<div class="diff-card kind-' + kindClass + (clickable ? " clickable" : "") + '"' + attrs + ">" +
-                        '<div class="diff-card-content">' + badgeHtml + '<span class="diff-card-body">' + renderDiffSpansHtml(b.spans, b.kind, query) + "</span></div>" + jumpHtml + "</div>";
+                        '<div class="diff-card-content">' + badgeHtml + pageHtml + '<span class="diff-card-body">' + renderDiffSpansHtml(b.spans, b.kind, query) + "</span></div>" + jumpHtml + "</div>";
                 });
                 if (omitted > 0 && !query && kind === "all") {
                     html += '<div class="diff-card kind-note"><div class="diff-card-content"><span class="diff-card-body">' +
@@ -2136,7 +2300,7 @@
             if (!onJump || !node) return;
             var idx = Number(node.getAttribute("data-idx"));
             var block = visibleBlocks[idx];
-            if (!block || block.kind === "note") return;
+            if (!isDiffBlockJumpable(block)) return;
             activeCardIdx = idx;
             Array.prototype.forEach.call(list.querySelectorAll(".diff-card.active"), function (el) {
                 el.classList.remove("active");

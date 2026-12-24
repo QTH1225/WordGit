@@ -55,6 +55,7 @@ input[readonly], textarea[readonly] { background: var(--soft); color: var(--mute
 .diff-blocks-scroll.compact .diff-card.kind-note { padding: 5px 8px; }
 .diff-blocks-scroll.compact .diff-card-content { min-width: 0; overflow-wrap: anywhere; }
 .diff-blocks-scroll.compact .diff-badge { font-size: 11px; padding: 1px 5px; margin-right: 5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: text-bottom; }
+.diff-blocks-scroll.compact .diff-page-tag { font-size: 10.5px; padding: 0 4px; margin-right: 4px; }
 .diff-blocks-scroll.compact:not(.searching) .diff-card-content {
     display: -webkit-box;
     -webkit-line-clamp: 4;
@@ -86,6 +87,8 @@ input[readonly], textarea[readonly] { background: var(--soft); color: var(--mute
 .diff-badge.badge-added { background: #d6f5e1; color: #147638; }
 .diff-badge.badge-removed { background: #ffe2e0; color: #b4231c; }
 .diff-badge.badge-comment { background: #e4f0fe; color: #235ca8; }
+.diff-page-tag { display: inline-block; font-size: 11px; line-height: 1.35; padding: 1px 5px; border-radius: 3px; margin-right: 5px;
+    vertical-align: text-bottom; white-space: nowrap; background: var(--soft); color: var(--muted); border: 1px solid var(--line); }
 .diff-span-del { background: #ffe2e0; color: #b4231c; text-decoration: line-through; padding: 1px 3px; border-radius: 3px; margin: 0 1px; }
 .diff-span-ins { background: #d6f5e1; color: #147638; text-decoration: none; padding: 1px 3px; border-radius: 3px; margin: 0 1px; }
 .diff-line-del { color: #b4231c; text-decoration: line-through; }
@@ -651,6 +654,7 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
     :root:not([data-theme="light"]) .diff-badge.badge-added { background: #225032; color: #7ee7a2; }
     :root:not([data-theme="light"]) .diff-badge.badge-removed { background: #582628; color: #ff9a96; }
     :root:not([data-theme="light"]) .diff-badge.badge-comment { background: #283e58; color: #96c8fa; }
+    :root:not([data-theme="light"]) .diff-page-tag { background: #2f2f2f; color: #b6bcc6; border-color: #4a4a4a; }
     :root:not([data-theme="light"]) .diff-span-del { background: #5c2628; color: #ff9a96; }
     :root:not([data-theme="light"]) .diff-span-ins { background: #205232; color: #7ee7a2; }
     :root:not([data-theme="light"]) .diff-line-del { color: #ff9a96; }
@@ -767,6 +771,7 @@ a { color: var(--accent); text-decoration: none; cursor: pointer; }
 :root[data-theme="dark"] .diff-badge.badge-added { background: #225032; color: #7ee7a2; }
 :root[data-theme="dark"] .diff-badge.badge-removed { background: #582628; color: #ff9a96; }
 :root[data-theme="dark"] .diff-badge.badge-comment { background: #283e58; color: #96c8fa; }
+:root[data-theme="dark"] .diff-page-tag { background: #2f2f2f; color: #b6bcc6; border-color: #4a4a4a; }
 :root[data-theme="dark"] .diff-span-del { background: #5c2628; color: #ff9a96; }
 :root[data-theme="dark"] .diff-span-ins { background: #205232; color: #7ee7a2; }
 :root[data-theme="dark"] .diff-line-del { color: #ff9a96; }

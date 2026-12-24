@@ -791,6 +791,9 @@ namespace WordGit
         public string Anchor;
         public string CommentAuthor;
         public string CommentText;
+        public string TargetType;
+        public int? TargetIndex;
+        public int? Page;
     }
 
     internal sealed class DiffJumpResult
@@ -863,6 +866,28 @@ namespace WordGit
                     try { position = Convert.ToDouble(rawPos, System.Globalization.CultureInfo.InvariantCulture); }
                     catch { position = null; }
                 }
+                int? targetIndex = null;
+                object rawTargetIndex;
+                if (blockObj.TryGetValue("targetIndex", out rawTargetIndex) && rawTargetIndex != null)
+                {
+                    try
+                    {
+                        var parsed = Convert.ToInt32(rawTargetIndex, System.Globalization.CultureInfo.InvariantCulture);
+                        if (parsed > 0) targetIndex = parsed;
+                    }
+                    catch { targetIndex = null; }
+                }
+                int? page = null;
+                object rawPage;
+                if (blockObj.TryGetValue("page", out rawPage) && rawPage != null)
+                {
+                    try
+                    {
+                        var parsed = Convert.ToInt32(rawPage, System.Globalization.CultureInfo.InvariantCulture);
+                        if (parsed > 0) page = parsed;
+                    }
+                    catch { page = null; }
+                }
                 blocks[i] = new DiffBlock
                 {
                     Kind = Json.String(blockObj, "kind") ?? "note",
@@ -872,7 +897,10 @@ namespace WordGit
                     Position = position,
                     Anchor = Json.String(blockObj, "anchor"),
                     CommentAuthor = Json.String(blockObj, "commentAuthor"),
-                    CommentText = Json.String(blockObj, "commentText")
+                    CommentText = Json.String(blockObj, "commentText"),
+                    TargetType = Json.String(blockObj, "targetType"),
+                    TargetIndex = targetIndex,
+                    Page = page
                 };
             }
             return new DiffSummary

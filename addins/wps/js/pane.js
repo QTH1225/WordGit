@@ -249,7 +249,11 @@ window.onerror = function (message, source, line) {
                 document: docPath,
                 currentSnapshot: snapshot
             });
-            if (gen !== diffGeneration || currentDocument().key !== docKey || currentKey !== docKey) return;
+            var activeDoc = currentDocument();
+            if (gen !== diffGeneration || activeDoc.key !== docKey || currentKey !== docKey) return;
+            if (WG.enrichDiffBlockPages && activeDoc.doc && Array.isArray(data.blocks)) {
+                WG.enrichDiffBlockPages(activeDoc.doc, data.blocks);
+            }
             changesSummary = data;
             loadedDiffSignature = probe.available ? probe.signature : "";
             diffError = "";

@@ -401,6 +401,155 @@ async function run() {
         assert.equal(list.scrollTop, 0, "update() resets scrollTop when preserveScroll is false");
     }
 
+    // 11. Jumpable table/image/chart blocks, repeated logo cards, page tags, live enrichment, and fallback.
+    {
+        const ctx = loadContext(["strings.js", "core.js"]);
+        ctx.wg.setLanguage("zh-CN");
+        const selected = [];
+        const scrolled = [];
+        const makeRange = (start, text, pageNum) => ({
+            Start: start,
+            End: start + String(text || "").length,
+            Text: text || "",
+            Duplicate: null,
+            Paragraphs: { Count: 1, Item: () => ({ Range: null }) },
+            Fields: { Count: 0 },
+            Find: { ClearFormatting() {}, Execute: () => false },
+            SetRange(s, e) { this.Start = s; this.End = e; },
+            Select() { selected.push({ kind: "range", start: this.Start, text: this.Text }); },
+            Information: code => (code === 3 ? pageNum : 0)
+        });
+        const tbl1Range = makeRange(10, "table-1", 1);
+        const tbl2Range = makeRange(300, "table-2", 3);
+        const inlineImg1Range = makeRange(20, "img-inline-1", 1);
+        const floatImg2Anchor = makeRange(120, "img-float-2", 2);
+        const inlineChartRange = makeRange(220, "chart-inline-1", 2);
+        const floatChartAnchor = makeRange(380, "chart-float-2", 4);
+        const paraAnchor = makeRange(500, "neighbor anchor text", 4);
+        paraAnchor.Duplicate = paraAnchor;
+        paraAnchor.Paragraphs.Item = () => ({ Range: paraAnchor });
+
+        const doc = {
+            FullName: "D:\\稿件\\report.docx",
+            Path: "D:\\稿件",
+            Activate() {},
+            Content: {
+                Start: 0,
+                End: 600,
+                Duplicate: {
+                    Start: 0,
+                    End: 600,
+                    SetRange() {},
+                    Find: { ClearFormatting() {}, Execute: () => false }
+                }
+            },
+            Paragraphs: { Count: 1, Item: () => ({ Range: paraAnchor }) },
+            Tables: {
+                Count: 2,
+                Item: i => ({ Range: i === 1 ? tbl1Range : tbl2Range })
+            },
+            InlineShapes: {
+                Count: 2,
+                Item: i => i === 1
+                    ? { Type: 3, Range: inlineImg1Range }
+                    : { Type: 12, HasChart: -1, Range: inlineChartRange }
+            },
+            Shapes: {
+                Count: 2,
+                Item: i => i === 1
+                    ? { Type: 13, Anchor: floatImg2Anchor, Select() { selected.push({ kind: "shape", start: 120, name: "float-img" }); } }
+                    : { Type: 3, HasChart: -1, Anchor: floatChartAnchor, Select() { selected.push({ kind: "shape", start: 380, name: "float-chart" }); } }
+            }
+        };
+        ctx.win.Application.Documents = { Count: 1, Item: () => doc };
+        ctx.win.Application.ActiveDocument = doc;
+        ctx.win.Application.ActiveWindow = { ScrollIntoView: range => scrolled.push(range.Start) };
+
+        // Enrich blocks fast-exits cleanly on no targets, then fills live page numbers.
+        ctx.wg.enrichDiffBlockPages(doc, [{ kind: "modified", spans: [{ op: "eq", text: "plain" }] }]);
+        const blocks = [
+            { kind: "added", targetType: "image", targetIndex: 1, page: null, spans: [{ op: "ins", text: "图片 1 · image1.png" }] },
+            { kind: "added", targetType: "image", targetIndex: 2, page: null, spans: [{ op: "ins", text: "图片 2 · image1.png" }] },
+            { kind: "added", targetType: "table", targetIndex: 2, page: null, spans: [{ op: "ins", text: "表格 2（2×3）" }] },
+            { kind: "note", targetType: "chart", targetIndex: 2, page: null, spans: [{ op: "eq", text: "图表 2 · 销售额" }] }
+        ];
+        ctx.wg.enrichDiffBlockPages(doc, blocks);
+        assert.deepEqual(blocks.map(b => b.page), [1, 2, 3, 4], "enrichDiffBlockPages resolves live page numbers for all target types");
+
+        // Jump to table, inline image, floating image (sorted after inline), floating chart (even with kind === "note").
+        const rTbl = ctx.wg.jumpToDiffBlock(doc.FullName, blocks[2], 3);
+        assert.equal(rTbl.ok, true);
+        assert.equal(rTbl.message, "已定位到第 3 页（第 3 处）");
+        assert.equal(selected[selected.length - 1].start, 300);
+
+        const rImg1 = ctx.wg.jumpToDiffBlock(doc.FullName, blocks[0], 1);
+        assert.equal(rImg1.ok, true);
+        assert.equal(rImg1.message, "已定位到第 1 页（第 1 处）");
+        assert.equal(selected[selected.length - 1].start, 20);
+
+        const rImg2 = ctx.wg.jumpToDiffBlock(doc.FullName, blocks[1], 2);
+        assert.equal(rImg2.ok, true);
+        assert.equal(rImg2.message, "已定位到第 2 页（第 2 处）");
+        assert.equal(selected[selected.length - 1].name, "float-img");
+
+        const rChart2 = ctx.wg.jumpToDiffBlock(doc.FullName, blocks[3], 4);
+        assert.equal(rChart2.ok, true);
+        assert.equal(rChart2.message, "已定位到第 4 页（第 4 处）");
+        assert.equal(selected[selected.length - 1].name, "float-chart");
+        assert.deepEqual(scrolled, [300, 20, 120, 380]);
+
+        // Out-of-range object falls back to anchor paragraph text jump.
+        const rFallback = ctx.wg.jumpToDiffBlock(doc.FullName, {
+            kind: "added", targetType: "table", targetIndex: 99, anchor: "neighbor anchor text", position: 0.8
+        }, 5);
+        assert.equal(rFallback.ok, true);
+        assert.equal(rFallback.warning, true);
+        assert.equal(rFallback.message, ctx.wg.T("summary.jumpedDeletedNeighbor"));
+
+        // mountDiffViewer counts targetType note blocks, renders two repeated logo cards + page tags, and matches page search.
+        const makeEl = () => {
+            const classes = new Set();
+            return {
+                value: "", innerHTML: "", hidden: false, scrollTop: 0, scrollHeight: 400, clientHeight: 150,
+                classList: {
+                    add: c => classes.add(c),
+                    remove: c => classes.delete(c),
+                    toggle: (c, f) => { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+                    contains: c => classes.has(c)
+                },
+                querySelectorAll: () => []
+            };
+        };
+        const input = makeEl(), clearBtn = makeEl(), select = makeEl(), list = makeEl();
+        select.value = "all";
+        const host = {
+            innerHTML: "",
+            querySelector: sel => ({
+                ".diff-search-input": input,
+                ".diff-search-clear": clearBtn,
+                ".diff-kind-select": select,
+                ".diff-blocks-scroll": list
+            })[sel] || null
+        };
+        let lastStatus = "";
+        const viewer = ctx.wg.mountDiffViewer(host, {
+            compact: true,
+            blocks,
+            onJump: (block, idx) => ({ ok: true, message: "jump-" + idx }),
+            onStatus: text => { lastStatus = text; }
+        });
+        assert.match(lastStatus, /共 4 处变更/, "targetType note block counts as jumpable change");
+        assert.equal((list.innerHTML.match(/image1\.png/g) || []).length, 2, "duplicate logo cards must not be deduped");
+        assert.match(list.innerHTML, /class="diff-page-tag">第 1 页<\/span>/);
+        assert.match(list.innerHTML, /class="diff-page-tag">第 2 页<\/span>/);
+        assert.match(list.innerHTML, /class="diff-page-tag">第 4 页<\/span>/);
+        input.value = "第 2 页";
+        viewer.update({ blocks, omittedBlocks: 0 }, false);
+        assert.match(list.innerHTML, /图片 2 · image1\.png/);
+        assert.doesNotMatch(list.innerHTML, /图片 1 · image1\.png/);
+        assert.match(list.innerHTML, /<mark class="diff-hit">第 2 页<\/mark>/);
+    }
+
     console.log("PASS: WPS dialog close fallback, lost dialog release, paused polling, comparison files and busy lock release.");
 }
 

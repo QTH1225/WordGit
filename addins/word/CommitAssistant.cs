@@ -1108,6 +1108,9 @@ namespace WordGit
             internal Rectangle CardBounds;
             internal string BadgeText;
             internal Rectangle BadgeBounds;
+            internal string PageText;
+            internal bool PageSearchHit;
+            internal Rectangle PageBounds;
             internal readonly List<LayoutLine> Lines = new List<LayoutLine>();
         }
 
@@ -1241,8 +1244,14 @@ namespace WordGit
             if (list == null) return 0;
             var count = 0;
             for (var i = 0; i < list.Length; i++)
-                if (list[i] != null && list[i].Kind != "note") count++;
+                if (DiffNavigation.CanJump(list[i])) count++;
             return count;
+        }
+
+        private static string PageLabelForBlock(DiffBlock block)
+        {
+            if (block == null || !block.Page.HasValue || block.Page.Value <= 0) return null;
+            return UiText.Format(UiText.SummaryPageLabel, block.Page.Value);
         }
 
         internal void ApplyFilter(string query, string kind)
@@ -1327,6 +1336,10 @@ namespace WordGit
             if (String.IsNullOrEmpty(query)) return true;
             if (!String.IsNullOrEmpty(block.Section) &&
                 block.Section.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            var pageLabel = PageLabelForBlock(block);
+            if (!String.IsNullOrEmpty(pageLabel) &&
+                pageLabel.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
                 return true;
             if (block.Spans == null || block.Spans.Length == 0) return false;
 
@@ -1435,7 +1448,7 @@ namespace WordGit
             for (var k = 0; k < allBlocks.Length; k++)
             {
                 var item = allBlocks[k];
-                if (item != null && item.Kind != "note" && !stableNumbers.ContainsKey(item))
+                if (DiffNavigation.CanJump(item) && !stableNumbers.ContainsKey(item))
                     stableNumbers[item] = ++runningNumber;
             }
             var jumpPillReserve = jumpEnabled
@@ -1447,7 +1460,7 @@ namespace WordGit
                 var block = filteredBlocks[bIdx];
                 if (block == null) continue;
                 var stableNumber = 0;
-                if (block.Kind != "note")
+                if (DiffNavigation.CanJump(block))
                 {
                     if (!stableNumbers.TryGetValue(block, out stableNumber))
                         stableNumber = ++displayIndex;
@@ -1482,8 +1495,28 @@ namespace WordGit
                     firstLineOffset = bw + 6;
                 }
 
-                var segments = SliceSearchHits(block.Spans, searchQuery);
                 var rightInset = (jumpEnabled && DiffNavigation.CanJump(block) && maxTextWidth - jumpPillReserve >= 80) ? jumpPillReserve : 0;
+                card.PageText = PageLabelForBlock(block);
+                card.PageSearchHit = !String.IsNullOrEmpty(card.PageText) && !String.IsNullOrEmpty(searchQuery) &&
+                    card.PageText.IndexOf(searchQuery, StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!String.IsNullOrEmpty(card.PageText))
+                {
+                    var pw = TextRenderer.MeasureText(g, card.PageText, badgeFont, Size.Empty, MeasureFlags).Width + 8;
+                    var ph = badgeFont.Height + 4;
+                    var px = textLeft + firstLineOffset;
+                    var line1Limit = textRight - rightInset;
+                    if (px + pw <= line1Limit)
+                    {
+                        card.PageBounds = new Rectangle(px, lineY + Math.Max(0, (baseFont.Height + 2 - ph) / 2), pw, ph);
+                        firstLineOffset += pw + 6;
+                    }
+                    else
+                    {
+                        card.PageBounds = Rectangle.Empty;
+                    }
+                }
+
+                var segments = SliceSearchHits(block.Spans, searchQuery);
                 WrapSegmentsIntoLines(g, baseFont, segments, textLeft, firstLineOffset, maxTextWidth, lineY, lineHeight, card.Lines, rightInset);
                 if (compactSidebar && String.IsNullOrEmpty(searchQuery) && card.Lines.Count > CompactMaxLines)
                 {
@@ -1895,6 +1928,26 @@ namespace WordGit
                     using (var bb = new SolidBrush(badgeBg))
                         e.Graphics.FillRectangle(bb, bRect);
                     TextRenderer.DrawText(e.Graphics, card.BadgeText, badgeFont, bRect, badgeFg,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                }
+
+                if (!String.IsNullOrEmpty(card.PageText) && card.PageBounds.Width > 0 && card.PageBounds.Height > 0)
+                {
+                    var pgRect = new Rectangle(card.PageBounds.X, card.PageBounds.Y + scrollY, card.PageBounds.Width, card.PageBounds.Height);
+                    var pgBg = card.PageSearchHit ? hitBg : (theme.IsDark ? Color.FromArgb(48, 52, 60) : Color.FromArgb(236, 240, 246));
+                    var pgBorder = card.PageSearchHit ? hitBorder : (theme.IsDark ? Color.FromArgb(74, 80, 92) : Color.FromArgb(212, 220, 232));
+                    var pgFg = card.PageSearchHit ? hitFg : theme.MutedInk;
+                    if (SystemInformation.HighContrast)
+                    {
+                        pgBg = card.PageSearchHit ? SystemColors.Highlight : SystemColors.Window;
+                        pgBorder = SystemColors.WindowText;
+                        pgFg = card.PageSearchHit ? SystemColors.HighlightText : SystemColors.GrayText;
+                    }
+                    using (var pgb = new SolidBrush(pgBg))
+                        e.Graphics.FillRectangle(pgb, pgRect);
+                    using (var pgp = new Pen(pgBorder))
+                        e.Graphics.DrawRectangle(pgp, pgRect.X, pgRect.Y, Math.Max(0, pgRect.Width - 1), Math.Max(0, pgRect.Height - 1));
+                    TextRenderer.DrawText(e.Graphics, card.PageText, badgeFont, pgRect, pgFg,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                 }
 
