@@ -2170,6 +2170,11 @@ namespace WordGit
                 throw new InvalidOperationException("Ribbon dynamic COM callbacks are missing");
             if (RibbonMarkup.ButtonIds.Contains("WordGitAbout") || !RibbonMarkup.ButtonIds.Contains("WordGitSettings"))
                 throw new InvalidOperationException("WordGitAbout should be merged into WordGitSettings in the Ribbon");
+            var guardMethods = typeof(AddInContext).GetMethods(
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+                .Where(m => m.Name == "Guard").ToArray();
+            if (guardMethods.Length != 1 || guardMethods[0].GetParameters().Length != 1)
+                throw new InvalidOperationException("AddInContext.Guard must not carry an unconditional finally-refresh flag that flickers the pane on cancelled dialogs");
 
             // Switching language in memory must update GetLabel / GetSupertip immediately for IRibbonUI.Invalidate().
             var savedEnvLang = Environment.GetEnvironmentVariable("WORDGIT_LANGUAGE");
