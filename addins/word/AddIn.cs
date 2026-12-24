@@ -169,7 +169,7 @@ namespace WordGit
         public bool OnWordGitTabShown(object control) { return ribbon.TabShown(); }
         public object GetImage(object control) { return ribbon.GetImage(control); }
 
-        public void OnCommit(object control) { context.Guard(versions.CommitCurrent, true); }
+        public void OnCommit(object control) { context.Guard(versions.CommitCurrent); }
         public void OnHistory(object control)
         {
             if (context.Panes == null) { versions.OpenHistory(null); return; }

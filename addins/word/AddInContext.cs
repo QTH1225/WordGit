@@ -72,17 +72,16 @@ namespace WordGit
         }
 
         // Every Ribbon and pane callback enters here: errors become a message box plus a log entry,
-        // never an unhandled exception in Word's message loop.
-        internal void Guard(Action action, bool refreshPane = false)
+        // never an unhandled exception in Word's message loop. Pane refreshes run only inside
+        // workflows that actually changed history, so cancelling a dialog never flickers the pane.
+        internal void Guard(Action action)
         {
             if (Word == null) return;
             UiThread.EnsureContext();
             if (Updates != null) Updates.Request();
             ShowStartupNotices();
-            string visiblePath = null;
             try
             {
-                if (refreshPane) visiblePath = VisiblePanePath();
                 action();
             }
             catch (Exception error)
@@ -98,10 +97,6 @@ namespace WordGit
                 var message = Diagnostics.FormatUserError(error);
                 try { ThemedMessageBox.Show(Word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
                 catch (Exception) { ThemedMessageBox.Show(message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-            }
-            finally
-            {
-                if (refreshPane) RefreshPane(visiblePath);
             }
         }
 

@@ -93,8 +93,7 @@ namespace WordGit
                 };
                 return data;
             },
-                (shownPath, action, revision, other) => context.Guard(() => RunAction(handle, shownPath, action, revision, other),
-                    action == HistoryAction.Commit), width);
+                (shownPath, action, revision, other) => context.Guard(() => RunAction(handle, shownPath, action, revision, other)), width);
         }
 
         private void RunAction(int handle, string shownPath, HistoryAction action, string revision, string other)

@@ -31,9 +31,7 @@ namespace WordGit
         // Ribbon entry: the version picker, focused on one action when a command is given.
         internal void OpenHistory(HistoryAction? command)
         {
-            var changesHistory = !command.HasValue || command == HistoryAction.CreateBranch ||
-                command == HistoryAction.SwitchBranch || command == HistoryAction.Restore || command == HistoryAction.DeleteBranch;
-            context.Guard(() => { while (ManageHistory(command) && !command.HasValue) { } }, changesHistory);
+            context.Guard(() => { while (ManageHistory(command) && !command.HasValue) { } });
         }
 
         internal void CommitCurrent()
@@ -140,7 +138,7 @@ namespace WordGit
                     if (merges.ImportReturnedDraft(document, activePath, branch, activeTip, branches)) ManageHistory(HistoryAction.Merge);
                     break;
                 case HistoryAction.CreateBranch:
-                    CreateBranch(activePath, basis.Id);
+                    if (CreateBranch(activePath, basis.Id)) context.RefreshPane(activePath);
                     return true;
                 case HistoryAction.SwitchBranch:
                     SwitchBranch(document, activePath, selectedBranch);
@@ -149,7 +147,8 @@ namespace WordGit
                     merges.MergeBranch(document, activePath, historyPath, selectedBranch);
                     break;
                 case HistoryAction.DeleteBranch:
-                    DeleteBranch(client, activePath, deletable.First(item => item.Name == selectedBranch));
+                    if (DeleteBranch(client, activePath, deletable.First(item => item.Name == selectedBranch)))
+                        context.RefreshPane(activePath);
                     break;
                 case HistoryAction.Preview:
                     using (AddInContext.Busy()) PreviewVersion(activePath, basis.Id);
@@ -291,12 +290,13 @@ namespace WordGit
         }
 
         // The confirmation, naming the branch's last commit, comes from branch/deletable.
-        private void DeleteBranch(ServiceClient client, string path, DeletableBranch target)
+        private bool DeleteBranch(ServiceClient client, string path, DeletableBranch target)
         {
             if (ThemedMessageBox.Show(Word.Owner, target.Confirm, UiText.BranchDeleteTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
             using (AddInContext.Busy())
                 context.Notice(client.DeleteBranch(path, target.Name, context.Author));
+            return true;
         }
 
         internal void RestoreVersion(object document, string path, string revision)
