@@ -880,73 +880,71 @@ namespace WordGit
         internal static string VersionHistoryChanged { get { return Text(872); } }
         internal static string VersionCommitTitle { get { return Text(873); } }
         internal static string VersionPrepareFailed { get { return Text(874); } }
-        internal static string VersionCompareOpened { get { return Text(875); } }
-        internal static string VersionComparing { get { return Text(876); } }
-        internal static string VersionExported { get { return Text(877); } }
-        internal static string VersionRestoreTitle { get { return Text(878); } }
-        internal static string VersionUnchanged { get { return Text(879); } }
-        internal static string VersionSwitchTitle { get { return Text(880); } }
-        internal static string VersionBranchFailed { get { return Text(881); } }
-        internal static string VersionCompareFileSuffix { get { return Text(882); } }
-        internal static string DataDirectoryUpdateKernel { get { return Text(883); } }
-        internal static string DataDirectoryWaitOperations { get { return Text(884); } }
-        internal static string DataDirectoryMoveTitle { get { return Text(885); } }
-        internal static string WorkspaceHistoryTab { get { return Text(886); } }
-        internal static string WorkspaceCopyFullPathTip { get { return Text(887); } }
-        internal static string WorkspaceTreeName { get { return Text(888); } }
-        internal static string WorkspaceTabsDescription { get { return Text(889); } }
-        internal static string WorkspaceBrowseFolder { get { return Text(890); } }
-        internal static string WorkspaceOpenFileItem { get { return Text(891); } }
-        internal static string WorkspaceFilePathCopied { get { return Text(892); } }
-        internal static string WorkspaceExpandToView { get { return Text(893); } }
-        internal static string WorkspaceReadFailed { get { return Text(894); } }
-        internal static string WorkspaceReopen { get { return Text(895); } }
-        internal static string WorkspaceRemoveFromHistory { get { return Text(896); } }
-        internal static string WorkspaceLocateFolder { get { return Text(897); } }
-        internal static string WorkspaceClearHistory { get { return Text(898); } }
-        internal static string WorkspaceRestoreClosePrompt { get { return Text(899); } }
-        internal static string WorkspaceHistoryTabTip { get { return Text(900); } }
-        internal static string WorkspaceNeedWindow { get { return Text(901); } }
-        internal static string WorkspaceDocumentFilter { get { return Text(902); } }
-        internal static string WorkspaceFileNotFound { get { return Text(903); } }
-        internal static string WorkspaceCloseTitle { get { return Text(904); } }
-        internal static string WorkspaceCloseRemember { get { return Text(905); } }
-        internal static string WorkspaceCloseIntro { get { return Text(906); } }
-        internal static string WorkspaceCloseAll { get { return Text(907); } }
-        internal static string WorkspaceCloseCurrent { get { return Text(908); } }
-        internal static string DocumentOpenDocxFirst { get { return Text(909); } }
-        internal static string DocumentNotReturned { get { return Text(910); } }
-        internal static string DocumentCommentsChanged { get { return Text(911); } }
-        internal static string DocumentSelectRevision { get { return Text(912); } }
-        internal static string DocumentSaveAsDocxFirst { get { return Text(913); } }
-        internal static string DocumentNeedLocal { get { return Text(914); } }
-        internal static string DocumentDocxOnlyWord { get { return Text(915); } }
-        internal static string DocumentWordNotSaved { get { return Text(916); } }
-        internal static string DocumentNoRevisionDraft { get { return Text(917); } }
-        internal static string DocumentNeedLocalCopy { get { return Text(918); } }
-        internal static string DocumentOneDrive { get { return Text(919); } }
-        internal static string WordObjectDocument { get { return Text(920); } }
-        internal static string WordObjectCommentList { get { return Text(921); } }
-        internal static string WordObjectComment { get { return Text(922); } }
-        internal static string WordObjectCommentAnchor { get { return Text(923); } }
-        internal static string WordObjectCommentContent { get { return Text(924); } }
-        internal static string WordObjectRevisionList { get { return Text(925); } }
-        internal static string WordObjectRevision { get { return Text(926); } }
-        internal static string WordObjectRevisionPosition { get { return Text(927); } }
-        internal static string WordObjectRevisionAnchor { get { return Text(928); } }
-        internal static string ReviewCurrentAuthor { get { return Text(929); } }
-        internal static string ReviewReturnedAuthor { get { return Text(930); } }
-        internal static string BindingTitle { get { return Text(931); } }
-        internal static string BindingStart { get { return Text(932); } }
-        internal static string BindingInherit { get { return Text(933); } }
-        internal static string BindingLink { get { return Text(934); } }
-        internal static string BindingStartConfirm { get { return Text(935); } }
-        internal static string BindingLinkConfirm { get { return Text(936); } }
-        internal static string BindingHint { get { return Text(937); } }
-        internal static string BindingDetail { get { return Text(938); } }
-        internal static string BindingEmpty { get { return Text(939); } }
-        internal static string BindingSearch { get { return Text(940); } }
-        internal static string BindingConflict { get { return Text(941); } }
+        internal static string VersionExported { get { return Text(875); } }
+        internal static string VersionRestoreTitle { get { return Text(876); } }
+        internal static string VersionUnchanged { get { return Text(877); } }
+        internal static string VersionSwitchTitle { get { return Text(878); } }
+        internal static string VersionBranchFailed { get { return Text(879); } }
+        internal static string VersionCompareFileSuffix { get { return Text(880); } }
+        internal static string DataDirectoryUpdateKernel { get { return Text(881); } }
+        internal static string DataDirectoryWaitOperations { get { return Text(882); } }
+        internal static string DataDirectoryMoveTitle { get { return Text(883); } }
+        internal static string WorkspaceHistoryTab { get { return Text(884); } }
+        internal static string WorkspaceCopyFullPathTip { get { return Text(885); } }
+        internal static string WorkspaceTreeName { get { return Text(886); } }
+        internal static string WorkspaceTabsDescription { get { return Text(887); } }
+        internal static string WorkspaceBrowseFolder { get { return Text(888); } }
+        internal static string WorkspaceOpenFileItem { get { return Text(889); } }
+        internal static string WorkspaceFilePathCopied { get { return Text(890); } }
+        internal static string WorkspaceExpandToView { get { return Text(891); } }
+        internal static string WorkspaceReadFailed { get { return Text(892); } }
+        internal static string WorkspaceReopen { get { return Text(893); } }
+        internal static string WorkspaceRemoveFromHistory { get { return Text(894); } }
+        internal static string WorkspaceLocateFolder { get { return Text(895); } }
+        internal static string WorkspaceClearHistory { get { return Text(896); } }
+        internal static string WorkspaceRestoreClosePrompt { get { return Text(897); } }
+        internal static string WorkspaceHistoryTabTip { get { return Text(898); } }
+        internal static string WorkspaceNeedWindow { get { return Text(899); } }
+        internal static string WorkspaceDocumentFilter { get { return Text(900); } }
+        internal static string WorkspaceFileNotFound { get { return Text(901); } }
+        internal static string WorkspaceCloseTitle { get { return Text(902); } }
+        internal static string WorkspaceCloseRemember { get { return Text(903); } }
+        internal static string WorkspaceCloseIntro { get { return Text(904); } }
+        internal static string WorkspaceCloseAll { get { return Text(905); } }
+        internal static string WorkspaceCloseCurrent { get { return Text(906); } }
+        internal static string DocumentOpenDocxFirst { get { return Text(907); } }
+        internal static string DocumentNotReturned { get { return Text(908); } }
+        internal static string DocumentCommentsChanged { get { return Text(909); } }
+        internal static string DocumentSelectRevision { get { return Text(910); } }
+        internal static string DocumentSaveAsDocxFirst { get { return Text(911); } }
+        internal static string DocumentNeedLocal { get { return Text(912); } }
+        internal static string DocumentDocxOnlyWord { get { return Text(913); } }
+        internal static string DocumentWordNotSaved { get { return Text(914); } }
+        internal static string DocumentNoRevisionDraft { get { return Text(915); } }
+        internal static string DocumentNeedLocalCopy { get { return Text(916); } }
+        internal static string DocumentOneDrive { get { return Text(917); } }
+        internal static string WordObjectDocument { get { return Text(918); } }
+        internal static string WordObjectCommentList { get { return Text(919); } }
+        internal static string WordObjectComment { get { return Text(920); } }
+        internal static string WordObjectCommentAnchor { get { return Text(921); } }
+        internal static string WordObjectCommentContent { get { return Text(922); } }
+        internal static string WordObjectRevisionList { get { return Text(923); } }
+        internal static string WordObjectRevision { get { return Text(924); } }
+        internal static string WordObjectRevisionPosition { get { return Text(925); } }
+        internal static string WordObjectRevisionAnchor { get { return Text(926); } }
+        internal static string ReviewCurrentAuthor { get { return Text(927); } }
+        internal static string ReviewReturnedAuthor { get { return Text(928); } }
+        internal static string BindingTitle { get { return Text(929); } }
+        internal static string BindingStart { get { return Text(930); } }
+        internal static string BindingInherit { get { return Text(931); } }
+        internal static string BindingLink { get { return Text(932); } }
+        internal static string BindingStartConfirm { get { return Text(933); } }
+        internal static string BindingLinkConfirm { get { return Text(934); } }
+        internal static string BindingHint { get { return Text(935); } }
+        internal static string BindingDetail { get { return Text(936); } }
+        internal static string BindingEmpty { get { return Text(937); } }
+        internal static string BindingSearch { get { return Text(938); } }
+        internal static string BindingConflict { get { return Text(939); } }
 
         private static string Text(int index)
         {
@@ -1833,8 +1831,6 @@ namespace WordGit
                 "审阅期间原文档的历史已更新。请先比较最新版本，再重新合并。",
                 "提交版本 · {0}",
                 "没能准备这个版本，请稍后重试。",
-                "已打开版本对比结果。",
-                "正在生成 Word 版本对比…",
                 "已另存为新的 Word 文档。",
                 "恢复旧版 {0}",
                 "当前稿已经与所选旧版一致。",
@@ -2779,8 +2775,6 @@ namespace WordGit
                 "The original document's history changed during the review. Compare with the latest version first, then merge again.",
                 "Commit · {0}",
                 "Could not prepare this version. Please try again later.",
-                "The comparison result is open.",
-                "Creating the Word comparison…",
                 "Saved as a new Word document.",
                 "Restore {0}",
                 "The current draft already matches the selected version.",

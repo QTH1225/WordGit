@@ -650,6 +650,108 @@ namespace WordGit
             SaveReviewToFile(review, output);
         }
 
+        // Runs a read-only comparison inside the current Word process without spawning a second
+        // WINWORD.EXE (QuietWord). Both inputs are disposable copies in the kernel's session folder:
+        // they are opened hidden, stripped of existing revisions if any, compared into a new
+        // document, saved directly at `resultPath` while still open, and closed before returning.
+        internal object CompareToSessionFile(string originalFile, string revisedFile, string resultPath, string author = null)
+        {
+            dynamic left = null, right = null, result = null;
+            var screenUpdating = (bool)word.ScreenUpdating;
+            word.ScreenUpdating = false;
+            var succeeded = false;
+            try
+            {
+                left = Open(originalFile, false, false);
+                right = Open(revisedFile, false, false);
+                ClearInputRevisions(left);
+                ClearInputRevisions(right);
+                try
+                {
+                    result = RunNativeCompare(left, right, author);
+                }
+                catch (COMException)
+                {
+                    PrepareReviewInput((object)left, false);
+                    PrepareReviewInput((object)right, false);
+                    result = RunNativeCompare(left, right, author);
+                }
+                if (result == null) throw new InvalidOperationException(UiText.DocumentNoRevisionDraft);
+                if (!String.IsNullOrEmpty(resultPath))
+                    result.SaveAs2(FileName: resultPath, FileFormat: 16, AddToRecentFiles: false);
+                succeeded = true;
+                return (object)result;
+            }
+            finally
+            {
+                if (!succeeded && result != null)
+                {
+                    CloseReviewInput((object)result);
+                    Release((object)result);
+                }
+                if (right != null)
+                {
+                    CloseReviewInput((object)right);
+                    Release((object)right);
+                }
+                if (left != null)
+                {
+                    CloseReviewInput((object)left);
+                    Release((object)left);
+                }
+                word.ScreenUpdating = screenUpdating;
+                TryRemove(originalFile);
+                TryRemove(revisedFile);
+            }
+        }
+
+        internal void EnsureVisibleAndActive(object document)
+        {
+            if (document == null) return;
+            dynamic windows = null;
+            try
+            {
+                windows = ((dynamic)document).Windows;
+                if (windows != null && (int)windows.Count > 0)
+                {
+                    dynamic first = windows[1];
+                    try
+                    {
+                        if (!(bool)first.Visible) first.Visible = true;
+                    }
+                    finally { Release((object)first); }
+                }
+            }
+            catch (COMException) { }
+            finally { Release((object)windows); }
+            ActivateIfNeeded(document);
+        }
+
+        private object RunNativeCompare(dynamic left, dynamic right, string author)
+        {
+            return word.CompareDocuments(OriginalDocument: left, RevisedDocument: right, Destination: 2,
+                CompareFormatting: true, CompareTables: true, CompareHeaders: true, CompareFootnotes: true,
+                CompareTextboxes: true, CompareFields: true, CompareComments: true, CompareMoves: true,
+                Granularity: 1, RevisedAuthor: String.IsNullOrEmpty(author) ? "WordGit" : author,
+                IgnoreAllComparisonWarnings: true);
+        }
+
+        private void ClearInputRevisions(dynamic document)
+        {
+            if (document == null) return;
+            document.TrackRevisions = false;
+            if ((int)document.Revisions.Count > 0)
+            {
+                try { document.AcceptAllRevisions(); }
+                catch (COMException)
+                {
+                    document.Windows[1].Visible = true;
+                    ActivateIfNeeded((object)document);
+                    document.AcceptAllRevisions();
+                }
+            }
+        }
+
         private static void CopyShared(string source, string destination)
         {
             using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))

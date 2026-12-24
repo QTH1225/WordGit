@@ -943,8 +943,6 @@
   "version.historyChanged": "The original document's history changed during the review. Compare with the latest version first, then merge again.",
   "version.commitTitle": "Commit · {0}",
   "version.prepareFailed": "Could not prepare this version. Please try again later.",
-  "version.compareOpened": "The comparison result is open.",
-  "version.comparing": "Creating the Word comparison…",
   "version.exported": "Saved as a new Word document.",
   "version.restoreTitle": "Restore {0}",
   "version.unchanged": "The current draft already matches the selected version.",

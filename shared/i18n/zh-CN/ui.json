@@ -945,8 +945,6 @@
   "version.historyChanged": "审阅期间原文档的历史已更新。请先比较最新版本，再重新合并。",
   "version.commitTitle": "提交版本 · {0}",
   "version.prepareFailed": "没能准备这个版本，请稍后重试。",
-  "version.compareOpened": "已打开版本对比结果。",
-  "version.comparing": "正在生成 Word 版本对比…",
   "version.exported": "已另存为新的 Word 文档。",
   "version.restoreTitle": "恢复旧版 {0}",
   "version.unchanged": "当前稿已经与所选旧版一致。",
