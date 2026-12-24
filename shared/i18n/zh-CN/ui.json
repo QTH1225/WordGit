@@ -875,6 +875,7 @@
   "pane.notHandled": "未处理，请刷新后重试。",
   "pane.finishInWord": "请在 Word 的「审阅」中处理剩余修订。",
   "pane.reviewTruncated": "仅列出前 {0} 条修订；其余可在审阅选项卡批量处理。",
+  "pane.reviewCommentsTruncated": "批注较多，仅列出前 {0} 条；完整批注可在审阅选项卡查看。",
   "pane.workingStateFailed": "暂无法读取修改状态",
   "pane.compareOneOrTwo": "对比时请选择一条或两条提交。",
   "pane.documentChanged": "此窗口的文档已变化，请先刷新提交图。",

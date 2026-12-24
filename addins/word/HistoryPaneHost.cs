@@ -211,7 +211,8 @@ namespace WordGit
             });
             result.IsSaved = () => (bool)((dynamic)document).Saved;
             var pendingMerge = result.PendingMerge;
-            result.LoadReviewItems = () => WordDocuments.ReviewItems(document, !pendingMerge, maxRevisions: WordDocuments.MaxPaneRevisions);
+            result.LoadReviewItems = () => WordDocuments.ReviewItems(document, !pendingMerge,
+                maxRevisions: WordDocuments.MaxPaneRevisions, maxComments: WordDocuments.MaxPaneComments);
             result.ReviewSignature = () => WordDocuments.ReviewSignature(document);
             result.DocumentCommentCount = () => WordDocuments.DocumentCommentCount(document);
             result.DocumentRevisionCount = () => WordDocuments.DocumentRevisionCount(document);

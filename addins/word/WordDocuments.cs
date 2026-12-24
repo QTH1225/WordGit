@@ -223,6 +223,8 @@ namespace WordGit
         }
 
         internal const int MaxPaneRevisions = 80;
+        internal const int MaxPaneComments = 80;
+        private const int MaxPaneCollectionScan = 400;
         private const int FastPageNumberItemLimit = 24;
         private const int FastPageNumberCharLimit = 40000;
         private const int FastPageNumberImageLimit = 12;
@@ -261,7 +263,8 @@ namespace WordGit
             return trimmed.Length <= MaxPreviewDisplayChars ? trimmed : trimmed.Substring(0, MaxPreviewDisplayChars) + "…";
         }
 
-        public static List<DocumentComment> Comments(object value, bool includeReviewStatus = false, bool? includePageNumbers = null)
+        public static List<DocumentComment> Comments(object value, bool includeReviewStatus = false, bool? includePageNumbers = null,
+            int maxComments = 0, bool excludeResolved = false)
         {
             dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
             var result = new List<DocumentComment>();
@@ -271,14 +274,22 @@ namespace WordGit
                 var total = (int)all.Count;
                 if (total <= 0) return result;
                 var queryPages = includePageNumbers.HasValue ? includePageNumbers.Value : ShouldQueryPageNumbers(document, total);
+                var scanCeiling = maxComments > 0 ? Math.Max(maxComments * 5, MaxPaneCollectionScan) : 0;
                 var index = 0;
                 foreach (object rawComment in all)
                 {
+                    if ((maxComments > 0 && result.Count >= maxComments) || (scanCeiling > 0 && index >= scanCeiling))
+                    {
+                        Release(rawComment);
+                        break;
+                    }
                     index++;
                     dynamic comment = null, scope = null, range = null;
                     try
                     {
                         comment = RequireReviewObject(rawComment, UiText.WordObjectComment);
+                        var resolved = (includeReviewStatus || excludeResolved) && CommentResolved(comment);
+                        if (excludeResolved && resolved) continue;
                         scope = RequireReviewObject((object)comment.Scope, UiText.WordObjectCommentAnchor);
                         range = RequireReviewObject((object)comment.Range, UiText.WordObjectCommentContent);
                         result.Add(new DocumentComment
@@ -287,7 +298,7 @@ namespace WordGit
                             ScopeStart = (int)scope.Start, Page = queryPages ? (int)scope.Information[3] : 0,
                             ScopeText = includeReviewStatus ? ((string)scope.Text ?? "").Trim() : null,
                             Date = includeReviewStatus ? (DateTime)comment.Date : default(DateTime),
-                            Resolved = includeReviewStatus && CommentResolved(comment)
+                            Resolved = includeReviewStatus && resolved
                         });
                     }
                     finally { Release(range); Release(scope); Release(comment); }
@@ -389,7 +400,7 @@ namespace WordGit
         }
 
         public static List<DocumentReviewItem> ReviewItems(object value, bool includeResolvedComments = true, bool includeRevisionDates = false,
-            bool? includePageNumbers = null, int maxRevisions = 0, bool includeComments = true)
+            bool? includePageNumbers = null, int maxRevisions = 0, bool includeComments = true, int maxComments = 0)
         {
             dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
             var result = new List<DocumentReviewItem>();
@@ -399,12 +410,13 @@ namespace WordGit
                 ShouldQueryPageNumbers(document, commentCount + approxRevisions);
             if (includeComments && commentCount > 0)
             {
-                foreach (var comment in Comments(value, !includeResolvedComments, queryPages))
-                    if (includeResolvedComments || !comment.Resolved) result.Add(DocumentReviewItem.ForComment(comment));
+                foreach (var comment in Comments(value, !includeResolvedComments, queryPages, maxComments, !includeResolvedComments))
+                    result.Add(DocumentReviewItem.ForComment(comment));
             }
             if (approxRevisions <= 0) return result;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var collectedRevisions = 0;
+            var revisionScanCeiling = maxRevisions > 0 ? Math.Max(maxRevisions * 5, MaxPaneCollectionScan) : 0;
             // Iterate Document.Revisions directly in a single O(R) pass across all stories instead of
             // walking Document.StoryRanges (where each Range.Revisions scan re-traverses the piece table).
             dynamic docRevisions = RequireReviewObject((object)document.Revisions, UiText.WordObjectRevisionList);
@@ -413,10 +425,11 @@ namespace WordGit
                 var index = 0;
                 foreach (object rawChange in docRevisions)
                 {
-                    if (maxRevisions > 0 && collectedRevisions >= maxRevisions)
+                    if ((maxRevisions > 0 && collectedRevisions >= maxRevisions) ||
+                        (revisionScanCeiling > 0 && index >= revisionScanCeiling))
                     {
                         Release(rawChange);
-                        continue;
+                        break;
                     }
                     index++;
                     dynamic change = null, scope = null, anchor = null;

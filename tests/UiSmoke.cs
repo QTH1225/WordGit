@@ -2129,6 +2129,43 @@ namespace WordGit
                 acceptBtn.PerformClick();
                 if (largeLoadCalls != 1 || titleLabel.Text != "剩余修订 239 条 · 批注 12")
                     throw new InvalidOperationException("Single-click Accept on a large revision list triggered a full COM rescan");
+            }
+
+            // High-comment document with few revisions (e.g. 200 comments + 5 revisions):
+            // must also defer while collapsed, and show comment truncation notice (80) when expanded.
+            var commentHeavyLoads = 0;
+            var commentHeavyBatch = new List<DocumentReviewItem>();
+            for (var c = 1; c <= WordDocuments.MaxPaneComments; c++)
+                commentHeavyBatch.Add(DocumentReviewItem.ForComment(new DocumentComment { Index = c, Page = 0, Author = "导师", Text = "批注 " + c, ScopeStart = c * 10 }));
+            for (var r = 1; r <= 5; r++)
+                commentHeavyBatch.Add(new DocumentReviewItem { Index = r, StoryType = 1, StoryIndex = 0, Page = 0, RevisionType = 1, Author = "审阅人",
+                    Text = "少量修订 " + r, RangeText = "少量修订 " + r, ScopeStart = 2000 + r * 20, ScopeEnd = 2010 + r * 20 });
+            using (var host = new Form { ClientSize = new Size(420, 640), Opacity = 0 })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\多批注文档.docx", HistoryPath = @"C:\test\多批注文档.docx",
+                    View = PaneView("当前分支  main", merging: false),
+                    Load = branch => CommitHistory.Empty,
+                    WorkingState = () => WorkingFor("clean", "与最新提交一致", "clean"),
+                    DocumentCommentCount = () => 200,
+                    DocumentRevisionCount = () => 5,
+                    ReviewSignature = () => "200:5",
+                    CanResolveRevisions = true,
+                    LoadReviewItems = () => { commentHeavyLoads++; return commentHeavyBatch.ToList(); }
+                }, (path, action, first, second) => { });
+                host.Show();
+                pane.Reload();
+                var titleLabel = Named<Label>(pane, "reviewTitle");
+                var statusLabel = Named<Label>(pane, "reviewStatus");
+                if (commentHeavyLoads != 0 || pane.IsReviewExpanded || titleLabel.Text != "批注 200 · 修订 5")
+                    throw new InvalidOperationException("High-comment document with few revisions did not defer COM enumeration while collapsed");
+                typeof(Control).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(titleLabel, new object[] { EventArgs.Empty });
+                if (commentHeavyLoads != 1 || !pane.IsReviewExpanded || titleLabel.Text != "批注 200 · 修订 5" || !statusLabel.Text.Contains("80"))
+                    throw new InvalidOperationException("Expanded high-comment document did not show capped 80-comment truncation notice");
                 Console.WriteLine("PASS: large-document review deferred loading, truncation notice, and O(1) single-item resolution.");
             }
         }

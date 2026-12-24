@@ -873,6 +873,7 @@
   "pane.notHandled": "Not handled. Refresh and try again.",
   "pane.finishInWord": "Handle the remaining revisions in Word's “Review” tab.",
   "pane.reviewTruncated": "Showing the first {0} changes; handle the rest in the Review tab.",
+  "pane.reviewCommentsTruncated": "Showing the first {0} comments; view all comments in the Review tab.",
   "pane.workingStateFailed": "Cannot read the change status right now",
   "pane.compareOneOrTwo": "Select one or two commits to compare.",
   "pane.documentChanged": "The document in this window has changed. Refresh the commit graph first.",
