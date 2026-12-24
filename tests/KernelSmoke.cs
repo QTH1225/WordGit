@@ -224,16 +224,21 @@ namespace WordGit
             int originalRevisions = main.Revisions.Count;
             var comparison = ComparePlan.From(client.Call("version/compare", ServiceClient.Args(
                 "document", path, "revision", basis, "currentInMemory", true)));
-            var snapshot = WordDocuments.CaptureComparisonSource((object)main, AppPaths.NewSession());
-            dynamic compared = word.CompareSnapshot(comparison.Original, snapshot);
+            var fastCompareTimer = Stopwatch.StartNew();
+            WordDocuments.WriteOpenXmlStream((string)main.WordOpenXML, comparison.Revised);
+            var fastOutPath = Path.Combine(comparison.Session, "主稿返稿验收 (对比).docx");
+            dynamic compared = word.CompareToSessionFile(comparison.Original, comparison.Revised, fastOutPath, UiText.CompareCurrent);
+            fastCompareTimer.Stop();
             Require(((string)compared.Content.Text).Contains("未保存对比标记") && (int)compared.Revisions.Count > 0,
                 "Word 对比漏掉未保存的文字。");
+            Require(File.Exists(fastOutPath) && !File.Exists(comparison.Original) && !File.Exists(comparison.Revised),
+                "进程内快速对比应保存对比结果并清理临时输入副本。");
             Require(!(bool)main.Saved && (int)main.Revisions.Count == originalRevisions && TestFiles.ReadDocx(path).SequenceEqual(sent),
                 "Word 对比修改了原稿或其状态。");
+            Console.WriteLine("PASS: Word 进程内快速对比耗时 " + fastCompareTimer.ElapsedMilliseconds + " ms，包含未保存修订且未修改原稿。");
             compared.Close(0);
             main.Close(0);
             main = word.Open(path, false);
-            Console.WriteLine("PASS: Word 原生对比包含未保存修订，且未保存或修改原稿。");
 
             var previous = Path.Combine(folder, "原始送审稿.docx");
             File.WriteAllBytes(previous, sent);

@@ -319,6 +319,7 @@ namespace WordGit
         private HashSet<string> expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private System.Windows.Forms.Timer followTimer;
         private bool followQueued;
+        private int suppressExternalEvents;
         private Action<object> documentOpened;
         private Action<object> newDocumentCreated;
         private Action<object, object> windowActivated;
@@ -445,9 +446,10 @@ namespace WordGit
             try
             {
                 if (!panes.AnyTabSurfaceVisible(workspaceWindow)) return;
-                if (operations.Count == 0)
+                if (suppressExternalEvents == 0 && operations.Count == 0)
                     tabTracker.RecordOpened(DocumentTabKey(document));
-                if (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0 || UiThread.IsModalDialogOpen()) return;
+                if (suppressExternalEvents == 0 &&
+                    (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0 || UiThread.IsModalDialogOpen())) return;
                 object targetWindow = null;
                 try
                 {
@@ -467,7 +469,7 @@ namespace WordGit
 
         private void OnExternalWindowActivated(object document, object window)
         {
-            if (workspaceSwitching || closingWorkspaceDocument || operations.Count != 0 || workspaceWindow == 0 || window == null || UiThread.IsModalDialogOpen())
+            if (suppressExternalEvents > 0 || workspaceSwitching || closingWorkspaceDocument || operations.Count != 0 || workspaceWindow == 0 || window == null || UiThread.IsModalDialogOpen())
                 return;
             try
             {
@@ -598,6 +600,62 @@ namespace WordGit
                 word.Open(path, readOnly);
         }
 
+        // Adopts a document produced in-process (such as CompareDocuments saved into sessions/)
+        // without closing and reopening it from disk, while keeping helper input documents out of
+        // the tab strip and DWM-cloaking the incoming window during transition.
+        internal void OpenProducedDocumentInHost(Func<object> produce)
+        {
+            if (produce == null) return;
+            var panes = Panes;
+            if (workspaceWindow == 0 || panes == null || !panes.AnyTabSurfaceVisible(workspaceWindow))
+            {
+                object plain = null;
+                suppressExternalEvents++;
+                try { plain = produce(); }
+                finally { suppressExternalEvents--; }
+                if (plain != null)
+                {
+                    try { word.EnsureVisibleAndActive(plain); }
+                    finally { WordDocuments.Release(plain); }
+                }
+                return;
+            }
+
+            object produced = null;
+            workspaceSwitching = true;
+            suppressExternalEvents++;
+            var switched = false;
+            try
+            {
+                if (WorkspaceWindows.IsAlive(workspaceWindow))
+                {
+                    windows.DisableTransitionsPendingSwitch(workspaceWindow);
+                    historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
+                    windows.HoldCurrentFrame(workspaceWindow, WorkspacePlacement.Capture(workspaceWindow));
+                }
+                produced = produce();
+                if (produced == null) return;
+                var resolvedKey = DocumentTabKey(produced);
+                var targetFolder = ResolveAutoFollowWorkspace(resolvedKey, workspaceFolder, folderManuallyPinned);
+                ActivateDocument(produced, resolvedKey, targetFolder);
+                switched = true;
+                windows.ReleaseCurrentFrameAfterPaint();
+            }
+            catch
+            {
+                windows.ReleaseCurrentFrame();
+                throw;
+            }
+            finally
+            {
+                suppressExternalEvents--;
+                windows.UncloakAll();
+                if (!switched) windows.ReleaseCurrentFrame();
+                WordDocuments.Release(produced);
+                workspaceSwitching = false;
+            }
+        }
+
         internal static bool IsLocatableDocumentPath(string docPath)
         {
             var raw = WorkspaceOpenDoc.UnwrapProtectedPath(docPath);
@@ -708,7 +766,7 @@ namespace WordGit
 
         private void Follow(object sender, EventArgs args)
         {
-            if (workspaceSwitching) return;
+            if (suppressExternalEvents > 0 || workspaceSwitching) return;
             if (UiThread.IsModalDialogOpen())
             {
                 windows.UncloakAll();

@@ -1140,7 +1140,7 @@ namespace WordGit
             var hasItems = allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0;
             var hasFeedback = !String.IsNullOrEmpty(reviewStatus.Text);
             var autoExpand = merging || hasFeedback ||
-                (hasItems && remainingRevisions <= AutoExpandRevisionLimit);
+                (hasItems && totalComments + remainingRevisions <= AutoExpandRevisionLimit);
             var shouldExpand = reviewUserExpanded.HasValue
                 ? reviewUserExpanded.Value
                 : autoExpand;
@@ -1833,7 +1833,7 @@ namespace WordGit
                 var deferItems = hasFastCounts && !merging &&
                     ((fastComments == 0 && fastRevisions == 0) ||
                      (reviewUserExpanded.HasValue && !reviewUserExpanded.Value) ||
-                     (!reviewUserExpanded.HasValue && fastRevisions > AutoExpandRevisionLimit && String.IsNullOrEmpty(reviewStatus.Text)));
+                     (!reviewUserExpanded.HasValue && Math.Max(0, fastComments) + Math.Max(0, fastRevisions) > AutoExpandRevisionLimit && String.IsNullOrEmpty(reviewStatus.Text)));
 
                 if (deferItems)
                 {
@@ -1877,13 +1877,17 @@ namespace WordGit
                 comments.Enabled = reviewFilter.Enabled = request != null && !loading;
                 commentsTitle.Text = merging ? UiText.Format(UiText.PaneReviewMerging, remainingRevisions, totalComments) :
                     UiText.Format(UiText.PaneReviewCounts, totalComments, remainingRevisions);
-                if (remainingRevisions > listedRevisions && listedRevisions > 0 && String.IsNullOrEmpty(reviewStatus.Text))
+                var revisionsTruncated = remainingRevisions > listedRevisions && listedRevisions > 0;
+                var commentsTruncated = totalComments > commentCount && commentCount > 0;
+                if ((revisionsTruncated || commentsTruncated) && (String.IsNullOrEmpty(reviewStatus.Text) || reviewTruncatedShown))
                 {
-                    reviewStatus.Text = UiText.Format(UiText.PaneReviewTruncated, listedRevisions);
+                    reviewStatus.Text = revisionsTruncated
+                        ? UiText.Format(UiText.PaneReviewTruncated, listedRevisions)
+                        : UiText.Format(UiText.PaneReviewCommentsTruncated, commentCount);
                     hints.SetToolTip(reviewStatus, reviewStatus.Text);
                     reviewTruncatedShown = true;
                 }
-                else if (reviewTruncatedShown && remainingRevisions <= listedRevisions)
+                else if (reviewTruncatedShown && !revisionsTruncated && !commentsTruncated)
                 {
                     reviewStatus.Text = "";
                     hints.SetToolTip(reviewStatus, "");

@@ -212,30 +212,53 @@ namespace WordGit
             DialogPlacement.Show(dialog, Word.Owner);
         }
 
-        // Word compares the chosen version with the current draft (other == null) or with a second version.
+        // Word compares the chosen version with the current draft (other == null) or with a second
+        // version directly inside the running Word instance, avoiding a cold QuietWord process spawn.
         internal void CompareVersions(object document, string path, string basis, string other)
         {
-            var plan = Kernel.ComparePlan(path, basis, other, context.Author);
             context.EnsureIdle(path);
-            var resultPath = Path.Combine(AppPaths.NewSession(), Path.GetFileNameWithoutExtension(path) + UiText.VersionCompareFileSuffix + ".docx");
-            var current = other == null ? WordDocuments.CaptureComparisonSource(document, AppPaths.NewSession()) : null;
+            var useMemorySnapshot = other == null && !(bool)((dynamic)document).Saved;
+            var plan = Kernel.ComparePlan(path, basis, other, context.Author, useMemorySnapshot);
+            var sessionFolder = !String.IsNullOrEmpty(plan.Session) ? plan.Session : AppPaths.NewSession();
+            var resultPath = Path.Combine(sessionFolder, Path.GetFileNameWithoutExtension(path) + UiText.VersionCompareFileSuffix + ".docx");
+            var savedResult = false;
             try
             {
-                context.RunInBackground(path, UiText.ActionCompare, async token =>
+                using (AddInContext.Busy())
                 {
-                    try
+                    if (useMemorySnapshot)
+                        WordDocuments.WriteOpenXmlStream((string)((dynamic)document).WordOpenXML, plan.Revised);
+                    var revisedAuthor = other != null ? UiText.CompareSelected : UiText.CompareCurrent;
+                    Func<object> produce = () =>
                     {
-                        await merges.OpenBackgroundReview(resultPath, worker => worker.BuildVersionReviewFile(
-                            plan.Original, plan.Revised, current, false, resultPath), null, null, false);
-                        return UiText.VersionCompareOpened;
+                        var compared = Word.CompareToSessionFile(plan.Original, plan.Revised, resultPath, revisedAuthor);
+                        savedResult = File.Exists(resultPath);
+                        return compared;
+                    };
+                    if (context.Workspace != null)
+                        context.Workspace.OpenProducedDocumentInHost(produce);
+                    else
+                    {
+                        var compared = produce();
+                        try { Word.EnsureVisibleAndActive(compared); }
+                        finally { WordDocuments.Release(compared); }
                     }
-                    finally { if (current != null) AddInContext.DiscardReviewOutput(current); }
-                }, false, initialStatus: UiText.VersionComparing);
+                }
             }
-            catch
+            finally
             {
-                if (current != null) AddInContext.DiscardReviewOutput(current);
-                throw;
+                try { if (!String.IsNullOrEmpty(plan.Original) && File.Exists(plan.Original)) File.Delete(plan.Original); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                try { if (!String.IsNullOrEmpty(plan.Revised) && File.Exists(plan.Revised)) File.Delete(plan.Revised); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                if (!savedResult && !String.IsNullOrEmpty(plan.Session))
+                {
+                    try { Directory.Delete(plan.Session); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
             }
         }
 

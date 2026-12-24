@@ -89,7 +89,7 @@ window.onerror = function (message, source, line) {
     function updateReviewExpansion() {
         var hasItems = items.length > 0 || totalComments > 0 || remaining > 0;
         var hasFeedback = !!$("reviewStatus").textContent;
-        var autoExpand = pendingMerge() || hasFeedback || (hasItems && remaining <= AUTO_EXPAND_REVISION_LIMIT);
+        var autoExpand = pendingMerge() || hasFeedback || (hasItems && (totalComments + remaining) <= AUTO_EXPAND_REVISION_LIMIT);
         var shouldExpand = reviewUserExpanded !== null ? reviewUserExpanded : autoExpand;
         setReviewExpanded(shouldExpand);
     }
@@ -170,11 +170,22 @@ window.onerror = function (message, source, line) {
         var list = $("items"), shown = visibleItems();
         var position = list.scrollTop;
         var revisions = items.filter(function (entry) { return !entry.comment; }).length;
-        var comments = Math.max(items.length - revisions, totalComments);
+        var listedComments = items.length - revisions;
+        var comments = Math.max(listedComments, totalComments);
         $("reviewTitle").textContent = !reviewReady && view.doc ? WG.T("pane.reviewRetry") :
             pendingMerge() ? WG.T("pane.reviewMerging", remaining, comments) : WG.T("pane.reviewCounts", comments, remaining);
-        if (!reviewDeferred && remaining > revisions && revisions > 0 && !$("reviewStatus").textContent) {
-            $("reviewStatus").textContent = WG.T("pane.reviewTruncated", revisions);
+        if (!reviewDeferred) {
+            var revTrunc = remaining > revisions && revisions > 0;
+            var comTrunc = comments > listedComments && listedComments > 0;
+            if ((revTrunc || comTrunc) && (!$("reviewStatus").textContent || $("reviewStatus").dataset.truncated === "1")) {
+                $("reviewStatus").textContent = revTrunc
+                    ? WG.T("pane.reviewTruncated", revisions)
+                    : WG.T("pane.reviewCommentsTruncated", listedComments);
+                $("reviewStatus").dataset.truncated = "1";
+            } else if (!revTrunc && !comTrunc && $("reviewStatus").dataset.truncated === "1") {
+                $("reviewStatus").textContent = "";
+                delete $("reviewStatus").dataset.truncated;
+            }
         }
         list.setAttribute("aria-busy", view.doc && !reviewReady ? "true" : "false");
         if (!shown.length) {
@@ -216,7 +227,7 @@ window.onerror = function (message, source, line) {
             var defer = !merging &&
                 ((fastComments === 0 && fastRevisions === 0) ||
                  reviewUserExpanded === false ||
-                 (reviewUserExpanded === null && fastRevisions > AUTO_EXPAND_REVISION_LIMIT && !$("reviewStatus").textContent));
+                 (reviewUserExpanded === null && (fastComments + fastRevisions) > AUTO_EXPAND_REVISION_LIMIT && !$("reviewStatus").textContent));
             if (defer) {
                 items = [];
                 selectedItem = null;
@@ -229,7 +240,7 @@ window.onerror = function (message, source, line) {
                 return;
             }
             var old = selectedItem ? itemKey(selectedItem) : null;
-            items = WG.reviewItems(view.doc, !merging, WG.MAX_PANE_REVISIONS);
+            items = WG.reviewItems(view.doc, !merging, WG.MAX_PANE_REVISIONS, WG.MAX_PANE_COMMENTS);
             selectedItem = old == null ? null : items.find(function (item) { return itemKey(item) === old; }) || null;
             var count = items.filter(function (item) { return !item.comment; }).length;
             totalComments = Math.max(items.length - count, fastComments);

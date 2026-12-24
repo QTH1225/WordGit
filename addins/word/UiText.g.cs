@@ -818,135 +818,134 @@ namespace WordGit
         internal static string PaneNotHandled { get { return Text(810); } }
         internal static string PaneFinishInWord { get { return Text(811); } }
         internal static string PaneReviewTruncated { get { return Text(812); } }
-        internal static string PaneWorkingStateFailed { get { return Text(813); } }
-        internal static string PaneCompareOneOrTwo { get { return Text(814); } }
-        internal static string PaneDocumentChanged { get { return Text(815); } }
-        internal static string PaneDocumentChangedGraph { get { return Text(816); } }
-        internal static string PaneDocumentChangedList { get { return Text(817); } }
-        internal static string PaneWindowClosed { get { return Text(818); } }
-        internal static string DocumentUseOriginalHere { get { return Text(819); } }
-        internal static string QuietWordMissing { get { return Text(820); } }
-        internal static string QuietWordDesktopFailed { get { return Text(821); } }
-        internal static string QuietWordStartFailed { get { return Text(822); } }
-        internal static string QuietWordSessionFailed { get { return Text(823); } }
-        internal static string ProjectColumnDocument { get { return Text(824); } }
-        internal static string ProjectColumnBranch { get { return Text(825); } }
-        internal static string ProjectColumnLocal { get { return Text(826); } }
-        internal static string ProjectColumnRemote { get { return Text(827); } }
-        internal static string ProjectRelinkTitle { get { return Text(828); } }
-        internal static string ProjectNeedExistingFolder { get { return Text(829); } }
-        internal static string RemoteCloneIntro { get { return Text(830); } }
-        internal static string RemoteUrlLabel { get { return Text(831); } }
-        internal static string RemoteUrlName { get { return Text(832); } }
-        internal static string RemoteFolderName { get { return Text(833); } }
-        internal static string RemoteChooseFolder { get { return Text(834); } }
-        internal static string RemoteChooseFolderDescription { get { return Text(835); } }
-        internal static string RemoteLinkLogin { get { return Text(836); } }
-        internal static string RemoteFolderIsFile { get { return Text(837); } }
-        internal static string RemoteLinkInOriginal { get { return Text(838); } }
-        internal static string RemoteLinked { get { return Text(839); } }
-        internal static string RemoteCloneProgress { get { return Text(840); } }
-        internal static string RemoteDownloaded { get { return Text(841); } }
-        internal static string RemotePaneFailed { get { return Text(842); } }
-        internal static string RemotePaneRetry { get { return Text(843); } }
-        internal static string RemoteSyncInOriginal { get { return Text(844); } }
-        internal static string RemoteCommitOrClone { get { return Text(845); } }
-        internal static string RemotePushTitle { get { return Text(846); } }
-        internal static string RemotePullTitle { get { return Text(847); } }
-        internal static string RemoteFetchTitle { get { return Text(848); } }
-        internal static string RemoteFetched { get { return Text(849); } }
-        internal static string RemoteHistoryFetched { get { return Text(850); } }
-        internal static string RemoteNothingToPull { get { return Text(851); } }
-        internal static string RemoteCommitBeforePull { get { return Text(852); } }
-        internal static string ProjectSessionFile { get { return Text(853); } }
-        internal static string ProjectCreated { get { return Text(854); } }
-        internal static string ProjectCreatingProgress { get { return Text(855); } }
-        internal static string ProjectRelinked { get { return Text(856); } }
-        internal static string ProjectFetchTitle { get { return Text(857); } }
-        internal static string ProjectPushTitle { get { return Text(858); } }
-        internal static string CommonDone { get { return Text(859); } }
-        internal static string ImportBranchConflict { get { return Text(860); } }
-        internal static string ServiceBadResponse { get { return Text(861); } }
-        internal static string ServiceNoPlan { get { return Text(862); } }
-        internal static string ServiceNoProject { get { return Text(863); } }
-        internal static string ServiceNoMergePlan { get { return Text(864); } }
-        internal static string ServiceNoCompareFiles { get { return Text(865); } }
-        internal static string ServiceNoSummary { get { return Text(866); } }
-        internal static string ServiceNoCollaborationPlan { get { return Text(867); } }
-        internal static string UpdateNoConnection { get { return Text(868); } }
-        internal static string UpdateNotesUnavailable { get { return Text(869); } }
-        internal static string UpdateVersions { get { return Text(870); } }
-        internal static string VersionNoCommitInfo { get { return Text(871); } }
-        internal static string VersionHistoryChanged { get { return Text(872); } }
-        internal static string VersionCommitTitle { get { return Text(873); } }
-        internal static string VersionPrepareFailed { get { return Text(874); } }
-        internal static string VersionCompareOpened { get { return Text(875); } }
-        internal static string VersionComparing { get { return Text(876); } }
-        internal static string VersionExported { get { return Text(877); } }
-        internal static string VersionRestoreTitle { get { return Text(878); } }
-        internal static string VersionUnchanged { get { return Text(879); } }
-        internal static string VersionSwitchTitle { get { return Text(880); } }
-        internal static string VersionBranchFailed { get { return Text(881); } }
-        internal static string VersionCompareFileSuffix { get { return Text(882); } }
-        internal static string DataDirectoryUpdateKernel { get { return Text(883); } }
-        internal static string DataDirectoryWaitOperations { get { return Text(884); } }
-        internal static string DataDirectoryMoveTitle { get { return Text(885); } }
-        internal static string WorkspaceHistoryTab { get { return Text(886); } }
-        internal static string WorkspaceCopyFullPathTip { get { return Text(887); } }
-        internal static string WorkspaceTreeName { get { return Text(888); } }
-        internal static string WorkspaceTabsDescription { get { return Text(889); } }
-        internal static string WorkspaceBrowseFolder { get { return Text(890); } }
-        internal static string WorkspaceOpenFileItem { get { return Text(891); } }
-        internal static string WorkspaceFilePathCopied { get { return Text(892); } }
-        internal static string WorkspaceExpandToView { get { return Text(893); } }
-        internal static string WorkspaceReadFailed { get { return Text(894); } }
-        internal static string WorkspaceReopen { get { return Text(895); } }
-        internal static string WorkspaceRemoveFromHistory { get { return Text(896); } }
-        internal static string WorkspaceLocateFolder { get { return Text(897); } }
-        internal static string WorkspaceClearHistory { get { return Text(898); } }
-        internal static string WorkspaceRestoreClosePrompt { get { return Text(899); } }
-        internal static string WorkspaceHistoryTabTip { get { return Text(900); } }
-        internal static string WorkspaceNeedWindow { get { return Text(901); } }
-        internal static string WorkspaceDocumentFilter { get { return Text(902); } }
-        internal static string WorkspaceFileNotFound { get { return Text(903); } }
-        internal static string WorkspaceCloseTitle { get { return Text(904); } }
-        internal static string WorkspaceCloseRemember { get { return Text(905); } }
-        internal static string WorkspaceCloseIntro { get { return Text(906); } }
-        internal static string WorkspaceCloseAll { get { return Text(907); } }
-        internal static string WorkspaceCloseCurrent { get { return Text(908); } }
-        internal static string DocumentOpenDocxFirst { get { return Text(909); } }
-        internal static string DocumentNotReturned { get { return Text(910); } }
-        internal static string DocumentCommentsChanged { get { return Text(911); } }
-        internal static string DocumentSelectRevision { get { return Text(912); } }
-        internal static string DocumentSaveAsDocxFirst { get { return Text(913); } }
-        internal static string DocumentNeedLocal { get { return Text(914); } }
-        internal static string DocumentDocxOnlyWord { get { return Text(915); } }
-        internal static string DocumentWordNotSaved { get { return Text(916); } }
-        internal static string DocumentNoRevisionDraft { get { return Text(917); } }
-        internal static string DocumentNeedLocalCopy { get { return Text(918); } }
-        internal static string DocumentOneDrive { get { return Text(919); } }
-        internal static string WordObjectDocument { get { return Text(920); } }
-        internal static string WordObjectCommentList { get { return Text(921); } }
-        internal static string WordObjectComment { get { return Text(922); } }
-        internal static string WordObjectCommentAnchor { get { return Text(923); } }
-        internal static string WordObjectCommentContent { get { return Text(924); } }
-        internal static string WordObjectRevisionList { get { return Text(925); } }
-        internal static string WordObjectRevision { get { return Text(926); } }
-        internal static string WordObjectRevisionPosition { get { return Text(927); } }
-        internal static string WordObjectRevisionAnchor { get { return Text(928); } }
-        internal static string ReviewCurrentAuthor { get { return Text(929); } }
-        internal static string ReviewReturnedAuthor { get { return Text(930); } }
-        internal static string BindingTitle { get { return Text(931); } }
-        internal static string BindingStart { get { return Text(932); } }
-        internal static string BindingInherit { get { return Text(933); } }
-        internal static string BindingLink { get { return Text(934); } }
-        internal static string BindingStartConfirm { get { return Text(935); } }
-        internal static string BindingLinkConfirm { get { return Text(936); } }
-        internal static string BindingHint { get { return Text(937); } }
-        internal static string BindingDetail { get { return Text(938); } }
-        internal static string BindingEmpty { get { return Text(939); } }
-        internal static string BindingSearch { get { return Text(940); } }
-        internal static string BindingConflict { get { return Text(941); } }
+        internal static string PaneReviewCommentsTruncated { get { return Text(813); } }
+        internal static string PaneWorkingStateFailed { get { return Text(814); } }
+        internal static string PaneCompareOneOrTwo { get { return Text(815); } }
+        internal static string PaneDocumentChanged { get { return Text(816); } }
+        internal static string PaneDocumentChangedGraph { get { return Text(817); } }
+        internal static string PaneDocumentChangedList { get { return Text(818); } }
+        internal static string PaneWindowClosed { get { return Text(819); } }
+        internal static string DocumentUseOriginalHere { get { return Text(820); } }
+        internal static string QuietWordMissing { get { return Text(821); } }
+        internal static string QuietWordDesktopFailed { get { return Text(822); } }
+        internal static string QuietWordStartFailed { get { return Text(823); } }
+        internal static string QuietWordSessionFailed { get { return Text(824); } }
+        internal static string ProjectColumnDocument { get { return Text(825); } }
+        internal static string ProjectColumnBranch { get { return Text(826); } }
+        internal static string ProjectColumnLocal { get { return Text(827); } }
+        internal static string ProjectColumnRemote { get { return Text(828); } }
+        internal static string ProjectRelinkTitle { get { return Text(829); } }
+        internal static string ProjectNeedExistingFolder { get { return Text(830); } }
+        internal static string RemoteCloneIntro { get { return Text(831); } }
+        internal static string RemoteUrlLabel { get { return Text(832); } }
+        internal static string RemoteUrlName { get { return Text(833); } }
+        internal static string RemoteFolderName { get { return Text(834); } }
+        internal static string RemoteChooseFolder { get { return Text(835); } }
+        internal static string RemoteChooseFolderDescription { get { return Text(836); } }
+        internal static string RemoteLinkLogin { get { return Text(837); } }
+        internal static string RemoteFolderIsFile { get { return Text(838); } }
+        internal static string RemoteLinkInOriginal { get { return Text(839); } }
+        internal static string RemoteLinked { get { return Text(840); } }
+        internal static string RemoteCloneProgress { get { return Text(841); } }
+        internal static string RemoteDownloaded { get { return Text(842); } }
+        internal static string RemotePaneFailed { get { return Text(843); } }
+        internal static string RemotePaneRetry { get { return Text(844); } }
+        internal static string RemoteSyncInOriginal { get { return Text(845); } }
+        internal static string RemoteCommitOrClone { get { return Text(846); } }
+        internal static string RemotePushTitle { get { return Text(847); } }
+        internal static string RemotePullTitle { get { return Text(848); } }
+        internal static string RemoteFetchTitle { get { return Text(849); } }
+        internal static string RemoteFetched { get { return Text(850); } }
+        internal static string RemoteHistoryFetched { get { return Text(851); } }
+        internal static string RemoteNothingToPull { get { return Text(852); } }
+        internal static string RemoteCommitBeforePull { get { return Text(853); } }
+        internal static string ProjectSessionFile { get { return Text(854); } }
+        internal static string ProjectCreated { get { return Text(855); } }
+        internal static string ProjectCreatingProgress { get { return Text(856); } }
+        internal static string ProjectRelinked { get { return Text(857); } }
+        internal static string ProjectFetchTitle { get { return Text(858); } }
+        internal static string ProjectPushTitle { get { return Text(859); } }
+        internal static string CommonDone { get { return Text(860); } }
+        internal static string ImportBranchConflict { get { return Text(861); } }
+        internal static string ServiceBadResponse { get { return Text(862); } }
+        internal static string ServiceNoPlan { get { return Text(863); } }
+        internal static string ServiceNoProject { get { return Text(864); } }
+        internal static string ServiceNoMergePlan { get { return Text(865); } }
+        internal static string ServiceNoCompareFiles { get { return Text(866); } }
+        internal static string ServiceNoSummary { get { return Text(867); } }
+        internal static string ServiceNoCollaborationPlan { get { return Text(868); } }
+        internal static string UpdateNoConnection { get { return Text(869); } }
+        internal static string UpdateNotesUnavailable { get { return Text(870); } }
+        internal static string UpdateVersions { get { return Text(871); } }
+        internal static string VersionNoCommitInfo { get { return Text(872); } }
+        internal static string VersionHistoryChanged { get { return Text(873); } }
+        internal static string VersionCommitTitle { get { return Text(874); } }
+        internal static string VersionPrepareFailed { get { return Text(875); } }
+        internal static string VersionExported { get { return Text(876); } }
+        internal static string VersionRestoreTitle { get { return Text(877); } }
+        internal static string VersionUnchanged { get { return Text(878); } }
+        internal static string VersionSwitchTitle { get { return Text(879); } }
+        internal static string VersionBranchFailed { get { return Text(880); } }
+        internal static string VersionCompareFileSuffix { get { return Text(881); } }
+        internal static string DataDirectoryUpdateKernel { get { return Text(882); } }
+        internal static string DataDirectoryWaitOperations { get { return Text(883); } }
+        internal static string DataDirectoryMoveTitle { get { return Text(884); } }
+        internal static string WorkspaceHistoryTab { get { return Text(885); } }
+        internal static string WorkspaceCopyFullPathTip { get { return Text(886); } }
+        internal static string WorkspaceTreeName { get { return Text(887); } }
+        internal static string WorkspaceTabsDescription { get { return Text(888); } }
+        internal static string WorkspaceBrowseFolder { get { return Text(889); } }
+        internal static string WorkspaceOpenFileItem { get { return Text(890); } }
+        internal static string WorkspaceFilePathCopied { get { return Text(891); } }
+        internal static string WorkspaceExpandToView { get { return Text(892); } }
+        internal static string WorkspaceReadFailed { get { return Text(893); } }
+        internal static string WorkspaceReopen { get { return Text(894); } }
+        internal static string WorkspaceRemoveFromHistory { get { return Text(895); } }
+        internal static string WorkspaceLocateFolder { get { return Text(896); } }
+        internal static string WorkspaceClearHistory { get { return Text(897); } }
+        internal static string WorkspaceRestoreClosePrompt { get { return Text(898); } }
+        internal static string WorkspaceHistoryTabTip { get { return Text(899); } }
+        internal static string WorkspaceNeedWindow { get { return Text(900); } }
+        internal static string WorkspaceDocumentFilter { get { return Text(901); } }
+        internal static string WorkspaceFileNotFound { get { return Text(902); } }
+        internal static string WorkspaceCloseTitle { get { return Text(903); } }
+        internal static string WorkspaceCloseRemember { get { return Text(904); } }
+        internal static string WorkspaceCloseIntro { get { return Text(905); } }
+        internal static string WorkspaceCloseAll { get { return Text(906); } }
+        internal static string WorkspaceCloseCurrent { get { return Text(907); } }
+        internal static string DocumentOpenDocxFirst { get { return Text(908); } }
+        internal static string DocumentNotReturned { get { return Text(909); } }
+        internal static string DocumentCommentsChanged { get { return Text(910); } }
+        internal static string DocumentSelectRevision { get { return Text(911); } }
+        internal static string DocumentSaveAsDocxFirst { get { return Text(912); } }
+        internal static string DocumentNeedLocal { get { return Text(913); } }
+        internal static string DocumentDocxOnlyWord { get { return Text(914); } }
+        internal static string DocumentWordNotSaved { get { return Text(915); } }
+        internal static string DocumentNoRevisionDraft { get { return Text(916); } }
+        internal static string DocumentNeedLocalCopy { get { return Text(917); } }
+        internal static string DocumentOneDrive { get { return Text(918); } }
+        internal static string WordObjectDocument { get { return Text(919); } }
+        internal static string WordObjectCommentList { get { return Text(920); } }
+        internal static string WordObjectComment { get { return Text(921); } }
+        internal static string WordObjectCommentAnchor { get { return Text(922); } }
+        internal static string WordObjectCommentContent { get { return Text(923); } }
+        internal static string WordObjectRevisionList { get { return Text(924); } }
+        internal static string WordObjectRevision { get { return Text(925); } }
+        internal static string WordObjectRevisionPosition { get { return Text(926); } }
+        internal static string WordObjectRevisionAnchor { get { return Text(927); } }
+        internal static string ReviewCurrentAuthor { get { return Text(928); } }
+        internal static string ReviewReturnedAuthor { get { return Text(929); } }
+        internal static string BindingTitle { get { return Text(930); } }
+        internal static string BindingStart { get { return Text(931); } }
+        internal static string BindingInherit { get { return Text(932); } }
+        internal static string BindingLink { get { return Text(933); } }
+        internal static string BindingStartConfirm { get { return Text(934); } }
+        internal static string BindingLinkConfirm { get { return Text(935); } }
+        internal static string BindingHint { get { return Text(936); } }
+        internal static string BindingDetail { get { return Text(937); } }
+        internal static string BindingEmpty { get { return Text(938); } }
+        internal static string BindingSearch { get { return Text(939); } }
+        internal static string BindingConflict { get { return Text(940); } }
 
         private static string Text(int index)
         {
@@ -1771,6 +1770,7 @@ namespace WordGit
                 "未处理，请刷新后重试。",
                 "请在 Word 的「审阅」中处理剩余修订。",
                 "仅列出前 {0} 条修订；其余可在审阅选项卡批量处理。",
+                "批注较多，仅列出前 {0} 条；完整批注可在审阅选项卡查看。",
                 "暂无法读取修改状态",
                 "对比时请选择一条或两条提交。",
                 "此窗口的文档已变化，请先刷新提交图。",
@@ -1833,8 +1833,6 @@ namespace WordGit
                 "审阅期间原文档的历史已更新。请先比较最新版本，再重新合并。",
                 "提交版本 · {0}",
                 "没能准备这个版本，请稍后重试。",
-                "已打开版本对比结果。",
-                "正在生成 Word 版本对比…",
                 "已另存为新的 Word 文档。",
                 "恢复旧版 {0}",
                 "当前稿已经与所选旧版一致。",
@@ -2717,6 +2715,7 @@ namespace WordGit
                 "Not handled. Refresh and try again.",
                 "Handle the remaining revisions in Word's “Review” tab.",
                 "Showing the first {0} changes; handle the rest in the Review tab.",
+                "Showing the first {0} comments; view all comments in the Review tab.",
                 "Cannot read the change status right now",
                 "Select one or two commits to compare.",
                 "The document in this window has changed. Refresh the commit graph first.",
@@ -2779,8 +2778,6 @@ namespace WordGit
                 "The original document's history changed during the review. Compare with the latest version first, then merge again.",
                 "Commit · {0}",
                 "Could not prepare this version. Please try again later.",
-                "The comparison result is open.",
-                "Creating the Word comparison…",
                 "Saved as a new Word document.",
                 "Restore {0}",
                 "The current draft already matches the selected version.",

@@ -302,10 +302,10 @@ namespace WordGit
             return ExportResult.From(Call("version/export", Args("document", document, "revision", revision, "author", author)));
         }
 
-        internal ComparePlan ComparePlan(string document, string basis, string other, string author)
+        internal ComparePlan ComparePlan(string document, string basis, string other, string author, bool currentInMemory = true)
         {
             var body = other == null
-                ? Args("document", document, "revision", basis, "currentInMemory", true, "author", author)
+                ? Args("document", document, "revision", basis, "currentInMemory", currentInMemory, "author", author)
                 : Args("document", document, "revision", basis, "other", other, "author", author);
             return WordGit.ComparePlan.From(Call("version/compare", body));
         }

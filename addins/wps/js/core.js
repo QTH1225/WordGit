@@ -1287,6 +1287,8 @@
     }
 
     WG.MAX_PANE_REVISIONS = 80;
+    WG.MAX_PANE_COMMENTS = 80;
+    var MAX_PANE_COLLECTION_SCAN = 400;
     var FAST_PAGE_ITEM_LIMIT = 24, FAST_PAGE_CHAR_LIMIT = 40000, FAST_PAGE_IMAGE_LIMIT = 12, FAST_PAGE_FIELD_LIMIT = 80;
     var MAX_REVIEW_SNIPPET_CHARS = 240;
 
@@ -1314,14 +1316,18 @@
         return trimmed.length <= MAX_REVIEW_SNIPPET_CHARS ? trimmed : trimmed.slice(0, MAX_REVIEW_SNIPPET_CHARS) + "…";
     }
 
-    WG.reviewItems = function (doc, includeResolvedComments, maxRevisions) {
+    WG.reviewItems = function (doc, includeResolvedComments, maxRevisions, maxComments) {
         var items = [];
         var comments = doc.Comments;
         var revisions = doc.Revisions;
         var commentTotal = Number(comments.Count) || 0;
         var revisionTotal = Number(revisions.Count) || 0;
         var queryPages = shouldQueryPages(doc, commentTotal + revisionTotal);
-        for (var c = 1; c <= commentTotal; c++) {
+        var commentCap = maxComments && maxComments > 0 ? maxComments : 0;
+        var commentScanLimit = commentCap > 0 ? Math.min(commentTotal, Math.max(commentCap * 5, MAX_PANE_COLLECTION_SCAN)) : commentTotal;
+        var collectedComments = 0;
+        for (var c = 1; c <= commentScanLimit; c++) {
+            if (commentCap > 0 && collectedComments >= commentCap) break;
             var comment = comments.Item(c);
             if (includeResolvedComments === false) {
                 try { if (comment.Done) continue; } catch (e) { /* older WPS hosts */ }
@@ -1330,6 +1336,7 @@
             try { text = formatDisplaySnippet(comment.Range.Text); } catch (e) { text = ""; }
             items.push({ comment: true, index: c, kind: WG.T("review.comment"), author: String(comment.Author || ""),
                 text: text, page: queryPages ? pageOf(comment.Scope) : 0, start: comment.Scope.Start });
+            collectedComments++;
         }
         var limit = maxRevisions && maxRevisions > 0 ? Math.min(revisionTotal, maxRevisions) : revisionTotal;
         for (var r = 1; r <= limit; r++) {
