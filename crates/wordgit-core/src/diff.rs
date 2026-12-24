@@ -1523,12 +1523,14 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                         }
                     }
                     "m:f" | "m:sSup" | "m:sSub" | "m:sSubSup" => {
-                        if let Some(pos_idx) = omml_stack.iter().rposition(|f| match (f, name) {
-                            (OmmlFrame::Frac { .. }, "m:f")
-                            | (OmmlFrame::Sup { .. }, "m:sSup")
-                            | (OmmlFrame::Sub { .. }, "m:sSub")
-                            | (OmmlFrame::SubSup { .. }, "m:sSubSup") => true,
-                            _ => false,
+                        if let Some(pos_idx) = omml_stack.iter().rposition(|f| {
+                            matches!(
+                                (f, name),
+                                (OmmlFrame::Frac { .. }, "m:f")
+                                    | (OmmlFrame::Sup { .. }, "m:sSup")
+                                    | (OmmlFrame::Sub { .. }, "m:sSub")
+                                    | (OmmlFrame::SubSup { .. }, "m:sSubSup")
+                            )
                         }) {
                             let frame = omml_stack.remove(pos_idx);
                             let rendered = frame.format();
