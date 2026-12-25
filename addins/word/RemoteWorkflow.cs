@@ -37,7 +37,7 @@ namespace WordGit
             using (var picker = new RemoteDialog(false, state == null ? null : state.Url, state == null ? null : state.RemoteBranch,
                 status.Project == null ? null : status.Project.Name))
             {
-                if (picker.ShowDialog(Word.Owner) != DialogResult.OK) return;
+                if (picker.ShowDialog(DialogPlacement.Prepare(picker, Word.Owner)) != DialogResult.OK) return;
                 options = picker.Options;
             }
             UiThread.EnsureContext();
@@ -53,7 +53,7 @@ namespace WordGit
             RemoteOptions options;
             using (var picker = new RemoteDialog(true))
             {
-                if (picker.ShowDialog(Word.Owner) != DialogResult.OK) return;
+                if (picker.ShowDialog(DialogPlacement.Prepare(picker, Word.Owner)) != DialogResult.OK) return;
                 options = picker.Options;
             }
             UiThread.EnsureContext();

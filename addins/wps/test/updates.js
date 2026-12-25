@@ -168,6 +168,233 @@ async function run() {
     assert.equal(ribbon.GetImage({Id: "WordGitHistory"}), "images/graph.svg");
     assert.equal(ribbon.WordGit.ribbonButtons.WordGitSettings.action, "settings");
     assert.equal(ribbon.GetImage({Id: "WordGitSettings"}), "images/settings.svg");
+
+    // Verify WPS file:// URL decoding in core.js across spaces, '#', literal '%20', brackets, quotes,
+    // URI-reserved delimiters, UNC shares, Unix paths and CJK usernames.
+    function loadCoreWithHref(href) {
+        const ctx = {
+            URL,
+            location: {href, search: href.includes("?") ? href.slice(href.indexOf("?")).split("#")[0] : ""},
+            navigator: {platform: "Win32"},
+            WordGit: {T: key => key}
+        };
+        ctx.window = ctx;
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/core.js"), "utf8"), ctx);
+        return ctx.WordGit;
+    }
+    const trickyWinHref = "file:///C:/Users/Binshuai%20Liu%20%231%20%5BLab%5D%20'A'%20&%20%2520%3B%2B%E5%BC%A0%E4%B8%89/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2/ui/pane.html?key=k1#top";
+    const coreWin = loadCoreWithHref(trickyWinHref);
+    assert.equal(
+        coreWin.addinFolder(),
+        "C:/Users/Binshuai Liu #1 [Lab] 'A' & %20;+张三/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2"
+    );
+    assert.equal(
+        coreWin.baseUrl(),
+        "file:///C:/Users/Binshuai%20Liu%20%231%20%5BLab%5D%20'A'%20&%20%2520%3B%2B%E5%BC%A0%E4%B8%89/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2/"
+    );
+    const trickyMacHref = "file:///Users/Alice%20%231%20%3F/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/wps/jsaddons/WordGit_0.15.2/index.html";
+    assert.equal(
+        loadCoreWithHref(trickyMacHref).addinFolder(),
+        "/Users/Alice #1 ?/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/wps/jsaddons/WordGit_0.15.2"
+    );
+    const trickyUncHref = "file://corp-fs/profiles/Binshuai%20Liu%20%231/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2/ui/settings.html?key=1";
+    assert.equal(
+        loadCoreWithHref(trickyUncHref).addinFolder(),
+        "//corp-fs/profiles/Binshuai Liu #1/AppData/Roaming/kingsoft/wps/jsaddons/WordGit_0.15.2"
+    );
+
+    // Verify WordOpenXML Flat OPC package namespace validation (CodeQL URL check hardening).
+    const snapshotFiles = new Map();
+    const coreCtx = {
+        URL,
+        location: {href: "file:///addin/index.html", search: ""},
+        navigator: {platform: "Linux x86_64"},
+        wps: {FileSystem: {
+            Exists: p => snapshotFiles.has(p),
+            WriteFile: (p, v) => snapshotFiles.set(p, v)
+        }},
+        WordGit: {T: key => key}
+    };
+    coreCtx.window = coreCtx;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/core.js"), "utf8"), coreCtx);
+    const validOpc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<?mso-application progid="Word.Document"?>\n' +
+        '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><pkg:part/></pkg:package>';
+    coreCtx.WordGit.writeComparisonSnapshot({WordOpenXML: validOpc}, "/tmp/snap.xml");
+    assert.equal(snapshotFiles.get("/tmp/snap.xml"), validOpc);
+    for (const invalidOpc of [
+        "",
+        "<doc>http://schemas.microsoft.com/office/2006/xmlPackage</doc>",
+        '<pkg:package xmlns:pkg="http://schemas.microsoft.com.evil.example/office/2006/xmlPackage"></pkg:package>',
+        '<pkg:package xmlns:pkg="http://evil.example/?u=http://schemas.microsoft.com/office/2006/xmlPackage"></pkg:package>'
+    ]) {
+        assert.throws(() => coreCtx.WordGit.writeComparisonSnapshot({WordOpenXML: invalidOpc}, "/tmp/bad.xml"), /document\.snapshotUnsupported/);
+    }
+
+    // Verify WPS pane layout normalization, storage persistence, and dynamic Left/Right TaskPane re-docking
+    // (including host recreation fallback when a Linux/macOS WPS build ignores in-place DockPosition mutation).
+    const paneStore = new Map();
+    const taskPanes = new Map();
+    let nextPaneId = 1, immutableDock = false;
+    const dockCtx = {
+        URL,
+        location: {href: "file:///addin/index.html", search: ""},
+        navigator: {platform: "Linux x86_64"},
+        wps: {
+            WpsApplication: () => ({
+                PluginStorage: {
+                    getItem: k => paneStore.has(k) ? paneStore.get(k) : "",
+                    setItem: (k, v) => paneStore.set(k, String(v))
+                },
+                GetTaskPane: id => taskPanes.get(String(id)) || null,
+                CreateTaskPane: (url, title) => {
+                    const id = String(nextPaneId++);
+                    let dock = 2, initialized = false;
+                    const tp = {
+                        ID: id, url, Title: title, Width: 300, Visible: false, deleted: false,
+                        get DockPosition() { return dock; },
+                        set DockPosition(v) {
+                            if (!immutableDock || !initialized) { dock = v; initialized = true; }
+                        },
+                        Delete() { this.deleted = true; taskPanes.delete(id); }
+                    };
+                    taskPanes.set(id, tp);
+                    return tp;
+                }
+            })
+        },
+        WordGit: {T: key => key}
+    };
+    dockCtx.window = dockCtx;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/core.js"), "utf8"), dockCtx);
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../js/flows.js"), "utf8"), dockCtx);
+
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(dockCtx.WordGit.normalizePaneLayout(null))),
+        {
+            workspaceDock: "left",
+            historyDock: "right",
+            tabsPosition: "top",
+            hideSingleTopTab: false,
+            workspaceOrder: "files-first",
+            workspaceSplit: 66,
+            historyOrder: "commits-first",
+            historySplit: 42
+        },
+        "normalizePaneLayout defaults to top tabs and commits-first history order"
+    );
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(dockCtx.WordGit.normalizePaneLayout({
+            tabsPosition: "sidebar",
+            historyOrder: "review-first"
+        }))),
+        {
+            workspaceDock: "left",
+            historyDock: "right",
+            tabsPosition: "sidebar",
+            hideSingleTopTab: false,
+            workspaceOrder: "files-first",
+            workspaceSplit: 66,
+            historyOrder: "review-first",
+            historySplit: 42
+        },
+        "normalizePaneLayout preserves explicit sidebar and review-first overrides"
+    );
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(dockCtx.WordGit.normalizePaneLayout({
+            workspaceDock: "right",
+            historyDock: "left",
+            tabsPosition: "top",
+            workspaceOrder: "tabs-first",
+            workspaceSplit: 95,
+            historyOrder: "commits-first",
+            historySplit: 5
+        }))),
+        {
+            workspaceDock: "right",
+            historyDock: "left",
+            tabsPosition: "top",
+            hideSingleTopTab: false,
+            workspaceOrder: "tabs-first",
+            workspaceSplit: 85,
+            historyOrder: "commits-first",
+            historySplit: 15
+        }
+    );
+    dockCtx.WordGit.applyPaneLayout({workspaceDock: "right", historyDock: "left", tabsPosition: "top", workspaceSplit: 40});
+    assert.equal(dockCtx.WordGit.readStoredPaneLayout().workspaceDock, "right");
+    assert.equal(dockCtx.WordGit.readStoredPaneLayout().historyDock, "left");
+    assert.equal(dockCtx.WordGit.readStoredPaneLayout().tabsPosition, "top");
+    assert.equal(dockCtx.WordGit.readStoredPaneLayout().workspaceSplit, 40);
+    dockCtx.WordGit.applyPaneLayout({workspaceDock: "left", historyDock: "right", tabsPosition: "sidebar", workspaceSplit: 66});
+
+    const ws1 = dockCtx.WordGit.showWorkspacePane();
+    const hp1 = dockCtx.WordGit.showPane();
+    assert.equal(ws1.DockPosition, 0, "Workspace pane defaults to Left (0)");
+    assert.equal(hp1.DockPosition, 2, "History pane defaults to Right (2)");
+
+    // Mutable host: in-place re-docking swaps sides without creating extra TaskPanes
+    dockCtx.WordGit.syncPaneDocking({workspaceDock: "right", historyDock: "left"});
+    assert.equal(ws1.DockPosition, 2);
+    assert.equal(hp1.DockPosition, 0);
+    assert.equal(nextPaneId, 3);
+
+    // Immutable DockPosition host: visible pane is cleanly recreated on the requested side preserving width
+    immutableDock = true;
+    ws1.Width = 372;
+    dockCtx.WordGit.syncPaneDocking({workspaceDock: "left", historyDock: "right"});
+    const recreatedWs = taskPanes.get(paneStore.get("wordgit.workspace"));
+    const recreatedHp = taskPanes.get(paneStore.get("wordgit.pane"));
+    assert.equal(ws1.deleted, true);
+    assert.equal(recreatedWs.DockPosition, 0);
+    assert.equal(recreatedWs.Width, 372);
+    assert.equal(recreatedWs.Visible, true);
+    assert.equal(recreatedHp.DockPosition, 2);
+    assert.equal(recreatedHp.Visible, true);
+
+    // Ribbon toggleWorkspacePane / togglePane collapse when visible and reopen when clicked again
+    dockCtx.WordGit.toggleWorkspacePane();
+    assert.equal(recreatedWs.Visible, false, "toggleWorkspacePane hides visible Workspace pane");
+    dockCtx.WordGit.toggleWorkspacePane();
+    assert.equal(recreatedWs.Visible, true, "toggleWorkspacePane reopens hidden Workspace pane");
+    dockCtx.WordGit.togglePane();
+    assert.equal(recreatedHp.Visible, false, "togglePane hides visible History pane");
+    dockCtx.WordGit.togglePane();
+    assert.equal(recreatedHp.Visible, true, "togglePane reopens hidden History pane");
+
+    // Settings option label & wheel guard: no OfficeTab suffix, and wheel over <select>/<input type=number> scrolls container
+    wg.setLanguage("en");
+    assert.equal(wg.T("settings.tabsTop"), "Top horizontal bar (default)");
+    assert.equal(wg.T("settings.tabsSidebar"), "Inside Project Panel");
+    wg.setLanguage("zh-CN");
+    assert.equal(wg.T("settings.tabsTop"), "窗口顶部横排（默认）");
+    assert.equal(wg.T("settings.tabsSidebar"), "项目管理侧栏内");
+    const scroller = {
+        tagName: "DIV",
+        style: {overflowY: "auto"},
+        scrollHeight: 600,
+        clientHeight: 240,
+        scrollWidth: 300,
+        clientWidth: 300,
+        scrollTop: 0,
+        scrollLeft: 0,
+        parentElement: {tagName: "HTML"}
+    };
+    for (const ctrl of [
+        {tagName: "SELECT", parentElement: scroller},
+        {tagName: "INPUT", type: "number", parentElement: scroller}
+    ]) {
+        let prevented = false;
+        dockCtx.WordGit.handleOptionWheel({
+            target: ctrl,
+            deltaMode: 0,
+            deltaY: 48,
+            deltaX: 0,
+            preventDefault: () => { prevented = true; }
+        });
+        assert.equal(prevented, true, "Wheel on option control must call preventDefault()");
+    }
+    assert.equal(scroller.scrollTop, 96, "Wheel over option controls forwards vertical delta to scroll container");
+
     console.log("PASS: WPS stable/Beta ordering, kernel Beta setting and its migration, downloads, later and ignore choices, higher releases and manual checks");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

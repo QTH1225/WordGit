@@ -25,11 +25,17 @@ namespace WordGit
         public Func<WorkingView> UnsavedState;
         public Func<bool> IsSaved;
         public Func<List<DocumentReviewItem>> LoadReviewItems;
+        public Func<int> DocumentCommentCount;
         public Func<int> DocumentRevisionCount;
         // Cheap change detector for the review list; null means "always reload".
         public Func<string> ReviewSignature;
         public Action<DocumentReviewItem> NavigateReviewItem;
         public Func<DocumentReviewItem, bool, bool> ResolveReviewItem;
+        public Func<LiveDiffProbe> ProbeLiveDiff;
+        public Func<bool, Task<DiffSummary>> LoadWorkingDiffAsync;
+        public Func<DiffBlock, int, DiffJumpResult> NavigateDiffBlock;
+        public DiffSummary InitialWorkingDiff;
+        public LiveDiffProbe InitialWorkingDiffProbe;
         public bool CanResolveRevisions;
         public RemoteState Remote;
 
@@ -46,6 +52,7 @@ namespace WordGit
         private PaneTheme theme = PaneTheme.Current();
         // Kernel tones (PaneTheme.ToneInk) of the working-copy and remote lines.
         private string workingTone = "muted";
+        private bool workingHovered;
         private string remoteTone = "muted";
         private bool statusIsError;
         private bool remoteLinked;
@@ -83,7 +90,40 @@ namespace WordGit
         private readonly TableLayoutPanel remoteCard;
         private readonly TableLayoutPanel remoteHeaderRow;
         private readonly TableLayoutPanel remoteSyncRow;
+        private readonly Panel reviewSection = new Panel { Name = "reviewSection", Dock = DockStyle.Fill, Margin = new Padding(0) };
         private readonly TableLayoutPanel reviewToggleBar;
+        private readonly Panel changesSection = new Panel { Name = "changesSection", Dock = DockStyle.Top, Margin = new Padding(0), Visible = false };
+        private readonly TableLayoutPanel changesToggleBar;
+        private readonly Panel changesChevron = new Panel { Width = 14, Height = 20, Margin = new Padding(0, 0, 3, 0), Cursor = Cursors.Hand };
+        private readonly Label changesTitle = new Label { Name = "changesTitle", Text = UiText.PaneChangesTitle, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand };
+        private readonly Label changesExpandHint = new Label { Text = UiText.PaneExpand, AutoSize = true, TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand };
+        private readonly Button changesRefresh = new Button { Name = "changesRefresh", Text = UiText.CommonRefresh, AccessibleName = UiText.PaneChangesRefreshTip };
+        private readonly Panel changesHeavyBanner;
+        private readonly Label changesHeavyHint = new Label { Name = "changesHeavyHint", Text = UiText.PaneChangesHeavyHint, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+        private readonly Label changesFeedback = new Label { Name = "changesFeedback", Dock = DockStyle.Top, AutoSize = false, AutoEllipsis = true, Padding = new Padding(10, 0, 10, 0), TextAlign = ContentAlignment.MiddleLeft, Visible = false };
+        private readonly Panel changesBody = new Panel { Name = "changesBody", Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 6), Visible = false };
+        private readonly Panel changesFrame;
+        private readonly DiffBlocksView changesView = new DiffBlocksView(new DiffBlock[0], 0, true, true) { Name = "changesBlocks", Dock = DockStyle.Fill, AccessibleName = UiText.PaneChangesTitle };
+        private readonly Panel changesSplitter = new Panel { Name = "changesSplitter", Dock = DockStyle.Top, Height = 5, Cursor = Cursors.SizeNS, Visible = false, AccessibleName = UiText.PaneChangesSplitter, AccessibleDescription = UiText.PaneChangesSplitter };
+        private readonly Timer liveDiffTimer = new Timer { Interval = 2500 };
+        private DiffSummary changesSummary;
+        private bool? changesUserExpanded;
+        private bool changesExpansionInitialized;
+        private bool changesExpanded;
+        private bool changesLoading;
+        private bool changesManualLoading;
+        private bool changesHeavy;
+        private bool changesHeavyUnsaved;
+        private bool changesManualOnly;
+        private bool? lastLiveDiffSaved;
+        private string lastLiveDiffSignature;
+        private string pendingLiveDiffSignature;
+        private int liveDiffGeneration;
+        private int changesDesiredHeight = 160;
+        private bool changesSplitterDragging;
+        private int changesDragStartY;
+        private int changesDragStartHeight;
+        private readonly TableLayoutPanel commitsHeader;
         private readonly TableLayoutPanel commentLayout;
         private readonly Panel commentsFrame;
         private readonly Panel graphFrame;
@@ -91,7 +131,7 @@ namespace WordGit
         private readonly Panel commitSearchOuter;
         private readonly Panel commitSearchInner;
         private readonly TextBox commitSearch = new TextBox { Name = "commitSearch", BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, AccessibleName = UiText.PaneSearchName };
-        private readonly Label clearSearch = new Label { Name = "clearCommitSearch", Text = "×", Dock = DockStyle.Right, Width = 18, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, Visible = false };
+        private readonly Label clearSearch = new Label { Name = "clearCommitSearch", Text = "×", Dock = DockStyle.Right, Width = 18, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, Visible = false, AccessibleName = UiText.PaneClearSearch };
         private readonly ThemedComboBox commitKindFilter = new ThemedComboBox { Name = "commitKindFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed, Width = 84, AccessibleName = UiText.PaneKindFilterName };
         private readonly Panel emptyCard;
         private readonly TableLayoutPanel emptyCardLayout;
@@ -99,6 +139,11 @@ namespace WordGit
         private readonly Label emptyStep1 = new Label { Text = UiText.PaneEmptyStep1, AutoSize = true, Margin = new Padding(0, 0, 0, 5) };
         private readonly Label emptyStep2 = new Label { Text = UiText.PaneEmptyStep2, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
         private readonly Button emptyFirstCommit = new Button { Name = "emptyFirstCommit", Text = UiText.PaneEmptyAction, AutoSize = true, Padding = new Padding(12, 4, 12, 4), Margin = new Padding(0) };
+        private readonly Panel conflictCard;
+        private readonly TableLayoutPanel conflictCardLayout;
+        private readonly Label conflictTitle = new Label { Name = "conflictTitle", Text = UiText.PaneConflictTitle, AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
+        private readonly Label conflictHint = new Label { Name = "conflictHint", Text = UiText.PaneConflictHint, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+        private readonly Button conflictManage = new Button { Name = "openHistoryManager", Text = UiText.PaneConflictAction, AutoSize = true, Padding = new Padding(12, 4, 12, 4), Margin = new Padding(0) };
         private readonly Button preview = new Button { Name = "preview", Text = UiText.PanePreview };
         private readonly Button compare = new Button { Name = "compare", Text = UiText.PaneCompareCurrent };
         private readonly ToolTip hints = new ToolTip();
@@ -111,13 +156,25 @@ namespace WordGit
         private readonly Label reviewStatus = new Label { Name = "reviewStatus", AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private bool resolvingRevision;
         private bool reviewItemsCurrent;
+        private bool reviewItemsDeferred;
+        private bool reviewTruncatedShown;
+        private int totalComments;
         private int remainingRevisions;
         private bool? reviewUserExpanded;
+        private bool reviewExpansionInitialized;
         private bool reviewExpanded;
+        private string lastLoadedDocumentPath;
         private bool adjustingSplitter;
         private bool splitterDragging;
-        private bool reviewSplitterUserSet;
-        private int lastReviewHeight;
+        private string historyOrder = "commits-first";
+        private int historySplit = AppSettings.DefaultHistorySplit;
+        private bool draggingSectionHeader;
+        private bool draggedSectionIsReview;
+        private bool headerDragDropHint;
+        private bool hoverReviewHeader;
+        private bool hoverCommitsHeader;
+        private bool suppressReviewClickAfterDrag;
+        private Point headerDragStartScreen;
         private readonly ThemedComboBox reviewFilter = new ThemedComboBox { Name = "reviewFilter", DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed,
             Width = 72, AccessibleName = UiText.PaneReviewFilter, Visible = false };
         private readonly ListBox comments = new ListBox
@@ -130,9 +187,11 @@ namespace WordGit
         private List<DocumentReviewItem> allReviewItems = new List<DocumentReviewItem>();
         private int commentPoll;
         private string reviewSignature;
-        // Polling cadence on the 1.2 s timer: compare the signature every ~5 s, and rebuild the
-        // list (which repaginates in Word) only when it changed or every ~30 s as a fallback.
-        private const int SignatureTicks = 4, ForcedReviewTicks = 25;
+        // Polling cadence on the 1.2 s timer: compare the cheap O(1) review signature every ~5 s
+        // and rebuild the review list only when comment/revision counts actually changed.
+        private const int SignatureTicks = 4;
+        private const int AutoExpandRevisionLimit = 30;
+        private const int FastResolveThreshold = 20;
         private string lastReviewError;
         private readonly SplitContainer bodySplit = new SplitContainer
         {
@@ -157,6 +216,8 @@ namespace WordGit
         private int reloadGeneration, graphGeneration;
         private bool loading, graphLoading, workingQuery;
         private string graphError;
+        private string graphErrorCode;
+        private bool IsBindingConflict { get { return String.Equals(graphErrorCode, "binding_conflict", StringComparison.Ordinal); } }
         private string requestedPath;
         private bool showQueued;
         private readonly Panel content = new Panel { Dock = DockStyle.Fill };
@@ -188,7 +249,7 @@ namespace WordGit
             Font = DialogLayout.UiFont;
             boldFont = new Font(Font, FontStyle.Bold);
             AutoScaleMode = AutoScaleMode.Font;
-            Size = new Size(420, 640);
+            Size = new Size(TaskPanes.DefaultSidebarWidth, 640);
 
             Controls.Add(content);
 
@@ -235,6 +296,27 @@ namespace WordGit
             filename.Margin = new Padding(0);
             working.MinimumSize = new Size(0, Font.Height + 4);
             working.Margin = new Padding(8, 0, 0, 0);
+            working.MouseEnter += (sender, args) =>
+            {
+                if (CanInspectWorkingDiff && !workingHovered) { workingHovered = true; working.Invalidate(); }
+            };
+            working.MouseLeave += (sender, args) =>
+            {
+                if (workingHovered) { workingHovered = false; working.Invalidate(); }
+            };
+            working.Paint += (sender, args) =>
+            {
+                if (workingHovered && CanInspectWorkingDiff)
+                {
+                    using (var pen = new Pen(working.ForeColor))
+                        args.Graphics.DrawLine(pen, 0, Math.Max(0, working.Height - 2), Math.Max(0, working.Width - 1), Math.Max(0, working.Height - 2));
+                }
+            };
+            working.Click += (sender, args) =>
+            {
+                if (CanInspectWorkingDiff && openVersion != null)
+                    openVersion(DocumentPath, HistoryAction.DiffSummary, null, null);
+            };
             metaRow.Controls.Add(filename, 0, 0);
             metaRow.Controls.Add(working, 1, 0);
             reminder.Height = Font.Height + 4;
@@ -330,6 +412,107 @@ namespace WordGit
             oneDriveBanner.Controls.Add(oneDriveNotice);
             topPanel.Controls.Add(oneDriveBanner, 0, 4);
 
+            // ---- Collapsible live working-copy changes section (above commit graph) ----
+            changesToggleBar = new TableLayoutPanel
+            {
+                Name = "changesToggleBar",
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 4, RowCount = 1,
+                Padding = new Padding(10, 4, 10, 4), Margin = new Padding(0), Cursor = Cursors.Hand
+            };
+            changesToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            changesToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            changesToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            changesToggleBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            changesToggleBar.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(theme.Border))
+                {
+                    args.Graphics.DrawLine(pen, 0, 0, changesToggleBar.Width, 0);
+                    args.Graphics.DrawLine(pen, 0, changesToggleBar.Height - 1, changesToggleBar.Width, changesToggleBar.Height - 1);
+                }
+            };
+            changesChevron.Anchor = AnchorStyles.Left;
+            changesChevron.Height = Font.Height + 10;
+            changesChevron.Paint += PaintChangesChevron;
+            changesTitle.Height = Font.Height + 10;
+            changesTitle.Margin = new Padding(0, 0, 4, 0);
+            changesExpandHint.Anchor = AnchorStyles.Right;
+            changesExpandHint.MinimumSize = new Size(0, Font.Height + 10);
+            changesExpandHint.Margin = new Padding(4, 0, 4, 0);
+            StyleCompactButton(changesRefresh);
+            changesRefresh.Anchor = AnchorStyles.Right;
+            changesRefresh.Margin = new Padding(4, 0, 0, 0);
+            changesRefresh.Click += (sender, args) =>
+            {
+                if (changesLoading && changesManualLoading) return;
+                var pending = RefreshWorkingDiffAsync(true, true, true);
+            };
+            EventHandler toggleChanges = (sender, args) => ToggleChangesExpanded();
+            changesToggleBar.Click += (sender, args) =>
+            {
+                if (!ShouldToggleChangesAtClientPoint(changesToggleBar.PointToClient(Control.MousePosition)))
+                    return;
+                ToggleChangesExpanded();
+            };
+            changesChevron.Click += toggleChanges;
+            changesTitle.Click += toggleChanges;
+            changesExpandHint.Click += toggleChanges;
+            changesToggleBar.Controls.Add(changesChevron, 0, 0);
+            changesToggleBar.Controls.Add(changesTitle, 1, 0);
+            changesToggleBar.Controls.Add(changesExpandHint, 2, 0);
+            changesToggleBar.Controls.Add(changesRefresh, 3, 0);
+
+            changesHeavyBanner = new Panel
+            {
+                Name = "changesHeavyBanner",
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(10, 3, 10, 3), Margin = new Padding(0), Visible = false
+            };
+            changesHeavyBanner.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(theme.NoticeBorder))
+                    args.Graphics.DrawLine(pen, 0, Math.Max(0, changesHeavyBanner.Height - 1), changesHeavyBanner.Width, Math.Max(0, changesHeavyBanner.Height - 1));
+            };
+            changesHeavyBanner.Controls.Add(changesHeavyHint);
+
+            changesFeedback.Height = Font.Height + 6;
+            changesView.BlockActivated += HandleChangesBlockActivated;
+            changesFrame = BorderFrame(changesView, new Padding(0));
+            changesBody.Controls.Add(changesFrame);
+            // Dock order: Fill first, then bottom-to-top Top controls.
+            changesSection.Controls.Add(changesBody);
+            changesSection.Controls.Add(changesFeedback);
+            changesSection.Controls.Add(changesHeavyBanner);
+            changesSection.Controls.Add(changesToggleBar);
+
+            changesSplitter.Paint += PaintChangesSplitter;
+            changesSplitter.MouseDown += (sender, args) =>
+            {
+                if (args.Button != MouseButtons.Left || !changesExpanded) return;
+                changesSplitterDragging = true;
+                changesDragStartY = Control.MousePosition.Y;
+                changesDragStartHeight = changesDesiredHeight;
+                changesSplitter.Capture = true;
+            };
+            changesSplitter.MouseMove += (sender, args) =>
+            {
+                if (!changesSplitterDragging) return;
+                var deltaY = Control.MousePosition.Y - changesDragStartY;
+                changesDesiredHeight = ClampChangesHeight(changesDragStartHeight + deltaY);
+                UpdateChangesSectionHeight();
+            };
+            changesSplitter.MouseUp += (sender, args) =>
+            {
+                if (!changesSplitterDragging) return;
+                changesSplitterDragging = false;
+                if (changesSplitter.Capture) changesSplitter.Capture = false;
+            };
+            changesSplitter.MouseCaptureChanged += (sender, args) =>
+            {
+                if (!changesSplitter.Capture) changesSplitterDragging = false;
+            };
+
             // ---- Collapsible review header bar ----
             reviewToggleBar = new TableLayoutPanel
             {
@@ -348,6 +531,18 @@ namespace WordGit
                     args.Graphics.DrawLine(pen, 0, 0, reviewToggleBar.Width, 0);
                     args.Graphics.DrawLine(pen, 0, reviewToggleBar.Height - 1, reviewToggleBar.Width, reviewToggleBar.Height - 1);
                 }
+                var activeDrag = draggingSectionHeader && draggedSectionIsReview;
+                if (hoverReviewHeader || activeDrag)
+                {
+                    DrawHeaderGripDots(args.Graphics, 3, reviewToggleBar.Height / 2,
+                        activeDrag ? theme.Accent : theme.MutedInk);
+                }
+                if (headerDragDropHint && !draggedSectionIsReview)
+                {
+                    var y = historyOrder == "review-first" ? 1 : Math.Max(1, reviewToggleBar.Height - 2);
+                    using (var accentPen = new Pen(theme.Accent, 2f))
+                        args.Graphics.DrawLine(accentPen, 0, y, reviewToggleBar.Width, y);
+                }
             };
             reviewChevron.Height = Font.Height + 6;
             reviewChevron.Paint += PaintReviewChevron;
@@ -361,27 +556,41 @@ namespace WordGit
             reviewFilter.DrawItem += (sender, args) => PaintComboItem(reviewFilter, args);
             reviewFilter.SelectedIndexChanged += (sender, args) => { if (!updating) FilterReviewItems(); };
             EventHandler toggleReview = (sender, args) => ToggleReviewExpanded();
-            reviewToggleBar.Click += toggleReview;
+            reviewToggleBar.Click += (sender, args) =>
+            {
+                if (!ShouldToggleReviewAtClientPoint(reviewToggleBar.PointToClient(Control.MousePosition)))
+                    return;
+                ToggleReviewExpanded();
+            };
             reviewChevron.Click += toggleReview;
             commentsTitle.Click += toggleReview;
             reviewExpandHint.Click += toggleReview;
+            AttachHeaderDrag(reviewToggleBar, true, Cursors.Hand);
+            AttachHeaderDrag(reviewChevron, true, Cursors.Hand);
+            AttachHeaderDrag(commentsTitle, true, Cursors.Hand);
+            AttachHeaderDrag(reviewExpandHint, true, Cursors.Hand);
             reviewToggleBar.Controls.Add(reviewChevron, 0, 0);
             reviewToggleBar.Controls.Add(commentsTitle, 1, 0);
             reviewToggleBar.Controls.Add(reviewExpandHint, 2, 0);
             reviewToggleBar.Controls.Add(reviewFilter, 3, 0);
 
-            // ---- Split body: Panel1 = collapsible review items, Panel2 = commit graph ----
+            // ---- Split body: collapsible review items & commit graph (reorderable) ----
             bodySplit.Size = new Size(Size.Width, 420);
+            bodySplit.Paint += PaintBodySplitter;
             bodySplit.Resize += (sender, args) => AdjustSplitter();
             bodySplit.MouseDown += (sender, args) => { splitterDragging = true; };
-            bodySplit.MouseUp += (sender, args) => { splitterDragging = false; };
+            bodySplit.MouseUp += (sender, args) =>
+            {
+                if (splitterDragging)
+                {
+                    splitterDragging = false;
+                    PersistCurrentSplitterRatio();
+                }
+            };
             bodySplit.SplitterMoved += (sender, args) =>
             {
-                if (splitterDragging && !adjustingSplitter && !bodySplit.Panel1Collapsed && bodySplit.Height > 0)
-                {
-                    lastReviewHeight = bodySplit.SplitterDistance;
-                    reviewSplitterUserSet = true;
-                }
+                if (splitterDragging && !adjustingSplitter && !bodySplit.Panel1Collapsed && !bodySplit.Panel2Collapsed && bodySplit.Height > 0)
+                    UpdateSplitterRatioFromDistance();
             };
 
             commentLayout = new TableLayoutPanel
@@ -431,9 +640,10 @@ namespace WordGit
             reviewActions.Controls.Add(rejectRevision, 1, 0);
             reviewActions.Controls.Add(reviewStatus, 2, 0);
             commentLayout.Controls.Add(reviewActions, 0, 1);
-            bodySplit.Panel1.Controls.Add(commentLayout);
+            reviewSection.Controls.Add(commentLayout);
+            bodySplit.Panel1.Controls.Add(reviewSection);
 
-            // ---- Commit history area (Panel2) ----
+            // ---- Commit history area (Panel2 by default) ----
             commitLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
@@ -446,7 +656,7 @@ namespace WordGit
             commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             commitLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var commitsHeader = new TableLayoutPanel
+            commitsHeader = new TableLayoutPanel
             {
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0)
@@ -456,9 +666,28 @@ namespace WordGit
             commitsHeading.Font = boldFont;
             commitsHeading.Height = Font.Height + 8;
             commitsHeading.Margin = new Padding(0, 0, 6, 0);
+            commitsHeading.Cursor = Cursors.SizeNS;
+            commitsHeading.Paint += (sender, args) =>
+            {
+                var activeDrag = draggingSectionHeader && !draggedSectionIsReview;
+                if (!hoverCommitsHeader && !activeDrag) return;
+                var textW = TextRenderer.MeasureText(commitsHeading.Text, commitsHeading.Font).Width;
+                var gx = Math.Min(Math.Max(0, commitsHeading.Width - 8), textW + 4);
+                DrawHeaderGripDots(args.Graphics, gx, commitsHeading.Height / 2,
+                    activeDrag ? theme.Accent : theme.MutedInk);
+            };
+            commitsHeader.Paint += (sender, args) =>
+            {
+                if (!headerDragDropHint || !draggedSectionIsReview) return;
+                var y = historyOrder == "commits-first" ? 1 : Math.Max(1, commitsHeader.Height - 2);
+                using (var accentPen = new Pen(theme.Accent, 2f))
+                    args.Graphics.DrawLine(accentPen, 0, y, commitsHeader.Width, y);
+            };
             filter.Margin = new Padding(0);
             filter.DrawItem += (sender, args) => PaintComboItem(filter, args);
             filter.SelectedIndexChanged += (sender, args) => { if (!updating && data != null) LoadGraph(null); };
+            AttachHeaderDrag(commitsHeader, false, Cursors.Default);
+            AttachHeaderDrag(commitsHeading, false, Cursors.SizeNS);
             commitsHeader.Controls.Add(commitsHeading, 0, 0);
             commitsHeader.Controls.Add(filter, 1, 0);
             commitLayout.Controls.Add(commitsHeader, 0, 0);
@@ -562,6 +791,35 @@ namespace WordGit
             emptyCard.Resize += (sender, args) => FitEmptyCardWidth();
             graphFrame.Controls.Add(emptyCard);
             emptyCard.BringToFront();
+
+            conflictCard = new Panel
+            {
+                Name = "bindingConflictCard",
+                Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(16, 18, 16, 14), Visible = false
+            };
+            conflictCardLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1, RowCount = 3, Margin = new Padding(0)
+            };
+            conflictCardLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (var row = 0; row < 3; row++) conflictCardLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            conflictTitle.Font = boldFont;
+            PaneTheme.ConfigureButton(conflictManage, true, () => theme);
+            conflictManage.Enabled = false;
+            conflictManage.Click += (sender, args) =>
+            {
+                var target = DocumentPath ?? requestedPath;
+                if (openVersion != null && !String.IsNullOrEmpty(target))
+                    openVersion(target, HistoryAction.ManageHistory, null, null);
+            };
+            conflictCardLayout.Controls.Add(conflictTitle, 0, 0);
+            conflictCardLayout.Controls.Add(conflictHint, 0, 1);
+            conflictCardLayout.Controls.Add(conflictManage, 0, 2);
+            conflictCard.Controls.Add(conflictCardLayout);
+            conflictCard.Resize += (sender, args) => FitConflictCardWidth();
+            graphFrame.Controls.Add(conflictCard);
+            conflictCard.BringToFront();
             commitLayout.Controls.Add(graphFrame, 0, 2);
 
             selectionActions = ButtonGrid(2, preview, compare);
@@ -580,14 +838,43 @@ namespace WordGit
             // Docking order: Fill first, then bottom-to-top Top docks.
             content.Controls.Add(bodySplit);
             content.Controls.Add(reviewToggleBar);
+            content.Controls.Add(changesSplitter);
+            content.Controls.Add(changesSection);
             content.Controls.Add(topPanel);
+            content.Resize += (sender, args) =>
+            {
+                FitChangesHeavyWidth();
+                UpdateChangesSectionHeight();
+            };
+            ApplyLayoutFromSettings(true);
 
             workingTimer.Tick += (sender, args) =>
             {
-                if (!Visible || resolvingRevision || loading) return;
+                if (!Visible || resolvingRevision || loading || UiThread.IsModalDialogOpen()) return;
+                if (UiThread.IsUserActivelyTyping(3000))
+                {
+                    if (liveDiffTimer.Enabled)
+                    {
+                        liveDiffTimer.Stop();
+                        liveDiffTimer.Start();
+                    }
+                    return;
+                }
                 RefreshTheme();
                 UpdateWorkingState();
                 PollReviewItems();
+                PollLiveDiff();
+            };
+            liveDiffTimer.Tick += (sender, args) =>
+            {
+                liveDiffTimer.Stop();
+                if (!Visible || resolvingRevision || loading || UiThread.IsModalDialogOpen() || !changesExpanded) return;
+                if (UiThread.IsUserActivelyTyping(3000))
+                {
+                    liveDiffTimer.Start();
+                    return;
+                }
+                RunDebouncedLiveDiff();
             };
             VisibleChanged += (sender, args) => { if (Visible) RefreshTheme(); };
             themePreferenceHandler = (sender, args) =>
@@ -610,12 +897,31 @@ namespace WordGit
             hints.SetToolTip(rejectRevision, UiText.PaneRejectTip);
             hints.SetToolTip(preview, UiText.PanePreviewTip);
             hints.SetToolTip(compare, UiText.PaneCompareTip);
-            hints.SetToolTip(reviewToggleBar, UiText.PaneReviewToggleTip);
+            var reviewTip = UiText.PaneReviewToggleTip + " · " + UiText.PaneSwapSectionsTip;
+            hints.SetToolTip(reviewToggleBar, reviewTip);
+            hints.SetToolTip(commentsTitle, reviewTip);
+            hints.SetToolTip(changesToggleBar, UiText.PaneChangesToggleTip);
+            hints.SetToolTip(changesChevron, UiText.PaneChangesToggleTip);
+            hints.SetToolTip(changesTitle, UiText.PaneChangesToggleTip);
+            hints.SetToolTip(changesExpandHint, UiText.PaneChangesToggleTip);
+            hints.SetToolTip(changesRefresh, UiText.PaneChangesRefreshTip);
+            hints.SetToolTip(changesSplitter, UiText.PaneChangesSplitter);
+            hints.SetToolTip(commitsHeading, UiText.PaneSwapSectionsTip);
+            hints.SetToolTip(commitsHeader, UiText.PaneSwapSectionsTip);
+            hints.SetToolTip(clearSearch, UiText.PaneClearSearch);
 
             loadingFrame.ReviewHeight = () => 0;
             loadingFrame.FooterHeight = () => 0;
             Controls.Add(loadingFrame);
             loadingFrame.BringToFront();
+            PaneTheme.ConfigureScrollbars(comments, () => theme);
+            PaneTheme.ConfigureScrollbars(graph, () => theme);
+            PaneTheme.ConfigureScrollbars(filter, () => theme);
+            PaneTheme.ConfigureScrollbars(reviewFilter, () => theme);
+            PaneTheme.ConfigureScrollbars(commitKindFilter, () => theme);
+            PaneTheme.ConfigureScrollbars(emptyCard, () => theme);
+            PaneTheme.ConfigureScrollbars(conflictCard, () => theme);
+            PaneTheme.ConfigureScrollbars(changesView, () => theme);
             ApplyTheme(theme);
             DialogLayout.UseCrispText(this);
             ApplyFontMetrics();
@@ -648,15 +954,31 @@ namespace WordGit
             oneDriveBanner.BackColor = theme.NoticeBg;
             oneDriveNotice.BackColor = theme.NoticeBg;
             oneDriveNotice.ForeColor = theme.NoticeFg;
+            changesSection.BackColor = theme.Canvas;
+            changesToggleBar.BackColor = theme.StripBg;
+            changesChevron.BackColor = theme.StripBg;
+            changesExpandHint.ForeColor = theme.MutedInk;
+            changesTitle.ForeColor = ShouldEmphasizeChanges() ? theme.Ink : theme.MutedInk;
+            changesHeavyBanner.BackColor = theme.NoticeBg;
+            changesHeavyHint.BackColor = theme.NoticeBg;
+            changesHeavyHint.ForeColor = theme.NoticeFg;
+            changesFeedback.BackColor = theme.Canvas;
+            changesBody.BackColor = theme.Canvas;
+            changesFrame.BackColor = theme.Border;
+            changesView.BackColor = theme.Surface;
+            changesView.Invalidate();
+            changesSplitter.BackColor = theme.Canvas;
+            changesSplitter.Invalidate();
             reviewToggleBar.BackColor = theme.StripBg;
             reviewChevron.BackColor = theme.StripBg;
             reviewExpandHint.ForeColor = theme.MutedInk;
-            var emphasize = reviewExpanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+            var emphasize = reviewExpanded || allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0 ||
                 (data != null && data.PendingMerge);
             commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
             bodySplit.BackColor = theme.Splitter;
             bodySplit.Panel1.BackColor = theme.Canvas;
             bodySplit.Panel2.BackColor = theme.Canvas;
+            reviewSection.BackColor = theme.Canvas;
             commentLayout.BackColor = theme.Canvas;
             commitLayout.BackColor = theme.Canvas;
             commitSearchBar.BackColor = theme.Canvas;
@@ -673,6 +995,10 @@ namespace WordGit
             emptyTitle.ForeColor = theme.Ink;
             emptyStep1.ForeColor = theme.MutedInk;
             emptyStep2.ForeColor = theme.MutedInk;
+            conflictCard.BackColor = theme.Surface;
+            conflictCardLayout.BackColor = theme.Surface;
+            conflictTitle.ForeColor = theme.ErrorInk;
+            conflictHint.ForeColor = theme.MutedInk;
             comments.BackColor = theme.Surface;
             comments.ForeColor = theme.Ink;
             reviewStatus.ForeColor = theme.MutedInk;
@@ -692,10 +1018,12 @@ namespace WordGit
 
             PaneTheme.ApplyButtonColors(commit, theme, true);
             PaneTheme.ApplyButtonColors(emptyFirstCommit, theme, true);
-            foreach (var button in new[] { refresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare })
+            PaneTheme.ApplyButtonColors(conflictManage, theme, true);
+            foreach (var button in new[] { refresh, changesRefresh, compareLatest, importReview, linkRemote, fetchRemote, pullRemote, pushRemote, acceptRevision, rejectRevision, preview, compare })
                 PaneTheme.ApplyButtonColors(button, theme, false);
 
             PaneTheme.ApplyMenuTheme(commitMenu, theme);
+            PaneTheme.ApplyToolTipTheme(hints, () => theme);
             loadingFrame.ApplyTheme(theme);
             ApplyControlScrollbars();
             Invalidate(true);
@@ -709,6 +1037,8 @@ namespace WordGit
             PaneTheme.ApplyScrollbarTheme(reviewFilter, theme.IsDark);
             PaneTheme.ApplyScrollbarTheme(commitKindFilter, theme.IsDark);
             PaneTheme.ApplyScrollbarTheme(emptyCard, theme.IsDark);
+            PaneTheme.ApplyScrollbarTheme(conflictCard, theme.IsDark);
+            PaneTheme.ApplyScrollbarTheme(changesView, theme.IsDark);
         }
 
         private void ApplySearchCueBanner()
@@ -751,6 +1081,7 @@ namespace WordGit
                 branch.Font = boldFont;
                 commitsHeading.Font = boldFont;
                 emptyTitle.Font = boldFont;
+                conflictTitle.Font = boldFont;
                 previous.Dispose();
                 ApplyFontMetrics();
             }
@@ -768,6 +1099,14 @@ namespace WordGit
             reviewChevron.Height = Font.Height + 6;
             commentsTitle.Height = Font.Height + 6;
             reviewExpandHint.MinimumSize = new Size(0, Font.Height + 6);
+            changesChevron.Width = Math.Max(14, Font.Height);
+            changesChevron.Height = compactHeight;
+            changesTitle.Height = compactHeight;
+            changesExpandHint.MinimumSize = new Size(0, compactHeight);
+            changesFeedback.Height = Font.Height + 6;
+            changesView.Font = Font;
+            changesView.InvalidateLayout();
+            changesDesiredHeight = Math.Max(changesDesiredHeight, Math.Max(96, 8 * Font.Height + 48));
             reviewStatus.Height = compactHeight;
             commitsHeading.Height = Font.Height + 8;
             reviewFilter.ItemHeight = Font.Height + 4;
@@ -787,16 +1126,20 @@ namespace WordGit
             var rowHeight = 3 * Font.Height + 21;
             graph.RowTemplate.Height = rowHeight;
             foreach (DataGridViewRow row in graph.Rows) row.Height = rowHeight;
-            foreach (var button in new[] { refresh, linkRemote, acceptRevision, rejectRevision })
+            foreach (var button in new[] { refresh, changesRefresh, linkRemote, acceptRevision, rejectRevision })
                 button.MinimumSize = new Size(0, compactHeight);
             emptyFirstCommit.MinimumSize = new Size(0, primaryHeight);
+            conflictManage.MinimumSize = new Size(0, primaryHeight);
             foreach (var button in new[] { commit, compareLatest, importReview, fetchRemote, pullRemote, pushRemote, preview, compare })
             {
                 button.MinimumSize = new Size(0, primaryHeight);
                 button.Height = primaryHeight;
             }
             FitOneDriveWidth();
+            FitChangesHeavyWidth();
+            UpdateChangesSectionHeight();
             FitEmptyCardWidth();
+            FitConflictCardWidth();
             FitActionColumns();
         }
 
@@ -918,18 +1261,19 @@ namespace WordGit
                     return;
                 }
                 var original = String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
+                var writable = original && data.CanResolveRevisions;
                 previewItem.Enabled = count == 1;
                 compareItem.Text = count == 2 ? UiText.PaneCompareSelected : UiText.PaneCompareCurrent;
                 compareItem.Enabled = count == 1 || count == 2;
                 summaryItem.Enabled = count == 1;
                 exportItem.Enabled = count == 1;
-                restoreItem.Enabled = count == 1 && original;
-                branchItem.Enabled = count == 1 && original;
-                tagItem.Enabled = count == 1 && original;
+                restoreItem.Enabled = count == 1 && writable;
+                branchItem.Enabled = count == 1 && writable;
+                tagItem.Enabled = count == 1 && writable;
                 deleteTagItem.DropDownItems.Clear();
                 deleteTagItem.Tag = null;
                 var tags = count == 1 ? MilestoneTags(selected[0]) : new string[0];
-                if (tags.Length == 0 || !original)
+                if (tags.Length == 0 || !writable)
                 {
                     deleteTagItem.Text = UiText.PaneMenuDeleteTag;
                     deleteTagItem.Enabled = false;
@@ -979,19 +1323,44 @@ namespace WordGit
 
         private void ToggleReviewExpanded()
         {
+            if (suppressReviewClickAfterDrag)
+            {
+                suppressReviewClickAfterDrag = false;
+                return;
+            }
+            if (!reviewItemsCurrent && lastReviewError != null)
+            {
+                lastReviewError = null;
+                ReloadComments();
+                return;
+            }
             reviewUserExpanded = !reviewExpanded;
+            reviewExpansionInitialized = true;
             SetReviewExpanded(!reviewExpanded);
+            if (reviewExpanded && reviewItemsDeferred)
+                ReloadComments();
         }
 
         private void UpdateReviewExpansion()
         {
             var merging = data != null && data.PendingMerge;
-            var hasItems = allReviewItems.Count > 0 || remainingRevisions > 0;
+            var hasItems = allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0;
             var hasFeedback = !String.IsNullOrEmpty(reviewStatus.Text);
-            var shouldExpand = reviewUserExpanded.HasValue
-                ? reviewUserExpanded.Value
-                : (merging || hasItems || hasFeedback);
-            SetReviewExpanded(shouldExpand);
+            var autoExpand = merging || hasFeedback ||
+                (hasItems && totalComments + remainingRevisions <= AutoExpandRevisionLimit);
+            if (reviewUserExpanded.HasValue)
+            {
+                SetReviewExpanded(reviewUserExpanded.Value);
+            }
+            else if (!reviewExpansionInitialized || merging)
+            {
+                reviewExpansionInitialized = true;
+                SetReviewExpanded(autoExpand);
+            }
+            else
+            {
+                SetReviewExpanded(reviewExpanded);
+            }
         }
 
         private Panel BorderFrame(Control inner, Padding margin)
@@ -1010,7 +1379,7 @@ namespace WordGit
             var cx = reviewChevron.Width / 2f;
             var cy = reviewChevron.Height / 2f;
             var r = Math.Max(3.5f, Font.Height * 0.22f);
-            var emphasize = reviewExpanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+            var emphasize = reviewExpanded || allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0 ||
                 (data != null && data.PendingMerge);
             using (var brush = new SolidBrush(emphasize ? theme.Ink : theme.MutedInk))
             {
@@ -1021,43 +1390,788 @@ namespace WordGit
             }
         }
 
+        internal string SectionOrder { get { return historyOrder; } }
+        internal int ReviewSplitPercent { get { return historySplit; } }
+        internal bool IsReviewExpanded { get { return reviewExpanded; } }
+        internal bool IsChangesExpanded { get { return changesExpanded; } }
+        internal bool IsChangesVisible { get { return changesSection.Visible; } }
+        internal bool IsChangesHeavy { get { return changesHeavy; } }
+        internal bool IsChangesHeavyHintVisible { get { return changesHeavyBanner.Visible && changesHeavy; } }
+        internal bool IsChangesHintVisible { get { return changesHeavyBanner.Visible; } }
+        internal bool IsChangesManualOnly { get { return changesManualOnly; } }
+        internal string ChangesHintText { get { return changesHeavyBanner.Visible ? changesHeavyHint.Text : ""; } }
+        internal string ChangesTitleText { get { return changesTitle.Text; } }
+        internal DiffBlocksView ChangesView { get { return changesView; } }
+
+        internal void ApplyLayoutFromSettings(bool force = true)
+        {
+            string nextOrder;
+            int nextSplit;
+            SharedSettings.ReadHistoryLayout(out nextOrder, out nextSplit);
+            var changed = force || nextOrder != historyOrder || nextSplit != historySplit;
+            historyOrder = nextOrder;
+            historySplit = nextSplit;
+            if (!changed) return;
+            MountSections();
+        }
+
+        internal void SwapSections()
+        {
+            historyOrder = historyOrder == "commits-first" ? "review-first" : "commits-first";
+            MountSections();
+            SharedSettings.SavePaneLayout(historyOrder: historyOrder);
+        }
+
+        internal void SetReviewSplitPercent(int percent, bool persist = true)
+        {
+            historySplit = AppSettings.ClampPaneSplit(percent, AppSettings.DefaultHistorySplit);
+            if (reviewExpanded) AdjustSplitter();
+            if (persist) SharedSettings.SavePaneLayout(historySplit: historySplit);
+        }
+
+        private static void DrawHeaderGripDots(Graphics g, int left, int centerY, Color color)
+        {
+            var saved = g.Save();
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var brush = new SolidBrush(color))
+            {
+                for (var row = -1; row <= 1; row++)
+                {
+                    var y = centerY + row * 4 - 1;
+                    g.FillEllipse(brush, left, y, 2.1f, 2.1f);
+                    g.FillEllipse(brush, left + 3.6f, y, 2.1f, 2.1f);
+                }
+            }
+            g.Restore(saved);
+        }
+
+        private void SetHistoryHeaderHover(bool isReview, bool hovered)
+        {
+            if (isReview)
+            {
+                if (hoverReviewHeader == hovered) return;
+                hoverReviewHeader = hovered;
+                reviewToggleBar.Invalidate();
+            }
+            else
+            {
+                if (hoverCommitsHeader == hovered) return;
+                hoverCommitsHeader = hovered;
+                commitsHeading.Invalidate();
+            }
+        }
+
+        private void SetHistoryDropHint(bool active)
+        {
+            if (headerDragDropHint == active) return;
+            headerDragDropHint = active;
+            reviewToggleBar.Invalidate();
+            commitsHeading.Invalidate();
+            commitsHeader.Invalidate();
+            bodySplit.Invalidate();
+        }
+
+        private void AttachHeaderDrag(Control surface, bool isReview, Cursor restingCursor)
+        {
+            surface.MouseEnter += (sender, args) => SetHistoryHeaderHover(isReview, true);
+            surface.MouseLeave += (sender, args) =>
+            {
+                if (!draggingSectionHeader) SetHistoryHeaderHover(isReview, false);
+            };
+            surface.MouseDown += (sender, args) =>
+            {
+                if (args.Button != MouseButtons.Left) return;
+                draggingSectionHeader = true;
+                draggedSectionIsReview = isReview;
+                suppressReviewClickAfterDrag = false;
+                headerDragStartScreen = Control.MousePosition;
+            };
+            surface.MouseMove += (sender, args) =>
+            {
+                if (!draggingSectionHeader) return;
+                if ((Control.MouseButtons & MouseButtons.Left) == 0)
+                {
+                    draggingSectionHeader = false;
+                    SetHistoryDropHint(false);
+                    if (surface.Cursor != restingCursor) surface.Cursor = restingCursor;
+                    return;
+                }
+                var deltaY = Control.MousePosition.Y - headerDragStartScreen.Y;
+                var isTop = (draggedSectionIsReview && historyOrder == "review-first") ||
+                            (!draggedSectionIsReview && historyOrder == "commits-first");
+                SetHistoryDropHint((isTop && deltaY >= 4) || (!isTop && deltaY <= -4));
+                if (Math.Abs(deltaY) >= 5)
+                {
+                    if (surface.Cursor != Cursors.SizeNS) surface.Cursor = Cursors.SizeNS;
+                    if (draggedSectionIsReview) suppressReviewClickAfterDrag = true;
+                }
+                if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18))
+                {
+                    if (draggedSectionIsReview) suppressReviewClickAfterDrag = true;
+                    headerDragStartScreen = Control.MousePosition;
+                    SetHistoryDropHint(false);
+                    SwapSections();
+                    try { surface.Capture = true; } catch { }
+                }
+            };
+            Action cancelHeaderDrag = () =>
+            {
+                if (!draggingSectionHeader) return;
+                draggingSectionHeader = false;
+                SetHistoryDropHint(false);
+                if (surface.Cursor != restingCursor) surface.Cursor = restingCursor;
+            };
+            surface.MouseUp += (sender, args) => cancelHeaderDrag();
+            surface.MouseCaptureChanged += (sender, args) => { if (!surface.Capture) cancelHeaderDrag(); };
+        }
+
         private void SetReviewExpanded(bool expanded)
         {
             reviewExpanded = expanded;
             reviewFilter.Visible = expanded;
             reviewExpandHint.Visible = !expanded;
-            var emphasize = expanded || allReviewItems.Count > 0 || remainingRevisions > 0 ||
+            var emphasize = expanded || allReviewItems.Count > 0 || totalComments > 0 || remainingRevisions > 0 ||
                 (data != null && data.PendingMerge);
             commentsTitle.ForeColor = emphasize ? theme.Ink : theme.MutedInk;
             reviewChevron.Invalidate();
-            if (bodySplit.Panel1Collapsed == expanded)
+            MountSections();
+        }
+
+        private void MountSections()
+        {
+            if (content == null || bodySplit == null || topPanel == null || reviewToggleBar == null) return;
+            content.SuspendLayout();
+            bodySplit.SuspendLayout();
+            reviewSection.SuspendLayout();
+            try
             {
-                bodySplit.Panel1Collapsed = !expanded;
-                if (expanded) AdjustSplitter();
+                var first = historyOrder == "commits-first" ? (Control)commitLayout : reviewSection;
+                var second = historyOrder == "commits-first" ? (Control)reviewSection : commitLayout;
+                if (bodySplit.Panel1.Controls.Count != 1 || !ReferenceEquals(bodySplit.Panel1.Controls[0], first) ||
+                    bodySplit.Panel2.Controls.Count != 1 || !ReferenceEquals(bodySplit.Panel2.Controls[0], second))
+                {
+                    bodySplit.Panel1.Controls.Clear();
+                    bodySplit.Panel2.Controls.Clear();
+                    bodySplit.Panel1.Controls.Add(first);
+                    bodySplit.Panel2.Controls.Add(second);
+                }
+
+                if (reviewExpanded)
+                {
+                    if (!ReferenceEquals(reviewToggleBar.Parent, reviewSection))
+                    {
+                        if (reviewToggleBar.Parent != null) reviewToggleBar.Parent.Controls.Remove(reviewToggleBar);
+                        reviewSection.Controls.Add(reviewToggleBar);
+                    }
+                    reviewToggleBar.Dock = DockStyle.Top;
+                    reviewSection.Controls.SetChildIndex(commentLayout, 0);
+                    reviewSection.Controls.SetChildIndex(reviewToggleBar, 1);
+                    OrderContentControls();
+
+                    bodySplit.Panel1Collapsed = false;
+                    bodySplit.Panel2Collapsed = false;
+                }
+                else
+                {
+                    if (!ReferenceEquals(reviewToggleBar.Parent, content))
+                    {
+                        if (reviewToggleBar.Parent != null) reviewToggleBar.Parent.Controls.Remove(reviewToggleBar);
+                        content.Controls.Add(reviewToggleBar);
+                    }
+                    reviewToggleBar.Dock = historyOrder == "commits-first" ? DockStyle.Bottom : DockStyle.Top;
+                    OrderContentControls();
+
+                    if (historyOrder == "commits-first")
+                    {
+                        bodySplit.Panel1Collapsed = false;
+                        bodySplit.Panel2Collapsed = true;
+                    }
+                    else
+                    {
+                        bodySplit.Panel2Collapsed = false;
+                        bodySplit.Panel1Collapsed = true;
+                    }
+                }
             }
+            finally
+            {
+                reviewSection.ResumeLayout(true);
+                bodySplit.ResumeLayout(true);
+                content.ResumeLayout(true);
+            }
+            if (reviewExpanded) AdjustSplitter();
+        }
+
+        private void OrderContentControls()
+        {
+            if (content == null || bodySplit == null || topPanel == null) return;
+            content.Controls.SetChildIndex(bodySplit, 0);
+            var nextIndex = 1;
+            if (reviewToggleBar != null && ReferenceEquals(reviewToggleBar.Parent, content))
+            {
+                content.Controls.SetChildIndex(reviewToggleBar, nextIndex);
+                nextIndex++;
+            }
+            if (changesSplitter != null && ReferenceEquals(changesSplitter.Parent, content))
+            {
+                content.Controls.SetChildIndex(changesSplitter, nextIndex);
+                nextIndex++;
+            }
+            if (changesSection != null && ReferenceEquals(changesSection.Parent, content))
+                content.Controls.SetChildIndex(changesSection, nextIndex);
+            content.Controls.SetChildIndex(topPanel, content.Controls.Count - 1);
+        }
+
+        private bool ShouldEmphasizeChanges()
+        {
+            if (changesExpanded || changesHeavyUnsaved) return true;
+            return changesSummary != null && !changesSummary.Unchanged;
+        }
+
+        private void PaintChangesChevron(object sender, PaintEventArgs args)
+        {
+            args.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var cx = changesChevron.Width / 2f;
+            var cy = changesChevron.Height / 2f;
+            var r = Math.Max(3.5f, Font.Height * 0.22f);
+            using (var brush = new SolidBrush(ShouldEmphasizeChanges() ? theme.Ink : theme.MutedInk))
+            {
+                PointF[] points = changesExpanded
+                    ? new[] { new PointF(cx - r, cy - r * 0.5f), new PointF(cx + r, cy - r * 0.5f), new PointF(cx, cy + r * 0.75f) }
+                    : new[] { new PointF(cx - r * 0.5f, cy - r), new PointF(cx + r * 0.75f, cy), new PointF(cx - r * 0.5f, cy + r) };
+                args.Graphics.FillPolygon(brush, points);
+            }
+        }
+
+        private void PaintChangesSplitter(object sender, PaintEventArgs args)
+        {
+            if (!changesSplitter.Visible) return;
+            var rect = changesSplitter.ClientRectangle;
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+            var y = rect.Y + rect.Height / 2;
+            var gripWidth = Math.Min(32, Math.Max(16, rect.Width / 6));
+            var x = rect.X + (rect.Width - gripWidth) / 2;
+            using (var pen = new Pen(theme.Border, 1.4f))
+                args.Graphics.DrawLine(pen, x, y, x + gripWidth, y);
+        }
+
+        private void FitChangesHeavyWidth()
+        {
+            if (changesSection == null || changesHeavyBanner == null) return;
+            var available = Math.Max(120, changesSection.ClientSize.Width - changesHeavyBanner.Padding.Horizontal - 4);
+            if (changesHeavyHint.MaximumSize.Width != available)
+                changesHeavyHint.MaximumSize = new Size(available, 0);
+        }
+
+        private int ClampChangesHeight(int desired)
+        {
+            var minBody = Math.Max(72, 4 * Font.Height + 24);
+            var maxBody = 320;
+            if (content != null && content.ClientSize.Height > 0)
+            {
+                var topH = topPanel == null ? 0 : topPanel.Height;
+                var available = content.ClientSize.Height - topH - 160;
+                maxBody = Math.Max(minBody, available);
+            }
+            return Math.Max(minBody, Math.Min(maxBody, desired));
+        }
+
+        private void UpdateChangesSectionHeight()
+        {
+            if (changesSection == null) return;
+            if (!changesSection.Visible)
+            {
+                if (changesSplitter.Visible) changesSplitter.Visible = false;
+                return;
+            }
+            FitChangesHeavyWidth();
+            var headerH = Math.Max(changesToggleBar.PreferredSize.Height,
+                Math.Max(changesChevron.Height, changesRefresh.MinimumSize.Height) + changesToggleBar.Padding.Vertical);
+            var heavyH = changesHeavyBanner.Visible
+                ? Math.Max(changesHeavyHint.PreferredSize.Height + changesHeavyBanner.Padding.Vertical, Font.Height + 8)
+                : 0;
+            var feedbackH = changesFeedback.Visible ? changesFeedback.Height : 0;
+            changesBody.Visible = changesExpanded;
+            changesSplitter.Visible = changesExpanded;
+            var targetHeight = headerH + heavyH + feedbackH + (changesExpanded ? ClampChangesHeight(changesDesiredHeight) : 0);
+            if (changesSection.Height != targetHeight) changesSection.Height = targetHeight;
+            changesHeavyBanner.Height = heavyH;
+            changesToggleBar.Height = headerH;
+            changesChevron.Invalidate();
+        }
+
+        private bool ApplyChangesHintState(bool heavy, bool heavyUnsaved, bool manualOnly)
+        {
+            var nextVisible = heavy || manualOnly;
+            var nextText = heavy ? UiText.PaneChangesHeavyHint : (manualOnly ? UiText.PaneChangesManualHint : "");
+            var changed = changesHeavy != heavy || changesHeavyUnsaved != heavyUnsaved ||
+                changesManualOnly != manualOnly || changesHeavyBanner.Visible != nextVisible ||
+                (nextVisible && changesHeavyHint.Text != nextText);
+            changesHeavy = heavy;
+            changesHeavyUnsaved = heavyUnsaved;
+            changesManualOnly = manualOnly;
+            if (nextVisible && changesHeavyHint.Text != nextText)
+            {
+                changesHeavyHint.Text = nextText;
+                SetTipIfChanged(changesHeavyHint, nextText);
+            }
+            if (changesHeavyBanner.Visible != nextVisible)
+                changesHeavyBanner.Visible = nextVisible;
+            if (changed)
+            {
+                UpdateChangesHeader(changesSummary);
+                UpdateChangesSectionHeight();
+            }
+            return changed;
+        }
+
+        private void SetChangesExpanded(bool expanded)
+        {
+            changesExpanded = expanded;
+            changesExpandHint.Visible = !expanded;
+            UpdateChangesHeader(changesSummary);
+            UpdateChangesSectionHeight();
+        }
+
+        internal bool ShouldToggleChangesAtClientPoint(Point barClientPoint)
+        {
+            if (changesRefresh != null && changesRefresh.Visible)
+            {
+                var padded = Rectangle.Inflate(changesRefresh.Bounds, 3, 4);
+                if (padded.Contains(barClientPoint)) return false;
+            }
+            return true;
+        }
+
+        internal bool ShouldToggleReviewAtClientPoint(Point barClientPoint)
+        {
+            if (reviewFilter != null && reviewFilter.Visible)
+            {
+                var padded = Rectangle.Inflate(reviewFilter.Bounds, 3, 4);
+                if (padded.Contains(barClientPoint)) return false;
+            }
+            return true;
+        }
+
+        private void ToggleChangesExpanded()
+        {
+            changesUserExpanded = !changesExpanded;
+            changesExpansionInitialized = true;
+            SetChangesExpanded(!changesExpanded);
+            if (changesExpanded && changesSummary == null && !changesLoading && data != null && data.LoadWorkingDiffAsync != null && !data.PendingMerge)
+            {
+                var pending = RefreshWorkingDiffAsync(false, false, false);
+            }
+        }
+
+        private void HideChangesSection()
+        {
+            liveDiffTimer.Stop();
+            ++liveDiffGeneration;
+            changesLoading = false;
+            changesManualLoading = false;
+            changesSummary = null;
+            changesHeavy = false;
+            changesHeavyUnsaved = false;
+            changesManualOnly = false;
+            lastLiveDiffSaved = null;
+            lastLiveDiffSignature = null;
+            pendingLiveDiffSignature = null;
+            changesHeavyBanner.Visible = false;
+            changesFeedback.Visible = false;
+            changesFeedback.Text = "";
+            changesSection.Visible = false;
+            changesSplitter.Visible = false;
+            changesBody.Visible = false;
+            changesRefresh.Enabled = false;
+        }
+
+        private void UpdateChangesHeader(DiffSummary summary)
+        {
+            string text;
+            if (summary == null)
+            {
+                text = UiText.PaneChangesTitle;
+            }
+            else if (summary.Unchanged)
+            {
+                text = UiText.Format(UiText.PaneChangesTitleDetail, UiText.PaneChangesClean);
+            }
+            else
+            {
+                var detail = !String.IsNullOrWhiteSpace(summary.Glance) ? summary.Glance : (summary.Subtitle ?? "");
+                text = String.IsNullOrEmpty(detail)
+                    ? UiText.PaneChangesTitle
+                    : UiText.Format(UiText.PaneChangesTitleDetail, detail);
+            }
+            if (changesTitle.Text != text) changesTitle.Text = text;
+            var tip = text == UiText.PaneChangesTitle
+                ? UiText.PaneChangesToggleTip
+                : text + Environment.NewLine + UiText.PaneChangesToggleTip;
+            if (changesHeavy)
+                tip = tip + Environment.NewLine + UiText.PaneChangesHeavyHint;
+            else if (changesManualOnly || !changesExpanded)
+                tip = tip + Environment.NewLine + UiText.PaneChangesManualHint;
+            SetTipIfChanged(changesTitle, tip);
+            SetTipIfChanged(changesToggleBar, tip);
+            SetTipIfChanged(changesExpandHint, tip);
+            changesTitle.ForeColor = ShouldEmphasizeChanges() ? theme.Ink : theme.MutedInk;
+            changesChevron.Invalidate();
+        }
+
+        private static DiffBlock[] ChangesBlocksForSummary(DiffSummary summary)
+        {
+            if (summary == null) return new DiffBlock[0];
+            if (summary.Unchanged)
+            {
+                return new[]
+                {
+                    new DiffBlock
+                    {
+                        Kind = "note",
+                        Spans = new[] { new DiffSpan { Op = "eq", Text = UiText.PaneChangesClean } }
+                    }
+                };
+            }
+            var blocks = DiffSummaryDialog.EffectiveBlocks(summary);
+            if (blocks.Length == 1 && blocks[0] != null && blocks[0].Kind == "note" &&
+                (blocks[0].Spans == null || blocks[0].Spans.Length == 0 || String.IsNullOrEmpty(blocks[0].Spans[0].Text)))
+            {
+                var fallback = !String.IsNullOrWhiteSpace(summary.Subtitle) ? summary.Subtitle : (summary.Glance ?? "");
+                if (!String.IsNullOrEmpty(fallback))
+                {
+                    return new[]
+                    {
+                        new DiffBlock
+                        {
+                            Kind = "note",
+                            Spans = new[] { new DiffSpan { Op = "eq", Text = fallback } }
+                        }
+                    };
+                }
+            }
+            return blocks;
+        }
+
+        private void ApplyWorkingDiffSummary(DiffSummary summary, bool preserveScroll)
+        {
+            changesSummary = summary;
+            changesFeedback.Visible = false;
+            changesFeedback.Text = "";
+            changesView.UpdateBlocks(ChangesBlocksForSummary(summary), summary == null ? 0 : summary.OmittedBlocks, preserveScroll);
+            UpdateChangesHeader(summary);
+            if (changesUserExpanded.HasValue)
+            {
+                SetChangesExpanded(changesUserExpanded.Value);
+            }
+            else if (!changesExpansionInitialized)
+            {
+                changesExpansionInitialized = true;
+                var defaultExpanded = summary != null && summary.HasHead && !summary.Unchanged;
+                SetChangesExpanded(defaultExpanded);
+            }
+            else
+            {
+                SetChangesExpanded(changesExpanded);
+            }
+        }
+
+        private void HandleChangesBlockActivated(DiffBlock block, int displayIndex)
+        {
+            if (data == null || data.NavigateDiffBlock == null || block == null) return;
+            DiffJumpResult result;
+            try { result = data.NavigateDiffBlock(block, displayIndex); }
+            catch (Exception error) { result = DiffJumpResult.Failure(error.Message); }
+            if (result != null && !String.IsNullOrEmpty(result.Message))
+            {
+                changesFeedback.Text = result.Message;
+                changesFeedback.ForeColor = (!result.Ok || result.IsWarning) ? theme.ErrorInk : theme.Accent;
+                SetTipIfChanged(changesFeedback, result.Message);
+                changesFeedback.Visible = true;
+            }
+            else
+            {
+                changesFeedback.Visible = false;
+                changesFeedback.Text = "";
+            }
+            UpdateChangesSectionHeight();
+        }
+
+        private LiveDiffProbe TryProbeLiveDiff(HistoryPaneData request)
+        {
+            if (request == null || request.ProbeLiveDiff == null) return null;
+            try { return request.ProbeLiveDiff(); }
+            catch (COMException) { return null; }
+            catch (InvalidComObjectException) { return null; }
+        }
+
+        internal void PollLiveDiffNow()
+        {
+            PollLiveDiff();
+        }
+
+        internal Task RefreshWorkingDiffNowAsync(bool manual = false, bool preserveScroll = true)
+        {
+            return RefreshWorkingDiffAsync(manual, preserveScroll, manual);
+        }
+
+        private void PollLiveDiff()
+        {
+            var request = data;
+            if (request == null || request.LoadWorkingDiffAsync == null || request.PendingMerge)
+                return;
+            if (UiThread.IsUserActivelyTyping(3000))
+            {
+                if (liveDiffTimer.Enabled)
+                {
+                    liveDiffTimer.Stop();
+                    liveDiffTimer.Start();
+                }
+                return;
+            }
+            var probe = TryProbeLiveDiff(request);
+            if (probe == null || !probe.Available)
+            {
+                pendingLiveDiffSignature = null;
+                liveDiffTimer.Stop();
+                ApplyChangesHintState(false, false, true);
+                return;
+            }
+
+            var heavy = probe.HeavyForAutoXml;
+            var heavyUnsaved = heavy && !probe.Saved;
+            ApplyChangesHintState(heavy, heavyUnsaved, false);
+
+            var prevSaved = lastLiveDiffSaved;
+            lastLiveDiffSaved = probe.Saved;
+
+            if (heavyUnsaved)
+            {
+                pendingLiveDiffSignature = null;
+                liveDiffTimer.Stop();
+                return;
+            }
+
+            // Refresh immediately when Word transitions from unsaved to saved.
+            if (probe.Saved && prevSaved.HasValue && !prevSaved.Value)
+            {
+                pendingLiveDiffSignature = null;
+                liveDiffTimer.Stop();
+                var pending = RefreshWorkingDiffAsync(false, true, true);
+                return;
+            }
+
+            if (heavy || !changesExpanded || changesLoading)
+            {
+                if (heavy || !changesExpanded)
+                {
+                    pendingLiveDiffSignature = null;
+                    liveDiffTimer.Stop();
+                }
+                return;
+            }
+
+            if (!String.IsNullOrEmpty(probe.Signature) && String.Equals(probe.Signature, lastLiveDiffSignature, StringComparison.Ordinal))
+            {
+                pendingLiveDiffSignature = null;
+                liveDiffTimer.Stop();
+                return;
+            }
+
+            if (!String.Equals(pendingLiveDiffSignature, probe.Signature, StringComparison.Ordinal) || !liveDiffTimer.Enabled)
+            {
+                pendingLiveDiffSignature = probe.Signature;
+                liveDiffTimer.Stop();
+                liveDiffTimer.Start();
+            }
+        }
+
+        private void RunDebouncedLiveDiff()
+        {
+            var request = data;
+            if (request == null || request.LoadWorkingDiffAsync == null || request.PendingMerge || changesLoading)
+                return;
+            var probe = TryProbeLiveDiff(request);
+            if (probe == null || !probe.Available)
+            {
+                ApplyChangesHintState(false, false, true);
+                return;
+            }
+            if (probe.HeavyForAutoXml)
+            {
+                ApplyChangesHintState(true, !probe.Saved, false);
+                if (!probe.Saved) return;
+            }
+            if (!String.IsNullOrEmpty(probe.Signature) && String.Equals(probe.Signature, lastLiveDiffSignature, StringComparison.Ordinal))
+            {
+                pendingLiveDiffSignature = null;
+                return;
+            }
+            var pending = RefreshWorkingDiffAsync(false, true, false);
+        }
+
+        private async Task RefreshWorkingDiffAsync(bool manual, bool preserveScroll, bool forceReload)
+        {
+            UiThread.EnsureContext();
+            var request = data;
+            if (request == null || request.LoadWorkingDiffAsync == null || request.PendingMerge)
+            {
+                HideChangesSection();
+                return;
+            }
+            liveDiffTimer.Stop();
+            pendingLiveDiffSignature = null;
+            if (!changesSection.Visible) changesSection.Visible = true;
+            // Keep changesRefresh enabled while visible so rapid clicks / double-clicks never fall
+            // through a disabled child HWND onto changesToggleBar and flip the collapse state.
+            changesRefresh.Enabled = true;
+            if (manual)
+            {
+                changesFeedback.Visible = false;
+                changesFeedback.Text = "";
+            }
+
+            var probe = TryProbeLiveDiff(request);
+            if (probe == null || !probe.Available)
+            {
+                ApplyChangesHintState(false, false, true);
+            }
+            else
+            {
+                lastLiveDiffSaved = probe.Saved;
+                var heavy = probe.HeavyForAutoXml;
+                var heavyUnsaved = heavy && !probe.Saved;
+                ApplyChangesHintState(heavy, heavyUnsaved, false);
+                if (heavyUnsaved && !manual)
+                {
+                    UpdateChangesHeader(changesSummary);
+                    if (changesUserExpanded.HasValue)
+                    {
+                        SetChangesExpanded(changesUserExpanded.Value);
+                    }
+                    else if (!changesExpansionInitialized)
+                    {
+                        changesExpansionInitialized = true;
+                        SetChangesExpanded(changesSummary != null && changesSummary.HasHead && !changesSummary.Unchanged);
+                    }
+                    else
+                    {
+                        SetChangesExpanded(changesExpanded);
+                    }
+                    changesRefresh.Enabled = true;
+                    return;
+                }
+                if (!manual && !forceReload && !String.IsNullOrEmpty(probe.Signature) &&
+                    String.Equals(probe.Signature, lastLiveDiffSignature, StringComparison.Ordinal))
+                {
+                    UpdateChangesSectionHeight();
+                    changesRefresh.Enabled = true;
+                    return;
+                }
+            }
+
+            var reloadGen = reloadGeneration;
+            var generation = ++liveDiffGeneration;
+            var signatureAtStart = probe == null ? null : probe.Signature;
+            changesLoading = true;
+            changesManualLoading = manual;
+            if (manual || changesSummary == null)
+            {
+                changesTitle.Text = UiText.PaneChangesLoading;
+                SetTipIfChanged(changesTitle, UiText.PaneChangesToggleTip);
+                SetTipIfChanged(changesToggleBar, UiText.PaneChangesToggleTip);
+            }
+            UpdateChangesSectionHeight();
+            try
+            {
+                var summary = await request.LoadWorkingDiffAsync(manual);
+                if (!CurrentLoad(reloadGen) || generation != liveDiffGeneration || data != request) return;
+                if (summary != null)
+                {
+                    if (signatureAtStart != null) lastLiveDiffSignature = signatureAtStart;
+                    ApplyWorkingDiffSummary(summary, preserveScroll);
+                }
+                else
+                {
+                    UpdateChangesHeader(changesSummary);
+                    UpdateChangesSectionHeight();
+                }
+            }
+            catch (Exception error)
+            {
+                if (!CurrentLoad(reloadGen) || generation != liveDiffGeneration || data != request) return;
+                AppPaths.LogError("live working diff: " + error);
+                UpdateChangesHeader(changesSummary);
+                UpdateChangesSectionHeight();
+            }
+            finally
+            {
+                if (CurrentLoad(reloadGen) && generation == liveDiffGeneration && data == request)
+                {
+                    changesLoading = false;
+                    changesManualLoading = false;
+                    changesRefresh.Enabled = changesSection.Visible;
+                }
+            }
+        }
+
+        private void PaintBodySplitter(object sender, PaintEventArgs args)
+        {
+            if (bodySplit.Panel1Collapsed || bodySplit.Panel2Collapsed) return;
+            var rect = bodySplit.SplitterRectangle;
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+            var y = rect.Y + rect.Height / 2;
+            if (headerDragDropHint)
+            {
+                using (var accentPen = new Pen(theme.Accent, 2f))
+                    args.Graphics.DrawLine(accentPen, rect.X + 2, y, Math.Max(rect.X + 2, rect.Right - 2), y);
+                return;
+            }
+            var gripWidth = Math.Min(32, Math.Max(16, rect.Width / 6));
+            var x = rect.X + (rect.Width - gripWidth) / 2;
+            using (var pen = new Pen(theme.Border, 1.4f))
+                args.Graphics.DrawLine(pen, x, y, x + gripWidth, y);
+        }
+
+        private void UpdateSplitterRatioFromDistance()
+        {
+            if (bodySplit.Panel1Collapsed || bodySplit.Panel2Collapsed) return;
+            var usable = bodySplit.Height - bodySplit.SplitterWidth;
+            if (usable <= 40) return;
+            var topPct = (int)Math.Round(bodySplit.SplitterDistance * 100.0 / usable);
+            var reviewPct = historyOrder == "commits-first" ? (100 - topPct) : topPct;
+            historySplit = AppSettings.ClampPaneSplit(reviewPct, AppSettings.DefaultHistorySplit);
+        }
+
+        private void PersistCurrentSplitterRatio()
+        {
+            UpdateSplitterRatioFromDistance();
+            SharedSettings.SavePaneLayout(historySplit: historySplit);
         }
 
         private void AdjustSplitter()
         {
-            if (bodySplit.Panel1Collapsed || !bodySplit.Visible) return;
+            if (bodySplit.Panel1Collapsed || bodySplit.Panel2Collapsed || !bodySplit.Visible) return;
             var total = bodySplit.Height;
-            var min1 = 76;
-            var min2 = 140;
-            if (total <= bodySplit.SplitterWidth + 40) return;
-            if (total < min1 + min2 + bodySplit.SplitterWidth)
+            var usable = total - bodySplit.SplitterWidth;
+            var minReview = 76;
+            var minCommits = 140;
+            var min1 = historyOrder == "commits-first" ? minCommits : minReview;
+            var min2 = historyOrder == "commits-first" ? minReview : minCommits;
+            if (usable <= 40) return;
+            if (usable < min1 + min2)
             {
-                min1 = Math.Max(24, (total - bodySplit.SplitterWidth) * 34 / 100);
-                min2 = Math.Max(24, total - bodySplit.SplitterWidth - min1);
+                min1 = Math.Max(24, usable * 34 / 100);
+                min2 = Math.Max(24, usable - min1);
             }
             adjustingSplitter = true;
             try
             {
                 bodySplit.Panel1MinSize = 0;
                 bodySplit.Panel2MinSize = 0;
-                var desired = reviewSplitterUserSet && lastReviewHeight > 0
-                    ? lastReviewHeight
-                    : Math.Max(min1, (int)(total * 0.42));
-                var clamped = Math.Max(min1, Math.Min(total - min2 - bodySplit.SplitterWidth, desired));
+                var topPct = historyOrder == "commits-first" ? (100 - historySplit) : historySplit;
+                var desired = usable * topPct / 100;
+                var clamped = Math.Max(min1, Math.Min(usable - min2, desired));
                 bodySplit.SplitterDistance = clamped;
                 bodySplit.Panel1MinSize = min1;
                 bodySplit.Panel2MinSize = min2;
@@ -1067,18 +2181,53 @@ namespace WordGit
             finally { adjustingSplitter = false; }
         }
 
-        internal void PrepareForShow(string path = null)
+        internal bool HasLoadedData { get { return data != null && !loadingFrame.Visible; } }
+
+        internal void PrepareForShow(string path = null, bool keepLoadedSurface = false)
         {
             RefreshTheme();
+            ApplyLayoutFromSettings(false);
             requestedPath = path;
             showQueued = path != null;
             ++reloadGeneration;
             ++graphGeneration;
-            ShowLoadingFrame();
+            if (!keepLoadedSurface || !HasLoadedData)
+                ShowLoadingFrame();
             CreateControl();
             PerformLayout();
             PrepareChildHandles(content);
-            var ready = loadingFrame.Handle;
+            if (loadingFrame.Visible)
+            {
+                var ready = loadingFrame.Handle;
+            }
+        }
+
+        internal void ShowPreloaded(string path, HistoryPaneData preloaded)
+        {
+            RefreshTheme();
+            ApplyLayoutFromSettings(false);
+            requestedPath = path;
+            showQueued = false;
+            reloadPending = false;
+            reloadFallback.Stop();
+            loadingFrame.FirstPaint = null;
+            loadingFrame.Visible = false;
+            CreateControl();
+            var savedLoad = load;
+            var savedLoadAsync = loadAsync;
+            try
+            {
+                loadAsync = null;
+                load = () => preloaded;
+                var completed = ReloadAsync();
+            }
+            finally
+            {
+                load = savedLoad;
+                loadAsync = savedLoadAsync;
+            }
+            PerformLayout();
+            PrepareChildHandles(content);
         }
 
         internal bool CanReuse(string path)
@@ -1115,7 +2264,7 @@ namespace WordGit
             reloadPendingGeneration = generation;
             loadingFrame.FirstPaint = () => PostQueuedReload(generation);
             reloadFallback.Stop();
-            if (loadingFrame.Painted) { PostQueuedReload(generation); return; }
+            if (!loadingFrame.Visible || loadingFrame.Painted) { PostQueuedReload(generation); return; }
             // Safety net: a pane that never paints must still load.
             reloadFallback.Interval = 700;
             reloadFallback.Start();
@@ -1124,7 +2273,9 @@ namespace WordGit
         private void PostQueuedReload(int generation)
         {
             if (!IsHandleCreated || IsDisposed || Disposing) return;
-            BeginInvoke(new Action(() => StartQueuedReload(generation)));
+            try { BeginInvoke(new Action(() => StartQueuedReload(generation))); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
         }
 
         private void StartQueuedReload(int generation)
@@ -1250,18 +2401,28 @@ namespace WordGit
         internal void Detach()
         {
             workingTimer.Stop();
+            liveDiffTimer.Stop();
             reloadFallback.Stop();
             reloadPending = false;
             loadingFrame.FirstPaint = null;
             ++reloadGeneration;
             ++graphGeneration;
+            ++liveDiffGeneration;
+            changesLoading = false;
+            changesSummary = null;
+            lastLiveDiffSignature = null;
+            pendingLiveDiffSignature = null;
+            lastLiveDiffSaved = null;
+            lastLoadedDocumentPath = null;
+            changesExpansionInitialized = false;
+            reviewExpansionInitialized = false;
+            changesExpanded = false;
             data = null;
             load = null;
             loadAsync = null;
         }
 
-        // Runs the next timer tick that compares the review signature (the forced full reload
-        // stays on its own cadence), without waiting ~5 s for the timer.
+        // Runs the next timer tick that compares the review signature without waiting ~5 s for the timer.
         internal void PollReviewSignatureNow()
         {
             commentPoll = SignatureTicks - 1;
@@ -1276,7 +2437,7 @@ namespace WordGit
             var generation = reloadGeneration;
             try
             {
-                if (commentPoll % ForcedReviewTicks != 0 && request.ReviewSignature != null)
+                if (request.ReviewSignature != null)
                 {
                     var signature = request.ReviewSignature();
                     if (signature == reviewSignature && reviewItemsCurrent) return;
@@ -1297,39 +2458,72 @@ namespace WordGit
             showQueued = false;
             var generation = ++reloadGeneration;
             ++graphGeneration;
+            ++liveDiffGeneration;
+            liveDiffTimer.Stop();
+            changesLoading = false;
+            changesManualLoading = false;
+            changesRefresh.Enabled = false;
             var previousFilter = SelectedFilterBranch;
             var previousSelection = Selected();
-            var previousPath = DocumentPath;
-            if (data == null || loadingFrame.Visible) ShowLoadingFrame();
+            var pendingLoad = load == null && loadAsync != null ? loadAsync() : null;
+            var fastReady = load != null || (pendingLoad != null && pendingLoad.Status == TaskStatus.RanToCompletion);
+            if (!fastReady && (data == null || loadingFrame.Visible)) ShowLoadingFrame();
             loading = true;
             graphLoading = true;
             graphError = null;
-            comments.Enabled = reviewFilter.Enabled = false;
-            graph.Enabled = false;
-            filter.Enabled = false;
-            commitSearch.Enabled = commitKindFilter.Enabled = false;
-            emptyFirstCommit.Enabled = false;
-            emptyCard.Visible = false;
-            commit.Enabled = importReview.Enabled = compareLatest.Enabled = false;
-            linkRemote.Enabled = fetchRemote.Enabled = pullRemote.Enabled = pushRemote.Enabled = false;
-            preview.Enabled = compare.Enabled = false;
-            reviewItemsCurrent = false;
-            UpdateReviewActions();
-            UpdateStatusText(UiText.PaneLoadingCommits, false);
+            graphErrorCode = null;
+            if (!fastReady)
+            {
+                comments.Enabled = reviewFilter.Enabled = false;
+                graph.Enabled = false;
+                filter.Enabled = false;
+                commitSearch.Enabled = commitKindFilter.Enabled = false;
+                emptyFirstCommit.Enabled = false;
+                emptyCard.Visible = false;
+                conflictManage.Enabled = false;
+                conflictCard.Visible = false;
+                commit.Enabled = importReview.Enabled = compareLatest.Enabled = false;
+                linkRemote.Enabled = fetchRemote.Enabled = pullRemote.Enabled = pushRemote.Enabled = false;
+                preview.Enabled = compare.Enabled = false;
+                reviewItemsCurrent = false;
+                UpdateReviewActions();
+                UpdateStatusText(UiText.PaneLoadingCommits, false);
+            }
             try
             {
-                var next = loadAsync == null ? load() : await loadAsync();
+                var next = load != null ? load() : await pendingLoad;
                 if (!CurrentLoad(generation)) return;
+                var documentChanged = !String.IsNullOrEmpty(next.DocumentPath)
+                    ? !String.Equals(lastLoadedDocumentPath, next.DocumentPath, StringComparison.OrdinalIgnoreCase)
+                    : !String.IsNullOrEmpty(lastLoadedDocumentPath);
+                lastLoadedDocumentPath = next.DocumentPath;
                 data = next;
                 requestedPath = next.DocumentPath;
-                var documentChanged = !String.Equals(previousPath, DocumentPath, StringComparison.OrdinalIgnoreCase);
                 if (documentChanged)
                 {
                     previousFilter = null;
                     previousSelection = new Revision[0];
                     reviewUserExpanded = null;
+                    reviewExpansionInitialized = false;
+                    reviewItemsDeferred = false;
+                    totalComments = 0;
+                    reviewTruncatedShown = false;
                     reviewStatus.Text = "";
+                    changesUserExpanded = null;
+                    changesExpansionInitialized = false;
+                    changesExpanded = false;
+                    changesSummary = null;
+                    changesHeavy = false;
+                    changesHeavyUnsaved = false;
+                    changesManualOnly = false;
+                    changesHeavyBanner.Visible = false;
+                    lastLiveDiffSignature = null;
+                    pendingLiveDiffSignature = null;
+                    lastLiveDiffSaved = null;
+                    changesView.UpdateBlocks(new DiffBlock[0], 0, false);
                 }
+                changesFeedback.Visible = false;
+                changesFeedback.Text = "";
                 updating = true;
                 try
                 {
@@ -1361,10 +2555,13 @@ namespace WordGit
                 if (!CurrentLoad(generation)) return;
                 AppPaths.LogError("history pane load: " + error);
                 data = null;
+                var serviceError = error as ServiceException;
+                graphErrorCode = serviceError != null ? serviceError.Code : null;
                 branch.Text = UiText.PaneNoBranch;
-                filename.Text = "";
+                filename.Text = IsBindingConflict && !String.IsNullOrEmpty(requestedPath) ? Path.GetFileName(requestedPath) : "";
                 oneDriveBanner.Visible = false;
                 ShowGraph(CommitHistory.Empty, new string[0]);
+                HideChangesSection();
                 graphError = error.Message;
                 UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
@@ -1391,6 +2588,7 @@ namespace WordGit
             }
             commit.Enabled = data != null && !merging;
             emptyFirstCommit.Enabled = data != null && !merging;
+            conflictManage.Enabled = IsBindingConflict && openVersion != null && !String.IsNullOrEmpty(DocumentPath ?? requestedPath);
             importReview.Enabled = data != null && data.Head != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
             compareLatest.Enabled = data != null && data.Head != null;
             var original = data != null && String.Equals(data.DocumentPath, data.HistoryPath, StringComparison.OrdinalIgnoreCase);
@@ -1405,14 +2603,42 @@ namespace WordGit
             pullRemote.Enabled = pushRemote.Enabled = canPushOrPull;
             UpdateEmptyCard();
             ShowSelection();
-            // Reveal the graph as soon as it is ready: the review list needs a slow Word pass,
-            // so it must not hold the whole pane on the loading surface.
-            if (CurrentLoad(generation)) FinishPresentation();
-            if (loadAsync != null) SetWorkingState(UiText.PaneChecking, "muted", null);
-            commentsTitle.Text = UiText.PaneLoadingReview;
+            var appliedInitialWorking = false;
+            var savedAtReveal = true;
+            if (data != null)
+            {
+                try { savedAtReveal = data.IsSaved == null || data.IsSaved(); }
+                catch (Exception) { savedAtReveal = true; }
+            }
+            if (data != null && data.Working != null)
+            {
+                var initialLine = data.Working.For(savedAtReveal);
+                ShowReminder(data.Working.Reminder);
+                if (initialLine != null)
+                {
+                    SetWorkingState(initialLine.Label, initialLine.Tone, initialLine.Tooltip);
+                    appliedInitialWorking = true;
+                }
+            }
+            else if (loadAsync != null && data != null)
+            {
+                SetWorkingState(UiText.PaneChecking, "muted", null);
+            }
+
+            var appliedInitialDiff = false;
+            if (data == null || data.PendingMerge || data.LoadWorkingDiffAsync == null)
+            {
+                HideChangesSection();
+                appliedInitialDiff = true;
+            }
+            else if (data.InitialWorkingDiff != null)
+            {
+                ApplyInitialWorkingDiff(data.InitialWorkingDiff, data.InitialWorkingDiffProbe);
+                appliedInitialDiff = true;
+            }
+
             try
             {
-                UpdateWorkingState();
                 ReloadComments();
             }
             catch (Exception error)
@@ -1424,6 +2650,43 @@ namespace WordGit
                 UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
             }
+
+            if (CurrentLoad(generation)) FinishPresentation();
+            if (!CurrentLoad(generation)) return;
+
+            if (!appliedInitialWorking || (data != null && !savedAtReveal && data.UnsavedState != null))
+            {
+                try { UpdateWorkingState(); }
+                catch (Exception error) { AppPaths.LogError("history pane working state: " + error); }
+            }
+            if (!appliedInitialDiff && CurrentLoad(generation) && data != null && !data.PendingMerge && data.LoadWorkingDiffAsync != null)
+            {
+                var pendingDiff = RefreshWorkingDiffAsync(false, false, true);
+            }
+        }
+
+        private void ApplyInitialWorkingDiff(DiffSummary summary, LiveDiffProbe probe)
+        {
+            liveDiffTimer.Stop();
+            pendingLiveDiffSignature = null;
+            changesLoading = false;
+            changesManualLoading = false;
+            if (!changesSection.Visible) changesSection.Visible = true;
+            changesRefresh.Enabled = true;
+            if (probe == null || !probe.Available)
+            {
+                ApplyChangesHintState(false, false, true);
+            }
+            else
+            {
+                lastLiveDiffSaved = probe.Saved;
+                var heavy = probe.HeavyForAutoXml;
+                var heavyUnsaved = heavy && !probe.Saved;
+                ApplyChangesHintState(heavy, heavyUnsaved, false);
+                if (!String.IsNullOrEmpty(probe.Signature))
+                    lastLiveDiffSignature = probe.Signature;
+            }
+            ApplyWorkingDiffSummary(summary, false);
         }
 
         internal bool ReloadComments()
@@ -1434,25 +2697,74 @@ namespace WordGit
             {
                 // Read the signature first, so edits made while the list is built trigger a reload.
                 var signature = request == null || request.ReviewSignature == null ? null : request.ReviewSignature();
+                var merging = request != null && request.PendingMerge;
+                var hasFastCounts = request != null && request.DocumentCommentCount != null && request.DocumentRevisionCount != null;
+                var fastComments = hasFastCounts ? request.DocumentCommentCount() : -1;
+                var fastRevisions = request != null && request.DocumentRevisionCount != null ? request.DocumentRevisionCount() : -1;
+
+                var deferItems = hasFastCounts && !merging &&
+                    ((fastComments == 0 && fastRevisions == 0) ||
+                     (reviewUserExpanded.HasValue && !reviewUserExpanded.Value) ||
+                     (!reviewUserExpanded.HasValue && Math.Max(0, fastComments) + Math.Max(0, fastRevisions) > AutoExpandRevisionLimit && String.IsNullOrEmpty(reviewStatus.Text)));
+
+                if (deferItems)
+                {
+                    if (!CurrentLoad(generation) || data != request) return false;
+                    reviewSignature = signature;
+                    totalComments = Math.Max(0, fastComments);
+                    remainingRevisions = Math.Max(0, fastRevisions);
+                    reviewItemsDeferred = totalComments > 0 || remainingRevisions > 0;
+                    reviewItemsCurrent = true;
+                    lastReviewError = null;
+                    comments.Enabled = reviewFilter.Enabled = request != null && !loading;
+                    commentsTitle.Text = UiText.Format(UiText.PaneReviewCounts, totalComments, remainingRevisions);
+                    if (allReviewItems.Count > 0)
+                    {
+                        allReviewItems = new List<DocumentReviewItem>();
+                        FilterReviewItems();
+                    }
+                    UpdateReviewExpansion();
+                    UpdateReviewActions();
+                    return true;
+                }
+
                 var entries = request == null || request.LoadReviewItems == null ? new List<DocumentReviewItem>() :
                     request.LoadReviewItems().OrderBy(entry => entry.Page).ThenBy(entry => entry.ScopeStart)
                         .ThenBy(entry => entry.IsComment ? 0 : 1).ToList();
-                var merging = request != null && request.PendingMerge;
-                var wordCount = merging && request.DocumentRevisionCount != null ? request.DocumentRevisionCount() : 0;
+                var wordCount = fastRevisions >= 0 ? fastRevisions :
+                    (merging && request != null && request.DocumentRevisionCount != null ? request.DocumentRevisionCount() : 0);
                 if (!CurrentLoad(generation) || data != request) return false;
                 reviewSignature = signature;
+                reviewItemsDeferred = false;
                 var unchanged = entries.Count == allReviewItems.Count && entries.Zip(allReviewItems,
                     (left, right) => left.Key == right.Key && left.Text == right.Text && left.Author == right.Author &&
                         left.Page == right.Page && left.ScopeStart == right.ScopeStart && left.ScopeEnd == right.ScopeEnd &&
                         left.RevisionType == right.RevisionType).All(equal => equal);
                 var commentCount = entries.Count(entry => entry.IsComment);
                 var listedRevisions = entries.Count - commentCount;
+                totalComments = fastComments >= 0 ? Math.Max(commentCount, fastComments) : commentCount;
                 remainingRevisions = Math.Max(listedRevisions, wordCount);
                 reviewItemsCurrent = true;
                 lastReviewError = null;
                 comments.Enabled = reviewFilter.Enabled = request != null && !loading;
-                commentsTitle.Text = merging ? UiText.Format(UiText.PaneReviewMerging, remainingRevisions, commentCount) :
-                    UiText.Format(UiText.PaneReviewCounts, commentCount, listedRevisions);
+                commentsTitle.Text = merging ? UiText.Format(UiText.PaneReviewMerging, remainingRevisions, totalComments) :
+                    UiText.Format(UiText.PaneReviewCounts, totalComments, remainingRevisions);
+                var revisionsTruncated = remainingRevisions > listedRevisions && listedRevisions > 0;
+                var commentsTruncated = totalComments > commentCount && commentCount > 0;
+                if ((revisionsTruncated || commentsTruncated) && (String.IsNullOrEmpty(reviewStatus.Text) || reviewTruncatedShown))
+                {
+                    reviewStatus.Text = revisionsTruncated
+                        ? UiText.Format(UiText.PaneReviewTruncated, listedRevisions)
+                        : UiText.Format(UiText.PaneReviewCommentsTruncated, commentCount);
+                    hints.SetToolTip(reviewStatus, reviewStatus.Text);
+                    reviewTruncatedShown = true;
+                }
+                else if (reviewTruncatedShown && !revisionsTruncated && !commentsTruncated)
+                {
+                    reviewStatus.Text = "";
+                    hints.SetToolTip(reviewStatus, "");
+                    reviewTruncatedShown = false;
+                }
                 if (!unchanged)
                 {
                     allReviewItems = entries;
@@ -1512,6 +2824,50 @@ namespace WordGit
                 commit.Enabled = !loading && reviewItemsCurrent && !resolvingRevision && remainingRevisions == 0 && data.CanResolveRevisions;
         }
 
+        private bool TryFastRemoveResolvedRevision(DocumentReviewItem selected, bool accept, int previousRemaining)
+        {
+            if (data == null || data.DocumentRevisionCount == null) return false;
+            if (selected.RevisionType == 14 || selected.RevisionType == 15) return false;
+            var listedRevisions = allReviewItems.Count(item => !item.IsComment);
+            if (listedRevisions <= FastResolveThreshold) return false;
+            int afterTotal;
+            try { afterTotal = data.DocumentRevisionCount(); }
+            catch { return false; }
+            if (afterTotal != previousRemaining - 1) return false;
+            if (listedRevisions <= 1 && afterTotal > 0) return false;
+
+            allReviewItems.Remove(selected);
+            var charDelta = ((accept && selected.RevisionType == 2) || (!accept && selected.RevisionType == 1))
+                ? Math.Max(0, selected.ScopeEnd - selected.ScopeStart)
+                : 0;
+            foreach (var entry in allReviewItems)
+            {
+                if (entry.IsComment) continue;
+                if (entry.Index > selected.Index) entry.Index--;
+                if (charDelta > 0 && entry.StoryType == selected.StoryType && entry.StoryIndex == selected.StoryIndex &&
+                    entry.ScopeStart >= selected.ScopeEnd)
+                {
+                    entry.ScopeStart = Math.Max(0, entry.ScopeStart - charDelta);
+                    entry.ScopeEnd = Math.Max(entry.ScopeStart, entry.ScopeEnd - charDelta);
+                }
+            }
+            remainingRevisions = afterTotal;
+            var expectedOldSig = totalComments + ":" + previousRemaining;
+            if (reviewSignature == expectedOldSig)
+            {
+                reviewSignature = totalComments + ":" + afterTotal;
+            }
+            else if (data.ReviewSignature != null)
+            {
+                try { reviewSignature = data.ReviewSignature(); } catch { }
+            }
+            var merging = data.PendingMerge;
+            commentsTitle.Text = merging ? UiText.Format(UiText.PaneReviewMerging, remainingRevisions, totalComments) :
+                UiText.Format(UiText.PaneReviewCounts, totalComments, remainingRevisions);
+            FilterReviewItems();
+            return true;
+        }
+
         private void ResolveSelectedRevision(bool accept)
         {
             var index = comments.SelectedIndex;
@@ -1520,6 +2876,7 @@ namespace WordGit
             var selected = commentItems[index];
             var before = allReviewItems.Where(item => !item.IsComment).ToList();
             var ordinal = before.IndexOf(selected);
+            var previousRemaining = remainingRevisions;
             DocumentReviewItem next = null;
             resolvingRevision = true;
             UpdateReviewActions();
@@ -1530,7 +2887,7 @@ namespace WordGit
                     reviewStatus.Text = UiText.PaneNotHandled;
                     return;
                 }
-                if (!ReloadComments())
+                if (!TryFastRemoveResolvedRevision(selected, accept, previousRemaining) && !ReloadComments())
                 {
                     reviewStatus.Text = UiText.PaneHandled;
                     return;
@@ -1587,12 +2944,41 @@ namespace WordGit
             args.DrawFocusRectangle();
         }
 
+        private void SetTipIfChanged(Control target, string tip)
+        {
+            var normalized = tip ?? "";
+            if (hints.GetToolTip(target) != normalized)
+                hints.SetToolTip(target, normalized);
+        }
+
+        private bool CanInspectWorkingDiff
+        {
+            get
+            {
+                return !loading && data != null && !data.PendingMerge &&
+                    !String.IsNullOrEmpty(data.DocumentPath) &&
+                    String.Equals(workingTone, "dirty", StringComparison.Ordinal);
+            }
+        }
+
         private void SetWorkingState(string text, string tone, string tooltip)
         {
             workingTone = tone;
-            working.Text = text;
-            working.ForeColor = theme.ToneInk(tone);
-            hints.SetToolTip(working, tooltip ?? text);
+            var nextText = text ?? "";
+            if (working.Text != nextText) working.Text = nextText;
+            var nextColor = theme.ToneInk(tone);
+            if (working.ForeColor != nextColor) working.ForeColor = nextColor;
+            var inspectable = CanInspectWorkingDiff;
+            var nextCursor = inspectable ? Cursors.Hand : Cursors.Default;
+            if (working.Cursor != nextCursor) working.Cursor = nextCursor;
+            if (!inspectable && workingHovered)
+            {
+                workingHovered = false;
+                working.Invalidate();
+            }
+            var baseTip = String.IsNullOrEmpty(tooltip) ? nextText : tooltip;
+            SetTipIfChanged(working, inspectable && !String.IsNullOrEmpty(baseTip)
+                ? UiText.Format(UiText.PaneWorkingSummaryTip, baseTip) : baseTip);
         }
 
         // The kernel's uncommitted-work reminder under the document name; null hides it.
@@ -1606,8 +2992,9 @@ namespace WordGit
             }
             reminderTone = line.Tone ?? "warning";
             if (reminder.Text != line.Label) reminder.Text = line.Label;
-            reminder.ForeColor = theme.ToneInk(reminderTone);
-            hints.SetToolTip(reminder, line.Tooltip ?? line.Label);
+            var nextColor = theme.ToneInk(reminderTone);
+            if (reminder.ForeColor != nextColor) reminder.ForeColor = nextColor;
+            SetTipIfChanged(reminder, line.Tooltip ?? line.Label);
             if (!reminder.Visible) reminder.Visible = true;
         }
 
@@ -1615,9 +3002,11 @@ namespace WordGit
         private string ShowLine(Label label, ViewLine line, string fallbackTone)
         {
             var tone = line == null ? fallbackTone ?? "normal" : line.Tone;
-            label.Text = line == null ? "" : line.Label;
-            label.ForeColor = theme.ToneInk(tone);
-            hints.SetToolTip(label, line == null ? "" : line.Tooltip ?? line.Label);
+            var nextText = line == null ? "" : (line.Label ?? "");
+            if (label.Text != nextText) label.Text = nextText;
+            var nextColor = theme.ToneInk(tone);
+            if (label.ForeColor != nextColor) label.ForeColor = nextColor;
+            SetTipIfChanged(label, line == null ? "" : (line.Tooltip ?? nextText));
             return tone;
         }
 
@@ -1668,6 +3057,12 @@ namespace WordGit
                         }
                     }
                 }
+                else if (IsBindingConflict)
+                {
+                    text = UiText.PaneConflictTitle;
+                    tone = "error";
+                    tooltip = graphError;
+                }
             }
             catch (COMException) { return; }
             catch (InvalidComObjectException) { return; }
@@ -1700,6 +3095,7 @@ namespace WordGit
             if (request == null) return;
             var generation = ++graphGeneration;
             graphError = null;
+            graphErrorCode = null;
             var selectedBranch = SelectedFilterBranch;
             graphLoading = true;
             graph.Enabled = false;
@@ -1719,6 +3115,8 @@ namespace WordGit
                 if (IsDisposed || Disposing || generation != graphGeneration || data != request) return;
                 AppPaths.LogError("history graph: " + error);
                 ShowGraph(CommitHistory.Empty, new string[0]);
+                var serviceError = error as ServiceException;
+                graphErrorCode = serviceError != null ? serviceError.Code : null;
                 graphError = error.Message;
                 UpdateStatusText(error.Message, true);
                 hints.SetToolTip(status, error.Message);
@@ -1842,13 +3240,21 @@ namespace WordGit
 
         private void UpdateEmptyCard()
         {
-            var show = !loading && !graphLoading && graphError == null && data != null &&
+            var showConflict = !loading && !graphLoading && IsBindingConflict;
+            var showEmpty = !showConflict && !loading && !graphLoading && graphError == null && data != null &&
                 commits.Count == 0 && !IsCommitFiltered && !data.PendingMerge;
-            if (emptyCard.Visible != show || graph.Visible == show)
+            var showGraph = !showConflict && !showEmpty;
+            if (conflictCard.Visible != showConflict || emptyCard.Visible != showEmpty || graph.Visible != showGraph)
             {
-                emptyCard.Visible = show;
-                graph.Visible = !show;
-                if (show)
+                conflictCard.Visible = showConflict;
+                emptyCard.Visible = showEmpty;
+                graph.Visible = showGraph;
+                if (showConflict)
+                {
+                    FitConflictCardWidth();
+                    conflictCard.BringToFront();
+                }
+                else if (showEmpty)
                 {
                     FitEmptyCardWidth();
                     emptyCard.BringToFront();
@@ -1873,9 +3279,17 @@ namespace WordGit
             if (emptyStep2.MaximumSize.Width != available) emptyStep2.MaximumSize = new Size(available, 0);
         }
 
+        private void FitConflictCardWidth()
+        {
+            if (conflictCard == null) return;
+            var available = Math.Max(140, conflictCard.ClientSize.Width - conflictCard.Padding.Horizontal - 4);
+            if (conflictTitle.MaximumSize.Width != available) conflictTitle.MaximumSize = new Size(available, 0);
+            if (conflictHint.MaximumSize.Width != available) conflictHint.MaximumSize = new Size(available, 0);
+        }
+
         private void PaintEmptyGraph(object sender, PaintEventArgs args)
         {
-            if (revisions.Count > 0 || emptyCard.Visible) return;
+            if (revisions.Count > 0 || emptyCard.Visible || conflictCard.Visible) return;
             var text = graphError != null ? UiText.PaneLoadFailed :
                 ((loading || graphLoading) ? UiText.PaneLoadingCommits :
                 (IsCommitFiltered ? UiText.PaneNoMatches : UiText.PaneEmpty));
@@ -1922,7 +3336,8 @@ namespace WordGit
                 TextRenderer.DrawText(args.Graphics, revision.Meta, Font, new Rectangle(area.X + 3, top + height, area.Width - 8, height),
                     selected ? theme.SelectionStrongFg : theme.MutedInk, flags | TextFormatFlags.PreserveGraphicsClipping);
                 PaintReferences(args.Graphics, revision.References,
-                    new Rectangle(area.X + 3, top + 2 * height + 2, area.Width - 8, height + 2), selected);
+                    new Rectangle(area.X + (int)Math.Round(3 * (args.Graphics.DpiX / 96f)), top + 2 * height + 2,
+                        Math.Max(1, area.Width - (int)Math.Round(8 * (args.Graphics.DpiX / 96f))), height + 2), selected);
             }
             finally { args.Graphics.Restore(saved); }
             args.Handled = true;
@@ -1930,15 +3345,21 @@ namespace WordGit
 
         private void PaintReferences(Graphics graphics, string[] references, Rectangle area, bool selected)
         {
+            var scale = graphics.DpiX / 96f;
+            var minRemaining = (int)Math.Round(30 * scale);
+            var padWidth = (int)Math.Round(34 * scale);
+            var gap = Math.Max(2, (int)Math.Round(3 * scale));
+            var textOffset = (int)Math.Round(20 * scale);
+            var textRightPad = (int)Math.Round(22 * scale);
             var x = area.Left;
             foreach (var reference in references)
             {
                 var isTag = reference.StartsWith("tag: ", StringComparison.Ordinal);
                 var name = reference.Replace("HEAD -> ", "").Replace("tag: ", "");
                 var remaining = area.Right - x;
-                if (remaining < 30) break;
-                var width = Math.Min(remaining, TextRenderer.MeasureText(name, Font).Width + 34);
-                var box = new Rectangle(x, area.Top, width - 3, area.Height - 1);
+                if (remaining < minRemaining) break;
+                var width = Math.Min(remaining, TextRenderer.MeasureText(name, Font).Width + padWidth);
+                var box = new Rectangle(x, area.Top, Math.Max(1, width - gap), area.Height - 1);
                 var bgColor = selected ? theme.SelectionStrongBg : (isTag ? theme.MilestoneBg : theme.RefTagBg);
                 var color = selected ? theme.SelectionStrongFg : (isTag ? theme.MilestoneFg : theme.RefTagFg);
                 var borderColor = selected ? theme.SelectionStrongFg : (isTag ? theme.MilestoneBorder : theme.RefTagBorder);
@@ -1971,10 +3392,10 @@ namespace WordGit
                         graphics.DrawEllipse(pen, left + 2 * unit, top + 3 * unit, 2 * unit, 2 * unit);
                     }
                 }
-                TextRenderer.DrawText(graphics, name, Font, new Rectangle(x + 20, box.Top, Math.Max(1, box.Width - 22), box.Height),
+                TextRenderer.DrawText(graphics, name, Font, new Rectangle(x + textOffset, box.Top, Math.Max(1, box.Width - textRightPad), box.Height),
                     color, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter |
                         TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
-                x += width + 3;
+                x += width + gap;
             }
         }
 
@@ -2043,7 +3464,9 @@ namespace WordGit
                 SystemEvents.UserPreferenceChanged -= themePreferenceHandler;
                 ++reloadGeneration;
                 ++graphGeneration;
+                ++liveDiffGeneration;
                 workingTimer.Dispose();
+                liveDiffTimer.Dispose();
                 reloadFallback.Dispose();
                 hints.Dispose();
                 commitMenu.Dispose();

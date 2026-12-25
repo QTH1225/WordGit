@@ -72,17 +72,16 @@ namespace WordGit
         }
 
         // Every Ribbon and pane callback enters here: errors become a message box plus a log entry,
-        // never an unhandled exception in Word's message loop.
-        internal void Guard(Action action, bool refreshPane = false)
+        // never an unhandled exception in Word's message loop. Pane refreshes run only inside
+        // workflows that actually changed history, so cancelling a dialog never flickers the pane.
+        internal void Guard(Action action)
         {
             if (Word == null) return;
             UiThread.EnsureContext();
             if (Updates != null) Updates.Request();
             ShowStartupNotices();
-            string visiblePath = null;
             try
             {
-                if (refreshPane) visiblePath = VisiblePanePath();
                 action();
             }
             catch (Exception error)
@@ -99,10 +98,6 @@ namespace WordGit
                 try { ThemedMessageBox.Show(Word.Owner, message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
                 catch (Exception) { ThemedMessageBox.Show(message, "WordGit", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             }
-            finally
-            {
-                if (refreshPane) RefreshPane(visiblePath);
-            }
         }
 
         private static string Key(string historyPath) { return Path.GetFullPath(historyPath); }
@@ -110,6 +105,12 @@ namespace WordGit
         // Runs an operation in the modeless progress dialog and marks the document busy until
         // it ends; the busy mark is what OnBeginShutdown waits for.
         internal void RunInBackground(string historyPath, string title, Func<CancellationToken, Task<string>> operation,
+            bool cancellable, Action finished = null, string initialStatus = null)
+        {
+            RunInBackground(historyPath, title, (token, report) => operation(token), cancellable, finished, initialStatus);
+        }
+
+        internal void RunInBackground(string historyPath, string title, Func<CancellationToken, Action<string>, Task<string>> operation,
             bool cancellable, Action finished = null, string initialStatus = null)
         {
             var key = Key(historyPath);
@@ -121,8 +122,7 @@ namespace WordGit
             };
             try
             {
-                if (cancellable) Dialogs.ShowBackgroundOperation(Word.Owner, title, operation, done, initialStatus);
-                else Dialogs.ShowBackgroundOperation(Word.Owner, title, () => operation(CancellationToken.None), done, initialStatus);
+                Dialogs.ShowBackgroundOperation(Word.Owner, title, operation, cancellable, done, initialStatus);
             }
             catch
             {
@@ -172,43 +172,122 @@ namespace WordGit
             catch (UnauthorizedAccessException) { }
         }
 
-        // The commit message dialog, with the kernel's change summary behind its suggestion button.
+        internal static string TryReadUnsavedOpenXml(object document)
+        {
+            if (document == null) return null;
+            try
+            {
+                if (!(bool)((dynamic)document).Saved)
+                    return (string)((dynamic)document).WordOpenXML;
+            }
+            catch (Exception error)
+            {
+                AppPaths.LogError("read diff snapshot: " + error.Message);
+            }
+            return null;
+        }
+
+        internal static string TryCaptureUnsavedSnapshot(object document)
+        {
+            var xml = TryReadUnsavedOpenXml(document);
+            if (String.IsNullOrEmpty(xml)) return null;
+            try
+            {
+                var folder = Directory.CreateDirectory(
+                    Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
+                var snapshotPath = Path.Combine(folder, "当前稿.xml");
+                WordDocuments.WriteOpenXmlStream(xml, snapshotPath);
+                return snapshotPath;
+            }
+            catch (Exception error)
+            {
+                AppPaths.LogError("capture diff snapshot: " + error.Message);
+                return null;
+            }
+        }
+
+        // The commit message dialog, with the kernel's change summary behind its glance bar and suggestion button.
         // accept names the confirm button (the kernel's commitDialog.ok); null keeps "提交".
         internal string AskCommitMessage(object document, string path, string title, string initial, string accept = null)
         {
+            var unsavedXml = TryReadUnsavedOpenXml(document);
             string snapshot = null;
-            if (document != null)
-            {
-                try
-                {
-                    if (!(bool)((dynamic)document).Saved)
-                    {
-                        var folder = Directory.CreateDirectory(
-                            Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
-                        snapshot = WordDocuments.CaptureComparisonSource(document, folder);
-                    }
-                }
-                catch (Exception error)
-                {
-                    AppPaths.LogError("capture diff snapshot: " + error.Message);
-                    snapshot = null;
-                }
-            }
+            var cancelled = false;
             var docName = Path.GetFileName(path);
             var client = Kernel;
-            DiffSummary cached = null;
+            var gate = new object();
+            Task<DiffSummary> pendingSummary = null;
+            Func<CancellationToken, Task<DiffSummary>> loadSummary = token =>
+            {
+                lock (gate)
+                {
+                    if (cancelled) return Task.FromCanceled<DiffSummary>(token);
+                    if (pendingSummary == null || pendingSummary.IsFaulted || pendingSummary.IsCanceled)
+                    {
+                        pendingSummary = Task.Run(() =>
+                        {
+                            string localSnapshot;
+                            lock (gate)
+                            {
+                                if (cancelled) throw new OperationCanceledException(token);
+                                if (snapshot == null && !String.IsNullOrEmpty(unsavedXml))
+                                {
+                                    var folder = Directory.CreateDirectory(
+                                        Path.Combine(ServiceClient.Root, "sessions", Guid.NewGuid().ToString("N"))).FullName;
+                                    var staged = Path.Combine(folder, "当前稿.xml");
+                                    WordDocuments.WriteOpenXmlStream(unsavedXml, staged);
+                                    snapshot = staged;
+                                    unsavedXml = null;
+                                }
+                                localSnapshot = snapshot;
+                            }
+                            return client.DiffSummary(path, null, localSnapshot);
+                        }, token);
+                    }
+                    return pendingSummary;
+                }
+            };
             try
             {
                 return Dialogs.Ask(Word.Owner, title, initial, false, async token =>
                 {
-                    if (cached == null)
-                        cached = await Task.Run(() => client.DiffSummary(path, null, snapshot), token);
-                    return await CommitAssistant.GenerateAsync(cached, docName, token);
-                }, accept);
+                    var summary = await loadSummary(token);
+                    return await CommitAssistant.GenerateAsync(summary, docName, token);
+                }, accept, null, null, null, loadSummary,
+                    (block, index) => DiffNavigation.JumpToDiffBlock(Word, App, path, block, index));
             }
             finally
             {
-                if (snapshot != null) DiscardReviewOutput(snapshot);
+                string immediateCleanup = null;
+                Task<DiffSummary> inFlight = null;
+                lock (gate)
+                {
+                    cancelled = true;
+                    unsavedXml = null;
+                    inFlight = pendingSummary;
+                    if (inFlight == null || inFlight.IsCompleted)
+                    {
+                        immediateCleanup = snapshot;
+                        snapshot = null;
+                    }
+                }
+                if (!String.IsNullOrEmpty(immediateCleanup))
+                {
+                    DiscardReviewOutput(immediateCleanup);
+                }
+                else if (inFlight != null)
+                {
+                    inFlight.ContinueWith(_ =>
+                    {
+                        string deferred = null;
+                        lock (gate)
+                        {
+                            deferred = snapshot;
+                            snapshot = null;
+                        }
+                        if (!String.IsNullOrEmpty(deferred)) DiscardReviewOutput(deferred);
+                    }, TaskScheduler.Default);
+                }
             }
         }
 

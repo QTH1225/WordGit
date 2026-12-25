@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use wordgit_core::fsutil::{self, FileLock};
 use wordgit_core::graph;
+use wordgit_core::identity;
+mod bindings;
 use wordgit_core::history::{self, PreparedSnapshot, Repo};
 use wordgit_core::maintenance::Maintenance;
 use wordgit_core::paths::AppPaths;
@@ -24,6 +26,7 @@ use wordgit_core::{diff, docx, journal, object_id, t, Error, Result};
 const PLAN_LIFETIME: Duration = Duration::from_secs(600);
 
 pub struct Context {
+    pub(crate) history_gate: RwLock<()>,
     pub paths: AppPaths,
     /// Settings shared by both editors (`settings.json` next to `service.json`).
     pub settings: SettingsStore,
@@ -71,6 +74,7 @@ struct ReplacePlan {
 impl Context {
     pub fn new(paths: AppPaths, git: Option<PathBuf>, maintenance: Arc<Maintenance>) -> Arc<Context> {
         Arc::new(Context {
+            history_gate: RwLock::new(()),
             settings: SettingsStore::open(&paths.root),
             paths,
             git: RwLock::new(git),
@@ -369,6 +373,22 @@ pub struct GitInstallRequest {
 #[derive(Deserialize, Default)]
 pub struct EmptyRequest {}
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStatsRequest {
+    #[serde(default)]
+    pub document: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteDocumentHistoryRequest {
+    pub document: String,
+    pub confirm_name: String,
+    #[serde(default)]
+    pub acknowledged: bool,
+}
+
 /// A project addressed by one of its documents or by its folder.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -418,6 +438,33 @@ pub struct WorkspaceRequest {
 #[derive(Deserialize)]
 pub struct WorkspaceOpenRequest {
     pub path: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspacePathRequest {
+    pub path: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCreateRequest {
+    pub folder: PathBuf,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceRenameRequest {
+    pub path: PathBuf,
+    pub new_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceMigrateRequest {
+    pub from: PathBuf,
+    pub to: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -516,6 +563,9 @@ impl Context {
         let review = PendingReview::load(&self.paths, &path)?;
         let history_path = review::history_path(&self.paths, &path)?;
         let (repo, project) = self.resolve_history(&history_path)?;
+        if project.as_ref().is_none_or(|(_, f)| f.registered) {
+            identity::check(&repo, &history_path)?;
+        }
         if let Some(notice) = project.as_ref().and_then(|(_, resolved)| resolved.notice.clone()) {
             self.add_notices(vec![notice]);
         }
@@ -596,9 +646,10 @@ impl Context {
         Ok(self.git_info())
     }
 
-    /// Disk space summary for repositories, preview/review session cache, and logs.
-    pub fn storage_stats(&self, _request: &EmptyRequest) -> Result<Value> {
-        Ok(self.compute_storage_stats())
+    /// Disk space summary for repositories, preview/review session cache, logs, and (optionally)
+    /// the standalone history status of the active document.
+    pub fn storage_stats(&self, request: &StorageStatsRequest) -> Result<Value> {
+        Ok(self.compute_storage_stats_for(request.document.as_deref()))
     }
 
     /// Removes idle temporary session files (never touching pending merges that carry `*.wordgit`).
@@ -610,7 +661,7 @@ impl Context {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    if folder_has_extension(&path, "wordgit") {
+                    if folder_has_extension(&path, "wordgit") || folder_has_extension(&path, "detached") {
                         continue;
                     }
                     let size = directory_size(&path);
@@ -619,7 +670,11 @@ impl Context {
                         freed_bytes = freed_bytes.saturating_add(size);
                     }
                 } else if path.is_file() {
-                    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wordgit")) {
+                    if path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("wordgit") || e.eq_ignore_ascii_case("detached"))
+                    {
                         continue;
                     }
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -644,14 +699,124 @@ impl Context {
         }))
     }
 
+    /// Permanently deletes the local Git repository of a standalone `.docx` document after dual
+    /// confirmation (checkbox acknowledgment + exact file name), leaving the `.docx` working copy
+    /// on disk completely untouched.
+    pub fn delete_document_history(&self, request: &DeleteDocumentHistoryRequest) -> Result<Value> {
+        let raw = request.document.trim();
+        if raw.is_empty() {
+            return Err(Error::invalid(t!("ops.saveLocalFirst")));
+        }
+        if raw.contains("://") {
+            return Err(Error::invalid(t!("ops.cloudDocument")));
+        }
+        let path = fsutil::full_path(Path::new(raw));
+        let is_docx = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"));
+        if !is_docx {
+            return Err(Error::invalid(t!("ops.docxOnly")));
+        }
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| Error::invalid(t!("error.badDocumentPath")))?;
+
+        if let Some(review) = PendingReview::load(&self.paths, &path)? {
+            let orig_name = review
+                .original
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or(file_name);
+            return Err(Error::invalid(t!("storage.docPendingMerge", name = &orig_name)));
+        }
+        if self.paths.is_session_file(&path) {
+            return Err(Error::invalid(t!("storage.docSession")));
+        }
+        if let Some(project) = self.find_project(&path)? {
+            let project_name = views::folder_name(project.root());
+            return Err(Error::invalid(t!("storage.docInProject", name = &file_name, project = &project_name)));
+        }
+        if self.has_pending_review_for(&path) {
+            return Err(Error::invalid(t!("storage.docPendingMerge", name = &file_name)));
+        }
+        if self.has_pending_plan_for(&path) {
+            return Err(Error::invalid(t!("history.busy")));
+        }
+        if !request.acknowledged {
+            return Err(Error::invalid(t!("storage.deleteNeedAck")));
+        }
+        if request.confirm_name.trim() != file_name {
+            return Err(Error::invalid(t!("storage.deleteNameMismatch", name = &file_name)));
+        }
+
+        let repo_dir = history::repository_for(&path, &self.paths.repositories());
+        if !repo_dir.join("HEAD").is_file() {
+            return Err(Error::invalid(t!("storage.docNoHistory", name = &file_name)));
+        }
+        if repo_dir.join(journal::FILE_NAME).exists() {
+            return Err(Error::invalid(t!("project.recoveryPending")));
+        }
+
+        let repo = Repo::open(repo_dir.clone(), self.git_path().as_deref(), None)?;
+        identity::check(&repo, &document_path(raw)?)?;
+        self.maintenance.unschedule(&repo_dir);
+        let freed_bytes = {
+            let _op_lock = fsutil::lock_within(&repo_dir.join("wordgit.lock"), Duration::from_secs(2))?
+                .ok_or_else(|| Error::invalid(t!("history.busy")))?;
+            let _repack_lock = fsutil::lock_within(&repo_dir.join("wordgit-repack.lock"), Duration::from_secs(2))?
+                .ok_or_else(|| Error::invalid(t!("history.compacting")))?;
+            if repo_dir.join(journal::FILE_NAME).exists() {
+                return Err(Error::invalid(t!("project.recoveryPending")));
+            }
+            directory_size(&repo_dir)
+        };
+
+        let trash_dir = self.paths.repositories().join(format!(".deleting-{}", wordgit_core::random_hex(8)));
+        let mut rename_err = None;
+        for attempt in 0..10 {
+            match std::fs::rename(&repo_dir, &trash_dir) {
+                Ok(()) => {
+                    rename_err = None;
+                    break;
+                }
+                Err(err) => {
+                    rename_err = Some(err);
+                    if attempt < 9 {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                }
+            }
+        }
+        if let Some(err) = rename_err {
+            return Err(err.into());
+        }
+        fsutil::remove_dir_force(&trash_dir)?;
+
+        let stats = self.compute_storage_stats_for(Some(raw));
+        let message = t!("storage.docDeleted", name = &file_name, size = format_bytes(freed_bytes));
+        Ok(json!({
+            "deleted": true,
+            "document": path,
+            "fileName": file_name,
+            "freedBytes": freed_bytes,
+            "message": message,
+            "stats": stats,
+        }))
+    }
+
     fn compute_storage_stats(&self) -> Value {
+        self.compute_storage_stats_for(None)
+    }
+
+    fn compute_storage_stats_for(&self, document: Option<&str>) -> Value {
         let repos_dir = self.paths.repositories();
         let sessions_dir = self.paths.sessions();
         let logs_dir = self.paths.root.join("logs");
 
         let repos_bytes = directory_size(&repos_dir);
         let repos_count = count_direct_entries(&repos_dir, |path| {
-            path.is_dir() && path.file_name().and_then(|n| n.to_str()) != Some("retired")
+            path.is_dir()
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| !matches!(n,"retired"|"archived") && !n.starts_with(".deleting-"))
         });
         let sessions_bytes = directory_size(&sessions_dir);
         let sessions_count = count_direct_entries(&sessions_dir, |_| true);
@@ -665,6 +830,7 @@ impl Context {
             sessions = format_bytes(sessions_bytes),
             logs = format_bytes(logs_bytes)
         );
+        let document_history = self.inspect_document_history(document);
         json!({
             "dataDirectory": self.paths.data_directory(),
             "repositoriesBytes": repos_bytes,
@@ -675,7 +841,176 @@ impl Context {
             "logsCount": logs_count,
             "totalBytes": total_bytes,
             "summary": summary,
+            "documentHistory": document_history,
         })
+    }
+
+    fn inspect_document_history(&self, document: Option<&str>) -> Value {
+        let no_doc = || {
+            json!({
+                "canDelete": false,
+                "state": "noDocument",
+                "fileName": "",
+                "summary": t!("storage.docNone"),
+            })
+        };
+        let Some(raw) = document.map(str::trim).filter(|s| !s.is_empty() && !s.contains("://")) else {
+            return no_doc();
+        };
+        let path = fsutil::full_path(Path::new(raw));
+        if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
+            return no_doc();
+        }
+        let Some(file_name) = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty()) else {
+            return no_doc();
+        };
+
+        if let Ok(Some(review)) = PendingReview::load(&self.paths, &path) {
+            let orig_name = review
+                .original
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or(file_name);
+            return json!({
+                "canDelete": false,
+                "state": "pendingMerge",
+                "fileName": orig_name,
+                "summary": t!("storage.docPendingMerge", name = &orig_name),
+            });
+        }
+        if self.paths.is_session_file(&path) {
+            return json!({
+                "canDelete": false,
+                "state": "session",
+                "fileName": file_name,
+                "summary": t!("storage.docSession"),
+            });
+        }
+        if path.is_file() && self.bound_repo(&path).and_then(|repo| match repo {
+            Some(r) => identity::conflict(&r, &path),
+            None => Ok(false),
+        }).unwrap_or(true) {
+            return json!({"canDelete":false,"state":"conflict","document":path,"fileName":file_name,"summary":t!("binding.conflict")});
+        }
+        if let Ok(Some(project)) = self.find_project(&path) {
+            let project_name = views::folder_name(project.root());
+            return json!({
+                "canDelete": false,
+                "state": "project",
+                "document": path,
+                "fileName": file_name,
+                "projectName": project_name,
+                "summary": t!("storage.docInProject", name = &file_name, project = &project_name),
+            });
+        }
+        if self.has_pending_review_for(&path) {
+            return json!({
+                "canDelete": false,
+                "state": "pendingMerge",
+                "document": path,
+                "fileName": file_name,
+                "summary": t!("storage.docPendingMerge", name = &file_name),
+            });
+        }
+
+        let repo_dir = history::repository_for(&path, &self.paths.repositories());
+        if !repo_dir.join("HEAD").is_file() {
+            return json!({
+                "canDelete": false,
+                "state": "noHistory",
+                "document": path,
+                "fileName": file_name,
+                "summary": t!("storage.docNoHistory", name = &file_name),
+            });
+        }
+        if repo_dir.join(journal::FILE_NAME).exists() {
+            return json!({
+                "canDelete": false,
+                "state": "recoveryPending",
+                "document": path,
+                "fileName": file_name,
+                "summary": t!("project.recoveryPending"),
+            });
+        }
+
+        let mut commits: usize = 0;
+        let mut branches: usize = 0;
+        let mut has_remote = false;
+        if let Ok(repo) = Repo::for_document(&path, &self.paths.repositories(), self.git_path().as_deref(), None) {
+            if let Ok(view) = repo.read_view() {
+                commits = view.history.len();
+                branches = view.branches.len();
+                has_remote = view.remote.url.is_some();
+            }
+            if commits == 0 && !has_remote {
+                return json!({
+                    "canDelete": false,
+                    "state": "noHistory",
+                    "document": path,
+                    "fileName": file_name,
+                    "summary": t!("storage.docNoHistory", name = &file_name),
+                });
+            }
+        }
+
+        let bytes = directory_size(&repo_dir);
+        let size_text = format_bytes(bytes);
+        let branch_count = branches.max(1);
+        json!({
+            "canDelete": true,
+            "state": "standalone",
+            "document": path,
+            "fileName": file_name,
+            "commits": commits,
+            "branches": branch_count,
+            "bytes": bytes,
+            "sizeText": size_text,
+            "summary": t!("storage.docStandalone", name = &file_name, commits = commits, branches = branch_count, size = &size_text),
+        })
+    }
+
+    pub(super) fn pending_reviews_for(&self, original: &Path) -> Vec<PathBuf> {
+        fn check_meta(paths: &AppPaths, meta_path: &Path, original: &Path) -> bool {
+            if !meta_path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wordgit")) {
+                return false;
+            }
+            let draft_path = meta_path.with_extension("");
+            if !draft_path.is_file() {
+                return false;
+            }
+            match PendingReview::load(paths, &draft_path) {
+                Ok(Some(review)) => same_doc_path(&review.original, original),
+                _ => false,
+            }
+        }
+        let mut found = Vec::new();
+        let Ok(entries) = std::fs::read_dir(self.paths.sessions()) else { return found };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Ok(inner) = std::fs::read_dir(&path) {
+                    for child in inner.flatten() {
+                        let child_path = child.path();
+                        if check_meta(&self.paths, &child_path, original) {
+                            found.push(child_path);
+                        }
+                    }
+                }
+            } else if check_meta(&self.paths, &path, original) {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    fn has_pending_review_for(&self, original: &Path) -> bool {
+        !self.pending_reviews_for(original).is_empty()
+    }
+
+    fn has_pending_plan_for(&self, target: &Path) -> bool {
+        let mut plans = self.plans.lock().unwrap_or_else(|p| p.into_inner());
+        plans.retain(|_, plan| plan.created.elapsed() < PLAN_LIFETIME);
+        plans.values().any(|plan| same_doc_path(&plan.document, target))
     }
 
     /// Downloads (or imports) the pinned MinGit. Long-running; cancellable and observable via `operation`.
@@ -748,6 +1083,10 @@ impl Context {
         let head = view.remote.local_tip.clone();
         let working_state = opened.working_state(head.as_deref())?;
         let reminder = self.reminder(&opened.repo, head.as_deref(), working_state, request.unsaved);
+        let mut working_view = views::working(working_state, pending_merge);
+        if head.is_none() && opened.project.is_none() && !opened.repo.exists() && self.possible_move(&path).unwrap_or(false) {
+            working_view["saved"] = json!({"label":t!("binding.moved"),"tone":"warning","tooltip":t!("binding.moveHint")});
+        }
         let graph = graph::layout(&view.history, head.as_deref());
         let project_name = opened.project.as_ref().map(|(project, _)| views::folder_name(project.root()));
         let display = views::status(
@@ -772,7 +1111,7 @@ impl Context {
             "history": view.history,
             "graph": graph,
             "workingState": working_state,
-            "workingView": views::working(working_state, pending_merge),
+            "workingView": working_view,
             "reminder": reminder,
             "view": display,
         }))
@@ -824,6 +1163,9 @@ impl Context {
         let id = {
             let lock = repo.lock()?;
             let repo = opened.commit_repo(&lock)?;
+            if opened.review.is_none() {
+                identity::bind(&repo, &opened.history_path)?;
+            }
             repo.commit_file(&opened.path, &request.message, &request.author, head.as_deref(), Some(&branch), None, None)?
         };
         if let Some(mut review) = opened.review {
@@ -953,7 +1295,8 @@ impl Context {
         let opened = self.open(&request.document)?;
         let document_name = views::folder_name(&opened.history_path);
         let with_view = |summary: diff::DiffSummary, revision: Option<&str>| -> Result<Value> {
-            let view = views::diff_summary(&document_name, revision, &summary.suggested_subject, &summary.diff_text);
+            let glance = summary.glance_summary();
+            let view = views::diff_summary(&document_name, revision, &summary.suggested_subject, &summary.diff_text, &glance);
             let mut value = serde_json::to_value(summary).map_err(|_| Error::data(t!("ops.summaryUnserializable")))?;
             value["view"] = view;
             Ok(value)
@@ -1096,6 +1439,7 @@ impl Context {
             return Err(Error::invalid(t!("ops.commitDraftDirectly")));
         }
         let repo = self.repo_for_history(&review.original)?;
+        identity::check(&repo, &review.original)?;
         if repo.active_branch()? != review.branch || repo.head()?.as_deref() != Some(review.head.as_str()) {
             return Err(Error::invalid(t!("ops.originalUpdatedDuringReview")));
         }
@@ -1655,6 +1999,321 @@ impl Context {
         Ok(json!({ "ok": true }))
     }
 
+    fn protected_storage_roots(&self) -> [PathBuf; 4] {
+        [
+            fsutil::full_path(&self.paths.root),
+            fsutil::full_path(self.paths.data_directory()),
+            fsutil::full_path(&self.paths.repositories()),
+            fsutil::full_path(&self.paths.sessions()),
+        ]
+    }
+
+    fn ensure_safe_destination(&self, target: &Path) -> Result<()> {
+        for guarded in self.protected_storage_roots() {
+            if path_is_within(target, &guarded) {
+                return Err(Error::invalid(t!("ops.protectedWorkspacePath")));
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_mutable_item(&self, item: &Path) -> Result<PathBuf> {
+        if !item.is_absolute() {
+            return Err(Error::invalid(t!("ops.chooseLocalProjectFolder")));
+        }
+        let full = fsutil::full_path(item);
+        if std::fs::symlink_metadata(&full).is_err() {
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        if full.parent().is_none() || fsutil::same_path(&full, &wordgit_core::paths::home_dir()) {
+            return Err(Error::invalid(t!("ops.protectedWorkspacePath")));
+        }
+        if full
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(project::MARKER))
+        {
+            return Err(Error::invalid(t!("ops.protectedWorkspacePath")));
+        }
+        for guarded in self.protected_storage_roots() {
+            if path_is_within(&full, &guarded) || path_is_within(&guarded, &full) {
+                return Err(Error::invalid(t!("ops.protectedWorkspacePath")));
+            }
+        }
+        Ok(full)
+    }
+
+    fn validate_workspace_folder(&self, folder: &Path) -> Result<PathBuf> {
+        if !folder.is_absolute() {
+            return Err(Error::invalid(t!("ops.chooseLocalProjectFolder")));
+        }
+        let full = fsutil::full_path(folder);
+        if !full.is_dir() {
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        self.ensure_safe_destination(&full)?;
+        Ok(full)
+    }
+
+    /// Creates a blank ECMA-376 `.docx` inside `request.folder`.
+    pub fn workspace_create_doc(&self, request: &WorkspaceCreateRequest) -> Result<Value> {
+        let folder = self.validate_workspace_folder(&request.folder)?;
+        let raw_trimmed = request.name.trim();
+        if raw_trimmed.is_empty() {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let candidate = if Path::new(raw_trimmed).extension().is_none() {
+            format!("{raw_trimmed}.docx")
+        } else {
+            raw_trimmed.to_string()
+        };
+        if !history::is_safe_leaf_name(&candidate)
+            || !Path::new(&candidate)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
+        {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let dest = folder.join(&candidate);
+        self.ensure_safe_destination(&dest)?;
+        if dest.exists() {
+            return Err(Error::invalid(t!("ops.targetAlreadyExists", name = candidate)));
+        }
+        let bytes = docx::blank_docx_bytes()?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    Error::invalid(t!("ops.targetAlreadyExists", name = candidate))
+                } else {
+                    Error::Io(err)
+                }
+            })?;
+        use std::io::Write;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fsutil::sync_parent(&dest);
+        Ok(json!({ "path": dest, "name": candidate }))
+    }
+
+    /// Creates a new subfolder inside `request.folder`.
+    pub fn workspace_create_folder(&self, request: &WorkspaceCreateRequest) -> Result<Value> {
+        let folder = self.validate_workspace_folder(&request.folder)?;
+        let clean_name = request.name.trim().to_string();
+        if !history::is_safe_leaf_name(&clean_name) {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let dest = folder.join(&clean_name);
+        self.ensure_safe_destination(&dest)?;
+        if dest.exists() {
+            return Err(Error::invalid(t!("ops.targetAlreadyExists", name = clean_name)));
+        }
+        std::fs::create_dir(&dest).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::invalid(t!("ops.targetAlreadyExists", name = clean_name))
+            } else {
+                Error::Io(err)
+            }
+        })?;
+        fsutil::sync_parent(&dest);
+        Ok(json!({ "path": dest, "name": clean_name }))
+    }
+
+    /// Creates a sibling copy (`<stem> - 副本<ext>`) of an existing file without sharing its version history.
+    pub fn workspace_duplicate(&self, request: &WorkspacePathRequest) -> Result<Value> {
+        let source = self.ensure_mutable_item(&request.path)?;
+        if !source.is_file() {
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        let parent = source.parent().ok_or_else(|| Error::invalid(t!("ops.protectedWorkspacePath")))?;
+        let file_name = source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| Error::invalid(t!("ops.invalidItemName")))?;
+        let (stem, ext) = match file_name.rfind('.') {
+            Some(dot) if dot > 0 => (&file_name[..dot], &file_name[dot..]),
+            _ => (file_name, ""),
+        };
+        let mut chosen_name = String::new();
+        for index in 1..=999usize {
+            let base = if index == 1 {
+                t!("ops.copyName", stem = stem)
+            } else {
+                t!("ops.copyNameNumbered", stem = stem, n = index)
+            };
+            let candidate = format!("{base}{ext}");
+            if !parent.join(&candidate).exists() {
+                chosen_name = candidate;
+                break;
+            }
+        }
+        if chosen_name.is_empty() || !history::is_safe_leaf_name(&chosen_name) {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let dest = parent.join(&chosen_name);
+        self.ensure_safe_destination(&dest)?;
+        std::fs::copy(&source, &dest)?;
+        fsutil::sync_parent(&dest);
+        Ok(json!({ "path": dest, "name": chosen_name }))
+    }
+
+    /// Renames a closed file or folder on disk and migrates any associated WordGit history.
+    pub fn workspace_rename(&self, request: &WorkspaceRenameRequest) -> Result<Value> {
+        let old_path = self.ensure_mutable_item(&request.path)?;
+        let parent = old_path.parent().ok_or_else(|| Error::invalid(t!("ops.protectedWorkspacePath")))?;
+        let is_dir = old_path.is_dir();
+        let raw_trimmed = request.new_name.trim();
+        if raw_trimmed.is_empty() {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let candidate_name = if !is_dir && Path::new(raw_trimmed).extension().is_none() {
+            match old_path.extension().and_then(|e| e.to_str()) {
+                Some(ext) if !ext.is_empty() => format!("{raw_trimmed}.{ext}"),
+                _ => raw_trimmed.to_string(),
+            }
+        } else {
+            raw_trimmed.to_string()
+        };
+        if !history::is_safe_leaf_name(&candidate_name) {
+            return Err(Error::invalid(t!("ops.invalidItemName")));
+        }
+        let new_path = parent.join(&candidate_name);
+        self.ensure_safe_destination(&new_path)?;
+        if old_path == new_path {
+            return Ok(json!({ "path": old_path, "name": candidate_name }));
+        }
+        let case_only = same_doc_path(&old_path, &new_path);
+        if !case_only && new_path.exists() {
+            return Err(Error::invalid(t!("ops.targetAlreadyExists", name = candidate_name)));
+        }
+        if case_only {
+            let staging = parent.join(format!("~wordgit-ren-{}-{}", wordgit_core::random_hex(4), candidate_name));
+            std::fs::rename(&old_path, &staging)?;
+            if let Err(err) = std::fs::rename(&staging, &new_path) {
+                let _ = std::fs::rename(&staging, &old_path);
+                return Err(Error::Io(err));
+            }
+        } else {
+            std::fs::rename(&old_path, &new_path)?;
+        }
+        fsutil::sync_parent(&new_path);
+        self.migrate_renamed_history(&old_path, &new_path, is_dir);
+        Ok(json!({ "path": new_path, "name": candidate_name }))
+    }
+
+    /// Migrates WordGit history after the editor renamed an already-open document via `SaveAs`.
+    pub fn workspace_migrate_history(&self, request: &WorkspaceMigrateRequest) -> Result<Value> {
+        if !request.from.is_absolute() || !request.to.is_absolute() {
+            return Err(Error::invalid(t!("ops.badDocumentPath")));
+        }
+        let old_path = fsutil::full_path(&request.from);
+        let new_path = fsutil::full_path(&request.to);
+        self.ensure_safe_destination(&new_path)?;
+        self.migrate_renamed_history(&old_path, &new_path, false);
+        Ok(json!({ "ok": true }))
+    }
+
+    fn migrate_renamed_history(&self, old_path: &Path, new_path: &Path, is_dir: bool) {
+        let git = self.git_path();
+        let probe = if is_dir { new_path.join("新文档.docx") } else { new_path.to_path_buf() };
+        if let Ok(Some(project)) = self.find_project(&probe) {
+            // If the renamed folder IS the `.wordgit` project root itself, `Project::find` already
+            // updated `state.root` via `check_location()`; refresh local identity bindings too.
+            if is_dir && fsutil::same_path(project.root(), new_path) {
+                project.rebind_existing_files();
+                return;
+            }
+            if path_is_within(old_path, project.root()) {
+                let _ = project.update_renamed_entry(old_path, new_path, is_dir);
+                return;
+            }
+        }
+        if !is_dir {
+            if new_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
+            {
+                let old_repo = history::repository_for(old_path, &self.paths.repositories());
+                self.maintenance.unschedule(&old_repo);
+                let _ = history::migrate_standalone_repository(
+                    old_path,
+                    new_path,
+                    &self.paths.repositories(),
+                    git.as_deref(),
+                );
+            }
+            return;
+        }
+        // Directory outside any enclosing project: walk up to depth 12, refresh any nested
+        // `.wordgit` project roots, and migrate standalone `.docx` repositories.
+        let mut stack = vec![(new_path.to_path_buf(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            if dir.join(project::MARKER).is_file() {
+                if let Ok(Some(nested)) = self.find_project(&dir.join("新文档.docx")) {
+                    nested.rebind_existing_files();
+                }
+                continue;
+            }
+            if depth >= 12 {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || name.starts_with("~$") {
+                    continue;
+                }
+                let child = entry.path();
+                let Ok(ft) = entry.file_type() else { continue };
+                if ft.is_dir() {
+                    stack.push((child, depth + 1));
+                } else if ft.is_file() && name.to_ascii_lowercase().ends_with(".docx") {
+                    if let Ok(rel) = child.strip_prefix(new_path) {
+                        let old_doc = old_path.join(rel);
+                        let old_repo = history::repository_for(&old_doc, &self.paths.repositories());
+                        self.maintenance.unschedule(&old_repo);
+                        let _ = history::migrate_standalone_repository(
+                            &old_doc,
+                            &child,
+                            &self.paths.repositories(),
+                            git.as_deref(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Moves a local file or subfolder to the operating system's Recycle Bin / Trash while
+    /// preserving any background WordGit version repositories so restoring the file reconnects history.
+    pub fn workspace_trash(&self, request: &WorkspacePathRequest) -> Result<Value> {
+        let target = self.ensure_mutable_item(&request.path)?;
+        move_to_trash(&target)?;
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Reveals a local file or folder in the operating system's file manager (Explorer / Finder).
+    pub fn workspace_reveal(&self, request: &WorkspacePathRequest) -> Result<Value> {
+        if !request.path.is_absolute() {
+            return Err(Error::invalid(t!("ops.chooseLocalProjectFolder")));
+        }
+        let target = fsutil::full_path(&request.path);
+        if !target.exists() {
+            if let Some(parent) = target.parent().filter(|p| p.is_dir()) {
+                reveal_in_os(parent)?;
+                return Ok(json!({ "ok": true }));
+            }
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        reveal_in_os(&target)?;
+        Ok(json!({ "ok": true }))
+    }
+
     // ---- projects ----------------------------------------------------------------------------
 
     /// The project of `request.document` (a merge draft counts as its original) or of the
@@ -1966,11 +2625,328 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+fn same_doc_path(a: &Path, b: &Path) -> bool {
+    let left = fsutil::full_path(a).to_string_lossy().into_owned();
+    let right = fsutil::full_path(b).to_string_lossy().into_owned();
+    if cfg!(any(windows, target_os = "macos")) {
+        history::upper_invariant(&left) == history::upper_invariant(&right)
+    } else {
+        left == right
+    }
+}
+
+fn path_is_within(candidate: &Path, base: &Path) -> bool {
+    let cand_raw = fsutil::full_path(candidate)
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    let base_raw = fsutil::full_path(base)
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    let (cand_cmp, base_cmp) = if cfg!(any(windows, target_os = "macos")) {
+        (history::upper_invariant(&cand_raw), history::upper_invariant(&base_raw))
+    } else {
+        (cand_raw, base_raw)
+    };
+    if cand_cmp == base_cmp {
+        return true;
+    }
+    if cand_cmp.len() <= base_cmp.len() || !cand_cmp.starts_with(&base_cmp) {
+        return false;
+    }
+    matches!(cand_cmp.as_bytes().get(base_cmp.len()), Some(b'\\' | b'/'))
+}
+
+#[cfg(windows)]
+fn reveal_in_os(path: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    let mut clean = fsutil::full_path(path).to_string_lossy().into_owned();
+    if let Some(stripped) = clean.strip_prefix(r"\\?\UNC\") {
+        clean = format!(r"\\{stripped}");
+    } else if let Some(stripped) = clean.strip_prefix(r"\\?\") {
+        clean = stripped.to_string();
+    }
+    let mut cmd = std::process::Command::new("explorer.exe");
+    if path.is_file() {
+        cmd.raw_arg(format!("/select,\"{clean}\""));
+    } else {
+        cmd.raw_arg(format!("\"{clean}\""));
+    }
+    cmd.spawn().map_err(|error| Error::invalid(t!("ops.revealFailed", error)))?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_in_os(path: &Path) -> Result<()> {
+    let mut cmd = std::process::Command::new("open");
+    if path.is_file() {
+        cmd.arg("-R").arg("--").arg(path);
+    } else {
+        cmd.arg("--").arg(path);
+    }
+    cmd.spawn().map_err(|error| Error::invalid(t!("ops.revealFailed", error)))?;
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn reveal_in_os(path: &Path) -> Result<()> {
+    let folder = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    std::process::Command::new("xdg-open")
+        .arg(folder)
+        .spawn()
+        .map_err(|error| Error::invalid(t!("ops.revealFailed", error)))?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn move_to_trash(path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[cfg(target_pointer_width = "64")]
+    #[repr(C)]
+    struct ShFileOpStructW {
+        hwnd: isize,
+        w_func: u32,
+        p_from: *const u16,
+        p_to: *const u16,
+        f_flags: u16,
+        f_any_operations_aborted: i32,
+        h_name_mappings: *mut std::ffi::c_void,
+        lpsz_progress_title: *const u16,
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[repr(C, packed)]
+    struct ShFileOpStructW {
+        hwnd: isize,
+        w_func: u32,
+        p_from: *const u16,
+        p_to: *const u16,
+        f_flags: u16,
+        f_any_operations_aborted: i32,
+        h_name_mappings: *mut std::ffi::c_void,
+        lpsz_progress_title: *const u16,
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHFileOperationW(lp_file_op: *mut ShFileOpStructW) -> i32;
+    }
+
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    let mut raw = fsutil::full_path(path).to_string_lossy().into_owned();
+    if let Some(stripped) = raw.strip_prefix(r"\\?\UNC\") {
+        raw = format!(r"\\{stripped}");
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        raw = stripped.to_string();
+    }
+    while raw.len() > 3 && (raw.ends_with('\\') || raw.ends_with('/')) {
+        raw.pop();
+    }
+    let mut wide: Vec<u16> = std::ffi::OsStr::new(&raw).encode_wide().collect();
+    wide.push(0);
+    wide.push(0);
+
+    let mut op = ShFileOpStructW {
+        hwnd: 0,
+        w_func: FO_DELETE,
+        p_from: wide.as_ptr(),
+        p_to: std::ptr::null(),
+        f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
+        f_any_operations_aborted: 0,
+        h_name_mappings: std::ptr::null_mut(),
+        lpsz_progress_title: std::ptr::null(),
+    };
+    // SAFETY: `wide` is double-NUL-terminated and outlives the synchronous Win32 call.
+    let status = unsafe { SHFileOperationW(&mut op) };
+    let aborted = op.f_any_operations_aborted;
+    if status != 0 || aborted != 0 {
+        return Err(Error::invalid(t!("ops.trashFailed", error = format!("0x{status:X}"))));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn move_to_trash(path: &Path) -> Result<()> {
+    let trash = wordgit_core::paths::home_dir().join(".Trash");
+    std::fs::create_dir_all(&trash).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::invalid(t!("ops.invalidItemName")))?;
+    let mut dest = trash.join(name);
+    if dest.exists() {
+        let stamp = wordgit_core::paths::compact_utc(wordgit_core::paths::now_seconds());
+        let (stem, ext) = match name.rfind('.') {
+            Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
+            _ => (name, ""),
+        };
+        dest = trash.join(format!("{stem} {stamp}-{}{ext}", wordgit_core::random_hex(2)));
+    }
+    move_entry_across_devices(path, &dest).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    Ok(())
+}
+
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn format_trashinfo_iso(stamp: &str) -> String {
+    if stamp.len() == 14 && stamp.bytes().all(|b| b.is_ascii_digit()) {
+        format!(
+            "{}-{}-{}T{}:{}:{}",
+            &stamp[0..4],
+            &stamp[4..6],
+            &stamp[6..8],
+            &stamp[8..10],
+            &stamp[10..12],
+            &stamp[12..14]
+        )
+    } else {
+        "1970-01-01T00:00:00".to_string()
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn move_to_trash(path: &Path) -> Result<()> {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| wordgit_core::paths::home_dir().join(".local/share"));
+    let trash_files = base.join("Trash/files");
+    let trash_info = base.join("Trash/info");
+    std::fs::create_dir_all(&trash_files).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    std::fs::create_dir_all(&trash_info).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::invalid(t!("ops.invalidItemName")))?;
+    let (stem, ext) = match name.rfind('.') {
+        Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
+        _ => (name, ""),
+    };
+    let mut chosen = name.to_string();
+    let mut seq = 2usize;
+    while trash_files.join(&chosen).exists() || trash_info.join(format!("{chosen}.trashinfo")).exists() {
+        chosen = format!("{stem}.{seq}{ext}");
+        seq += 1;
+    }
+    let encoded_path: String = path
+        .to_string_lossy()
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    let stamp = wordgit_core::paths::compact_utc(wordgit_core::paths::now_seconds());
+    let iso = format_trashinfo_iso(&stamp);
+    let info_body = format!("[Trash Info]\nPath={encoded_path}\nDeletionDate={iso}\n");
+    let info_file = trash_info.join(format!("{chosen}.trashinfo"));
+    std::fs::write(&info_file, info_body.as_bytes()).map_err(|e| Error::invalid(t!("ops.trashFailed", error = e)))?;
+    if let Err(err) = move_entry_across_devices(path, &trash_files.join(&chosen)) {
+        let _ = std::fs::remove_file(&info_file);
+        return Err(Error::invalid(t!("ops.trashFailed", error = err)));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn move_entry_across_devices(src: &Path, dst: &Path) -> std::io::Result<()> {
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_and_remove_entry(src, dst)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(any(unix, test))]
+fn copy_and_remove_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if let Err(err) = copy_tree_preserving_symlinks(src, dst, &meta) {
+        remove_partial_entry(dst);
+        return Err(err);
+    }
+    if meta.is_dir() {
+        std::fs::remove_dir_all(src)
+    } else {
+        std::fs::remove_file(src)
+    }
+}
+
+#[cfg(any(unix, test))]
+fn copy_tree_preserving_symlinks(
+    src: &Path,
+    dst: &Path,
+    root_meta: &std::fs::Metadata,
+) -> std::io::Result<()> {
+    let root_ft = root_meta.file_type();
+    if root_ft.is_symlink() {
+        return duplicate_symlink(src, dst);
+    }
+    if !root_ft.is_dir() {
+        std::fs::copy(src, dst)?;
+        return Ok(());
+    }
+    let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
+    while let Some((cur_src, cur_dst)) = stack.pop() {
+        std::fs::create_dir(&cur_dst)?;
+        for entry in std::fs::read_dir(&cur_src)? {
+            let entry = entry?;
+            let child_src = entry.path();
+            let child_dst = cur_dst.join(entry.file_name());
+            let ft = entry.file_type()?;
+            if ft.is_symlink() {
+                duplicate_symlink(&child_src, &child_dst)?;
+            } else if ft.is_dir() {
+                stack.push((child_src, child_dst));
+            } else if ft.is_file() {
+                std::fs::copy(&child_src, &child_dst)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(unix, test))]
+fn remove_partial_entry(dst: &Path) {
+    if let Ok(meta) = std::fs::symlink_metadata(dst) {
+        if meta.is_dir() {
+            let _ = std::fs::remove_dir_all(dst);
+        } else {
+            let _ = std::fs::remove_file(dst);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn duplicate_symlink(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let target = std::fs::read_link(src)?;
+    std::os::unix::fs::symlink(target, dst)
+}
+
+#[cfg(all(not(unix), test))]
+fn duplicate_symlink(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::copy(src, dst).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn test_context(name: &str) -> (PathBuf, Arc<Context>) {
+    pub(super) fn test_context(name: &str) -> (PathBuf, Arc<Context>) {
         let root = std::env::temp_dir().join(format!("wordgit-ops-{name}-{}", wordgit_core::random_hex(4)));
         std::fs::create_dir_all(&root).unwrap();
         let paths = AppPaths::new(root.join("home"));
@@ -2029,7 +3005,7 @@ mod tests {
         std::fs::write(merge_session.join("draft.docx"), vec![3u8; 1024]).unwrap();
         std::fs::write(merge_session.join("draft.docx.wordgit"), b"meta").unwrap();
 
-        let before = ctx.storage_stats(&EmptyRequest {}).unwrap();
+        let before = ctx.storage_stats(&StorageStatsRequest::default()).unwrap();
         assert_eq!(before["repositoriesCount"], 1);
         assert_eq!(before["repositoriesBytes"], 2048);
         assert_eq!(before["sessionsCount"], 2);
@@ -2044,7 +3020,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    fn make_test_docx(body: &str) -> Vec<u8> {
+    pub(super) fn make_test_docx(body: &str) -> Vec<u8> {
         let mut zip = docx::ZipWriter::new(Vec::new());
         for (name, bytes) in [
             ("[Content_Types].xml", b"<Types/>".to_vec()),
@@ -2079,6 +3055,7 @@ mod tests {
         assert_eq!(initial["suggestedSubject"], json!("文档初始化"));
         assert!(initial["suggestedBody"].as_str().unwrap().contains("引言"));
         assert!(initial["suggestedBody"].as_str().unwrap().contains("第一版内容"));
+        assert_eq!(initial["view"]["glance"], "首次提交 · 2 个段落 · 含「引言」");
 
         // Commit v1
         let c1 = ctx
@@ -2114,6 +3091,7 @@ mod tests {
         assert_eq!(dirty["modifiedParagraphs"], json!(1));
         assert_eq!(dirty["addedParagraphs"], json!(1));
         assert_eq!(dirty["changedSections"], json!(["引言"]));
+        assert_eq!(dirty["view"]["glance"], "修改 1 段，新增 1 段 · 涉及「引言」");
 
         // Commit v2 and inspect historical commit diff
         let c2 = ctx
@@ -2190,5 +3168,399 @@ mod tests {
         assert_ne!(ctx.git_path().as_deref(), Some(fake_git.as_path()));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_standalone_document_history_enforces_ab_confirmation_and_guards() {
+        let (root, ctx) = test_context("delete-history");
+        let doc = root.join("Thesis.docx");
+        let other = root.join("Other.docx");
+        let doc_str = doc.to_string_lossy().into_owned();
+        let other_str = other.to_string_lossy().into_owned();
+        let doc_bytes = make_test_docx(r#"<w:p><w:r><w:t>独立论文正文第 1 版</w:t></w:r></w:p>"#);
+        let other_bytes = make_test_docx(r#"<w:p><w:r><w:t>另一份独立稿件</w:t></w:r></w:p>"#);
+        std::fs::write(&doc, &doc_bytes).unwrap();
+        std::fs::write(&other, &other_bytes).unwrap();
+
+        // 1. Before any commit: noHistory, cannot delete
+        let initial_stats = ctx.storage_stats(&StorageStatsRequest { document: Some(doc_str.clone()) }).unwrap();
+        assert_eq!(initial_stats["documentHistory"]["state"], "noHistory");
+        assert_eq!(initial_stats["documentHistory"]["canDelete"], false);
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "Thesis.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+
+        // 2. Commit Thesis.docx (2 commits, 2 branches) and Other.docx (1 commit)
+        let c1 = ctx
+            .commit(&CommitRequest {
+                document: doc_str.clone(),
+                message: "初稿".into(),
+                author: "Tester".into(),
+                expected_head: None,
+                expected_branch: None,
+            })
+            .unwrap();
+        let rev1 = c1["commit"].as_str().unwrap().to_string();
+        ctx.create_branch(&BranchRequest {
+            document: doc_str.clone(),
+            name: "draft-2".into(),
+            revision: Some(rev1.clone()),
+            message: None,
+            author: String::new(),
+        })
+        .unwrap();
+        let doc_bytes_v2 = make_test_docx(r#"<w:p><w:r><w:t>独立论文正文第 2 版</w:t></w:r></w:p>"#);
+        std::fs::write(&doc, &doc_bytes_v2).unwrap();
+        ctx.commit(&CommitRequest {
+            document: doc_str.clone(),
+            message: "二稿".into(),
+            author: "Tester".into(),
+            expected_head: Some(rev1.clone()),
+            expected_branch: None,
+        })
+        .unwrap();
+        ctx.commit(&CommitRequest {
+            document: other_str.clone(),
+            message: "其他文档初稿".into(),
+            author: "Tester".into(),
+            expected_head: None,
+            expected_branch: None,
+        })
+        .unwrap();
+
+        let repo_dir = history::repository_for(&doc, &ctx.paths.repositories());
+        let other_repo_dir = history::repository_for(&other, &ctx.paths.repositories());
+        assert!(repo_dir.join("HEAD").is_file());
+        assert!(other_repo_dir.join("HEAD").is_file());
+
+        // Mark a mock object read-only to verify Windows read-only Git pack/object cleanup
+        let ro_marker = repo_dir.join("objects").join("readonly-test.pack");
+        std::fs::write(&ro_marker, b"packdata").unwrap();
+        let mut perms = std::fs::metadata(&ro_marker).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&ro_marker, perms).unwrap();
+
+        let ready_stats = ctx.storage_stats(&StorageStatsRequest { document: Some(doc_str.clone()) }).unwrap();
+        assert_eq!(ready_stats["documentHistory"]["state"], "standalone");
+        assert_eq!(ready_stats["documentHistory"]["canDelete"], true);
+        assert_eq!(ready_stats["documentHistory"]["fileName"], "Thesis.docx");
+        assert_eq!(ready_stats["documentHistory"]["commits"], 2);
+        assert_eq!(ready_stats["documentHistory"]["branches"], 2);
+        assert_eq!(ready_stats["repositoriesCount"], 2);
+
+        // 3. Enforce A+B dual confirmation: missing checkbox OR mismatched file name must refuse
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "Thesis.docx".into(),
+                acknowledged: false,
+            })
+            .is_err());
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "WrongName.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "thesis.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+        assert!(repo_dir.exists());
+
+        // 4. Refuse deletion while an unfinished merge draft points to Thesis.docx
+        let session_dir = ctx.paths.new_session().unwrap();
+        let merge_draft = session_dir.join("Merged.docx");
+        std::fs::write(&merge_draft, &doc_bytes_v2).unwrap();
+        let pending = PendingReview {
+            original: fsutil::full_path(&doc),
+            head: rev1.clone(),
+            branch: "main".into(),
+            source_branch: Some("draft-2".into()),
+            source_tip: Some(rev1),
+            apply_to_original: false,
+            record_only_merge: false,
+        };
+        pending.save(&merge_draft, &pending.head).unwrap();
+
+        let blocked_stats = ctx.storage_stats(&StorageStatsRequest { document: Some(doc_str.clone()) }).unwrap();
+        assert_eq!(blocked_stats["documentHistory"]["state"], "pendingMerge");
+        assert_eq!(blocked_stats["documentHistory"]["canDelete"], false);
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "Thesis.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+        std::fs::remove_dir_all(&session_dir).unwrap();
+
+        // 5. Refuse deletion for documents inside a multi-document project
+        let proj_dir = root.join("ProjectSuite");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        let proj_doc = proj_dir.join("Chapter1.docx");
+        let proj_doc_str = proj_doc.to_string_lossy().into_owned();
+        std::fs::write(&proj_doc, &other_bytes).unwrap();
+        ctx.project_create(&ProjectRequest {
+            document: None,
+            folder: Some(proj_dir.to_string_lossy().into_owned()),
+            files: None,
+            operation: None,
+        })
+        .unwrap();
+        ctx.commit(&CommitRequest {
+            document: proj_doc_str.clone(),
+            message: "项目章节初稿".into(),
+            author: "Tester".into(),
+            expected_head: None,
+            expected_branch: None,
+        })
+        .unwrap();
+        let proj_stats = ctx.storage_stats(&StorageStatsRequest { document: Some(proj_doc_str.clone()) }).unwrap();
+        assert_eq!(proj_stats["documentHistory"]["state"], "project");
+        assert_eq!(proj_stats["documentHistory"]["canDelete"], false);
+        assert!(ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: proj_doc_str,
+                confirm_name: "Chapter1.docx".into(),
+                acknowledged: true,
+            })
+            .is_err());
+
+        // 6. Valid A+B deletion removes ONLY Thesis.docx's repository and keeps Thesis.docx untouched
+        let deleted = ctx
+            .delete_document_history(&DeleteDocumentHistoryRequest {
+                document: doc_str.clone(),
+                confirm_name: "Thesis.docx".into(),
+                acknowledged: true,
+            })
+            .unwrap();
+        assert_eq!(deleted["deleted"], true);
+        assert!(deleted["freedBytes"].as_u64().unwrap() > 0);
+        assert_eq!(deleted["stats"]["documentHistory"]["state"], "noHistory");
+        assert_eq!(deleted["stats"]["documentHistory"]["canDelete"], false);
+        assert!(!repo_dir.exists());
+        assert_eq!(std::fs::read(&doc).unwrap(), doc_bytes_v2);
+        assert!(other_repo_dir.join("HEAD").is_file());
+
+        let status_after = ctx
+            .status(&DocumentRequest {
+                document: doc_str,
+                branch: None,
+                working_only: false,
+                unsaved: false,
+            })
+            .unwrap();
+        assert!(status_after["head"].is_null());
+        assert_eq!(status_after["workingState"], "noCommit");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_file_ops_preserve_standalone_and_project_histories() {
+        let (root, ctx) = test_context("ws-file-ops");
+        let work = root.join("workspace");
+        std::fs::create_dir_all(&work).unwrap();
+
+        // 1. Create folder & blank .docx, validate .docx structure, and duplicate numbering.
+        let folder_res = ctx
+            .workspace_create_folder(&WorkspaceCreateRequest {
+                folder: work.clone(),
+                name: "论文材料".into(),
+            })
+            .unwrap();
+        let sub_dir = PathBuf::from(folder_res["path"].as_str().unwrap());
+        assert!(sub_dir.is_dir());
+
+        let doc_res = ctx
+            .workspace_create_doc(&WorkspaceCreateRequest {
+                folder: sub_dir.clone(),
+                name: "开题报告".into(),
+            })
+            .unwrap();
+        let doc_path = PathBuf::from(doc_res["path"].as_str().unwrap());
+        assert_eq!(doc_res["name"], "开题报告.docx");
+        docx::validate_file(&doc_path).unwrap();
+
+        let dup1 = ctx.workspace_duplicate(&WorkspacePathRequest { path: doc_path.clone() }).unwrap();
+        let dup2 = ctx.workspace_duplicate(&WorkspacePathRequest { path: doc_path.clone() }).unwrap();
+        assert_eq!(dup1["name"], "开题报告 - 副本.docx");
+        assert_eq!(dup2["name"], "开题报告 - 副本 (2).docx");
+
+        // Reject invalid / reserved names and collisions.
+        assert!(ctx
+            .workspace_create_folder(&WorkspaceCreateRequest { folder: work.clone(), name: "CON".into() })
+            .is_err());
+        assert!(ctx
+            .workspace_create_doc(&WorkspaceCreateRequest { folder: sub_dir.clone(), name: "开题报告".into() })
+            .is_err());
+
+        // 2. Standalone document commit -> rename file -> rename enclosing folder -> history stays intact!
+        let c1 = ctx
+            .commit(&CommitRequest {
+                document: doc_path.to_string_lossy().into_owned(),
+                message: "独立初稿".into(),
+                author: "Tester".into(),
+                expected_head: None,
+                expected_branch: None,
+            })
+            .unwrap();
+        let head1 = c1["commit"].as_str().unwrap().to_string();
+
+        let ren_file = ctx
+            .workspace_rename(&WorkspaceRenameRequest {
+                path: doc_path.clone(),
+                new_name: "中期报告".into(),
+            })
+            .unwrap();
+        let renamed_doc = PathBuf::from(ren_file["path"].as_str().unwrap());
+        assert_eq!(ren_file["name"], "中期报告.docx");
+        assert!(!doc_path.exists());
+        let st_after_file_ren = ctx
+            .status(&DocumentRequest {
+                document: renamed_doc.to_string_lossy().into_owned(),
+                branch: None,
+                working_only: false,
+                unsaved: false,
+            })
+            .unwrap();
+        assert_eq!(st_after_file_ren["head"], json!(head1));
+
+        let ren_dir = ctx
+            .workspace_rename(&WorkspaceRenameRequest {
+                path: sub_dir.clone(),
+                new_name: "归档材料".into(),
+            })
+            .unwrap();
+        let renamed_dir = PathBuf::from(ren_dir["path"].as_str().unwrap());
+        let doc_in_renamed_dir = renamed_dir.join("中期报告.docx");
+        let st_after_dir_ren = ctx
+            .status(&DocumentRequest {
+                document: doc_in_renamed_dir.to_string_lossy().into_owned(),
+                branch: None,
+                working_only: false,
+                unsaved: false,
+            })
+            .unwrap();
+        assert_eq!(st_after_dir_ren["head"], json!(head1));
+
+        // 3. Inside a `.wordgit` project: rename dirty file & rename subfolder -> history stays linked!
+        let proj_dir = work.join("课题项目");
+        let proj_ch = proj_dir.join("章节");
+        std::fs::create_dir_all(&proj_ch).unwrap();
+        let proj_doc = proj_ch.join("第一章.docx");
+        std::fs::write(&proj_doc, make_test_docx("<w:p><w:r><w:t>第一章初稿</w:t></w:r></w:p>")).unwrap();
+        ctx.project_create(&ProjectRequest {
+            document: None,
+            folder: Some(proj_dir.to_string_lossy().into_owned()),
+            files: None,
+            operation: None,
+        })
+        .unwrap();
+        let pc1 = ctx
+            .commit(&CommitRequest {
+                document: proj_doc.to_string_lossy().into_owned(),
+                message: "项目第一章初稿".into(),
+                author: "Tester".into(),
+                expected_head: None,
+                expected_branch: None,
+            })
+            .unwrap();
+        let phead = pc1["commit"].as_str().unwrap().to_string();
+        // Make working copy dirty before renaming so checksum matching alone could not recognise it.
+        std::fs::write(&proj_doc, make_test_docx("<w:p><w:r><w:t>第一章未提交修改后直接重命名</w:t></w:r></w:p>")).unwrap();
+        let pren1 = ctx
+            .workspace_rename(&WorkspaceRenameRequest {
+                path: proj_doc,
+                new_name: "第01章_绪论.docx".into(),
+            })
+            .unwrap();
+        let pdoc2 = PathBuf::from(pren1["path"].as_str().unwrap());
+        assert!(pdoc2.is_file());
+        let pren_dir = ctx
+            .workspace_rename(&WorkspaceRenameRequest {
+                path: proj_ch,
+                new_name: "正文分章".into(),
+            })
+            .unwrap();
+        let pdoc3 = PathBuf::from(pren_dir["path"].as_str().unwrap()).join("第01章_绪论.docx");
+        let pst = ctx
+            .status(&DocumentRequest {
+                document: pdoc3.to_string_lossy().into_owned(),
+                branch: None,
+                working_only: false,
+                unsaved: false,
+            })
+            .unwrap();
+        assert_eq!(pst["head"], json!(phead));
+        assert_eq!(pst["workingState"], "changed");
+
+        // 4. Trash moves duplicate file & folder to OS Recycle Bin / Trash while refusing protected paths.
+        let trash_target = renamed_dir.join("开题报告 - 副本 (2).docx");
+        assert!(trash_target.is_file());
+        ctx.workspace_trash(&WorkspacePathRequest { path: trash_target.clone() }).unwrap();
+        assert!(!trash_target.exists());
+        let trash_dir_res = ctx
+            .workspace_create_folder(&WorkspaceCreateRequest {
+                folder: work.clone(),
+                name: "待删空目录".into(),
+            })
+            .unwrap();
+        let trash_dir = PathBuf::from(trash_dir_res["path"].as_str().unwrap());
+        assert!(trash_dir.is_dir());
+        ctx.workspace_trash(&WorkspacePathRequest { path: trash_dir.clone() }).unwrap();
+        assert!(!trash_dir.exists());
+        assert!(ctx.workspace_trash(&WorkspacePathRequest { path: proj_dir.join(".wordgit") }).is_err());
+        assert!(ctx.workspace_trash(&WorkspacePathRequest { path: root.clone() }).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_device_copy_and_remove_handles_files_and_nested_directories() {
+        let root = std::env::temp_dir().join(format!("wg-xdev-trash-{}", wordgit_core::random_hex(4)));
+        let src_root = root.join("src");
+        let dst_root = root.join("trash");
+        std::fs::create_dir_all(&src_root).unwrap();
+        std::fs::create_dir_all(&dst_root).unwrap();
+
+        // 1. Single file fallback move
+        let file_src = src_root.join("独立稿件.docx");
+        let file_dst = dst_root.join("独立稿件.docx");
+        let payload = make_test_docx("<w:p><w:r><w:t>跨挂载点回收站测试</w:t></w:r></w:p>");
+        std::fs::write(&file_src, &payload).unwrap();
+        copy_and_remove_entry(&file_src, &file_dst).unwrap();
+        assert!(!file_src.exists());
+        assert_eq!(std::fs::read(&file_dst).unwrap(), payload);
+
+        // 2. Nested directory fallback move
+        let dir_src = src_root.join("归档目录");
+        let nested_src = dir_src.join("子文件夹");
+        std::fs::create_dir_all(&nested_src).unwrap();
+        std::fs::write(dir_src.join("说明.txt"), b"readme").unwrap();
+        std::fs::write(nested_src.join("子文档.docx"), &payload).unwrap();
+        let dir_dst = dst_root.join("归档目录");
+        copy_and_remove_entry(&dir_src, &dir_dst).unwrap();
+        assert!(!dir_src.exists());
+        assert_eq!(std::fs::read(dir_dst.join("说明.txt")).unwrap(), b"readme");
+        assert_eq!(std::fs::read(dir_dst.join("子文件夹").join("子文档.docx")).unwrap(), payload);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn formats_linux_trashinfo_deletion_date_from_compact_utc() {
+        assert_eq!(format_trashinfo_iso("20261220013045"), "2026-12-20T01:30:45");
+        assert_eq!(format_trashinfo_iso("bad"), "1970-01-01T00:00:00");
+        assert_eq!(format_trashinfo_iso("202612200130451"), "1970-01-01T00:00:00");
     }
 }

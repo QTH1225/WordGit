@@ -50,7 +50,7 @@ Word 的 `MergeDocuments` 能把两份各带修订的稿子合成一份三方合
 
 | 事项 | 结论 | 来源 |
 | --- | --- | --- |
-| 原生比较 | `Application.CompareDocuments`、`Document.Compare` 在 Linux 个人版 12.1.2 实测可用，能生成带修订和原批注的对比稿。参数顺序与 Word 完全一致，第 13 位是 `CompareMoves`（旧版 WPS 文档漏写了它）。JS 只能按位置传参 | P0 实测 |
+| 原生比较 | `Application.CompareDocuments`、`Document.Compare` 在 Linux 个人版 12.1.2 实测可用，能生成带修订和原批注的对比稿。参数顺序与 Word 完全一致（第 13 位是 `CompareComments`，第 14 位是 `CompareMoves`，旧版 WPS 文档漏写了 `CompareMoves`）。JS 只能按位置传参 | P0 实测 |
 | 合并 | `Application.MergeDocuments` 不生成合并稿；`Document.Merge` 丢失修订作者。改用 `CompareDocuments`，见上文「合并在 WPS 中的做法」 | P0 实测 |
 | 启动本地进程 | `OAAssist.ShellExecute` 已失效。社区插件改用 JSA 宏的 `Shell()` 绕过，但这要求用户降低宏安全级别，WordGit 不采用 | WPS 官方社区、Zotero-WPSJS |
 | 本地文件 | `wps.FileSystem` 提供 `ReadFile`、`WriteFile`、`readdirSync`、`stat`、`copyFileSync` 等方法；`Application.Env` 提供主目录、临时目录、AppData 等系统路径 | P0 实测 |

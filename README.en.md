@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://qth1225.github.io/WordGit/en/"><strong>Website &amp; Online Manual</strong></a> ·
+  <a href="https://wordgit.cn/en/"><strong>Website &amp; Online Manual</strong></a> ·
   <a href="#interface-overview">Screenshots</a> ·
   <a href="#download--requirements">Download &amp; Install</a> ·
   <a href="#quick-start">Quick Start</a> ·
@@ -97,13 +97,13 @@ WordGit brings native Git version control to `.docx` documents in Microsoft Word
 
 ## Download & Requirements
 
-Download from the [Online Download Center (version selector)](https://qth1225.github.io/WordGit/en/guide/installation) or [GitHub Releases](https://github.com/QTH1225/WordGit/releases):
+Download from the [Online Download Center (version selector)](https://wordgit.cn/en/guide/installation) or [GitHub Releases](https://github.com/QTH1225/WordGit/releases):
 
-| Platform | Direct Download (`v0.15.2`) | Entry Point |
+| Platform | Direct Download (`v0.16.0`) | Entry Point |
 | --- | --- | --- |
-| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.15.2-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-Setup.exe) or [`WordGit-0.15.2-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-windows.zip) | Double-click the graphical wizard, or see [WPS-only Windows install](https://qth1225.github.io/WordGit/en/guide/wps-and-macos#installation-windows) |
-| Linux&nbsp;x86_64 | [`WordGit-0.15.2-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-linux-x86_64.tar.gz) | Extract and run `./install.sh` — see [Linux WPS guide](https://qth1225.github.io/WordGit/en/guide/wps-and-macos#installation-linux) |
-| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.15.2-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.15.2/WordGit-0.15.2-macos-universal.tar.gz) | Extract and double-click `Install.command` (or `./install.sh`) — see [macOS guide](https://qth1225.github.io/WordGit/en/guide/wps-and-macos#install-macos) |
+| Windows&nbsp;10&nbsp;/&nbsp;11&nbsp;x64 | [`WordGit-0.16.0-Setup.exe`](https://github.com/QTH1225/WordGit/releases/download/v0.16.0/WordGit-0.16.0-Setup.exe) or [`WordGit-0.16.0-windows.zip`](https://github.com/QTH1225/WordGit/releases/download/v0.16.0/WordGit-0.16.0-windows.zip) | Double-click the graphical wizard, or see [WPS-only Windows install](https://wordgit.cn/en/guide/wps-and-macos#installation-windows) |
+| Linux&nbsp;x86_64 | [`WordGit-0.16.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.16.0/WordGit-0.16.0-linux-x86_64.tar.gz) | Extract and run `./install.sh` — see [Linux WPS guide](https://wordgit.cn/en/guide/wps-and-macos#installation-linux) |
+| macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.16.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.16.0/WordGit-0.16.0-macos-universal.tar.gz) | Extract and double-click `Install.command` (or `./install.sh`) — see [macOS guide](https://wordgit.cn/en/guide/wps-and-macos#install-macos) |
 
 ### Windows Requirements
 
@@ -118,11 +118,11 @@ Version history, branching, returned-draft merging, and remote sync are powered 
 
 1. Download the installer above.
 2. Save your work and close Microsoft Word and WPS Writer completely.
-3. Run `WordGit-0.15.2-Setup.exe` (you can switch between **English** and **简体中文** in the top-right corner), optionally pick a **Data Folder**, and click **Install / Update**.
+3. Run `WordGit-0.16.0-Setup.exe` (you can switch between **English** and **简体中文** in the top-right corner), optionally pick a **Data Folder**, and click **Install / Update**.
 4. Review the [Add-in Disclaimer](docs/INSTALL-DISCLAIMER.en.md), tick **I agree**, and click **Continue Installation**.
 5. Reopen Word — the **WordGit** tab appears at the top.
 
-With `WordGit-0.15.2-windows.zip`, extract it fully to a local folder and run `WordGit.Setup.exe` (or `Install.cmd` / `Check.cmd` / `Uninstall.cmd`).
+With `WordGit-0.16.0-windows.zip`, extract it fully to a local folder and run `WordGit.Setup.exe` (or `Install.cmd` / `Check.cmd` / `Uninstall.cmd`).
 
 Installation is per-user (`HKCU` and `%LOCALAPPDATA%\WordGit`). Upgrading preserves all commits, branches, and review drafts; uninstalling removes only the add-in binaries and registry entries while keeping your documents and history intact.
 
@@ -146,7 +146,7 @@ The **WordGit** tab is organized into **6 groups and 19 buttons** (shared across
 | **Collaboration** | **Pull** remote updates (with tracked-changes merge on divergence) and **Push** committed versions; compact actions for **Fetch**, **Link Repository**, and **Clone Repository**. |
 | **WordGit** | Open **Settings** (5-page Settings Center): live language & light/dark theme switching, independent startup side pane options, commit author & reminders, AI commit summary & connection test, disk usage / cache cleanup / data folder migration, updates / Git repair / redacted diagnostics export, and About / Reset to Defaults. |
 
-See the full [Ribbon Reference](https://qth1225.github.io/WordGit/en/reference/ribbon) and [Online Documentation](https://qth1225.github.io/WordGit/en/) for detailed walkthroughs.
+See the full [Ribbon Reference](https://wordgit.cn/en/reference/ribbon) and [Online Documentation](https://wordgit.cn/en/) for detailed walkthroughs.
 
 ## Project Structure
 
@@ -183,6 +183,8 @@ WordGit/
 | `%LOCALAPPDATA%\WordGit\logs` | Redacted error logs (`wordgit.log`, rotated over 1 MB) |
 
 Inspect disk usage, clear temporary cache, or move `<Data Folder>\repositories` safely under **WordGit → Settings → Storage & Maintenance**. To back up, close Word/WPS and copy your `.docx` documents together with `repositories` (and `sessions` if a merge review is in progress).
+
+If a document appears to have been replaced at the same path, open **Settings → Storage & Maintenance → History manager**. Review the commits, then keep the history or archive it and start fresh. Renaming a DOCX in a WordGit tab keeps its history. Use the manager to reconnect a standalone document moved outside WordGit.
 
 ## Building from Source
 

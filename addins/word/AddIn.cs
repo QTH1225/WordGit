@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 [assembly: ComVisible(false)]
-[assembly: System.Reflection.AssemblyVersion("0.15.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.15.2.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.15.2")]
+[assembly: System.Reflection.AssemblyVersion("0.16.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.16.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.16.0")]
 [assembly: System.Reflection.AssemblyProduct("WordGit")]
 [assembly: System.Reflection.AssemblyTitle("WordGit Word 版本管理插件")]
 
@@ -127,10 +127,15 @@ namespace WordGit
                 action => context.Guard(action), historyPanes.Show, remotes.ShowProjectForFolder);
             context.Workspace.Attach();
             startupPanes = new StartupPaneOpener(app, () => context.Panes, () => context.Workspace,
-                window => historyPanes.Show(window, null, true));
+                (window, deferReveal) => historyPanes.Show(window, null, true, deferReveal));
+            startupPanes.AttachEarly();
         }
 
-        public void CTPFactoryAvailable(ICTPFactory factory) { context.Panes = new TaskPanes(factory); }
+        public void CTPFactoryAvailable(ICTPFactory factory)
+        {
+            context.Panes = new TaskPanes(factory);
+            if (startupPanes != null) startupPanes.NotifyReady();
+        }
 
         public void OnDisconnection(int mode, ref Array custom)
         {
@@ -142,6 +147,7 @@ namespace WordGit
             if (context.App != null) WordDocuments.Release((object)context.App);
             context.App = null;
             context.Word = null;
+            UiThread.Shutdown();
         }
         public void OnAddInsUpdate(ref Array custom) { }
         public void OnStartupComplete(ref Array custom)
@@ -169,11 +175,11 @@ namespace WordGit
         public bool OnWordGitTabShown(object control) { return ribbon.TabShown(); }
         public object GetImage(object control) { return ribbon.GetImage(control); }
 
-        public void OnCommit(object control) { context.Guard(versions.CommitCurrent, true); }
+        public void OnCommit(object control) { context.Guard(versions.CommitCurrent); }
         public void OnHistory(object control)
         {
             if (context.Panes == null) { versions.OpenHistory(null); return; }
-            context.Guard(historyPanes.ShowActive);
+            context.Guard(historyPanes.ToggleActive);
         }
         public void OnPreview(object control) { versions.OpenHistory(HistoryAction.Preview); }
         public void OnCompare(object control) { versions.OpenHistory(HistoryAction.Compare); }
@@ -191,7 +197,7 @@ namespace WordGit
         public void OnLinkRemote(object control) { context.Guard(remotes.LinkRemote); }
         public void OnCloneRemote(object control) { context.Guard(remotes.CloneRemote); }
         public void OnProject(object control) { context.Guard(remotes.ShowProject); }
-        public void OnWorkspace(object control) { context.Guard(() => { if (context.Workspace != null) context.Workspace.ShowDefault(); }); }
+        public void OnWorkspace(object control) { context.Guard(() => { if (context.Workspace != null) context.Workspace.ToggleDefault(); }); }
         public void OnFetchRemote(object control) { context.Guard(() => remotes.SyncRemote(RemoteSync.Fetch)); }
         public void OnPullRemote(object control) { context.Guard(() => remotes.SyncRemote(RemoteSync.Pull)); }
         public void OnPushRemote(object control) { context.Guard(() => remotes.SyncRemote(RemoteSync.Push)); }

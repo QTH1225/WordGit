@@ -94,8 +94,15 @@
             if (!node) return;
             if (event.key === " " || event.key === "Enter") {
                 event.preventDefault();
-                select(node, event.ctrlKey || event.metaKey);
-                if (event.key === "Enter" && options.onOpen && selected.length === 1) options.onOpen(selected[0]);
+                var toggle = event.ctrlKey || event.metaKey;
+                var id = history[+node.dataset.index].id;
+                // Keep an existing two-commit selection intact when pressing Enter on one of them.
+                if (event.key === "Enter" && !toggle && options.multi && selected.length > 1 && selected.indexOf(id) >= 0) {
+                    if (options.onOpen) options.onOpen(selected[0]);
+                    return;
+                }
+                select(node, toggle);
+                if (event.key === "Enter" && !toggle && options.onOpen && selected.length === 1) options.onOpen(selected[0]);
             }
         };
         if (!selected.length && options.preselect) selected = [options.preselect];

@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 /// Root of WordGit's per-user data:
 /// - `repositories/` one bare Git repository per standalone document or project
-///   (`project-<id>.git`); imported standalone histories are kept under `retired/`,
+///   (`project-<id>.git`), imported histories under `retired/` and detached histories under `archived/`,
 /// - `sessions/` previews, comparisons and pending merge drafts,
 /// - `logs/wordgit.log` errors, with the home folder redacted.
 #[derive(Clone, Debug)]
@@ -81,7 +81,7 @@ impl AppPaths {
                 continue;
             }
             let fresh = fs::metadata(&folder).and_then(|m| m.modified()).map(|t| t >= cutoff).unwrap_or(true);
-            if fresh || contains_extension(&folder, "wordgit") {
+            if fresh || contains_extension(&folder, "wordgit") || contains_extension(&folder, "detached") {
                 continue;
             }
             if fs::remove_dir_all(&folder).is_ok() {

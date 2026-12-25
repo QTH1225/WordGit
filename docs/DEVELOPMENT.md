@@ -297,7 +297,9 @@ Word 与 WPS 共用一份设置，由内核保存在 `<数据根目录>/settings
 | `settings/get` | — | `{ language, theme, effectiveLanguage, languages, author: { name, email }, ai: { baseUrl, model, style, language, extraPrompt, hasApiKey }, updates: { beta, autoCheck }, reminder: { enabled, minutes, minMinutes, maxMinutes }, panes: { autoOpenWorkspace, autoOpenHistory, recentClosedLimit, minRecentClosedLimit, maxRecentClosedLimit }, secretProtection }` |
 | `settings/set` | 任意子集：`{ reset?, language?, theme?, author?: { name?, email? }, ai?: { baseUrl?, model?, style?, language?, extraPrompt?, apiKey?, clear? }, updates?: { beta?, autoCheck? }, reminder?: { enabled?, minutes? }, panes?: { autoOpenWorkspace?, autoOpenHistory?, recentClosedLimit? } }`；`reset: true` 恢复全部默认值；`ai.apiKey` 为空串时删除密钥，省略则保留；`ai.clear` 先清空整个 AI 部分 | 同 `settings/get` |
 | `settings/secret` | — | `{ apiKey }`，解密后的密钥，只在发 AI 请求前调用 |
-| `storage/stats` | — | `{ dataDirectory, repositoriesBytes, repositoriesCount, sessionsBytes, sessionsCount, logsBytes, logsCount, totalBytes, summary }` |
+| `storage/stats` | `{ document? }` | `{ dataDirectory, repositoriesBytes, repositoriesCount, sessionsBytes, sessionsCount, logsBytes, logsCount, totalBytes, summary, documentHistory }`，疑似替换时 `documentHistory.state` 为 `conflict` |
+| `storage/bindings` | `{ action, document?, key?, token?, target? }` | `list` 返回 `rows`、`conflict`、`canStart` 和当前文档的 `token`。`detail` 用 `key` 读取分支与最近 100 条提交。`inherit`、`start`、`link` 校验文档和历史状态，`link` 另需所选记录的 `key`。同目录 DOCX 改名前调用 `beforeRename`，返回非空 `token` 时，改名成功后以原路径、`target` 和该令牌调用 `rename` |
+| `storage/delete-document-history` | `{ document, confirmName, acknowledged }` | 仅永久删除当前独立文档的本地历史。身份待确认时拒绝操作 |
 | `storage/clean-cache` | — | `{ removedCount, message, stats }`（仅清理非进行中合并的会话临时目录） |
 | `diagnostics/export` | `{ report, clientLog?, client: "word"\|"wps", target? }` | `{ file, folder, entries }` |
 | `project/commit` | `{ document \| folder, paths: [项目相对路径或绝对路径], message, author }` | `{ committed: [{ path, commit, branch }], unchanged: [{ path }], failed: [{ path, error }], message, project }` |
@@ -311,14 +313,14 @@ Word 与 WPS 共用一份设置，由内核保存在 `<数据根目录>/settings
 
 ## 官网与在线手册
 
-官方网站与在线使用手册位于 `website/`，基于 VitePress 构建，线上地址为 [https://qth1225.github.io/WordGit/](https://qth1225.github.io/WordGit/)。
+官方网站与在线使用手册位于 `website/`，基于 VitePress 构建，线上地址为 [https://wordgit.cn/](https://wordgit.cn/)。
 
 ### 本地预览与构建
 
 ```powershell
 cd website
 npm install
-npm run docs:dev     # 本地热更新预览（默认 http://localhost:5173/WordGit/）
+npm run docs:dev     # 本地热更新预览（默认 http://localhost:5173/）
 npm run docs:build   # 生产构建校验，产物输出至 website/.vitepress/dist/
 ```
 

@@ -13,6 +13,7 @@ namespace WordGit
         private readonly AddInContext context;
         private readonly MergeCoordinator merges;
         private int lastAppliedLanguage = -1;
+        private DiffSummaryDialog openSummaryDialog;
 
         internal VersionWorkflow(AddInContext context, MergeCoordinator merges)
         {
@@ -30,15 +31,15 @@ namespace WordGit
         // Ribbon entry: the version picker, focused on one action when a command is given.
         internal void OpenHistory(HistoryAction? command)
         {
-            var changesHistory = !command.HasValue || command == HistoryAction.CreateBranch ||
-                command == HistoryAction.SwitchBranch || command == HistoryAction.Restore || command == HistoryAction.DeleteBranch;
-            context.Guard(() => { while (ManageHistory(command) && !command.HasValue) { } }, changesHistory);
+            context.Guard(() => { while (ManageHistory(command) && !command.HasValue) { } });
         }
 
         internal void CommitCurrent()
         {
             var document = Word.Current();
             var path = WordDocuments.LocalPath(document, true);
+            if ((bool)((dynamic)document).ReadOnly)
+                throw new InvalidOperationException(UiText.DocumentReadOnlySave);
             var client = Kernel;
             var status = client.Status(path);
             var review = status.Review;
@@ -121,7 +122,7 @@ namespace WordGit
                 using (var dialog = new HistoryDialog(filename, status.Commits, review == null, activeTip, branch,
                     status.View == null ? null : status.View.BranchFilter, name => client.History(activePath, name), command))
                 {
-                    if (dialog.ShowDialog(Word.Owner) != DialogResult.OK) return false;
+                    if (dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner)) != DialogResult.OK) return false;
                     action = dialog.Action;
                     basis = dialog.Basis;
                     other = dialog.Other;
@@ -137,7 +138,7 @@ namespace WordGit
                     if (merges.ImportReturnedDraft(document, activePath, branch, activeTip, branches)) ManageHistory(HistoryAction.Merge);
                     break;
                 case HistoryAction.CreateBranch:
-                    CreateBranch(activePath, basis.Id);
+                    if (CreateBranch(activePath, basis.Id)) context.RefreshPane(activePath);
                     return true;
                 case HistoryAction.SwitchBranch:
                     SwitchBranch(document, activePath, selectedBranch);
@@ -146,7 +147,8 @@ namespace WordGit
                     merges.MergeBranch(document, activePath, historyPath, selectedBranch);
                     break;
                 case HistoryAction.DeleteBranch:
-                    DeleteBranch(client, activePath, deletable.First(item => item.Name == selectedBranch));
+                    if (DeleteBranch(client, activePath, deletable.First(item => item.Name == selectedBranch)))
+                        context.RefreshPane(activePath);
                     break;
                 case HistoryAction.Preview:
                     using (AddInContext.Busy()) PreviewVersion(activePath, basis.Id);
@@ -178,38 +180,85 @@ namespace WordGit
             else Word.Open(file, true);
         }
 
-        internal void ShowDiffSummary(string path, string revision)
+        internal void ShowDiffSummary(string path, string revision, object document = null)
         {
+            var snapshot = String.IsNullOrEmpty(revision) ? AddInContext.TryCaptureUnsavedSnapshot(document) : null;
             DiffSummary summary;
-            using (AddInContext.Busy()) summary = Kernel.DiffSummary(path, revision);
-            using (var dialog = new DiffSummaryDialog(summary))
-                dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
-        }
-
-        // Word compares the chosen version with the current draft (other == null) or with a second version.
-        internal void CompareVersions(object document, string path, string basis, string other)
-        {
-            var plan = Kernel.ComparePlan(path, basis, other, context.Author);
-            context.EnsureIdle(path);
-            var resultPath = Path.Combine(AppPaths.NewSession(), Path.GetFileNameWithoutExtension(path) + UiText.VersionCompareFileSuffix + ".docx");
-            var current = other == null ? WordDocuments.CaptureComparisonSource(document, AppPaths.NewSession()) : null;
             try
             {
-                context.RunInBackground(path, UiText.ActionCompare, async token =>
-                {
-                    try
-                    {
-                        await merges.OpenBackgroundReview(resultPath, worker => worker.BuildVersionReviewFile(
-                            plan.Original, plan.Revised, current, false, resultPath), null, null, false);
-                        return UiText.VersionCompareOpened;
-                    }
-                    finally { if (current != null) AddInContext.DiscardReviewOutput(current); }
-                }, false, initialStatus: UiText.VersionComparing);
+                using (AddInContext.Busy()) summary = Kernel.DiffSummary(path, revision, snapshot);
             }
-            catch
+            finally
             {
-                if (current != null) AddInContext.DiscardReviewOutput(current);
-                throw;
+                if (snapshot != null) AddInContext.DiscardReviewOutput(snapshot);
+            }
+            if (openSummaryDialog != null && !openSummaryDialog.IsDisposed)
+            {
+                try { openSummaryDialog.Close(); } catch { }
+                openSummaryDialog.Dispose();
+                openSummaryDialog = null;
+            }
+            var dialog = new DiffSummaryDialog(summary, String.IsNullOrEmpty(revision)
+                ? (Func<DiffBlock, int, DiffJumpResult>)((block, index) =>
+                    DiffNavigation.JumpToDiffBlock(Word, context.App, path, block, index))
+                : null);
+            openSummaryDialog = dialog;
+            dialog.FormClosed += (sender, args) =>
+            {
+                if (ReferenceEquals(openSummaryDialog, dialog)) openSummaryDialog = null;
+                dialog.Dispose();
+            };
+            // Modeless owned dialog stays above Word so users can jump across edits and keep editing.
+            DialogPlacement.Show(dialog, Word.Owner);
+        }
+
+        // Word compares the chosen version with the current draft (other == null) or with a second
+        // version directly inside the running Word instance, avoiding a cold QuietWord process spawn.
+        internal void CompareVersions(object document, string path, string basis, string other)
+        {
+            context.EnsureIdle(path);
+            var useMemorySnapshot = other == null && !(bool)((dynamic)document).Saved;
+            var plan = Kernel.ComparePlan(path, basis, other, context.Author, useMemorySnapshot);
+            var sessionFolder = !String.IsNullOrEmpty(plan.Session) ? plan.Session : AppPaths.NewSession();
+            var resultPath = Path.Combine(sessionFolder, Path.GetFileNameWithoutExtension(path) + UiText.VersionCompareFileSuffix + ".docx");
+            var savedResult = false;
+            try
+            {
+                using (AddInContext.Busy())
+                {
+                    if (useMemorySnapshot)
+                        WordDocuments.WriteOpenXmlStream((string)((dynamic)document).WordOpenXML, plan.Revised);
+                    var revisedAuthor = other != null ? UiText.CompareSelected : UiText.CompareCurrent;
+                    Func<object> produce = () =>
+                    {
+                        var compared = Word.CompareToSessionFile(plan.Original, plan.Revised, resultPath, revisedAuthor);
+                        savedResult = File.Exists(resultPath);
+                        return compared;
+                    };
+                    if (context.Workspace != null)
+                        context.Workspace.OpenProducedDocumentInHost(produce);
+                    else
+                    {
+                        var compared = produce();
+                        try { Word.EnsureVisibleAndActive(compared); }
+                        finally { WordDocuments.Release(compared); }
+                    }
+                }
+            }
+            finally
+            {
+                try { if (!String.IsNullOrEmpty(plan.Original) && File.Exists(plan.Original)) File.Delete(plan.Original); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                try { if (!String.IsNullOrEmpty(plan.Revised) && File.Exists(plan.Revised)) File.Delete(plan.Revised); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                if (!savedResult && !String.IsNullOrEmpty(plan.Session))
+                {
+                    try { Directory.Delete(plan.Session); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
             }
         }
 
@@ -227,10 +276,16 @@ namespace WordGit
             }
         }
 
+        private static string ShortId(string revision)
+        {
+            if (String.IsNullOrEmpty(revision)) return "";
+            return revision.Length <= 8 ? revision : revision.Substring(0, 8);
+        }
+
         // Returns false when the user cancelled the name prompt.
         internal bool CreateBranch(string path, string revision)
         {
-            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.BranchCreateFrom, revision.Substring(0, 8)), "", true);
+            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.BranchCreateFrom, ShortId(revision)), "", true);
             if (name == null) return false;
             using (AddInContext.Busy())
                 context.Notice(Kernel.CreateBranch(path, name, revision, context.Author));
@@ -239,7 +294,7 @@ namespace WordGit
 
         internal bool CreateTag(string path, string revision)
         {
-            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.TagCreatePrompt, revision.Substring(0, 8)), "", true,
+            var name = Dialogs.Ask(Word.Owner, UiText.Format(UiText.TagCreatePrompt, ShortId(revision)), "", true,
                 null, UiText.TagCreateAccept, UiText.TagNameLabel, UiText.TagCreateTip, "WordGit · " + UiText.TagNameLabel);
             if (name == null) return false;
             using (AddInContext.Busy())
@@ -258,23 +313,24 @@ namespace WordGit
         }
 
         // The confirmation, naming the branch's last commit, comes from branch/deletable.
-        private void DeleteBranch(ServiceClient client, string path, DeletableBranch target)
+        private bool DeleteBranch(ServiceClient client, string path, DeletableBranch target)
         {
             if (ThemedMessageBox.Show(Word.Owner, target.Confirm, UiText.BranchDeleteTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
             using (AddInContext.Busy())
                 context.Notice(client.DeleteBranch(path, target.Name, context.Author));
+            return true;
         }
 
         internal void RestoreVersion(object document, string path, string revision)
         {
+            WordDocuments.EnsureRestorable(document);
             if (ThemedMessageBox.Show(Word.Owner, UiText.VersionRestoreConfirm, "WordGit",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            WordDocuments.EnsureRestorable(document);
             WordDocuments.SaveDocument(document);
             var author = context.Author;
             var client = Kernel;
-            context.RunInBackground(path, UiText.Format(UiText.VersionRestoreTitle, revision.Substring(0, 8)), async token =>
+            context.RunInBackground(path, UiText.Format(UiText.VersionRestoreTitle, ShortId(revision)), async token =>
             {
                 var prepared = await Task.Run(() => client.RestoreVersion(path, revision, author));
                 if (prepared.Unchanged) return prepared.Message ?? UiText.VersionUnchanged;
@@ -290,6 +346,8 @@ namespace WordGit
             var status = Kernel.Status(path);
             if (!(bool)((dynamic)document).Saved || status.WorkingState == "changed")
             {
+                if ((bool)((dynamic)document).ReadOnly)
+                    throw new InvalidOperationException(UiText.DocumentReadOnlySave);
                 // The question and the commit dialog come from the kernel (status.view.switchDialog).
                 var dialog = status.View == null ? null : status.View.SwitchDialog;
                 if (dialog == null) throw new InvalidOperationException(NoCommitInfo);
@@ -337,12 +395,16 @@ namespace WordGit
         {
             if (lastAppliedLanguage < 0) lastAppliedLanguage = UiLanguage.Index;
             var settings = SharedSettings.Load();
+            Action<IWin32Window> deferred;
+            bool applied;
             using (var dialog = new SettingsDialog(settings, page, this))
             {
                 var result = dialog.ShowDialog(DialogPlacement.Prepare(dialog, Word.Owner));
-                if (result != DialogResult.OK && dialog.Saved == null) return;
+                deferred = dialog.DeferredAction;
+                applied = result == DialogResult.OK || dialog.Saved != null;
             }
-            ((ISettingsHost)this).OnSettingsApplied();
+            if (applied) ((ISettingsHost)this).OnSettingsApplied();
+            if (deferred != null) deferred(Word.Owner);
         }
 
         void ISettingsHost.OnSettingsApplied()
@@ -356,8 +418,16 @@ namespace WordGit
                 RecreatePanesForLanguageChange();
                 return;
             }
-            if (context.Panes != null) context.Panes.RefreshThemes();
-            if (context.Workspace != null) context.Workspace.RefreshTabsInPlace();
+            if (context.Panes != null)
+            {
+                context.Panes.ApplyLayoutSettings();
+                context.Panes.RefreshThemes();
+            }
+            if (context.Workspace != null)
+            {
+                context.Workspace.ApplyPaneSettings();
+                context.Workspace.RefreshTabsInPlace();
+            }
             // The reminder interval or theme may have changed: refresh the pane with them.
             context.RefreshPane(context.VisiblePanePath());
         }
@@ -367,7 +437,8 @@ namespace WordGit
             object activeWindow = null;
             int? historyWidth = null;
             var workspaceVisible = context.Workspace != null && context.Workspace.IsVisible;
-            var workspaceFolder = workspaceVisible ? context.Workspace.CurrentFolder : null;
+            var topTabsVisible = context.Workspace != null && context.Workspace.IsTopTabsVisible;
+            var workspaceFolder = (workspaceVisible || topTabsVisible) ? context.Workspace.CurrentFolder : null;
             try
             {
                 if (context.App != null && (int)context.App.Windows.Count > 0)
@@ -378,6 +449,7 @@ namespace WordGit
                 }
                 context.Panes.ResetAll();
                 if (workspaceVisible) context.Workspace.ReloadAfterLanguageChange(workspaceFolder);
+                else if (topTabsVisible || SharedSettings.ReadTabsPosition() == "top") context.Workspace.ShowTopTabsOnly();
                 if (activeWindow != null && historyWidth.HasValue) context.ShowPane(activeWindow, historyWidth);
             }
             catch (Exception error)
@@ -415,9 +487,34 @@ namespace WordGit
             }
         }
 
-        StorageStats ISettingsHost.StorageStats() { return Kernel.StorageStats(); }
+        string ISettingsHost.ActiveDocumentPath()
+        {
+            object document = null;
+            try
+            {
+                if (context.App == null || (int)context.App.Documents.Count == 0) return null;
+                document = (object)context.App.ActiveDocument;
+                if (document == null) return null;
+                return WordDocuments.LocalPath(document, false);
+            }
+            catch (Exception) { return null; }
+            finally { WordDocuments.Release(document); }
+        }
+
+        StorageStats ISettingsHost.StorageStats(string document) { return Kernel.StorageStats(document); }
 
         CacheCleanResult ISettingsHost.CleanCache() { return Kernel.CleanCache(); }
+
+        DeleteHistoryResult ISettingsHost.DeleteDocumentHistory(string document, string confirmName, bool acknowledged)
+        {
+            return Kernel.DeleteDocumentHistory(document, confirmName, acknowledged);
+        }
+
+        void ISettingsHost.OnDocumentHistoryDeleted()
+        {
+            if (context.Workspace != null) context.Workspace.RefreshTabsInPlace();
+            context.RefreshPane(context.VisiblePanePath());
+        }
 
         string ISettingsHost.EnvironmentSummary()
         {

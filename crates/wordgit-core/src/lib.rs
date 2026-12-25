@@ -19,6 +19,7 @@ pub mod fsutil;
 pub mod git;
 pub mod graph;
 pub mod history;
+pub mod identity;
 pub mod journal;
 pub mod maintenance;
 pub mod mingit;

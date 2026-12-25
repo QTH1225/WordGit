@@ -1,5 +1,8 @@
 ---
 layout: home
+title: 'WordGit — Word 与 WPS 本地 Git 版本管理、AI 提交摘要与导师返稿合并插件'
+titleTemplate: false
+description: 'WordGit 为 Microsoft Word 与 WPS 文字提供免命令行的本地 Git 版本控制：在编辑器侧栏原生完成版本提交、分支对比、AI 自动摘要、导师审阅返稿修订合并、OfficeTab 式文档标签与 GitHub / Gitee 多人协作。'
 
 hero:
   name: WordGit

@@ -171,7 +171,10 @@ namespace WordGit
                 var file = await Task.Run(() => ServiceClient.Connect().ExportDiagnostics(report, null, null));
                 if (IsDisposed || Disposing) return;
                 updateStatus.Text = UiText.Format(UiText.DiagnosticsExported, file);
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = true }); }
+                try
+                {
+                    using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = true })) { }
+                }
                 catch (Exception error) { AppPaths.LogError("reveal diagnostics: " + error.Message); }
             }
             catch (Exception error)
@@ -222,7 +225,12 @@ namespace WordGit
             var dialog = Application.OpenForms.OfType<AboutDialog>().FirstOrDefault(form => !form.IsDisposed);
             if (dialog == null) { dialog = new AboutDialog(); DialogPlacement.Show(dialog, owner); }
             else { if (dialog.WindowState == FormWindowState.Minimized) dialog.WindowState = FormWindowState.Normal; DialogPlacement.Center(dialog, owner); dialog.Activate(); }
-            if (checkUpdates) dialog.BeginInvoke(new Action(async () => await dialog.CheckForUpdatesAsync()));
+            if (checkUpdates && !dialog.IsDisposed && dialog.IsHandleCreated)
+            {
+                try { dialog.BeginInvoke(new Action(async () => await dialog.CheckForUpdatesAsync())); }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+            }
         }
 
         protected override void Dispose(bool disposing)

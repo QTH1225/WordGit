@@ -66,12 +66,20 @@ namespace WordGit
         private static readonly object Gate = new object();
         private static readonly string DefaultRoot =
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WordGit");
-        private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        private static HttpClient CreateLoopbackClient(TimeSpan timeout)
+        {
+            var handler = new HttpClientHandler { UseProxy = false };
+            var client = new HttpClient(handler, false) { Timeout = timeout };
+            client.DefaultRequestHeaders.ExpectContinue = false;
+            return client;
+        }
+
+        private static readonly HttpClient Http = CreateLoopbackClient(TimeSpan.FromMinutes(10));
         // Long cancellable/network operations (MinGit download, remote sync with 15-minute login wait,
         // slow initial clone, data-directory migration) are bounded by kernel idle timeouts and explicit cancel.
-        private static readonly HttpClient LongRunning = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        private static readonly HttpClient Quick = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
-        private static readonly HttpClient Hinting = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        private static readonly HttpClient LongRunning = CreateLoopbackClient(Timeout.InfiniteTimeSpan);
+        private static readonly HttpClient Quick = CreateLoopbackClient(TimeSpan.FromSeconds(4));
+        private static readonly HttpClient Hinting = CreateLoopbackClient(TimeSpan.FromSeconds(2));
         private static ServiceClient current;
 
         private readonly int port;
@@ -179,14 +187,27 @@ namespace WordGit
             return GitInfo.From(Call("git/status", Args()));
         }
 
-        internal StorageStats StorageStats()
+        internal StorageStats StorageStats(string document = null)
         {
-            return WordGit.StorageStats.From(Call("storage/stats", Args()));
+            var body = String.IsNullOrEmpty(document) ? Args() : Args("document", document);
+            return WordGit.StorageStats.From(Call("storage/stats", body));
         }
 
         internal CacheCleanResult CleanCache()
         {
             return WordGit.CacheCleanResult.From(Call("storage/clean-cache", Args()));
+        }
+
+        internal Dictionary<string, object> Bindings(string action, string document, string key = "", string token = "", string target = "")
+        {
+            return CallLong("storage/bindings", Args("action", action, "document", document ?? "",
+                "key", key, "token", token, "target", target));
+        }
+
+        internal DeleteHistoryResult DeleteDocumentHistory(string document, string confirmName, bool acknowledged)
+        {
+            return WordGit.DeleteHistoryResult.From(Call("storage/delete-document-history",
+                Args("document", document ?? "", "confirmName", confirmName ?? "", "acknowledged", acknowledged)));
         }
 
         // Downloads the pinned MinGit (archive == null) or installs it from a local ZIP.
@@ -289,10 +310,10 @@ namespace WordGit
             return ExportResult.From(Call("version/export", Args("document", document, "revision", revision, "author", author)));
         }
 
-        internal ComparePlan ComparePlan(string document, string basis, string other, string author)
+        internal ComparePlan ComparePlan(string document, string basis, string other, string author, bool currentInMemory = true)
         {
             var body = other == null
-                ? Args("document", document, "revision", basis, "currentInMemory", true, "author", author)
+                ? Args("document", document, "revision", basis, "currentInMemory", currentInMemory, "author", author)
                 : Args("document", document, "revision", basis, "other", other, "author", author);
             return WordGit.ComparePlan.From(Call("version/compare", body));
         }
@@ -414,6 +435,36 @@ namespace WordGit
         internal WorkspaceListing WorkspaceList(string folder)
         {
             return WorkspaceListing.From(Call("workspace/list", Args("folder", folder)));
+        }
+
+        internal string WorkspaceCreateDoc(string folder, string name)
+        {
+            return Json.String(Call("workspace/create-doc", Args("folder", folder, "name", name)), "path");
+        }
+
+        internal string WorkspaceCreateFolder(string folder, string name)
+        {
+            return Json.String(Call("workspace/create-folder", Args("folder", folder, "name", name)), "path");
+        }
+
+        internal string WorkspaceDuplicate(string path)
+        {
+            return Json.String(Call("workspace/duplicate", Args("path", path)), "path");
+        }
+
+        internal string WorkspaceRename(string path, string newName)
+        {
+            return Json.String(Call("workspace/rename", Args("path", path, "newName", newName)), "path");
+        }
+
+        internal void WorkspaceMigrateHistory(string from, string to)
+        {
+            Call("workspace/migrate-history", Args("from", from, "to", to));
+        }
+
+        internal void WorkspaceTrash(string path)
+        {
+            Call("workspace/trash", Args("path", path));
         }
 
         // Pairs the tracked changes of both sides of a collaboration pull and finds the conflicts.

@@ -11,9 +11,413 @@ window.onerror = function (message, source, line) {
     var allHistory = [], allGraph = [], graphEmptyFallback = "";
     var documentViews = new Map();
     var loading = false, reloadQueued = false, graphGeneration = 0, graphLoading = false;
-    var resolving = false, reviewReady = false, remaining = 0, reviewSignature = "", reviewTicks = 0;
-    var reviewUserExpanded = null, reviewExpanded = false;
-    var observedSave = null, lastChange = "", graphError = "";
+    var resolving = false, reviewReady = false, reviewDeferred = false, totalComments = 0, remaining = 0, reviewSignature = "", reviewTicks = 0;
+    var reviewFailures = 0, pollingWasPaused = false;
+    var AUTO_EXPAND_REVISION_LIMIT = 30, FAST_RESOLVE_THRESHOLD = 20;
+    var LIVE_DIFF_DEBOUNCE_MS = 2500, CHANGES_HEIGHT_KEY = "wordgit.changesHeight";
+    var MIN_CHANGES_HEIGHT = 112, DEFAULT_CHANGES_HEIGHT = 210, MAX_CHANGES_HEIGHT = 420;
+    var reviewUserExpanded = null, reviewExpanded = false, reviewExpansionInitialized = false, lastPendingMerge = false;
+    var historyOrder = "commits-first", historySplit = 42, suppressReviewToggle = false;
+    var observedSave = null, lastChange = "", graphError = "", graphErrorCode = "";
+    var changesSummary = null, changesViewer = null, changesExpanded = false, changesUserExpanded = null, changesExpansionInitialized = false;
+    var changesHeight = readStoredChangesHeight(), changesHeavy = false, changesManualOnly = false, changesSnapshotFailed = false, diffError = "";
+    var diffLoading = false, diffManualLoading = false, diffGeneration = 0;
+    var loadedDiffSignature = "", pendingDiffSignature = "", pendingDiffTimer = null;
+    var cachedSessionsDir = "";
+
+    function readStoredChangesHeight() {
+        try {
+            var raw = app.PluginStorage.getItem(CHANGES_HEIGHT_KEY);
+            var n = parseInt(raw, 10);
+            if (isFinite(n)) return Math.max(MIN_CHANGES_HEIGHT, Math.min(MAX_CHANGES_HEIGHT, n));
+        } catch (e) { /* ignore */ }
+        return DEFAULT_CHANGES_HEIGHT;
+    }
+
+    function maxChangesHeight() {
+        var topEl = document.querySelector(".pane-top");
+        var topH = topEl ? topEl.offsetHeight : 180;
+        var winH = window.innerHeight || 640;
+        return Math.max(MIN_CHANGES_HEIGHT, Math.min(MAX_CHANGES_HEIGHT, winH - topH - 180));
+    }
+
+    function applyChangesHeight(height, persist) {
+        var maxH = maxChangesHeight();
+        changesHeight = Math.max(MIN_CHANGES_HEIGHT, Math.min(maxH, Math.round(height || DEFAULT_CHANGES_HEIGHT)));
+        $("changesSection").style.setProperty("--changes-height", changesHeight + "px");
+        $("changesSplitter").setAttribute("aria-valuemax", String(maxH));
+        $("changesSplitter").setAttribute("aria-valuenow", String(changesHeight));
+        if (persist) {
+            try { app.PluginStorage.setItem(CHANGES_HEIGHT_KEY, String(changesHeight)); } catch (e) { /* ignore */ }
+        }
+    }
+
+    function clearPendingDiffTimer() {
+        if (pendingDiffTimer) {
+            clearTimeout(pendingDiffTimer);
+            pendingDiffTimer = null;
+        }
+        pendingDiffSignature = "";
+    }
+
+    function isChangesEligible(view) {
+        return !!(view && view.doc && view.path && !view.error && status && !status.session && !pendingMerge());
+    }
+
+    function setChangesStatus(text, isWarning) {
+        var el = $("changesStatus");
+        el.textContent = text || "";
+        el.title = text || "";
+        el.classList.toggle("error", !!isWarning);
+        el.hidden = !text;
+    }
+
+    function renderChangesHeader() {
+        var titleEl = $("changesTitle"), bar = $("changesToggleBar"), hint = $("changesExpandHint");
+        var hintEl = $("changesHeavyHint"), section = $("changesSection");
+        var clean = !!(changesSummary && changesSummary.hasHead && changesSummary.unchanged);
+        var emphasize = false;
+        var text = WG.T("pane.changesTitle");
+        var tip = WG.T("pane.changesToggleTip");
+        if (diffLoading && !changesSummary) {
+            text = WG.T("pane.changesLoading");
+        } else if (changesSummary) {
+            var v = changesSummary.view || {};
+            if (!changesSummary.hasHead) {
+                var firstDetail = v.glance || v.subtitle || changesSummary.suggestedSubject || "";
+                text = firstDetail ? WG.T("pane.changesTitleDetail", firstDetail) : WG.T("pane.changesTitle");
+                tip = firstDetail ? (firstDetail + "\n" + WG.T("pane.changesToggleTip")) : WG.T("pane.changesToggleTip");
+                emphasize = true;
+            } else if (clean) {
+                text = WG.T("pane.changesTitleDetail", WG.T("pane.changesClean"));
+                tip = WG.T("pane.changesClean");
+            } else {
+                var modDetail = v.glance || v.subtitle || "";
+                text = modDetail ? WG.T("pane.changesTitleDetail", modDetail) : WG.T("pane.changesTitle");
+                tip = modDetail ? (modDetail + "\n" + WG.T("pane.changesToggleTip")) : WG.T("pane.changesToggleTip");
+                emphasize = true;
+            }
+        }
+        var manualOnly = changesManualOnly || changesSnapshotFailed;
+        var hintText = changesHeavy ? WG.T("pane.changesHeavyHint") : (manualOnly ? WG.T("pane.changesManualHint") : "");
+        if (diffError && !changesSummary) tip = diffError + "\n" + tip;
+        if (hintText) tip += "\n" + hintText;
+        else if (!changesExpanded) tip += "\n" + WG.T("pane.changesManualHint");
+        titleEl.textContent = text;
+        bar.title = tip;
+        bar.classList.toggle("emphasized", emphasize || changesExpanded);
+        hint.hidden = changesExpanded || clean;
+        hintEl.textContent = hintText;
+        hintEl.hidden = !hintText || section.hidden;
+        section.classList.toggle("has-hint", !!hintText && !section.hidden);
+    }
+
+    function setChangesExpanded(expanded) {
+        changesExpanded = !!expanded;
+        var section = $("changesSection");
+        var visible = !section.hidden;
+        var showBody = visible && changesExpanded;
+        section.classList.toggle("expanded", showBody);
+        $("changesBody").hidden = !showBody;
+        $("changesSplitter").hidden = !showBody;
+        $("changesToggleBar").setAttribute("aria-expanded", String(showBody));
+        $("changesChevron").textContent = showBody ? "▾" : "▸";
+        if (showBody) applyChangesHeight(changesHeight, false);
+        else clearPendingDiffTimer();
+        renderChangesHeader();
+    }
+
+    function updateChangesExpansion() {
+        var autoExpand = !!(changesSummary && changesSummary.hasHead && !changesSummary.unchanged);
+        var shouldExpand;
+        if (changesUserExpanded !== null) {
+            shouldExpand = changesUserExpanded;
+        } else if (!changesExpansionInitialized) {
+            changesExpansionInitialized = true;
+            shouldExpand = autoExpand;
+        } else {
+            shouldExpand = changesExpanded;
+        }
+        setChangesExpanded(shouldExpand);
+    }
+
+    function updateChangesVisibility(view) {
+        var show = isChangesEligible(view);
+        $("changesSection").hidden = !show;
+        $("changesRefresh").disabled = !show;
+        if (!show) {
+            clearPendingDiffTimer();
+            changesHeavy = false;
+            changesManualOnly = false;
+            $("changesHeavyHint").hidden = true;
+            $("changesSection").classList.remove("has-hint");
+            // Keep logical `changesExpanded` intact so a transient load failure on the same doc restores it.
+            setChangesExpanded(changesExpanded);
+            return false;
+        }
+        setChangesExpanded(changesExpanded);
+        return true;
+    }
+
+    function mountOrUpdateChangesViewer(summary, docKey, docPath) {
+        var host = $("changesViewerHost");
+        if (!summary) {
+            host.hidden = true;
+            return;
+        }
+        host.hidden = false;
+        var v = summary.view || {};
+        var fallbackText = summary.unchanged
+            ? WG.T("pane.changesClean")
+            : String(v.text || summary.diffText || v.glance || v.subtitle || "");
+        var options = {
+            compact: true,
+            heading: String(v.heading || ""),
+            text: fallbackText,
+            blocks: Array.isArray(summary.blocks) ? summary.blocks : [],
+            omittedBlocks: summary.omittedBlocks || 0,
+            onJump: !summary.unchanged ? function (block, index) {
+                var active = currentDocument();
+                if (!active.doc || active.key !== docKey || !active.path) return null;
+                return WG.jumpToDiffBlock(docPath, block, index);
+            } : null,
+            onStatus: function (statusText, filtered, isWarning) {
+                setChangesStatus(statusText, isWarning);
+            }
+        };
+        if (changesViewer && host.querySelector(".diff-blocks-scroll")) {
+            changesViewer.update(options, true);
+        } else {
+            changesViewer = WG.mountDiffViewer(host, options);
+        }
+    }
+
+    async function captureLiveDiffSnapshot(doc) {
+        if (!doc || doc.Saved) {
+            changesSnapshotFailed = false;
+            return null;
+        }
+        try {
+            if (!cachedSessionsDir) {
+                var info = await WG.call("info", {});
+                if (info && info.sessions) cachedSessionsDir = String(info.sessions).replace(/[\\/]+$/, "");
+            }
+            if (!cachedSessionsDir) {
+                changesSnapshotFailed = true;
+                return null;
+            }
+            var candidate = cachedSessionsDir + "/diff-" + WG.newOperationId() + ".xml";
+            WG.writeComparisonSnapshot(doc, candidate);
+            changesSnapshotFailed = false;
+            return candidate;
+        } catch (e) {
+            cachedSessionsDir = "";
+            changesSnapshotFailed = true;
+            return null;
+        }
+    }
+
+    async function refreshLiveDiff(opts) {
+        opts = opts || {};
+        var view = currentDocument();
+        if (!updateChangesVisibility(view)) return;
+        var manual = !!(opts.force && opts.allowHeavy);
+        if (manual) setChangesStatus("", false);
+        var head = status && status.head || "";
+        var probe = WG.probeLiveDiff ? WG.probeLiveDiff(view.doc, head, view.path) : { available: false, saved: view.saved, heavyForAutoXml: false, signature: "" };
+        changesHeavy = !!(probe && probe.available && probe.heavyForAutoXml);
+        changesManualOnly = !probe || !probe.available;
+        if (view.saved) changesSnapshotFailed = false;
+        if (changesHeavy && !probe.saved && !opts.allowHeavy) {
+            clearPendingDiffTimer();
+            renderChangesHeader();
+            return;
+        }
+        if (!opts.force && probe.available && probe.signature === loadedDiffSignature && changesSummary) {
+            renderChangesHeader();
+            return;
+        }
+
+        clearPendingDiffTimer();
+        var gen = ++diffGeneration;
+        var docKey = view.key;
+        var docPath = view.path;
+        diffLoading = true;
+        diffManualLoading = manual;
+        diffError = "";
+        $("changesRefresh").disabled = false;
+        if (!changesSummary) setChangesStatus("", false);
+        renderChangesHeader();
+
+        var snapshot = null;
+        try {
+            if (!view.saved) {
+                snapshot = await captureLiveDiffSnapshot(view.doc);
+                if (gen !== diffGeneration || currentDocument().key !== docKey || currentKey !== docKey) return;
+            }
+            var data = await WG.call("version/diff-summary", {
+                document: docPath,
+                currentSnapshot: snapshot
+            });
+            var activeDoc = currentDocument();
+            if (gen !== diffGeneration || activeDoc.key !== docKey || currentKey !== docKey) return;
+            if (WG.enrichDiffBlockPages && activeDoc.doc && Array.isArray(data.blocks)) {
+                WG.enrichDiffBlockPages(activeDoc.doc, data.blocks);
+            }
+            changesSummary = data;
+            loadedDiffSignature = probe.available ? probe.signature : "";
+            diffError = "";
+            mountOrUpdateChangesViewer(data, docKey, docPath);
+            updateChangesExpansion();
+        } catch (error) {
+            if (gen !== diffGeneration || currentDocument().key !== docKey || currentKey !== docKey) return;
+            diffError = WG.errorText(error);
+            setChangesStatus(diffError, true);
+            renderChangesHeader();
+        } finally {
+            if (snapshot) WG.removeComparisonSnapshot(snapshot);
+            if (gen === diffGeneration) {
+                diffLoading = false;
+                diffManualLoading = false;
+                $("changesRefresh").disabled = !isChangesEligible(currentDocument());
+                renderChangesHeader();
+            }
+        }
+    }
+
+    function scheduleDebouncedLiveDiff(view) {
+        if (document.hidden || WG.pollingPaused("wordgit.pane") || loading || resolving || !isChangesEligible(view)) {
+            clearPendingDiffTimer();
+            return;
+        }
+        var head = status && status.head || "";
+        var probe = WG.probeLiveDiff ? WG.probeLiveDiff(view.doc, head, view.path) : { available: false };
+        var nextHeavy = !!(probe && probe.available && probe.heavyForAutoXml);
+        var nextManualOnly = !probe || !probe.available;
+        if (probe && probe.available && probe.saved) changesSnapshotFailed = false;
+        if (nextHeavy !== changesHeavy || nextManualOnly !== changesManualOnly) {
+            changesHeavy = nextHeavy;
+            changesManualOnly = nextManualOnly;
+            renderChangesHeader();
+        }
+        if (!changesExpanded || nextHeavy || nextManualOnly) {
+            clearPendingDiffTimer();
+            return;
+        }
+        if (probe.signature === loadedDiffSignature) {
+            clearPendingDiffTimer();
+            return;
+        }
+        if (probe.signature === pendingDiffSignature && pendingDiffTimer) return;
+        clearPendingDiffTimer();
+        pendingDiffSignature = probe.signature;
+        var docKey = view.key;
+        pendingDiffTimer = setTimeout(function () {
+            pendingDiffTimer = null;
+            pendingDiffSignature = "";
+            if (document.hidden || WG.pollingPaused("wordgit.pane") || loading || resolving || !changesExpanded) return;
+            var active = currentDocument();
+            if (active.key !== docKey || !isChangesEligible(active)) return;
+            var nowProbe = WG.probeLiveDiff ? WG.probeLiveDiff(active.doc, status && status.head || "", active.path) : { available: false };
+            var nowHeavy = !!(nowProbe && nowProbe.available && nowProbe.heavyForAutoXml);
+            var nowManualOnly = !nowProbe || !nowProbe.available;
+            if (nowHeavy !== changesHeavy || nowManualOnly !== changesManualOnly) {
+                changesHeavy = nowHeavy;
+                changesManualOnly = nowManualOnly;
+                renderChangesHeader();
+            }
+            if (nowHeavy || nowManualOnly) return;
+            if (nowProbe.signature === loadedDiffSignature) return;
+            refreshLiveDiff({ force: false, allowHeavy: false });
+        }, LIVE_DIFF_DEBOUNCE_MS);
+    }
+
+    function toggleChangesExpanded() {
+        var view = currentDocument();
+        if (!isChangesEligible(view)) return;
+        changesExpansionInitialized = true;
+        changesUserExpanded = !changesExpanded;
+        setChangesExpanded(changesUserExpanded);
+        if (changesExpanded && !diffLoading) {
+            var probe = WG.probeLiveDiff ? WG.probeLiveDiff(view.doc, status && status.head || "", view.path) : { available: false };
+            changesHeavy = !!(probe && probe.available && probe.heavyForAutoXml);
+            changesManualOnly = !probe || !probe.available;
+            if (changesHeavy && !probe.saved) {
+                renderChangesHeader();
+                if (!changesSummary) $("changesViewerHost").hidden = true;
+            } else if (!changesSummary || (probe.available && probe.signature !== loadedDiffSignature)) {
+                refreshLiveDiff({ force: true, allowHeavy: false });
+            } else {
+                renderChangesHeader();
+            }
+        }
+    }
+
+    function isEventOnControl(event, id) {
+        if (!event) return false;
+        if (event.target && event.target.closest && event.target.closest("#" + id)) return true;
+        var el = $(id);
+        if (!el || el.hidden || typeof el.getBoundingClientRect !== "function") return false;
+        if (typeof event.clientX === "number" && typeof event.clientY === "number" &&
+            (event.detail > 0 || event.clientX !== 0 || event.clientY !== 0)) {
+            var rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0 &&
+                event.clientX >= rect.left - 3 && event.clientX <= rect.right + 3 &&
+                event.clientY >= rect.top - 4 && event.clientY <= rect.bottom + 4) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    $("changesToggleBar").onclick = function (event) {
+        if (isEventOnControl(event, "changesRefresh")) return;
+        toggleChangesExpanded();
+    };
+    $("changesToggleBar").onkeydown = function (event) {
+        if (isEventOnControl(event, "changesRefresh")) return;
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            toggleChangesExpanded();
+        }
+    };
+    $("changesRefresh").onclick = function (event) {
+        event.stopPropagation();
+        if (diffLoading && diffManualLoading) return;
+        refreshLiveDiff({ force: true, allowHeavy: true });
+    };
+    $("changesRefresh").ondblclick = function (event) {
+        event.stopPropagation();
+    };
+
+    var changesSplitter = $("changesSplitter"), changesSplitterDragging = false;
+    var changesDragStartY = 0, changesDragStartHeight = DEFAULT_CHANGES_HEIGHT;
+    changesSplitter.onpointerdown = function (event) {
+        if (event.button !== 0 || !changesExpanded) return;
+        changesSplitterDragging = true;
+        changesDragStartY = event.clientY;
+        changesDragStartHeight = $("changesSection").offsetHeight || changesHeight;
+        try { changesSplitter.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+    };
+    changesSplitter.onpointermove = function (event) {
+        if (!changesSplitterDragging) return;
+        applyChangesHeight(changesDragStartHeight + (event.clientY - changesDragStartY), false);
+    };
+    function finishChangesSplitterDrag() {
+        if (!changesSplitterDragging) return;
+        changesSplitterDragging = false;
+        applyChangesHeight(changesHeight, true);
+    }
+    changesSplitter.onpointerup = finishChangesSplitterDrag;
+    changesSplitter.onpointercancel = finishChangesSplitterDrag;
+    changesSplitter.onkeydown = function (event) {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        event.preventDefault();
+        applyChangesHeight(changesHeight + (event.key === "ArrowDown" ? 12 : -12), true);
+    };
+    window.addEventListener("resize", function () {
+        if (changesExpanded) applyChangesHeight(changesHeight, false);
+    });
 
     function currentDocument() {
         try {
@@ -79,28 +483,48 @@ window.onerror = function (message, source, line) {
         $("reviewChevron").textContent = reviewExpanded ? "▾" : "▸";
         $("reviewExpandHint").hidden = reviewExpanded;
         $("filter").hidden = !reviewExpanded;
-        var emphasize = reviewExpanded || items.length > 0 || remaining > 0 || pendingMerge();
+        var emphasize = reviewExpanded || items.length > 0 || totalComments > 0 || remaining > 0 || pendingMerge();
         $("reviewToggleBar").classList.toggle("emphasized", emphasize);
     }
 
     function updateReviewExpansion() {
-        var hasItems = items.length > 0 || remaining > 0;
+        var merging = pendingMerge();
+        var hasItems = items.length > 0 || totalComments > 0 || remaining > 0;
         var hasFeedback = !!$("reviewStatus").textContent;
-        var shouldExpand = reviewUserExpanded !== null ? reviewUserExpanded : (pendingMerge() || hasItems || hasFeedback);
+        var autoExpand = merging || hasFeedback || (hasItems && (totalComments + remaining) <= AUTO_EXPAND_REVISION_LIMIT);
+        var enteringMerge = merging && !lastPendingMerge;
+        lastPendingMerge = merging;
+        var shouldExpand;
+        if (reviewUserExpanded !== null) {
+            shouldExpand = reviewUserExpanded;
+        } else if (!reviewExpansionInitialized || enteringMerge) {
+            reviewExpansionInitialized = true;
+            shouldExpand = autoExpand;
+        } else {
+            shouldExpand = reviewExpanded;
+        }
         setReviewExpanded(shouldExpand);
     }
 
     function toggleReviewExpanded() {
+        reviewExpansionInitialized = true;
         reviewUserExpanded = !reviewExpanded;
         setReviewExpanded(reviewUserExpanded);
+        if (reviewExpanded && reviewDeferred) {
+            loadItems(currentDocument());
+        }
     }
 
     $("reviewToggleBar").onclick = function (event) {
-        if (event.target.closest("#filter")) return;
+        if (isEventOnControl(event, "filter")) return;
+        if (suppressReviewToggle) {
+            suppressReviewToggle = false;
+            return;
+        }
         toggleReviewExpanded();
     };
     $("reviewToggleBar").onkeydown = function (event) {
-        if (event.target.closest("#filter")) return;
+        if (isEventOnControl(event, "filter")) return;
         if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             toggleReviewExpanded();
@@ -134,6 +558,7 @@ window.onerror = function (message, source, line) {
         $("preview").disabled = !ready || graphLoading || ids.length !== 1;
         $("compare").disabled = !ready || graphLoading || !ids.length;
         $("compare").textContent = WG.T(ids.length === 2 ? "pane.compareSelected" : "pane.compareCurrent");
+        $("compare").title = WG.T("pane.compareTip").replace(/\bCtrl\b/, WG.modKey || "Ctrl");
         var hint = $("historyStatus");
         var hintText = graphError || (loading || graphLoading ? WG.T("pane.loadingCommits") :
             isCommitFiltered() ? WG.T("pane.filteredCount", visibleHistory.length, allHistory.length) :
@@ -158,9 +583,23 @@ window.onerror = function (message, source, line) {
         var list = $("items"), shown = visibleItems();
         var position = list.scrollTop;
         var revisions = items.filter(function (entry) { return !entry.comment; }).length;
-        var comments = items.length - revisions;
+        var listedComments = items.length - revisions;
+        var comments = Math.max(listedComments, totalComments);
         $("reviewTitle").textContent = !reviewReady && view.doc ? WG.T("pane.reviewRetry") :
-            pendingMerge() ? WG.T("pane.reviewMerging", remaining, comments) : WG.T("pane.reviewCounts", comments, revisions);
+            pendingMerge() ? WG.T("pane.reviewMerging", remaining, comments) : WG.T("pane.reviewCounts", comments, remaining);
+        if (!reviewDeferred) {
+            var revTrunc = remaining > revisions && revisions > 0;
+            var comTrunc = comments > listedComments && listedComments > 0;
+            if ((revTrunc || comTrunc) && (!$("reviewStatus").textContent || $("reviewStatus").dataset.truncated === "1")) {
+                $("reviewStatus").textContent = revTrunc
+                    ? WG.T("pane.reviewTruncated", revisions)
+                    : WG.T("pane.reviewCommentsTruncated", listedComments);
+                $("reviewStatus").dataset.truncated = "1";
+            } else if (!revTrunc && !comTrunc && $("reviewStatus").dataset.truncated === "1") {
+                $("reviewStatus").textContent = "";
+                delete $("reviewStatus").dataset.truncated;
+            }
+        }
         list.setAttribute("aria-busy", view.doc && !reviewReady ? "true" : "false");
         if (!shown.length) {
             var none = { all: "pane.noItems", comment: "pane.noComments", revision: "pane.noRevisions" }[$("filter").value] || "pane.noItems";
@@ -184,14 +623,50 @@ window.onerror = function (message, source, line) {
 
     function loadItems(view) {
         try {
+            if (!view.doc) {
+                items = [];
+                selectedItem = null;
+                totalComments = 0;
+                remaining = 0;
+                reviewDeferred = false;
+                reviewSignature = "";
+                reviewReady = false;
+                renderItems(view);
+                return;
+            }
+            var merging = pendingMerge();
+            var fastComments = Number(view.doc.Comments.Count) || 0;
+            var fastRevisions = Number(view.doc.Revisions.Count) || 0;
+            var defer = !merging &&
+                ((fastComments === 0 && fastRevisions === 0) ||
+                 reviewUserExpanded === false ||
+                 (reviewUserExpanded === null && !reviewExpansionInitialized && (fastComments + fastRevisions) > AUTO_EXPAND_REVISION_LIMIT && !$("reviewStatus").textContent) ||
+                 (reviewUserExpanded === null && reviewExpansionInitialized && !reviewExpanded));
+            if (defer) {
+                items = [];
+                selectedItem = null;
+                totalComments = fastComments;
+                remaining = fastRevisions;
+                reviewDeferred = fastComments > 0 || fastRevisions > 0;
+                reviewSignature = WG.reviewSignature(view.doc);
+                reviewReady = true;
+                renderItems(view);
+                return;
+            }
             var old = selectedItem ? itemKey(selectedItem) : null;
-            items = view.doc ? WG.reviewItems(view.doc, !pendingMerge()) : [];
+            items = WG.reviewItems(view.doc, !merging, WG.MAX_PANE_REVISIONS, WG.MAX_PANE_COMMENTS);
             selectedItem = old == null ? null : items.find(function (item) { return itemKey(item) === old; }) || null;
             var count = items.filter(function (item) { return !item.comment; }).length;
-            remaining = pendingMerge() ? Math.max(count, Number(view.doc.Revisions.Count)) : count;
-            reviewSignature = view.doc ? WG.reviewSignature(view.doc) : "";
-            reviewReady = !!view.doc;
-        } catch (error) { reviewReady = false; }
+            totalComments = Math.max(items.length - count, fastComments);
+            remaining = Math.max(count, fastRevisions);
+            reviewDeferred = false;
+            reviewSignature = WG.reviewSignature(view.doc);
+            reviewReady = true;
+            reviewFailures = 0;
+        } catch (error) {
+            reviewReady = false;
+            reviewFailures++;
+        }
         renderItems(view);
     }
 
@@ -212,16 +687,42 @@ window.onerror = function (message, source, line) {
         renderItems(currentDocument());
     };
 
+    function tryFastRemoveResolved(doc, current, accept, prevRemaining, listedCount) {
+        if (listedCount <= FAST_RESOLVE_THRESHOLD || current.type === 14 || current.type === 15) return false;
+        var afterTotal = Number(doc.Revisions.Count) || 0;
+        if (afterTotal !== prevRemaining - 1) return false;
+        if (listedCount <= 1 && afterTotal > 0) return false;
+        var idx = items.indexOf(current);
+        if (idx >= 0) items.splice(idx, 1);
+        var charDelta = ((accept && current.type === 2) || (!accept && current.type === 1))
+            ? Math.max(0, current.end - current.start)
+            : 0;
+        items.forEach(function (entry) {
+            if (entry.comment) return;
+            if (entry.index > current.index) entry.index--;
+            if (charDelta > 0 && entry.start >= current.end) {
+                entry.start = Math.max(0, entry.start - charDelta);
+                entry.end = Math.max(entry.start, entry.end - charDelta);
+            }
+        });
+        remaining = afterTotal;
+        try { reviewSignature = WG.reviewSignature(doc); } catch (e) { /* ignore */ }
+        return true;
+    }
+
     function resolve(accept) {
         var view = currentDocument(), current = selectedItem;
         if (!reviewReady || resolving || !current || current.comment || view.readOnly || view.key !== currentKey) return;
         var before = items.filter(function (item) { return !item.comment; });
         var ordinal = before.indexOf(current);
+        var prevRemaining = remaining;
         resolving = true;
         updateButtons(view);
         try {
             WG.resolveItem(view.doc, current, accept);
-            loadItems(view);
+            if (!tryFastRemoveResolved(view.doc, current, accept, prevRemaining, before.length)) {
+                loadItems(view);
+            }
             if (!reviewReady) {
                 $("reviewStatus").textContent = WG.T("pane.handled");
                 return;
@@ -247,6 +748,15 @@ window.onerror = function (message, source, line) {
 
     $("accept").onclick = function () { resolve(true); };
     $("reject").onclick = function () { resolve(false); };
+
+    function conflictCardHtml() {
+        if (graphErrorCode !== "binding_conflict") return "";
+        return '<div class="pane-empty-card">' +
+            '<div class="empty-title state-error">' + WG.escape(WG.T("pane.conflictTitle")) + "</div>" +
+            '<div class="empty-step">' + WG.escape(WG.T("pane.conflictHint")) + "</div>" +
+            '<button id="openHistoryManager" type="button" class="pane-primary">' + WG.escape(WG.T("pane.conflictAction")) + "</button>" +
+            "</div>";
+    }
 
     function emptyOnboardingHtml(view) {
         if (!status || status.session || pendingMerge() || graphLoading || graphError || view.readOnly) return "";
@@ -283,7 +793,8 @@ window.onerror = function (message, source, line) {
         visibleHistory = history;
         var scroll = keep.length ? $("graph").scrollTop : 0;
         var emptyText = filtered ? WG.T("pane.noMatches") : graphEmptyFallback;
-        var emptyHtml = !filtered && !graphEmptyFallback ? emptyOnboardingHtml(view) : "";
+        var conflictHtml = conflictCardHtml();
+        var emptyHtml = conflictHtml || (!filtered && !graphEmptyFallback ? emptyOnboardingHtml(view) : "");
         graphView = WG.renderGraph($("graph"), history, rows, status && status.head, {
             pane: true, multi: true, selection: keep, selectFirst: true, empty: emptyText, emptyHtml: emptyHtml,
             onSelect: function (ids) { updateButtons(currentDocument(), ids); },
@@ -293,6 +804,8 @@ window.onerror = function (message, source, line) {
         });
         var cta = $("emptyFirstCommit");
         if (cta) cta.onclick = function () { run(WG.commit, true); };
+        var manage = $("openHistoryManager");
+        if (manage) manage.onclick = function () { run(function () { return WG.settings("storage", { openBindings: true }); }, true); };
         $("graph").scrollTop = scroll;
         updateButtons(view);
     }
@@ -319,11 +832,15 @@ window.onerror = function (message, source, line) {
         else if (view.error) { text = view.error; tone = "error"; }
         else if (status && status.workingView && (status.session || !loading)) line = status.workingView[view.saved ? "saved" : "unsaved"];
         else if (loading) text = WG.T("pane.checking");
+        else if (graphErrorCode === "binding_conflict") { text = WG.T("pane.conflictTitle"); tone = "error"; }
         else { text = WG.T("pane.statusFailed"); tone = "error"; }
         if (line) tone = line.tone;
+        var inspectable = !!(view.doc && !view.error && status && !status.session && !pendingMerge() && tone === "dirty");
+        var baseTip = line ? line.tooltip : text;
         working.textContent = line ? line.label : text;
-        working.className = "pane-state pane-ellipsis" + (STATE_CLASSES[tone] ? " " + STATE_CLASSES[tone] : "");
-        working.title = line ? line.tooltip : text;
+        working.className = "pane-state pane-ellipsis" + (STATE_CLASSES[tone] ? " " + STATE_CLASSES[tone] : "") +
+            (inspectable ? " clickable" : "");
+        working.title = inspectable && baseTip ? WG.T("pane.workingSummaryTip", baseTip) : baseTip;
 
         // "N since last commit · consider committing" (`status.reminder`, null when not due).
         var reminder = view.doc && !view.error && status && !status.session && status.reminder || null;
@@ -354,6 +871,7 @@ window.onerror = function (message, source, line) {
     async function fetchGraph(view, keep) {
         var filter = $("branchFilter").value, generation = ++graphGeneration;
         graphError = "";
+        graphErrorCode = "";
         graphLoading = !!filter;
         updateButtons(view, keep);
         try {
@@ -363,6 +881,7 @@ window.onerror = function (message, source, line) {
         } catch (error) {
             if (generation === graphGeneration) {
                 graphError = WG.errorText(error);
+                graphErrorCode = (error && error.code) || "";
                 renderGraph([], [], [], WG.T("pane.loadFailed"));
             }
         } finally {
@@ -376,6 +895,22 @@ window.onerror = function (message, source, line) {
     function switchDocument(view) {
         if (currentKey === view.key) return;
         if (status && !status.session && graphView) {
+            // Evict snapshots of documents no longer open so the map does not grow unboundedly.
+            try {
+                var openDocs = app.Documents;
+                if (openDocs && typeof openDocs.Count === "number" && openDocs.Count > 0) {
+                    var openKeys = new Set();
+                    for (var oi = 1; oi <= openDocs.Count; oi++) {
+                        var od = openDocs.Item(oi);
+                        var op = "";
+                        try { op = WG.localPath(od, false); } catch (e0) { op = ""; }
+                        openKeys.add(op || String(od.Name));
+                    }
+                    documentViews.forEach(function (_, k) {
+                        if (k !== view.key && !openKeys.has(k)) documentViews.delete(k);
+                    });
+                }
+            } catch (e) { /* keep cached views */ }
             documentViews.set(currentKey, { branch: $("branchFilter").value, ids: graphView.selected(), scroll: $("graph").scrollTop });
         }
         currentKey = view.key;
@@ -384,10 +919,37 @@ window.onerror = function (message, source, line) {
         items = [];
         selectedItem = null;
         graphError = "";
+        graphErrorCode = "";
         graphLoading = false;
         reviewReady = false;
+        reviewDeferred = false;
+        totalComments = 0;
+        remaining = 0;
         reviewTicks = 0;
+        reviewFailures = 0;
         reviewUserExpanded = null;
+        reviewExpansionInitialized = false;
+        lastPendingMerge = false;
+        ++diffGeneration;
+        clearPendingDiffTimer();
+        diffLoading = false;
+        diffManualLoading = false;
+        changesSummary = null;
+        changesViewer = null;
+        changesUserExpanded = null;
+        changesExpansionInitialized = false;
+        loadedDiffSignature = "";
+        changesHeavy = false;
+        changesManualOnly = false;
+        changesSnapshotFailed = false;
+        diffError = "";
+        $("changesViewerHost").innerHTML = "";
+        $("changesViewerHost").hidden = true;
+        $("changesStatus").textContent = "";
+        $("changesStatus").hidden = true;
+        $("changesHeavyHint").hidden = true;
+        setChangesExpanded(false);
+        updateChangesVisibility(view);
         $("reviewStatus").textContent = "";
         $("commitSearch").value = "";
         $("clearCommitSearch").hidden = true;
@@ -404,6 +966,8 @@ window.onerror = function (message, source, line) {
         var remembered = view.key !== currentKey && documentViews.get(view.key);
         switchDocument(view);
         var keep = remembered ? remembered.ids : (graphView ? graphView.selected() : []);
+        graphError = "";
+        graphErrorCode = "";
         showStatus(view);
         updateButtons(view);
         try {
@@ -418,10 +982,13 @@ window.onerror = function (message, source, line) {
             if (view.key !== currentDocument().key) { reloadQueued = true; return; }
             if (remembered) $("graph").scrollTop = remembered.scroll;
             loadItems(view);
+            if (updateChangesVisibility(view)) refreshLiveDiff({ force: true, allowHeavy: false });
         } catch (error) {
+            if (view.key !== currentDocument().key) { reloadQueued = true; return; }
             status = null;
             showBranches();
             graphError = WG.errorText(error);
+            graphErrorCode = (error && error.code) || "";
             renderGraph([], [], [], WG.T("pane.loadFailed"));
             loadItems(view);
         } finally {
@@ -431,12 +998,17 @@ window.onerror = function (message, source, line) {
                 observedSave = active.saved;
                 showStatus(active);
                 updateButtons(active);
+                updateChangesVisibility(active);
                 // What the pane shows, for the end-to-end test (addins/wps/test/e2e.js).
-                if (status && !status.session) app.PluginStorage.setItem("wordgit.pane.rendered", JSON.stringify({
-                    commits: (status.history || []).length, branch: status.branch, at: Date.now(),
-                    branchLine: $("branch").textContent, state: $("state").textContent,
-                    remote: $("remoteCaption").textContent, commit: $("commit").textContent
-                }));
+                if (status && !status.session) {
+                    try {
+                        app.PluginStorage.setItem("wordgit.pane.rendered", JSON.stringify({
+                            commits: (status.history || []).length, branch: status.branch, at: Date.now(),
+                            branchLine: $("branch").textContent, state: $("state").textContent,
+                            remote: $("remoteCaption").textContent, commit: $("commit").textContent
+                        }));
+                    } catch (e) { /* storage unavailable */ }
+                }
             } else reloadQueued = true;
             if (reloadQueued) { reloadQueued = false; setTimeout(load, 0); }
         }
@@ -446,7 +1018,9 @@ window.onerror = function (message, source, line) {
         if (currentDocument().key !== currentKey) { load(); return; }
         var result = action();
         if (refresh) Promise.resolve(result).then(function () {
-            lastChange = app.PluginStorage.getItem("wordgit.changed") || "";
+            try { lastChange = app.PluginStorage.getItem("wordgit.changed") || ""; } catch (e) { /* ignore */ }
+            load();
+        }).catch(function () {
             load();
         });
     }
@@ -523,9 +1097,10 @@ window.onerror = function (message, source, line) {
 
     $("commitSearch").oninput = function () { applyCommitFilter(); };
     $("commitSearch").onkeydown = function (event) {
-        if (event.key === "Escape" && $("commitSearch").value) {
+        if (event.key === "Escape" && isCommitFiltered()) {
             event.preventDefault();
             $("commitSearch").value = "";
+            $("commitKindFilter").value = "all";
             applyCommitFilter();
         }
     };
@@ -541,6 +1116,9 @@ window.onerror = function (message, source, line) {
         if (status && !status.session && view.key === currentKey) fetchGraph(view, graphView ? graphView.selected() : []);
     };
     $("refresh").onclick = load;
+    $("state").onclick = function () {
+        if ($("state").classList.contains("clickable")) run(function () { return WG.diffSummary(null); });
+    };
     $("commit").onclick = function () { run(WG.commit, true); };
     $("compareLatest").onclick = function () { run(WG.compareLatest); };
     $("importReview").onclick = function () { run(WG.importReview, true); };
@@ -555,23 +1133,126 @@ window.onerror = function (message, source, line) {
     $("compare").onclick = compareSelected;
 
     var splitter = $("splitter"), split = $("paneContent");
-    function resizeReview(height) {
-        var total = split.clientHeight;
-        if (total <= 0) return;
-        var available = Math.max(78, total - 140);
-        var size = Math.min(available, Math.max(78, height));
-        split.style.setProperty("--review-height", size + "px");
-        splitter.setAttribute("aria-valuenow", String(Math.round(size / total * 100)));
+    var reviewSection = $("reviewSection"), versionsSection = $("versionsSection");
+
+    function applyHistoryLayout(cfg) {
+        var layout = typeof WG.normalizePaneLayout === "function" ? WG.normalizePaneLayout(cfg) : (cfg || {});
+        historyOrder = layout.historyOrder === "review-first" ? "review-first" : "commits-first";
+        historySplit = typeof layout.historySplit === "number" ? layout.historySplit : 42;
+        var commitsFirst = historyOrder === "commits-first";
+        split.classList.toggle("commits-first", commitsFirst);
+        split.style.setProperty("--review-height", historySplit + "%");
+        splitter.setAttribute("aria-valuenow", String(historySplit));
+        if (commitsFirst) {
+            split.appendChild(versionsSection);
+            split.appendChild(splitter);
+            split.appendChild(reviewSection);
+        } else {
+            split.appendChild(reviewSection);
+            split.appendChild(splitter);
+            split.appendChild(versionsSection);
+        }
     }
-    splitter.onpointerdown = function (event) { splitter.setPointerCapture(event.pointerId); };
-    splitter.onpointermove = function (event) {
-        if (splitter.hasPointerCapture(event.pointerId)) resizeReview(event.clientY - split.getBoundingClientRect().top);
+
+    function swapHistorySections() {
+        historyOrder = historyOrder === "commits-first" ? "review-first" : "commits-first";
+        applyHistoryLayout({ historyOrder: historyOrder, historySplit: historySplit });
+        if (typeof WG.savePaneLayout === "function") {
+            WG.savePaneLayout({ historyOrder: historyOrder });
+        }
+    }
+
+    function clearHistoryDropCue() {
+        splitter.classList.remove("drop-cue");
+        $("reviewToggleBar").classList.remove("dragging-header", "drop-cue-top", "drop-cue-bottom");
+        $("commitsHeader").classList.remove("dragging-header", "drop-cue-top", "drop-cue-bottom");
+    }
+
+    function bindHeaderDrag(headerEl, isReview) {
+        var dragStart = null;
+        headerEl.addEventListener("pointerdown", function (event) {
+            if (event.button !== 0) return;
+            if (event.target && event.target.closest && event.target.closest("select, button")) return;
+            dragStart = event.clientY;
+            if (isReview) suppressReviewToggle = false;
+            try { headerEl.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+        });
+        headerEl.addEventListener("pointermove", function (event) {
+            if (dragStart === null) return;
+            if ((event.buttons & 1) === 0) { dragStart = null; clearHistoryDropCue(); return; }
+            var deltaY = event.clientY - dragStart;
+            if (isReview && Math.abs(deltaY) >= 5) suppressReviewToggle = true;
+            var isTop = (isReview && historyOrder === "review-first") || (!isReview && historyOrder === "commits-first");
+            var towardTarget = (isTop && deltaY >= 4) || (!isTop && deltaY <= -4);
+            headerEl.classList.toggle("dragging-header", Math.abs(deltaY) >= 4);
+            splitter.classList.toggle("drop-cue", towardTarget);
+            var targetHeader = isReview ? $("commitsHeader") : $("reviewToggleBar");
+            targetHeader.classList.toggle("drop-cue-bottom", towardTarget && isTop);
+            targetHeader.classList.toggle("drop-cue-top", towardTarget && !isTop);
+            if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18)) {
+                if (isReview) suppressReviewToggle = true;
+                dragStart = event.clientY;
+                clearHistoryDropCue();
+                swapHistorySections();
+            }
+        });
+        headerEl.addEventListener("pointerup", function () { dragStart = null; clearHistoryDropCue(); });
+        headerEl.addEventListener("pointercancel", function () { dragStart = null; clearHistoryDropCue(); });
+    }
+    bindHeaderDrag($("reviewToggleBar"), true);
+    bindHeaderDrag($("commitsHeader"), false);
+
+    function resizeReviewFromPointer(clientY) {
+        var rect = split.getBoundingClientRect();
+        var total = rect.height - 5;
+        if (total <= 60) return;
+        var rel = Math.max(0, Math.min(total, clientY - rect.top));
+        var topPct = Math.round(rel * 100 / total);
+        var reviewPct = historyOrder === "commits-first" ? (100 - topPct) : topPct;
+        historySplit = Math.max(15, Math.min(85, reviewPct));
+        split.style.setProperty("--review-height", historySplit + "%");
+        splitter.setAttribute("aria-valuenow", String(historySplit));
+    }
+
+    var splitterDragging = false;
+    splitter.onpointerdown = function (event) {
+        if (event.button !== 0) return;
+        splitterDragging = true;
+        try { splitter.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
     };
+    splitter.onpointermove = function (event) {
+        if (splitterDragging) resizeReviewFromPointer(event.clientY);
+    };
+    function finishSplitterDrag() {
+        if (!splitterDragging) return;
+        splitterDragging = false;
+        if (typeof WG.savePaneLayout === "function") {
+            WG.savePaneLayout({ historySplit: historySplit });
+        }
+    }
+    splitter.onpointerup = finishSplitterDrag;
+    splitter.onpointercancel = finishSplitterDrag;
     splitter.onkeydown = function (event) {
         if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
         event.preventDefault();
-        resizeReview($("reviewBody").offsetHeight + (event.key === "ArrowDown" ? 16 : -16));
+        var delta = event.key === "ArrowDown" ? 4 : -4;
+        if (historyOrder === "commits-first") delta = -delta;
+        historySplit = Math.max(15, Math.min(85, historySplit + delta));
+        split.style.setProperty("--review-height", historySplit + "%");
+        splitter.setAttribute("aria-valuenow", String(historySplit));
+        if (typeof WG.savePaneLayout === "function") {
+            WG.savePaneLayout({ historySplit: historySplit });
+        }
     };
+
+    if (typeof WG.readStoredPaneLayout === "function") {
+        applyHistoryLayout(WG.readStoredPaneLayout());
+    }
+    if (typeof WG.loadSettings === "function") {
+        WG.loadSettings().then(function (s) {
+            if (s && s.panes) applyHistoryLayout(s.panes);
+        }).catch(function () { /* keep stored fallback */ });
+    }
 
     try {
         ["WindowActivate", "DocumentOpen", "DocumentAfterClose", "DocumentAfterSave"].forEach(function (name) {
@@ -580,15 +1261,29 @@ window.onerror = function (message, source, line) {
     } catch (error) { /* polling also detects document changes */ }
 
     function checkDocument() {
-        if (document.hidden) return;
+        if (document.hidden || WG.pollingPaused("wordgit.pane")) return;
         var view = currentDocument();
+        // Focus moving inside WPS's comparison view is not a document switch.
+        if (view.doc && WG.isCompareHelper(view.doc)) return;
         if (view.key !== currentKey || (view.saved !== observedSave && view.saved)) { load(); return; }
         // Typing changes the saved indicator immediately; history is re-read only after a save.
         var becameUnsaved = observedSave === true && !view.saved;
         observedSave = view.saved;
         if (!loading) showStatus(view);
-        // Unsaved edits count as uncommitted work for the reminder: ask the kernel once.
-        if (becameUnsaved) refreshWorking();
+        if (becameUnsaved) {
+            refreshWorking();
+            if (isChangesEligible(view) && WG.probeLiveDiff) {
+                var unsavedProbe = WG.probeLiveDiff(view.doc, status && status.head || "", view.path);
+                var nextUnsavedHeavy = !!(unsavedProbe && unsavedProbe.available && unsavedProbe.heavyForAutoXml);
+                var nextUnsavedManual = !unsavedProbe || !unsavedProbe.available;
+                if (nextUnsavedHeavy !== changesHeavy || nextUnsavedManual !== changesManualOnly) {
+                    changesHeavy = nextUnsavedHeavy;
+                    changesManualOnly = nextUnsavedManual;
+                    if (changesHeavy || changesManualOnly) clearPendingDiffTimer();
+                    renderChangesHeader();
+                }
+            }
+        }
     }
 
     // Re-reads only the working state (`workingOnly`) to update the working line and the
@@ -611,11 +1306,32 @@ window.onerror = function (message, source, line) {
 
     setInterval(function () {
         if (document.hidden || resolving) return;
+        if (WG.pollingPaused("wordgit.pane")) { pollingWasPaused = true; return; }
+        if (pollingWasPaused) {
+            // Saves and commits made meanwhile were not observed.
+            pollingWasPaused = false;
+            load();
+            return;
+        }
         var changed = app.PluginStorage.getItem("wordgit.changed") || "";
         if (changed !== lastChange) {
             lastChange = changed;
+            cachedSessionsDir = "";
             WG.applyTheme(WG.readStoredTheme(), false);
-            if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
+            if (typeof WG.readStoredPaneLayout === "function") applyHistoryLayout(WG.readStoredPaneLayout());
+            if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) {
+                WG.applyText();
+                changesViewer = null;
+                renderChangesHeader();
+                if (changesSummary) {
+                    var langView = currentDocument();
+                    if (isChangesEligible(langView) && changesExpanded) {
+                        mountOrUpdateChangesViewer(changesSummary, langView.key, langView.path);
+                    } else {
+                        $("changesViewerHost").innerHTML = "";
+                    }
+                }
+            }
             load();
             return;
         }
@@ -625,17 +1341,24 @@ window.onerror = function (message, source, line) {
         if (Date.now() - lastWorking >= REMINDER_INTERVAL) refreshWorking();
         var view = currentDocument();
         if (!view.doc || view.key !== currentKey) return;
+        scheduleDebouncedLiveDiff(view);
         reviewTicks++;
-        if (reviewTicks % 4 === 0 || !reviewReady) {
+        // A document whose comments or revisions cannot be read is retried less and less often
+        // (about 5 s up to 80 s): every attempt walks them on WPS's own thread.
+        var retryTicks = 4 * Math.pow(2, Math.min(4, Math.max(0, reviewFailures - 1)));
+        if (reviewTicks % (reviewReady ? 4 : retryTicks) === 0) {
             var signature;
             try { signature = WG.reviewSignature(view.doc); } catch (error) { signature = null; }
-            if (signature !== reviewSignature || !reviewReady || reviewTicks >= 24) {
+            if (signature !== reviewSignature || !reviewReady) {
                 loadItems(view);
                 reviewTicks = 0;
             }
         }
     }, 1200);
-    document.addEventListener("visibilitychange", checkDocument);
+    document.addEventListener("visibilitychange", function () {
+        if (document.hidden) clearPendingDiffTimer();
+        checkDocument();
+    });
     lastChange = app.PluginStorage.getItem("wordgit.changed") || "";
     load();
 })();

@@ -24,8 +24,11 @@ namespace WordGit
         // Opens the data-directory dialog and starts the migration in the background.
         void MoveDataDirectory(IWin32Window owner);
         void OpenDataDirectory(IWin32Window owner);
-        StorageStats StorageStats();
+        string ActiveDocumentPath();
+        StorageStats StorageStats(string document);
         CacheCleanResult CleanCache();
+        DeleteHistoryResult DeleteDocumentHistory(string document, string confirmName, bool acknowledged);
+        void OnDocumentHistoryDeleted();
         string EnvironmentSummary();
         string GitSummary();
         void InstallGit(IWin32Window owner);
@@ -52,6 +55,7 @@ namespace WordGit
         private readonly ISettingsHost host;
         private string committedThemePreference;
         private bool applyingThemeSelection;
+        internal Action<IWin32Window> DeferredAction { get; private set; }
 
         private readonly TableLayoutPanel root;
         private readonly TableLayoutPanel navSidebar;
@@ -88,6 +92,10 @@ namespace WordGit
         private readonly ComboBox themePicker = new ThemedComboBox { Name = "settingsTheme", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly CheckBox autoOpenWorkspace = new CheckBox { Name = "autoOpenWorkspace", AutoSize = true, Margin = new Padding(0, 4, 0, 2) };
         private readonly CheckBox autoOpenHistory = new CheckBox { Name = "autoOpenHistory", AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
+        private readonly ComboBox workspaceDockPicker = new ThemedComboBox { Name = "workspaceDock", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly ComboBox historyDockPicker = new ThemedComboBox { Name = "historyDock", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly ComboBox tabsPositionPicker = new ThemedComboBox { Name = "tabsPosition", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        private readonly CheckBox hideSingleTopTab = new CheckBox { Name = "hideSingleTopTab", AutoSize = true, Margin = new Padding(0, 4, 0, 2) };
         private readonly ComboBox recentClosedLimit = new ThemedComboBox { Name = "recentClosedLimit", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
         private readonly TextBox authorName = new TextBox { Name = "authorName", Dock = DockStyle.Top, MaxLength = 120 };
         private readonly TextBox authorEmail = new TextBox { Name = "authorEmail", Dock = DockStyle.Top, MaxLength = 200 };
@@ -105,6 +113,7 @@ namespace WordGit
         private readonly TextBox aiExtraPromptBox = new TextBox { Name = "aiExtraPrompt", Dock = DockStyle.Top, Multiline = true, ScrollBars = ScrollBars.Vertical, MaxLength = 500 };
         private Label keyKept;
         private bool clearAi, applyingPreset;
+        private string testStatusTone = "muted";
         private readonly Label testStatus = new Label { Name = "aiTestStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
         private Button testButton;
         private CancellationTokenSource testCancel;
@@ -115,6 +124,10 @@ namespace WordGit
         private readonly Label cacheStatus = new Label { Name = "cacheStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
         private Button cleanCacheButton;
         private Button refreshStorageButton;
+        private readonly Label docHistorySummary = new Label { Name = "docHistorySummary", AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(10, 8, 10, 8), Margin = new Padding(0, 4, 0, 4) };
+        private readonly Label docHistoryStatus = new Label { Name = "docHistoryStatus", AutoSize = true, Visible = false, Margin = new Padding(0, 6, 0, 0) };
+        private Button deleteDocHistoryButton;
+        private DocumentHistoryInfo currentDocHistory = new DocumentHistoryInfo();
         private bool storageLoaded;
 
         // Page 3: Updates & Diagnostics
@@ -140,6 +153,8 @@ namespace WordGit
         internal Action<string> Warning = null;
         // Replaceable by tests: confirms resetting preferences to defaults.
         internal Func<bool> ConfirmReset = null;
+        // Replaceable by tests: returns (typedFileName, acknowledged) or null when cancelled.
+        internal Func<DocumentHistoryInfo, Tuple<string, bool>> ConfirmDeleteHistory = null;
 
         internal AppSettings Saved { get; private set; }
 
@@ -325,6 +340,7 @@ namespace WordGit
             buttons.Controls.Add(save);
             footerBar.Controls.Add(buttons);
             contentShell.Controls.Add(footerBar, 0, 1);
+            AcceptButton = save;
             CancelButton = cancel;
 
             navigation.SelectedIndexChanged += (sender, args) => ShowPage(navigation.SelectedIndex);
@@ -338,8 +354,8 @@ namespace WordGit
             FontChanged += OnDialogFontChanged;
             FormClosed += (sender, args) =>
             {
-                // Revert any live theme preview when closed without saving or resetting.
-                if (DialogResult != DialogResult.OK && Saved == null)
+                // Revert any unconfirmed live theme preview (including changes made after Reset).
+                if (DialogResult != DialogResult.OK)
                     PaneTheme.Preference = committedThemePreference;
                 if (testCancel != null) { testCancel.Cancel(); testCancel.Dispose(); testCancel = null; }
                 if (updateCancel != null) { updateCancel.Cancel(); updateCancel.Dispose(); updateCancel = null; }
@@ -409,6 +425,7 @@ namespace WordGit
                     TextRenderer.MeasureText(check.Text, check.Font, new Size(boxTextW, int.MaxValue),
                         TextFormatFlags.WordBreak).Height + 4);
                 check.AutoSize = false;
+                check.MaximumSize = new Size(limit, 0);
                 check.Size = new Size(limit, boxH);
             }
             if (sponsorNoteLabel != null)
@@ -676,6 +693,39 @@ namespace WordGit
             autoOpenHistory.Checked = current.AutoOpenHistory;
             Add(layout, autoOpenHistory);
             Add(layout, Note(UiText.SettingsStartupPanesNote));
+
+            Add(layout, Field(UiText.SettingsWorkspaceDock));
+            workspaceDockPicker.AccessibleName = UiText.SettingsWorkspaceDock;
+            workspaceDockPicker.Items.Add(new Choice("left", UiText.SettingsDockLeftDefault));
+            workspaceDockPicker.Items.Add(new Choice("right", UiText.SettingsDockRight));
+            workspaceDockPicker.SelectedIndex = Math.Max(0, IndexOf(workspaceDockPicker, AppSettings.NormalizeDock(current.WorkspaceDock, "left")));
+            Add(layout, workspaceDockPicker);
+
+            Add(layout, Field(UiText.SettingsHistoryDock));
+            historyDockPicker.AccessibleName = UiText.SettingsHistoryDock;
+            historyDockPicker.Items.Add(new Choice("right", UiText.SettingsDockRightDefault));
+            historyDockPicker.Items.Add(new Choice("left", UiText.SettingsDockLeft));
+            historyDockPicker.SelectedIndex = Math.Max(0, IndexOf(historyDockPicker, AppSettings.NormalizeDock(current.HistoryDock, "right")));
+            Add(layout, historyDockPicker);
+
+            Add(layout, Field(UiText.SettingsTabsPosition));
+            tabsPositionPicker.AccessibleName = UiText.SettingsTabsPosition;
+            tabsPositionPicker.Items.Add(new Choice("top", UiText.SettingsTabsTop));
+            tabsPositionPicker.Items.Add(new Choice("sidebar", UiText.SettingsTabsSidebar));
+            tabsPositionPicker.SelectedIndex = Math.Max(0, IndexOf(tabsPositionPicker, AppSettings.NormalizeTabsPosition(current.TabsPosition)));
+            Add(layout, tabsPositionPicker);
+            hideSingleTopTab.Text = UiText.SettingsHideSingleTopTab;
+            hideSingleTopTab.Checked = current.HideSingleTopTab;
+            var initialTabsChoice = tabsPositionPicker.SelectedItem as Choice;
+            hideSingleTopTab.Enabled = initialTabsChoice != null && initialTabsChoice.Value == "top";
+            tabsPositionPicker.SelectedIndexChanged += (sender, args) =>
+            {
+                var picked = tabsPositionPicker.SelectedItem as Choice;
+                hideSingleTopTab.Enabled = picked != null && picked.Value == "top";
+            };
+            Add(layout, hideSingleTopTab);
+            Add(layout, Note(UiText.SettingsPaneLayoutNote));
+
             Add(layout, Field(UiText.SettingsRecentClosedLimit));
             recentClosedLimit.AccessibleName = UiText.SettingsRecentClosedLimit;
             PopulateRecentClosedChoices();
@@ -710,10 +760,19 @@ namespace WordGit
             return PageOf(layout);
         }
 
+        private void ApplyTestStatusColor()
+        {
+            var theme = PaneTheme.Current();
+            testStatus.ForeColor = testStatusTone == "ok" ? theme.CleanInk
+                : testStatusTone == "error" ? theme.ErrorInk
+                : theme.MutedInk;
+        }
+
         private void ApplyThemePreview(string preference)
         {
             PaneTheme.Preference = String.IsNullOrEmpty(preference) ? "auto" : preference;
             DialogTheme.Refresh(this);
+            ApplyTestStatusColor();
             navSidebar.Invalidate(true);
             navigation.Invalidate();
         }
@@ -831,7 +890,8 @@ namespace WordGit
             var useStoredKey = candidate.ApiKey.Length == 0 && current.HasApiKey && !clearAi;
             testButton.Enabled = false;
             testButton.Text = UiText.AiTesting;
-            testStatus.ForeColor = PaneTheme.Current().MutedInk;
+            testStatusTone = "muted";
+            ApplyTestStatusColor();
             testStatus.Text = UiText.AiTestSending;
             testStatus.Visible = true;
             try
@@ -839,14 +899,16 @@ namespace WordGit
                 if (useStoredKey) candidate.ApiKey = await Task.Run(() => ServiceClient.Connect().ApiKey());
                 var ok = await CommitAssistant.TestConnectionAsync(candidate, token);
                 if (IsDisposed) return;
-                testStatus.ForeColor = PaneTheme.Current().CleanInk;
+                testStatusTone = "ok";
+                ApplyTestStatusColor();
                 testStatus.Text = "✓ " + ok;
             }
             catch (OperationCanceledException) { }
             catch (Exception error)
             {
                 if (IsDisposed) return;
-                testStatus.ForeColor = PaneTheme.Current().ErrorInk;
+                testStatusTone = "error";
+                ApplyTestStatusColor();
                 testStatus.Text = "✕ " + error.Message;
             }
             finally
@@ -886,11 +948,10 @@ namespace WordGit
             move.Click += (sender, args) =>
             {
                 if (host == null) return;
-                try { host.MoveDataDirectory(this); }
-                catch (Exception error) { ShowError(error); }
-                dataDirectory.Text = SafeDataDirectory();
-                storageLoaded = false;
-                var _ = RefreshStorageStatsAsync();
+                // Close the modal Settings dialog first so the background migration window is not
+                // obscured behind it or tied to its lifetime.
+                DeferredAction = owner => host.MoveDataDirectory(owner);
+                Close();
             };
             row.Controls.Add(dataDirectory, 0, 0);
             row.Controls.Add(openDir, 1, 0);
@@ -922,24 +983,82 @@ namespace WordGit
             wrapped.Add(cacheStatus);
             Add(layout, cacheStatus);
             Add(layout, Note(UiText.SettingsStorageCleanNote));
+
+            Add(layout, Heading(UiText.SettingsDocHistoryHeading));
+            ApplyCardBorder(docHistorySummary);
+            docHistorySummary.Text = host == null ? UiText.SettingsDocHistoryOffline : UiText.SettingsStorageLoading;
+            wrapped.Add(docHistorySummary);
+            Add(layout, docHistorySummary);
+
+            var docActions = DialogLayout.Buttons(false);
+            docActions.Margin = new Padding(0, 6, 0, 0);
+            docActions.WrapContents = true;
+            var manager = DialogLayout.Button(UiText.BindingTitle);
+            manager.Name = "historyManager";
+            manager.Enabled = host != null;
+            manager.Click += async (sender, args) =>
+            {
+                using (var dialog = new HistoryManagerDialog(host.ActiveDocumentPath()))
+                {
+                    dialog.ShowDialog(DialogPlacement.Prepare(dialog, this));
+                    if (dialog.Changed)
+                    {
+                        host.OnDocumentHistoryDeleted();
+                        await RefreshStorageStatsAsync();
+                    }
+                }
+            };
+            docActions.Controls.Add(manager);
+            deleteDocHistoryButton = DialogLayout.Button(UiText.SettingsDocHistoryDelete);
+            deleteDocHistoryButton.Name = "deleteDocHistory";
+            deleteDocHistoryButton.Enabled = false;
+            deleteDocHistoryButton.Click += async (sender, args) => await PromptAndDeleteDocumentHistoryAsync();
+            docActions.Controls.Add(deleteDocHistoryButton);
+            Add(layout, docActions);
+            DialogTheme.MarkMuted(docHistoryStatus);
+            wrapped.Add(docHistoryStatus);
+            Add(layout, docHistoryStatus);
+            Add(layout, Note(UiText.SettingsDocHistoryNote));
             return PageOf(layout);
+        }
+
+        private void ApplyDocumentHistory(DocumentHistoryInfo info)
+        {
+            currentDocHistory = info ?? new DocumentHistoryInfo();
+            docHistorySummary.Text = !String.IsNullOrEmpty(currentDocHistory.Summary)
+                ? currentDocHistory.Summary
+                : UiText.SettingsDocHistoryOffline;
+            if (deleteDocHistoryButton != null && !deleteDocHistoryButton.IsDisposed)
+                deleteDocHistoryButton.Enabled = host != null && currentDocHistory.CanDelete;
         }
 
         internal async Task RefreshStorageStatsAsync()
         {
             if (host == null) return;
+            UiThread.EnsureContext();
+            var activeDocument = host.ActiveDocumentPath();
             storageUsage.Text = UiText.SettingsStorageLoading;
+            docHistorySummary.Text = UiText.SettingsStorageLoading;
+            if (deleteDocHistoryButton != null) deleteDocHistoryButton.Enabled = false;
             if (refreshStorageButton != null) refreshStorageButton.Enabled = false;
             try
             {
-                var stats = await Task.Run(() => host.StorageStats());
+                var stats = await Task.Run(() => host.StorageStats(activeDocument));
                 if (IsDisposed) return;
                 storageUsage.Text = String.IsNullOrEmpty(stats.Summary) ? UiText.SettingsStorageLoading : stats.Summary;
                 if (!String.IsNullOrEmpty(stats.DataDirectory)) dataDirectory.Text = stats.DataDirectory;
+                ApplyDocumentHistory(stats.DocumentHistory);
             }
             catch (Exception error)
             {
-                if (!IsDisposed) storageUsage.Text = Diagnostics.FormatUserError(error);
+                if (!IsDisposed)
+                {
+                    var text = Diagnostics.FormatUserError(error);
+                    storageUsage.Text = text;
+                    docHistorySummary.Text = text;
+                    currentDocHistory = new DocumentHistoryInfo();
+                    if (deleteDocHistoryButton != null) deleteDocHistoryButton.Enabled = false;
+                }
             }
             finally
             {
@@ -947,9 +1066,71 @@ namespace WordGit
             }
         }
 
+        internal async Task PromptAndDeleteDocumentHistoryAsync()
+        {
+            if (host == null || currentDocHistory == null || !currentDocHistory.CanDelete ||
+                String.IsNullOrEmpty(currentDocHistory.Document) || String.IsNullOrEmpty(currentDocHistory.FileName))
+                return;
+            UiThread.EnsureContext();
+
+            var targetDoc = currentDocHistory.Document;
+            Tuple<string, bool> confirmed = null;
+            if (ConfirmDeleteHistory != null)
+            {
+                confirmed = ConfirmDeleteHistory(currentDocHistory);
+            }
+            else
+            {
+                using (var dialog = new DeleteDocumentHistoryDialog(currentDocHistory.FileName, currentDocHistory.SizeText))
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        confirmed = Tuple.Create(dialog.ConfirmedName, dialog.Acknowledged);
+                }
+            }
+            if (confirmed == null) return;
+
+            deleteDocHistoryButton.Enabled = false;
+            deleteDocHistoryButton.Text = UiText.SettingsDocHistoryDeleting;
+            docHistoryStatus.Visible = false;
+            try
+            {
+                var result = await Task.Run(() => host.DeleteDocumentHistory(targetDoc, confirmed.Item1, confirmed.Item2));
+                if (IsDisposed) return;
+                if (result.Stats != null)
+                {
+                    if (!String.IsNullOrEmpty(result.Stats.Summary)) storageUsage.Text = result.Stats.Summary;
+                    ApplyDocumentHistory(result.Stats.DocumentHistory);
+                }
+                else
+                {
+                    await RefreshStorageStatsAsync();
+                }
+                docHistoryStatus.Text = result.Message;
+                docHistoryStatus.Visible = !String.IsNullOrEmpty(result.Message);
+                host.OnDocumentHistoryDeleted();
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed)
+                {
+                    docHistoryStatus.Text = Diagnostics.FormatUserError(error);
+                    docHistoryStatus.Visible = true;
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && deleteDocHistoryButton != null && !deleteDocHistoryButton.IsDisposed)
+                {
+                    deleteDocHistoryButton.Text = UiText.SettingsDocHistoryDelete;
+                    deleteDocHistoryButton.Enabled = host != null && currentDocHistory != null && currentDocHistory.CanDelete;
+                }
+            }
+        }
+
         internal async Task CleanCacheAsync()
         {
             if (host == null) return;
+            UiThread.EnsureContext();
             cleanCacheButton.Enabled = false;
             cleanCacheButton.Text = UiText.SettingsCleaningCache;
             cacheStatus.Visible = false;
@@ -1016,14 +1197,14 @@ namespace WordGit
             installGit.Name = "settingsInstallGit";
             installGit.Click += (sender, args) =>
             {
-                try
+                // Launch the modeless Git installer after closing Settings so closing Settings
+                // never cancels or destroys an active MinGit download.
+                DeferredAction = owner =>
                 {
-                    if (host != null) host.InstallGit(this);
-                    else GitSetup.Offer(this, null);
-                    envLoaded = false;
-                    var _ = RefreshEnvironmentAsync();
-                }
-                catch (Exception error) { ShowError(error); }
+                    if (host != null) host.InstallGit(owner);
+                    else GitSetup.Offer(owner, null);
+                };
+                Close();
             };
             envActions.Controls.Add(installGit);
             Add(layout, envActions);
@@ -1089,7 +1270,12 @@ namespace WordGit
                 if (!IsDisposed)
                 {
                     updateStatus.Text = result.Message;
-                    UpdateDialog.ShowResult(this, result, true);
+                    if (result.State == UpdateState.Available && ReleaseVersion.Parse(result.Version) != null)
+                    {
+                        var captured = result;
+                        DeferredAction = owner => UpdateDialog.ShowResult(owner, captured, true);
+                        Close();
+                    }
                 }
             }
             catch (OperationCanceledException) { }
@@ -1345,6 +1531,12 @@ namespace WordGit
             finally { applyingThemeSelection = false; }
             autoOpenWorkspace.Checked = current.AutoOpenWorkspace;
             autoOpenHistory.Checked = current.AutoOpenHistory;
+            workspaceDockPicker.SelectedIndex = Math.Max(0, IndexOf(workspaceDockPicker, AppSettings.NormalizeDock(current.WorkspaceDock, "left")));
+            historyDockPicker.SelectedIndex = Math.Max(0, IndexOf(historyDockPicker, AppSettings.NormalizeDock(current.HistoryDock, "right")));
+            tabsPositionPicker.SelectedIndex = Math.Max(0, IndexOf(tabsPositionPicker, AppSettings.NormalizeTabsPosition(current.TabsPosition)));
+            hideSingleTopTab.Checked = current.HideSingleTopTab;
+            var pickedTabsChoice = tabsPositionPicker.SelectedItem as Choice;
+            hideSingleTopTab.Enabled = pickedTabsChoice != null && pickedTabsChoice.Value == "top";
             PopulateRecentClosedChoices();
             authorName.Text = current.AuthorName ?? "";
             authorEmail.Text = current.AuthorEmail ?? "";
@@ -1397,7 +1589,10 @@ namespace WordGit
         private static void RevealFile(string file)
         {
             if (String.IsNullOrEmpty(file)) return;
-            try { Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = true }); }
+            try
+            {
+                using (Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = true })) { }
+            }
             catch (Exception error) { AppPaths.LogError("reveal diagnostics: " + error.Message); }
         }
 
@@ -1434,6 +1629,9 @@ namespace WordGit
             var aiLanguage = aiLanguagePicker.SelectedItem as Choice;
             var minutes = reminderMinutes.SelectedItem as Choice;
             var recentClosed = recentClosedLimit.SelectedItem as Choice;
+            var workspaceDock = workspaceDockPicker.SelectedItem as Choice;
+            var historyDock = historyDockPicker.SelectedItem as Choice;
+            var tabsPosition = tabsPositionPicker.SelectedItem as Choice;
             var ai = ServiceClient.Args(
                 "baseUrl", url,
                 "model", model,
@@ -1444,7 +1642,13 @@ namespace WordGit
             if (key.Length != 0) ai["apiKey"] = key;
             var reminder = ServiceClient.Args("enabled", reminderEnabled.Checked);
             if (minutes != null) reminder["minutes"] = Int32.Parse(minutes.Value, System.Globalization.CultureInfo.InvariantCulture);
-            var panes = ServiceClient.Args("autoOpenWorkspace", autoOpenWorkspace.Checked, "autoOpenHistory", autoOpenHistory.Checked);
+            var panes = ServiceClient.Args(
+                "autoOpenWorkspace", autoOpenWorkspace.Checked,
+                "autoOpenHistory", autoOpenHistory.Checked,
+                "workspaceDock", workspaceDock == null ? "left" : workspaceDock.Value,
+                "historyDock", historyDock == null ? "right" : historyDock.Value,
+                "tabsPosition", tabsPosition == null ? "top" : tabsPosition.Value,
+                "hideSingleTopTab", hideSingleTopTab.Checked);
             if (recentClosed != null) panes["recentClosedLimit"] = Int32.Parse(recentClosed.Value, System.Globalization.CultureInfo.InvariantCulture);
             return ServiceClient.Args(
                 "language", language == null ? "auto" : language.Value,
@@ -1544,15 +1748,156 @@ namespace WordGit
         internal static bool ShowSettings(IWin32Window owner, SettingsPage page)
         {
             var settings = SharedSettings.Load();
+            Action<IWin32Window> deferred;
+            bool applied;
             using (var dialog = new SettingsDialog(settings, page, Host))
             {
-                var result = dialog.ShowDialog(owner);
-                if (result != DialogResult.OK && dialog.Saved == null) return false;
-                var ownerForm = owner as Form;
-                if (ownerForm != null) DialogTheme.Refresh(ownerForm);
-                if (Host != null) Host.OnSettingsApplied();
-                return true;
+                var result = dialog.ShowDialog(DialogPlacement.Prepare(dialog, owner));
+                deferred = dialog.DeferredAction;
+                applied = result == DialogResult.OK || dialog.Saved != null;
+                if (applied)
+                {
+                    var ownerForm = owner as Form;
+                    if (ownerForm != null) DialogTheme.Refresh(ownerForm);
+                    if (Host != null) Host.OnSettingsApplied();
+                }
             }
+            if (deferred != null)
+            {
+                try { deferred(owner); }
+                catch (Exception error)
+                {
+                    ThemedMessageBox.Show(owner, Diagnostics.FormatUserError(error), UiText.SettingsTitle,
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            return applied;
+        }
+    }
+
+    internal sealed class DeleteDocumentHistoryDialog : Form
+    {
+        private readonly string expectedFileName;
+        private readonly CheckBox ackCheck;
+        private readonly TextBox nameBox;
+        private readonly Button confirmButton;
+
+        internal string ConfirmedName { get { return (nameBox.Text ?? "").Trim(); } }
+        internal bool Acknowledged { get { return ackCheck.Checked; } }
+        internal bool IsReadyToDelete
+        {
+            get { return ackCheck.Checked && String.Equals(ConfirmedName, expectedFileName, StringComparison.Ordinal); }
+        }
+
+        internal DeleteDocumentHistoryDialog(string fileName, string sizeText)
+        {
+            expectedFileName = fileName ?? "";
+            Text = UiText.SettingsDeleteHistoryTitle;
+            Font = DialogLayout.UiFont;
+            AutoScaleMode = AutoScaleMode.Font;
+            if (DialogLayout.AppIcon != null) Icon = DialogLayout.AppIcon;
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MinimizeBox = MaximizeBox = false;
+            ShowInTaskbar = false;
+
+            var baseWidth = DialogLayout.ScaleWidth(490, Font);
+            ClientSize = new Size(baseWidth, DialogLayout.ScaleWidth(290, Font));
+            MinimumSize = new Size(baseWidth, 0);
+
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 5,
+                Padding = new Padding(16, 14, 16, 14),
+                Margin = new Padding(0)
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (var r = 0; r < 5; r++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            Controls.Add(layout);
+
+            var displaySize = String.IsNullOrEmpty(sizeText) ? "0 B" : sizeText;
+            var introLabel = DialogLayout.Label(UiText.Format(UiText.SettingsDeleteHistoryIntro, expectedFileName, displaySize));
+            introLabel.Name = "deleteHistoryIntro";
+            introLabel.Margin = new Padding(0, 0, 0, 10);
+            layout.Controls.Add(introLabel, 0, 0);
+
+            ackCheck = new CheckBox
+            {
+                Name = "deleteHistoryAck",
+                Text = UiText.SettingsDeleteHistoryAck,
+                AutoSize = false,
+                UseCompatibleTextRendering = false,
+                Margin = new Padding(0, 2, 0, 10)
+            };
+            layout.Controls.Add(ackCheck, 0, 1);
+
+            var promptLabel = DialogLayout.Label(UiText.Format(UiText.SettingsDeleteHistoryNamePrompt, expectedFileName));
+            promptLabel.Name = "deleteHistoryNamePrompt";
+            promptLabel.Margin = new Padding(0, 2, 0, 5);
+            layout.Controls.Add(promptLabel, 0, 2);
+
+            nameBox = new TextBox
+            {
+                Name = "deleteHistoryName",
+                Dock = DockStyle.Top,
+                Margin = new Padding(0, 0, 0, 6),
+                AccessibleName = expectedFileName
+            };
+            layout.Controls.Add(nameBox, 0, 3);
+
+            var actions = DialogLayout.Buttons(true);
+            actions.Margin = new Padding(0, 10, 0, 0);
+            var cancelButton = DialogLayout.Button(UiText.CommonCancel);
+            cancelButton.Name = "cancelDeleteHistory";
+            cancelButton.DialogResult = DialogResult.Cancel;
+            cancelButton.MinimumSize = new Size(84, 0);
+            cancelButton.Margin = new Padding(8, 0, 0, 0);
+            confirmButton = DialogLayout.Button(UiText.SettingsDeleteHistoryConfirm);
+            confirmButton.Name = "confirmDeleteHistory";
+            confirmButton.Enabled = false;
+            confirmButton.MinimumSize = new Size(116, 0);
+            confirmButton.Margin = new Padding(0);
+            DialogTheme.MarkSecondary(cancelButton);
+            DialogTheme.MarkDanger(confirmButton);
+            actions.Controls.Add(cancelButton);
+            actions.Controls.Add(confirmButton);
+            layout.Controls.Add(actions, 0, 4);
+
+            CancelButton = cancelButton;
+            ActiveControl = cancelButton;
+
+            Action syncConfirm = () =>
+            {
+                var ready = !String.IsNullOrEmpty(expectedFileName) && IsReadyToDelete;
+                confirmButton.Enabled = ready;
+                AcceptButton = ready ? confirmButton : null;
+            };
+            ackCheck.CheckedChanged += (sender, args) => syncConfirm();
+            nameBox.TextChanged += (sender, args) => syncConfirm();
+            confirmButton.Click += (sender, args) =>
+            {
+                if (!IsReadyToDelete) return;
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+
+            DialogLayout.UseCrispText(this);
+            DialogLayout.FitContentHeight(this, layout, wrapWidth =>
+            {
+                introLabel.MaximumSize = new Size(wrapWidth, 0);
+                promptLabel.MaximumSize = new Size(wrapWidth, 0);
+                var boxTextW = Math.Max(100, wrapWidth - 26);
+                var boxH = Math.Max(Font.Height + 8,
+                    TextRenderer.MeasureText(ackCheck.Text, ackCheck.Font, new Size(boxTextW, int.MaxValue),
+                        TextFormatFlags.WordBreak).Height + 6);
+                ackCheck.MaximumSize = new Size(wrapWidth, 0);
+                ackCheck.Size = new Size(wrapWidth, boxH);
+                nameBox.Width = wrapWidth;
+            });
         }
     }
 }

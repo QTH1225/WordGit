@@ -170,6 +170,34 @@ fn security_checks() {
 }
 
 #[test]
+fn replacement_history_round_trip() {
+    use serde_json::json;
+    let service = start();
+    let path = service.home.join("同名.docx");
+    let doc = json!({"document":path});
+    std::fs::write(&path, docx("第一版")).unwrap();
+    let first = api(&service, "commit", json!({"document":path,"message":"旧稿","author":"测试"}));
+    assert_eq!(first.status, 200);
+    let new = docx("另一份文档");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, &new).unwrap();
+    assert_ne!(api(&service, "status", doc.clone()).status, 200);
+    assert_ne!(api(&service, "history", doc.clone()).status, 200);
+    assert_eq!(api(&service, "storage/stats", doc.clone()).body["documentHistory"]["state"], "conflict");
+    let list = || api(&service, "storage/bindings", json!({"action":"list","document":path})).body;
+    let state = list();
+    assert_eq!(state["conflict"], true);
+    let start = json!({"action":"start","document":path,"token":state["token"]});
+    assert_eq!(api(&service, "storage/bindings", start).status, 200);
+    assert_eq!(api(&service, "status", doc.clone()).body["workingState"], "noCommit");
+    let archived = list();
+    let link = json!({"action":"link","document":path,"token":archived["token"],"key":archived["rows"][0]["key"]});
+    assert_eq!(api(&service, "storage/bindings", link).status, 200);
+    assert_eq!(api(&service, "status", doc).body["head"], first.body["commit"]);
+    assert_eq!(std::fs::read(path).unwrap(), new);
+}
+
+#[test]
 fn commit_branch_switch_round_trip() {
     let service = start();
     let folder = service.home.join("docs");

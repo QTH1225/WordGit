@@ -6,15 +6,32 @@
 <link rel="stylesheet" href="style.css">
 <style>
 body { margin: 0; height: 100vh; overflow: hidden; background: #f5f7fa; color: #172333; }
-main { display: grid; grid-template-rows: minmax(0, 2fr) minmax(0, 1fr) auto; height: 100%; padding: 10px; gap: 9px; box-sizing: border-box; }
+main { display: grid; grid-template-rows: minmax(76px, 66fr) 7px minmax(76px, 34fr) auto; height: 100%; padding: 10px; gap: 4px; box-sizing: border-box; }
+main.tabs-first { grid-template-rows: minmax(76px, 34fr) 7px minmax(76px, 66fr) auto; }
+main.tabs-top { grid-template-rows: minmax(0, 1fr) auto auto; gap: 6px; }
 section { min-height: 0; display: flex; flex-direction: column; background: white; border: 1px solid #dce2eb; border-radius: 7px; overflow: hidden; }
-header { padding: 7px 8px; display: flex; gap: 5px; align-items: center; border-bottom: 1px solid #e3e8f0; flex-wrap: wrap; }
-header strong { flex: 1 1 auto; }
+section[hidden], .ws-splitter[hidden], .top-recent-bar[hidden] { display: none !important; }
+header { position: relative; padding: 7px 8px; display: flex; gap: 5px; align-items: center; border-bottom: 1px solid #e3e8f0; flex-wrap: wrap; user-select: none; }
+header strong { flex: 1 1 auto; cursor: ns-resize; display: inline-flex; align-items: center; gap: 5px; }
+header strong::after { content: "⋮⋮"; font-size: 11px; font-weight: 400; letter-spacing: -1.5px; color: #738091; opacity: 0; transition: opacity .14s ease, color .14s ease; }
+main:not(.tabs-top) header:hover strong::after { opacity: 0.72; }
+main:not(.tabs-top) header.dragging-header strong::after { opacity: 1; color: #2563c2; }
+main.tabs-top header strong { cursor: default; }
 header button { margin: 0; padding: 4px 7px; }
+.ws-splitter { position: relative; cursor: row-resize; touch-action: none; border-radius: 3px; display: flex; align-items: center; justify-content: center; }
+.ws-splitter::after { content: ""; width: 28px; height: 2px; border-radius: 2px; background: #cbd5e1; transition: background-color .12s, width .12s; }
+.ws-splitter:hover::after, .ws-splitter:focus-visible::after { background: #2563c2; }
+.ws-splitter.drop-cue::after { width: 100%; background: #2563c2; }
+section.drop-cue-top { box-shadow: inset 0 2px 0 #2563c2; }
+section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #2563c2; }
+.top-recent-bar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.top-recent-bar button { width: 100%; margin: 0; padding: 5px 10px; font-size: 12px; border-radius: 6px; text-align: left; display: flex; align-items: center; justify-content: space-between; background: #fff; border: 1px solid #dce2eb; color: #2e3d4f; cursor: pointer; }
+.top-recent-bar button:hover { background: #eaf1ff; border-color: #b7d0f7; }
 #path-bar { display: flex; align-items: center; gap: 4px; padding: 5px 8px 3px; font-size: 12px; }
 #path-bar .path-label { color: #53657a; flex: 0 0 auto; }
-#root-path { flex: 1 1 auto; min-width: 0; border: 1px solid #d7dfe9; border-radius: 4px; padding: 3px 6px; font-size: 12px; color: #2e3d4f; background: #fbfcfe; box-sizing: border-box; }
-#path-bar button { margin: 0; padding: 2px 6px; font-size: 12px; flex: 0 0 auto; }
+#root-path { flex: 1 1 auto; min-width: 0; height: 24px; border: 1px solid #d7dfe9; border-radius: 4px; padding: 2px 6px; font-size: 12px; color: #2e3d4f; background: #fbfcfe; box-sizing: border-box; }
+#path-bar button { height: 24px; margin: 0; padding: 0 7px; font-size: 12px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+#path-bar button.icon-btn { width: 24px; padding: 0; }
 #project-bar { display: flex; align-items: center; gap: 6px; padding: 3px 8px 6px; border-bottom: 1px solid #eef2f7; font-size: 12px; }
 #project-bar[hidden] { display: none; }
 #project-status { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #53657a; }
@@ -30,12 +47,23 @@ header button { margin: 0; padding: 4px 7px; }
 .folder-children[hidden] { display: none; }
 .ctx-menu { position: fixed; z-index: 100; min-width: 136px; background: #fff; border: 1px solid #c6d0df; border-radius: 4px; box-shadow: 0 4px 14px rgba(15, 23, 42, .14); padding: 4px; display: flex; flex-direction: column; }
 .ctx-menu[hidden] { display: none; }
-.ctx-menu button { height: 27px; width: 100%; margin: 0; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; text-align: left; color: #172333; cursor: pointer; }
+.ctx-menu button { height: 27px; width: 100%; margin: 0; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; text-align: left; color: #172333; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.ctx-key { color: #738091; font-size: 11px; flex: 0 0 auto; }
 .ctx-menu button:hover:not(:disabled) { background: #eaf1ff; }
 .ctx-menu button:disabled { opacity: 0.45; cursor: default; }
 .ctx-sep { height: 1px; background: #e6ebf2; margin: 3px 4px; }
 .row { width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 4px; border: 0; background: transparent; text-align: left; color: inherit; cursor: pointer; }
 .row:hover, .row:focus-visible { background: #eaf1ff; }
+@keyframes locateFadeLight {
+  0%, 22% { background: #94c2ff; box-shadow: inset 3px 0 #2563c2; }
+  100% { background: #e1edfe; box-shadow: inset 2px 0 #2563c2; }
+}
+@keyframes locateFadeDark {
+  0%, 22% { background: #2e76e0; box-shadow: inset 3px 0 #94c2ff; color: #fff; }
+  100% { background: #2c415e; box-shadow: inset 2px 0 #64a2f8; }
+}
+.row.located { background: #e1edfe; box-shadow: inset 2px 0 #2563c2; }
+.row.located.flash { animation: locateFadeLight 2s ease-out forwards; }
 .row.parent-row { color: #5f6f82; }
 .row.untracked .name { color: #738091; }
 .row.changed .name { color: #b05c00; }
@@ -53,10 +81,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 .modal-card { width: 100%; max-width: 310px; background: #fff; border: 1px solid #c6d0df; border-radius: 6px; box-shadow: 0 8px 24px rgba(15, 23, 42, .2); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .modal-card strong { font-size: 13px; }
 .modal-card label { font-size: 12px; color: #53657a; }
+.modal-msg { margin: 0; font-size: 12.5px; line-height: 1.55; color: #2e3d4f; white-space: pre-wrap; word-break: break-word; }
 .modal-card input { width: 100%; box-sizing: border-box; border: 1px solid #c6d0df; border-radius: 4px; padding: 5px 7px; font-size: 12px; color: #172333; background: #fff; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
 .modal-actions button { margin: 0; padding: 4px 10px; }
 .modal-actions button.primary { background: #2563c2; border-color: #1d52a5; color: #fff; }
+.modal-actions button.danger-solid { background: #c9352b; border-color: #a82820; color: #fff; }
+.modal-actions button.danger-solid:hover:not(:disabled) { filter: brightness(1.07); color: #fff; }
 .tab.current .row:hover { background: transparent; }
 .tab.history-tab { color: #6c7a8c; }
 .tab-divider { display: flex; align-items: center; gap: 6px; margin: 6px 2px 3px; padding-top: 5px; border-top: 1px solid #dce2eb; color: #6e7e92; font-size: 11px; }
@@ -99,10 +130,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     :root:not([data-theme="light"]) #project-status.linked { color: #64a2f8; }
     :root:not([data-theme="light"]) #project-status.warn, :root:not([data-theme="light"]) .row.changed .name, :root:not([data-theme="light"]) .git-badge.changed { color: #f0b04c; }
     :root:not([data-theme="light"]) .row:hover, :root:not([data-theme="light"]) .row:focus-visible, :root:not([data-theme="light"]) .folder-caret:hover, :root:not([data-theme="light"]) .folder-caret:focus-visible, :root:not([data-theme="light"]) .tab-clear:hover, :root:not([data-theme="light"]) .tab-close:hover { background: #2c415e; color: #ececec; }
+    :root:not([data-theme="light"]) .row.located { background: #2c415e; box-shadow: inset 2px 0 #64a2f8; }
+    :root:not([data-theme="light"]) .row.located.flash { animation: locateFadeDark 2s ease-out forwards; }
     :root:not([data-theme="light"]) .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
     :root:not([data-theme="light"]) .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
     :root:not([data-theme="light"]) .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
-    :root:not([data-theme="light"]) .modal-card label { color: #a4aab2; }
+    :root:not([data-theme="light"]) .modal-card label, :root:not([data-theme="light"]) .ctx-key { color: #a4aab2; }
+    :root:not([data-theme="light"]) .modal-msg { color: #e2e6ec; }
     :root:not([data-theme="light"]) .modal-card input { background: #1e1e1e; border-color: #525252; color: #ececec; }
     :root:not([data-theme="light"]) .modal-actions button:not(.primary) { background: #363636; border-color: #525252; color: #ececec; }
     :root:not([data-theme="light"]) .tab-divider { border-top-color: #3a3a3a; }
@@ -116,6 +150,14 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     :root:not([data-theme="light"]) .ctx-menu button { color: #ececec; }
     :root:not([data-theme="light"]) .ctx-menu button:hover:not(:disabled) { background: #2c415e; }
     :root:not([data-theme="light"]) .ctx-sep { background: #404040; }
+    :root:not([data-theme="light"]) .ws-splitter::after { background: #4b5563; }
+    :root:not([data-theme="light"]) .ws-splitter:hover::after, :root:not([data-theme="light"]) .ws-splitter:focus-visible::after, :root:not([data-theme="light"]) .ws-splitter.drop-cue::after { background: #64a2f8; }
+    :root:not([data-theme="light"]) header strong::after { color: #a4aab2; }
+    :root:not([data-theme="light"]) main:not(.tabs-top) header.dragging-header strong::after { color: #64a2f8; }
+    :root:not([data-theme="light"]) section.drop-cue-top { box-shadow: inset 0 2px 0 #64a2f8; }
+    :root:not([data-theme="light"]) section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #64a2f8; }
+    :root:not([data-theme="light"]) .top-recent-bar button { background: #1e1e1e; border-color: #444444; color: #ececec; }
+    :root:not([data-theme="light"]) .top-recent-bar button:hover { background: #2c415e; border-color: #4d739e; }
 }
 :root[data-theme="dark"] body { color-scheme: dark; background: #262626; color: #ececec; }
 :root[data-theme="dark"] section { background: #1e1e1e; border-color: #444444; }
@@ -128,10 +170,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 :root[data-theme="dark"] #project-status.linked { color: #64a2f8; }
 :root[data-theme="dark"] #project-status.warn, :root[data-theme="dark"] .row.changed .name, :root[data-theme="dark"] .git-badge.changed { color: #f0b04c; }
 :root[data-theme="dark"] .row:hover, :root[data-theme="dark"] .row:focus-visible, :root[data-theme="dark"] .folder-caret:hover, :root[data-theme="dark"] .folder-caret:focus-visible, :root[data-theme="dark"] .tab-clear:hover, :root[data-theme="dark"] .tab-close:hover { background: #2c415e; color: #ececec; }
+:root[data-theme="dark"] .row.located { background: #2c415e; box-shadow: inset 2px 0 #64a2f8; }
+:root[data-theme="dark"] .row.located.flash { animation: locateFadeDark 2s ease-out forwards; }
 :root[data-theme="dark"] .tab.current { background: #2c415e; box-shadow: inset 3px 0 #64a2f8; }
 :root[data-theme="dark"] .tab.dragging { background: #2c415e; outline: 1px solid #64a2f8; outline-offset: -1px; }
 :root[data-theme="dark"] .modal-card { background: #2d2d2d; border-color: #444444; color: #ececec; }
-:root[data-theme="dark"] .modal-card label { color: #a4aab2; }
+:root[data-theme="dark"] .modal-card label, :root[data-theme="dark"] .ctx-key { color: #a4aab2; }
+:root[data-theme="dark"] .modal-msg { color: #e2e6ec; }
 :root[data-theme="dark"] .modal-card input { background: #1e1e1e; border-color: #525252; color: #ececec; }
 :root[data-theme="dark"] .modal-actions button:not(.primary) { background: #363636; border-color: #525252; color: #ececec; }
 :root[data-theme="dark"] .tab-divider { border-top-color: #3a3a3a; }
@@ -145,30 +190,41 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
 :root[data-theme="dark"] .ctx-menu button { color: #ececec; }
 :root[data-theme="dark"] .ctx-menu button:hover:not(:disabled) { background: #2c415e; }
 :root[data-theme="dark"] .ctx-sep { background: #404040; }
+:root[data-theme="dark"] .ws-splitter::after { background: #4b5563; }
+:root[data-theme="dark"] .ws-splitter:hover::after, :root[data-theme="dark"] .ws-splitter:focus-visible::after, :root[data-theme="dark"] .ws-splitter.drop-cue::after { background: #64a2f8; }
+:root[data-theme="dark"] header strong::after { color: #a4aab2; }
+:root[data-theme="dark"] main:not(.tabs-top) header.dragging-header strong::after { color: #64a2f8; }
+:root[data-theme="dark"] section.drop-cue-top { box-shadow: inset 0 2px 0 #64a2f8; }
+:root[data-theme="dark"] section.drop-cue-bottom { box-shadow: inset 0 -2px 0 #64a2f8; }
+:root[data-theme="dark"] .top-recent-bar button { background: #1e1e1e; border-color: #444444; color: #ececec; }
+:root[data-theme="dark"] .top-recent-bar button:hover { background: #2c415e; border-color: #4d739e; }
 </style>
 <script src="../js/strings.js"></script>
 <script src="../js/core.js"></script>
 <script src="../js/flows.js"></script>
 </head>
 <body>
-<main>
-<section data-text-aria="workspace.files">
-  <header><strong data-text="workspace.files"></strong><button id="choose" type="button" data-text="workspace.chooseFolder"></button><button id="refresh" type="button" data-text="common.refresh"></button></header>
-  <div id="path-bar"><span class="path-label" data-text="workspace.currentFolder"></span><input id="root-path" type="text" readonly data-text-aria="workspace.pathName" data-text-placeholder="workspace.noFolder"><button id="copy-path" type="button" data-text-title="workspace.copyPathName" data-text="workspace.copy"></button></div>
+<main id="ws-main">
+<section id="files-section" data-text-aria="workspace.files">
+  <header id="files-header"><strong data-text="workspace.files" data-text-title="pane.swapSectionsTip"></strong><button id="choose" type="button" data-text="workspace.chooseFolder"></button><button id="refresh" type="button" data-text="common.refresh"></button></header>
+  <div id="path-bar"><span class="path-label" data-text="workspace.currentFolder"></span><input id="root-path" type="text" readonly data-text-aria="workspace.pathName" data-text-placeholder="workspace.noFolder"><button id="locate-active" type="button" class="icon-btn" data-text-title="workspace.locateActiveTip" data-text-aria="workspace.locateActiveTip"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="8" cy="8" r="3.9" fill="none" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><path d="M8 1.6v2.2M8 12.2v2.2M1.6 8h2.2M12.2 8h2.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg></button><button id="copy-path" type="button" data-text-title="workspace.copyPathName" data-text="workspace.copy"></button></div>
   <div id="project-bar" hidden><span id="project-status"></span><button id="project-action" type="button"></button></div>
   <div id="tree"></div>
 </section>
-<section data-text-aria="workspace.tabs">
-  <header><strong data-text="workspace.tabs"></strong><button id="new-doc" type="button" data-text="workspace.newDoc" data-text-title="workspace.newDocTip"></button><button id="add" type="button" data-text="workspace.openFile"></button></header>
+<div id="ws-splitter" class="ws-splitter" role="separator" aria-orientation="horizontal" aria-valuemin="15" aria-valuemax="85" aria-valuenow="66" tabindex="0"></div>
+<section id="tabs-section" data-text-aria="workspace.tabs">
+  <header id="tabs-header"><strong data-text="workspace.tabs" data-text-title="pane.swapSectionsTip"></strong><button id="new-doc" type="button" data-text="workspace.newDoc" data-text-title="workspace.newDocTip"></button><button id="add" type="button" data-text="workspace.openFile"></button></header>
   <div id="external"></div>
 </section>
+<div id="top-recent-bar" class="top-recent-bar" hidden><button id="top-recent-btn" type="button"></button></div>
 <p id="status" role="status" hidden></p>
 </main>
 <div id="tree-menu" class="ctx-menu" role="menu" hidden></div>
 <div id="rename-backdrop" class="modal-backdrop" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rename-title">
     <strong id="rename-title" data-text="workspace.renameTitle"></strong>
-    <label for="rename-input" data-text="workspace.renamePrompt"></label>
+    <label id="rename-label" for="rename-input" data-text="workspace.renamePrompt"></label>
+    <p id="modal-message" class="modal-msg" hidden></p>
     <input id="rename-input" type="text">
     <div class="modal-actions">
       <button id="rename-cancel" type="button" data-text="common.cancel"></button>
@@ -184,6 +240,9 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     document.title = "WordGit " + WG.T("workspace.title");
     var MAX_HISTORY = 50;
     var root = "";
+    var folderManuallyPinned = false;
+    var lastFollowedActive = "";
+    var treeGeneration = 0;
     var currentProject = null;
     var pendingToggle = null;
     var openOrder = [];
@@ -191,8 +250,14 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     var lockedTabs = {};
     var tabDrag = null;
     var suppressTabClick = false;
-    var renameTargetFile = null;
+    var activeModalResolver = null;
+    var activeModalMode = "input";
     var history = [];
+    var latestHistoryTabs = [];
+    var latestHints = {};
+    var workspaceOrder = "files-first";
+    var workspaceSplit = 66;
+    var tabsPosition = "sidebar";
     var shown = "";
     var lastTouch = "";
     var app = WG.app();
@@ -217,6 +282,52 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         if (!path) return false;
         var norm = String(path).replace(/\\/g, "/").toLowerCase();
         return norm.indexOf("/wordgit/sessions/") >= 0 || norm.indexOf("/sessions/") >= 0 && /\/sessions\/[0-9a-f]{16,}\//i.test(norm);
+    }
+    function isLocatableDoc(path) {
+        return !!(isLocal(path) && !isSessionPath(path) && parentFolder(path));
+    }
+    function normalizeFsPath(p) {
+        return String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    }
+    function isInsideFolder(candidatePath, folderPath) {
+        if (!isLocal(candidatePath) || !isLocal(folderPath)) return false;
+        var cand = normalizeFsPath(candidatePath);
+        var base = normalizeFsPath(folderPath);
+        if (WG.samePath(cand, base)) return true;
+        if (!base) return cand.charAt(0) === "/";
+        var prefix = base + "/";
+        return WG.samePath(cand.slice(0, prefix.length), prefix);
+    }
+    function preferredFolderForDoc(path) {
+        if (!isLocatableDoc(path)) return "";
+        var dir = parentFolder(path);
+        if (!dir) return "";
+        try {
+            var files = window.wps && window.wps.FileSystem;
+            if (files && typeof files.Exists === "function") {
+                var probe = dir;
+                while (probe) {
+                    var sep = probe.indexOf("\\") >= 0 ? "\\" : "/";
+                    var marker = probe.replace(/[\\/]+$/, "") + sep + ".wordgit";
+                    if (files.Exists(marker)) return probe;
+                    var next = parentFolder(probe);
+                    if (!next || next === probe) break;
+                    probe = next;
+                }
+            }
+        } catch (e) { /* fall back to immediate directory */ }
+        return dir;
+    }
+    function activeLocalDocPath() {
+        try {
+            var active = app.ActiveDocument;
+            if (!active) return "";
+            var docFolder = "";
+            try { docFolder = String(active.Path || ""); } catch (e0) { /* unsaved */ }
+            var full = String(active.FullName || "");
+            if (!docFolder && !isLocal(full)) return "";
+            return isLocatableDoc(full) ? full : "";
+        } catch (e) { return ""; }
     }
     function canReopen(path) {
         if (!path || (!isLocal(path) && !/^https:\/\//i.test(path))) return false;
@@ -364,12 +475,47 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     // Documents with the same file name get the shortest trailing part of their folder that tells
     // them apart ("资料", "甲方\资料"); a name that appears once gets no hint. Mirrors
     // WorkspaceTab.FolderHints in the Word add-in.
+    function parentFolder(fullPath) {
+        if (!fullPath) return "";
+        if (fullPath.indexOf("://") >= 0) return "";
+        if (fullPath.indexOf("\\") < 0 && fullPath.indexOf("/") < 0) return "";
+        var sep = fullPath.indexOf("\\") >= 0 ? "\\" : "/";
+        var parts = fullPath.split(/[\\/]+/).filter(Boolean);
+        if (parts.length < 2) return "";
+        var last = parts[parts.length - 2];
+        return /^[A-Za-z]:$/.test(last) ? last + sep : last;
+    }
+    function shortLocation(fullPath, maxTwoFolderChars) {
+        if (!fullPath) return "";
+        if (fullPath.indexOf("://") >= 0) return "";
+        if (fullPath.indexOf("\\") < 0 && fullPath.indexOf("/") < 0) return "";
+        var sep = fullPath.indexOf("\\") >= 0 ? "\\" : "/";
+        var parts = fullPath.split(/[\\/]+/).filter(Boolean);
+        if (parts.length < 2) return "";
+        var folders = parts.slice(0, parts.length - 1);
+        var last = folders[folders.length - 1];
+        if (folders.length === 1) return /^[A-Za-z]:$/.test(last) ? last + sep : last;
+        var prev = folders[folders.length - 2];
+        var limit = typeof maxTwoFolderChars === "number" ? maxTwoFolderChars : 24;
+        if (!/^[A-Za-z]:$/.test(prev)) {
+            var pair = prev + sep + last;
+            if (pair.length <= limit) {
+                var hiddenFolders = folders.length - 2 - (/^[A-Za-z]:$/.test(folders[0]) ? 1 : 0);
+                return hiddenFolders > 0 ? "…" + sep + pair : pair;
+            }
+        }
+        return last;
+    }
     function folderHints(paths) {
         var groups = {};
         var hints = {};
+        function isCaseInsensitivePath(path) {
+            return WG.isMac || /^[A-Za-z]:/.test(path) || /^\/Users\//.test(path);
+        }
         paths.forEach(function (path) {
             var parts = path.split(/[\\/]/).filter(Boolean);
-            var key = (parts[parts.length - 1] || "").toLowerCase();
+            var leafName = parts[parts.length - 1] || "";
+            var key = isCaseInsensitivePath(path) ? leafName.toLowerCase() : leafName;
             var group = groups[key] || (groups[key] = []);
             if (!group.some(function (item) { return WG.samePath(item.path, path); }))
                 group.push({ path: path, folder: parts.slice(0, -1), separator: path.indexOf("\\") >= 0 ? "\\" : "/" });
@@ -382,7 +528,10 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var depth = 1;
             var distinct = function () {
                 var seen = {};
-                group.forEach(function (item) { seen[tail(item.folder, depth, "\\").toLowerCase()] = true; });
+                group.forEach(function (item) {
+                    var segment = tail(item.folder, depth, item.separator);
+                    seen[isCaseInsensitivePath(item.path) ? segment.toLowerCase() : segment] = true;
+                });
                 return Object.keys(seen).length === group.length;
             };
             while (depth < deepest && !distinct()) depth++;
@@ -411,6 +560,8 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             if (code !== 4198 && (code >>> 0) !== 0x800a1066) note(WG.errorText(error));
             return false;
         }
+        // Some WPS builds return normally instead of throwing when the user cancels the save prompt.
+        if (findOpenDoc(key)) return false;
         shown = "";
         refreshExternal();
         return true;
@@ -437,72 +588,321 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         openOrder.splice(clamped, 0, moved);
         return true;
     }
-    function closeRenameModal() {
-        renameTargetFile = null;
+    function closeModal(result) {
+        var resolve = activeModalResolver;
+        activeModalResolver = null;
         at("rename-backdrop").hidden = true;
+        if (resolve) resolve(result);
     }
-    function promptRenameTab(file) {
-        note("");
-        renameTargetFile = file;
-        var currentName = file.name || leaf(file.fullPath || file.path);
+    function showInputModal(opts) {
+        if (activeModalResolver) closeModal(null);
+        activeModalMode = "input";
+        at("rename-title").textContent = opts.title || "";
+        at("rename-label").textContent = opts.prompt || "";
+        at("rename-label").hidden = false;
+        at("modal-message").hidden = true;
         var input = at("rename-input");
-        input.value = currentName;
+        var initial = String(opts.initial || "");
+        input.hidden = false;
+        input.value = initial;
+        var okBtn = at("rename-ok");
+        okBtn.textContent = opts.okText || WG.T("common.ok");
+        okBtn.className = "primary";
         at("rename-backdrop").hidden = false;
         setTimeout(function () {
             input.focus();
-            var dot = currentName.lastIndexOf(".");
+            var dot = opts.selectStem ? initial.lastIndexOf(".") : -1;
             if (dot > 0) input.setSelectionRange(0, dot);
             else input.select();
         }, 10);
+        return new Promise(function (resolve) { activeModalResolver = resolve; });
     }
-    function commitRenameTab() {
-        var file = renameTargetFile;
-        if (!file) return;
-        var raw = String(at("rename-input").value || "").trim();
-        if (!raw) return;
-        if (/[\\/:*?"<>|]/.test(raw)) {
-            closeRenameModal();
-            note(WG.T("workspace.unsupported"));
+    function showConfirmModal(opts) {
+        if (activeModalResolver) closeModal(false);
+        activeModalMode = "confirm";
+        at("rename-title").textContent = opts.title || "";
+        at("rename-label").hidden = true;
+        var msg = at("modal-message");
+        msg.textContent = opts.message || "";
+        msg.hidden = false;
+        at("rename-input").hidden = true;
+        var okBtn = at("rename-ok");
+        okBtn.textContent = opts.okText || WG.T("common.ok");
+        okBtn.className = opts.danger ? "danger-solid" : "primary";
+        at("rename-backdrop").hidden = false;
+        setTimeout(function () { okBtn.focus(); }, 10);
+        return new Promise(function (resolve) { activeModalResolver = resolve; });
+    }
+    function submitActiveModal() {
+        if (!activeModalResolver) return;
+        if (activeModalMode === "confirm") {
+            closeModal(true);
             return;
         }
-        var oldPath = file.fullPath || file.path;
+        var raw = String(at("rename-input").value || "").trim();
+        if (!raw) return;
+        closeModal(raw);
+    }
+    async function renameOpenDocInPlace(doc, oldKey, oldPath, raw) {
+        if (/[\\/:*?"<>|]/.test(raw)) {
+            note(WG.T("workspace.unsupported"));
+            return "";
+        }
         var oldName = leaf(oldPath);
         var oldExt = extension(oldName);
         var newName = raw;
         if (newName.indexOf(".") < 0 && oldExt) newName += "." + oldExt;
         var sep = oldPath.indexOf("\\") >= 0 ? "\\" : "/";
         var dir = parentFolder(oldPath);
-        if (!dir) { closeRenameModal(); return; }
+        if (!dir) return "";
         var newPath = /[\\/]$/.test(dir) ? (dir + newName) : (dir + sep + newName);
-        closeRenameModal();
-        if (oldPath === newPath) return;
+        if (oldPath === newPath) return newPath;
         var caseOnly = WG.samePath(oldPath, newPath);
+        if (/\.docx$/i.test(oldPath) && !/\.docx$/i.test(newPath)) {
+            note(WG.T("document.docxOnly"));
+            return "";
+        }
         var files = window.wps && window.wps.FileSystem;
-        try {
-            if (!caseOnly && files && typeof files.Exists === "function" && files.Exists(newPath)) {
-                note(WG.T("workspace.renameExists", newName));
-                return;
+        var hasExists = !!(files && typeof files.Exists === "function");
+        if (!caseOnly && hasExists && files.Exists(newPath)) {
+            note(WG.T("workspace.renameExists", newName));
+            return "";
+        }
+        var binding = /\.docx$/i.test(oldPath) && /\.docx$/i.test(newPath)
+            ? await WG.call("storage/bindings", { action: "beforeRename", document: oldPath, target: newPath })
+            : null;
+        var saveDocTo = function (d, p) {
+            if (typeof d.SaveAs2 === "function") d.SaveAs2(p);
+            else d.SaveAs(p);
+        };
+        if (caseOnly) {
+            var staging = (/[\\/]$/.test(dir) ? dir : (dir + sep)) + "~wordgit-rename-" + Date.now() + (oldExt ? "." + oldExt : "");
+            saveDocTo(doc, staging);
+            if (hasExists && !files.Exists(staging)) {
+                throw new Error(WG.T("document.notSaved"));
             }
+            if (hasExists && files.Exists(oldPath)) files.Remove(oldPath);
+            try {
+                saveDocTo(doc, newPath);
+                if (hasExists && !files.Exists(newPath)) throw new Error(WG.T("document.notSaved"));
+            } catch (renameErr) {
+                try {
+                    if (hasExists && !files.Exists(oldPath) && files.Exists(staging)) saveDocTo(doc, oldPath);
+                } catch (restoreErr) { /* keep staging copy intact */ }
+                throw renameErr;
+            }
+            try { if (hasExists && files.Exists(staging)) files.Remove(staging); } catch (e1) { /* ignore */ }
+        } else {
+            saveDocTo(doc, newPath);
+            var savedOk = hasExists ? files.Exists(newPath) : WG.samePath(doc.FullName, newPath);
+            if (!savedOk) {
+                throw new Error(WG.T("document.notSaved"));
+            }
+            try { if (hasExists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e2) { /* leave warning below */ }
+        }
+        replaceOpenKey(oldKey, newPath);
+        if (binding && binding.token) {
+            await WG.call("storage/bindings", { action: "rename", document: oldPath, target: newPath, token: binding.token });
+        }
+        lastFollowedActive = newPath;
+        shown = "";
+        return newPath;
+    }
+    async function promptRenameTab(file) {
+        note("");
+        var oldPath = file.fullPath || file.path;
+        var currentName = file.name || leaf(oldPath);
+        var raw = await showInputModal({
+            title: WG.T("workspace.renameTitle"),
+            prompt: WG.T("workspace.renamePrompt"),
+            initial: currentName,
+            selectStem: true
+        });
+        if (!raw) return;
+        try {
             var doc = findOpenDoc(file.path);
             if (!doc) return;
-            var saveDocTo = function (d, p) {
-                if (typeof d.SaveAs2 === "function") d.SaveAs2(p);
-                else d.SaveAs(p);
-            };
-            if (caseOnly) {
-                var staging = (/[\\/]$/.test(dir) ? dir : (dir + sep)) + "~wordgit-rename-" + Date.now() + (oldExt ? "." + oldExt : "");
-                saveDocTo(doc, staging);
-                try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e0) { /* ignore */ }
-                saveDocTo(doc, newPath);
-                try { if (files && files.Exists && files.Exists(staging)) files.Remove(staging); } catch (e1) { /* ignore */ }
-            } else {
-                saveDocTo(doc, newPath);
-                try { if (files && files.Exists && files.Exists(oldPath)) files.Remove(oldPath); } catch (e2) { /* ignore */ }
-            }
-            replaceOpenKey(file.path, newPath);
-            shown = "";
-            if (root) setFolder(root);
+            var newPath = await renameOpenDocInPlace(doc, file.path, oldPath, raw);
+            if (!newPath) return;
+            if (root) await setFolder(root);
             else refreshExternal();
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    function remapSubPath(fullPath, oldFolder, newFolder) {
+        var cleanOld = String(oldFolder || "").replace(/[\\/]+$/, "");
+        var cleanNew = String(newFolder || "").replace(/[\\/]+$/, "");
+        if (WG.samePath(fullPath, cleanOld)) return cleanNew;
+        if (fullPath.length > cleanOld.length && WG.samePath(fullPath.slice(0, cleanOld.length), cleanOld)) {
+            var ch = fullPath.charAt(cleanOld.length);
+            if (ch === "\\" || ch === "/") return cleanNew + fullPath.slice(cleanOld.length);
+        }
+        return fullPath;
+    }
+    async function revealInExplorer(targetPath) {
+        if (!targetPath) return;
+        note("");
+        try { await WG.call("workspace/reveal", { path: targetPath }); }
+        catch (error) { note(WG.errorText(error)); }
+    }
+    async function createDocInTree(targetFolder) {
+        if (!targetFolder) return;
+        note("");
+        var raw = await showInputModal({
+            title: WG.T("workspace.newDocHereTitle"),
+            prompt: WG.T("workspace.newDocHerePrompt"),
+            initial: WG.T("workspace.newDocDefaultName"),
+            selectStem: true
+        });
+        if (!raw) return;
+        try {
+            var res = await WG.call("workspace/create-doc", { folder: targetFolder, name: raw });
+            var createdPath = res && res.path;
+            if (createdPath) {
+                var waitTree = root ? setFolder(root) : Promise.resolve(false);
+                var gen = treeGeneration;
+                await open(createdPath);
+                refreshExternal();
+                await waitTree;
+                await revealFileInTree(createdPath, gen);
+            }
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    async function createFolderInTree(targetFolder) {
+        if (!targetFolder) return;
+        note("");
+        var raw = await showInputModal({
+            title: WG.T("workspace.newFolderTitle"),
+            prompt: WG.T("workspace.newFolderPrompt"),
+            initial: WG.T("workspace.newFolderDefaultName"),
+            selectStem: false
+        });
+        if (!raw) return;
+        try {
+            var res = await WG.call("workspace/create-folder", { folder: targetFolder, name: raw });
+            var createdFolder = res && res.path;
+            if (createdFolder && root) {
+                var waitTree = setFolder(root);
+                var gen = treeGeneration;
+                await waitTree;
+                await revealFileInTree(createdFolder, gen);
+            }
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    async function duplicateTreeFile(filePath) {
+        if (!filePath) return;
+        note("");
+        try {
+            var res = await WG.call("workspace/duplicate", { path: filePath });
+            var copiedPath = res && res.path;
+            if (copiedPath && root) {
+                var waitTree = setFolder(root);
+                var gen = treeGeneration;
+                await waitTree;
+                await revealFileInTree(copiedPath, gen);
+                note(WG.T("workspace.duplicateDone", res.name || leaf(copiedPath)));
+            }
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    async function renameTreeItem(itemPath, isDir, displayName) {
+        if (!itemPath) return;
+        note("");
+        var currentName = displayName || leaf(itemPath);
+        var raw = await showInputModal({
+            title: WG.T(isDir ? "workspace.renameFolderTitle" : "workspace.renameTitle"),
+            prompt: WG.T(isDir ? "workspace.renameFolderPrompt" : "workspace.renamePrompt"),
+            initial: currentName,
+            selectStem: !isDir
+        });
+        if (!raw) return;
+        try {
+            if (!isDir) {
+                var openDoc = findOpenDoc(itemPath);
+                if (openDoc) {
+                    var readOnly = false;
+                    try { readOnly = !!openDoc.ReadOnly; } catch (e0) { /* ignore */ }
+                    if (!readOnly) {
+                        var inPlacePath = await renameOpenDocInPlace(openDoc, itemPath, itemPath, raw);
+                        if (!inPlacePath) return;
+                        if (root) {
+                            var waitInPlace = setFolder(root);
+                            var genInPlace = treeGeneration;
+                            await waitInPlace;
+                            await revealFileInTree(inPlacePath, genInPlace);
+                        } else refreshExternal();
+                        return;
+                    }
+                    if (!closeDocTab(itemPath)) return;
+                }
+                var fileRes = await WG.call("workspace/rename", { path: itemPath, newName: raw });
+                var renamedFile = fileRes && fileRes.path;
+                if (removeFrom(history, itemPath)) saveHistory();
+                if (renamedFile && root) {
+                    var waitFile = setFolder(root);
+                    var genFile = treeGeneration;
+                    if (openDoc) await open(renamedFile);
+                    await waitFile;
+                    await revealFileInTree(renamedFile, genFile);
+                }
+                return;
+            }
+            var openInside = openOrder.filter(function (k) {
+                var meta = openMeta[k];
+                var fp = (meta && meta.fullPath) || (isLocal(k) ? k : "");
+                return fp && isInsideFolder(fp, itemPath);
+            }).slice();
+            var activeBefore = activeLocalDocPath();
+            for (var i = 0; i < openInside.length; i++) {
+                if (!closeDocTab(openInside[i])) return;
+            }
+            var dirRes = await WG.call("workspace/rename", { path: itemPath, newName: raw });
+            var renamedDir = dirRes && dirRes.path;
+            if (renamedDir) {
+                for (var j = 0; j < openInside.length; j++) {
+                    removeFrom(history, openInside[j]);
+                    var mapped = remapSubPath(openInside[j], itemPath, renamedDir);
+                    if (wordTypes.indexOf(extension(mapped)) >= 0) await open(mapped);
+                }
+                saveHistory();
+                if (activeBefore && isInsideFolder(activeBefore, itemPath)) {
+                    var mappedActive = remapSubPath(activeBefore, itemPath, renamedDir);
+                    if (wordTypes.indexOf(extension(mappedActive)) >= 0) await open(mappedActive);
+                }
+                if (root) {
+                    var waitDir = setFolder(root);
+                    var genDir = treeGeneration;
+                    await waitDir;
+                    await revealFileInTree(renamedDir, genDir);
+                }
+            }
+        } catch (error) { note(WG.errorText(error)); }
+    }
+    async function deleteTreeItem(itemPath, isDir, displayName) {
+        if (!itemPath || (root && WG.samePath(itemPath, root))) return;
+        note("");
+        var name = displayName || leaf(itemPath);
+        var confirmed = await showConfirmModal({
+            title: WG.T("workspace.deleteTitle"),
+            message: WG.T(isDir ? "workspace.deleteFolderConfirm" : "workspace.deleteFileConfirm", name),
+            okText: WG.T("workspace.deleteAction"),
+            danger: true
+        });
+        if (!confirmed) return;
+        try {
+            var affected = openOrder.filter(function (k) {
+                var meta = openMeta[k];
+                var fp = (meta && meta.fullPath) || (isLocal(k) ? k : "");
+                if (!fp) return false;
+                return isDir ? isInsideFolder(fp, itemPath) : WG.samePath(fp, itemPath);
+            }).slice();
+            for (var i = 0; i < affected.length; i++) {
+                if (!closeDocTab(affected[i])) return;
+            }
+            await WG.call("workspace/trash", { path: itemPath });
+            if (!isDir && removeFrom(history, itemPath)) saveHistory();
+            for (var j = 0; j < affected.length; j++) removeFrom(history, affected[j]);
+            saveHistory();
+            if (root) await setFolder(root);
+            note(WG.T("workspace.deletedNotice", name));
         } catch (error) { note(WG.errorText(error)); }
     }
     function saveDocTab(key, saveAs) {
@@ -538,7 +938,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             row.insertBefore(star, nameEl);
         }
         var hint = hints && hints[file.path];
-        if (hint) {
+        if (!file.history && hint) {
             var folder = document.createElement("span");
             folder.className = "folder-hint";
             folder.textContent = hint;
@@ -556,14 +956,15 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             });
             row.appendChild(badgeWrap);
         }
+        var shortLoc = hint || shortLocation(file.fullPath || file.path);
         if (file.open) {
             var tipTags = [];
             if (file.modified || file.unsavedNew) tipTags.push(WG.T("workspace.badgeUnsaved"));
             badges.forEach(function (b) { tipTags.push(b.text); });
             var tipHead = (file.modified ? "* " : "") + name + (tipTags.length ? " [" + tipTags.join(" · ") + "]" : "");
-            row.title = (file.fullPath ? tipHead + "\n" + file.fullPath + "\n" : tipHead + "\n") + WG.T("workspace.tabTipHint");
+            row.title = (shortLoc ? tipHead + "\n" + shortLoc + "\n" : tipHead + "\n") + WG.T("workspace.tabTipHint");
         } else if (file.history) {
-            row.title = (file.path ? file.path + "\n" : "") + WG.T("workspace.historyTabTip");
+            row.title = parentFolder(file.fullPath || file.path);
         }
         container.addEventListener("mousedown", function (event) {
             if (event.button === 1) event.preventDefault();
@@ -604,26 +1005,6 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     run: function () { setTabLocked(file.path, !file.locked); shown = ""; refreshExternal(); }
                 });
                 actions.push({ label: WG.T("workspace.closeTab", name), disabled: !!file.locked, run: function () { closeDocTab(file.path); } });
-                var otherUnlocked = (allOpenTabs || []).filter(function (t) { return !t.locked && !WG.samePath(t.path, file.path); });
-                var anyUnlocked = (allOpenTabs || []).filter(function (t) { return !t.locked; });
-                actions.push({
-                    label: WG.T("workspace.closeOthers"),
-                    disabled: !otherUnlocked.length,
-                    run: function () {
-                        for (var k = 0; k < otherUnlocked.length; k++) {
-                            if (!closeDocTab(otherUnlocked[k].path)) break;
-                        }
-                    }
-                });
-                actions.push({
-                    label: WG.T("workspace.closeAllTabs"),
-                    disabled: !anyUnlocked.length,
-                    run: function () {
-                        for (var k = 0; k < anyUnlocked.length; k++) {
-                            if (!closeDocTab(anyUnlocked[k].path)) break;
-                        }
-                    }
-                });
             } else if (file.history) {
                 actions.push({ label: WG.T("workspace.reopen", name), run: async function () { if (await open(file.path)) refreshExternal(); } });
                 actions.push({
@@ -636,13 +1017,24 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 });
             }
             actions.push("-");
+            if (isLocal(diskPath)) {
+                actions.push({ label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(diskPath); } });
+            }
             if (localFolder && !WG.samePath(localFolder, root)) {
-                actions.push({ label: WG.T("workspace.locateFolder"), run: function () { note(""); setFolder(localFolder); } });
+                actions.push({ label: WG.T("workspace.locateFolder"), run: function () { note(""); setFolder(localFolder, true); } });
             }
             if (diskPath) {
                 actions.push({ label: WG.T("workspace.copyPath"), run: function () { copyPathText(diskPath, WG.T("workspace.filePathCopied")); } });
             }
             actions.push({ label: WG.T("workspace.copyFileName"), run: function () { copyPathText(name, WG.T("workspace.fileNameCopied")); } });
+            if (file.open && history.length > 0) {
+                var latestClosedPath = history[0];
+                actions.push("-");
+                actions.push({
+                    label: WG.T("workspace.reopenLastClosed"),
+                    run: async function () { if (await open(latestClosedPath)) refreshExternal(); }
+                });
+            }
             showTreeMenu(event, actions);
         });
         container.appendChild(row);
@@ -690,16 +1082,16 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     document.addEventListener("keydown", function (event) {
         if (event.key === "Escape") {
             hideTreeMenu();
-            if (!at("rename-backdrop").hidden) closeRenameModal();
+            if (!at("rename-backdrop").hidden) closeModal(activeModalMode === "confirm" ? false : null);
         }
     });
-    at("rename-cancel").addEventListener("click", closeRenameModal);
-    at("rename-ok").addEventListener("click", commitRenameTab);
+    at("rename-cancel").addEventListener("click", function () { closeModal(activeModalMode === "confirm" ? false : null); });
+    at("rename-ok").addEventListener("click", submitActiveModal);
     at("rename-input").addEventListener("keydown", function (event) {
-        if (event.key === "Enter") { event.preventDefault(); commitRenameTab(); }
+        if (event.key === "Enter") { event.preventDefault(); submitActiveModal(); }
     });
     at("rename-backdrop").addEventListener("click", function (event) {
-        if (event.target === at("rename-backdrop")) closeRenameModal();
+        if (event.target === at("rename-backdrop")) closeModal(activeModalMode === "confirm" ? false : null);
     });
     window.addEventListener("blur", hideTreeMenu);
     async function copyPathText(path, notice) {
@@ -735,7 +1127,15 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var btn = document.createElement("button");
             btn.type = "button";
             btn.setAttribute("role", "menuitem");
-            btn.textContent = item.label;
+            var textSpan = document.createElement("span");
+            textSpan.textContent = item.label;
+            btn.appendChild(textSpan);
+            if (item.shortcut) {
+                var keySpan = document.createElement("span");
+                keySpan.className = "ctx-key";
+                keySpan.textContent = item.shortcut;
+                btn.appendChild(keySpan);
+            }
             btn.disabled = !!item.disabled;
             btn.addEventListener("click", function () { if (item.disabled) return; hideTreeMenu(); item.run(); });
             menu.appendChild(btn);
@@ -763,23 +1163,52 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     upLabel.className = "name";
                     upLabel.textContent = WG.T("workspace.parent");
                     upRow.appendChild(upLabel);
-                    upRow.addEventListener("dblclick", function () { note(""); setFolder(parent); });
+                    upRow.addEventListener("dblclick", function () { note(""); setFolder(parent, true); });
                     upRow.addEventListener("keydown", function (event) {
-                        if (event.key === "Enter") { event.preventDefault(); note(""); setFolder(parent); }
+                        if (event.key === "Enter") { event.preventDefault(); note(""); setFolder(parent, true); }
                     });
                     upRow.addEventListener("contextmenu", function (event) {
-                        showTreeMenu(event, [{ label: WG.T("workspace.up"), run: function () { note(""); setFolder(parent); } }]);
+                        showTreeMenu(event, [{ label: WG.T("workspace.up"), run: function () { note(""); setFolder(parent, true); } }]);
                     });
                     destination.appendChild(upRow);
                 }
             }
             (result.entries || []).forEach(function (entry) {
                 if (!entry.directory) {
-                    destination.appendChild(fileRow(entry.name, entry.path, false, false, entry));
+                    var fRow = fileRow(entry.name, entry.path, false, false, entry);
+                    fRow.setAttribute("data-tree-file", entry.path);
+                    var entryDir = parentFolder(entry.path) || path;
+                    fRow.addEventListener("keydown", function (event) {
+                        if (event.key === "F2") {
+                            event.preventDefault();
+                            renameTreeItem(entry.path, false, entry.name);
+                        } else if (event.key === "Delete" || (WG.isMac && event.key === "Backspace")) {
+                            event.preventDefault();
+                            deleteTreeItem(entry.path, false, entry.name);
+                        }
+                    });
+                    fRow.addEventListener("contextmenu", function (event) {
+                        showTreeMenu(event, [
+                            { label: WG.T("workspace.openFileItem"), shortcut: "Enter", run: async function () { if (await open(entry.path)) refreshExternal(); } },
+                            "-",
+                            { label: WG.T("workspace.duplicateFile"), run: function () { duplicateTreeFile(entry.path); } },
+                            { label: WG.T("workspace.renameDoc"), shortcut: "F2", run: function () { renameTreeItem(entry.path, false, entry.name); } },
+                            { label: WG.T("workspace.deleteItem"), shortcut: "Del", run: function () { deleteTreeItem(entry.path, false, entry.name); } },
+                            "-",
+                            { label: WG.T("workspace.newDocHere"), run: function () { createDocInTree(entryDir); } },
+                            { label: WG.T("workspace.newFolderHere"), run: function () { createFolderInTree(entryDir); } },
+                            "-",
+                            { label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(entry.path); } },
+                            { label: WG.T("workspace.copyPath"), run: function () { copyPathText(entry.path, WG.T("workspace.filePathCopied")); } },
+                            { label: WG.T("workspace.copyFileName"), run: function () { copyPathText(entry.name, WG.T("workspace.fileNameCopied")); } }
+                        ]);
+                    });
+                    destination.appendChild(fRow);
                     return;
                 }
                 var wrapper = document.createElement("div");
                 wrapper.className = "folder-item";
+                wrapper.setAttribute("data-tree-folder", entry.path);
                 var head = document.createElement("div");
                 head.className = "folder-head";
                 var caret = document.createElement("button");
@@ -801,16 +1230,34 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 children.hidden = true;
                 var expanded = false;
                 var loaded = false;
-                function toggleFolder() {
-                    expanded = !expanded;
-                    caret.textContent = expanded ? "▾" : "▸";
-                    caret.setAttribute("aria-expanded", String(expanded));
-                    children.hidden = !expanded;
-                    if (expanded && !loaded) {
-                        loaded = true;
-                        list(entry.path, children, false).then(function (ok) { if (!ok) loaded = false; });
+                var loadPromise = null;
+                function ensureExpanded() {
+                    if (!expanded) {
+                        expanded = true;
+                        caret.textContent = "▾";
+                        caret.setAttribute("aria-expanded", "true");
+                        children.hidden = false;
                     }
+                    if (!loaded) {
+                        loaded = true;
+                        loadPromise = list(entry.path, children, false).then(function (ok) {
+                            if (!ok) { loaded = false; loadPromise = null; }
+                            return ok;
+                        });
+                    }
+                    return loadPromise || Promise.resolve(true);
                 }
+                function toggleFolder() {
+                    if (!expanded) {
+                        ensureExpanded();
+                        return;
+                    }
+                    expanded = false;
+                    caret.textContent = "▸";
+                    caret.setAttribute("aria-expanded", "false");
+                    children.hidden = true;
+                }
+                wrapper._ensureExpanded = ensureExpanded;
                 caret.addEventListener("click", function (event) {
                     event.stopPropagation();
                     cancelPendingToggle();
@@ -826,18 +1273,27 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 row.addEventListener("dblclick", function () {
                     cancelPendingToggle();
                     note("");
-                    setFolder(entry.path);
+                    setFolder(entry.path, true);
                 });
                 row.addEventListener("keydown", function (event) {
-                    if (event.key === "Enter") { event.preventDefault(); cancelPendingToggle(); note(""); setFolder(entry.path); }
+                    if (event.key === "Enter") { event.preventDefault(); cancelPendingToggle(); note(""); setFolder(entry.path, true); }
                     else if (event.key === "ArrowRight" && !expanded) { event.preventDefault(); toggleFolder(); }
                     else if (event.key === "ArrowLeft" && expanded) { event.preventDefault(); toggleFolder(); }
+                    else if (event.key === "F2") { event.preventDefault(); cancelPendingToggle(); renameTreeItem(entry.path, true, entry.name); }
+                    else if (event.key === "Delete" || (WG.isMac && event.key === "Backspace")) { event.preventDefault(); cancelPendingToggle(); deleteTreeItem(entry.path, true, entry.name); }
                 });
                 head.addEventListener("contextmenu", function (event) {
                     showTreeMenu(event, [
-                        { label: WG.T("workspace.enter"), run: function () { note(""); setFolder(entry.path); } },
+                        { label: WG.T("workspace.enter"), run: function () { note(""); setFolder(entry.path, true); } },
                         { label: WG.T(expanded ? "workspace.collapse" : "workspace.expand"), run: toggleFolder },
                         "-",
+                        { label: WG.T("workspace.newDocHere"), run: function () { createDocInTree(entry.path); } },
+                        { label: WG.T("workspace.newFolderHere"), run: function () { createFolderInTree(entry.path); } },
+                        "-",
+                        { label: WG.T("workspace.renameDoc"), shortcut: "F2", run: function () { renameTreeItem(entry.path, true, entry.name); } },
+                        { label: WG.T("workspace.deleteItem"), shortcut: "Del", run: function () { deleteTreeItem(entry.path, true, entry.name); } },
+                        "-",
+                        { label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(entry.path); } },
                         { label: WG.T("workspace.copyPath"), run: function () { copyPathText(entry.path, WG.T("workspace.folderCopied")); } }
                     ]);
                 });
@@ -853,6 +1309,21 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                 info.textContent = WG.T("workspace.truncated", result.limit || 500);
                 destination.appendChild(info);
             }
+            if (isRoot && !destination._boundRootMenu) {
+                destination._boundRootMenu = true;
+                destination.addEventListener("contextmenu", function (event) {
+                    if (event.target !== destination || !root) return;
+                    showTreeMenu(event, [
+                        { label: WG.T("workspace.newDocHere"), run: function () { createDocInTree(root); } },
+                        { label: WG.T("workspace.newFolderHere"), run: function () { createFolderInTree(root); } },
+                        "-",
+                        { label: WG.T("common.refresh"), run: function () { setFolder(root); } },
+                        "-",
+                        { label: WG.T("workspace.revealExplorer"), run: function () { revealInExplorer(root); } },
+                        { label: WG.T("workspace.copyPath"), run: function () { copyPathText(root, WG.T("workspace.folderCopied")); } }
+                    ]);
+                });
+            }
             return true;
         } catch (error) { destination.textContent = WG.errorText(error); return false; }
     }
@@ -867,25 +1338,77 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         var parent = trimmed.slice(0, idx);
         return /^[a-z]:$/i.test(parent) ? parent + sep : parent;
     }
-    function setFolder(path) {
+    function setFolder(path, manual) {
         cancelPendingToggle();
         hideTreeMenu();
+        if (manual) folderManuallyPinned = true;
+        treeGeneration++;
         root = path;
-        if (root) app.PluginStorage.setItem(folderKey, root);
+        if (root) {
+            try { app.PluginStorage.setItem(folderKey, root); } catch (e) { /* storage unavailable */ }
+        }
         at("root-path").value = root || "";
         at("root-path").title = root || WG.T("workspace.chooseHint");
         at("refresh").disabled = !root;
         at("copy-path").disabled = !root;
         updateProjectBar(null);
+        var pendingList = Promise.resolve(false);
         if (root) {
             // A new container keeps a slow previous folder from repainting the current folder.
             var current = at("tree");
             var destination = document.createElement("div");
             destination.id = "tree";
             current.replaceWith(destination);
-            list(root, destination, true);
+            pendingList = list(root, destination, true);
+        } else {
+            var emptyTree = at("tree");
+            emptyTree.textContent = "";
+            var hintEl = document.createElement("div");
+            hintEl.className = "tree-note";
+            hintEl.textContent = WG.T("workspace.chooseHint");
+            emptyTree.appendChild(hintEl);
         }
         refreshExternal();
+        return pendingList;
+    }
+    async function revealFileInTree(targetPath, gen) {
+        var container = at("tree");
+        while (container && gen === treeGeneration) {
+            var rows = container.children;
+            var matchedRow = null;
+            var nextWrapper = null;
+            for (var i = 0; i < rows.length; i++) {
+                var el = rows[i];
+                var fileAttr = el.getAttribute && el.getAttribute("data-tree-file");
+                if (fileAttr && WG.samePath(fileAttr, targetPath)) {
+                    matchedRow = el;
+                    break;
+                }
+                var folderAttr = el.getAttribute && el.getAttribute("data-tree-folder");
+                if (folderAttr && WG.samePath(folderAttr, targetPath)) {
+                    matchedRow = el.querySelector(".folder-row");
+                    break;
+                }
+                if (!nextWrapper && folderAttr && isInsideFolder(targetPath, folderAttr)) {
+                    nextWrapper = el;
+                }
+            }
+            if (matchedRow) {
+                var prev = at("tree").querySelectorAll(".row.located");
+                for (var p = 0; p < prev.length; p++) prev[p].classList.remove("located", "flash");
+                matchedRow.classList.add("located");
+                void matchedRow.offsetWidth;
+                matchedRow.classList.add("flash");
+                if (matchedRow.scrollIntoView) matchedRow.scrollIntoView({ block: "nearest" });
+                try { matchedRow.focus({ preventScroll: true }); } catch (e) { matchedRow.focus(); }
+                return true;
+            }
+            if (!nextWrapper || typeof nextWrapper._ensureExpanded !== "function") return false;
+            var ok = await nextWrapper._ensureExpanded();
+            if (!ok || gen !== treeGeneration) return false;
+            container = nextWrapper.querySelector(".folder-children");
+        }
+        return false;
     }
     function classifyDocKind(fullPath, name, session, readOnly) {
         var base = String(name || "").replace(/\.[^.]+$/, "");
@@ -955,6 +1478,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var docs = app.Documents;
             for (var i = 1; i <= docs.Count; ++i) {
                 var item = docs.Item(i);
+                if (WG.isCompareHelper(item)) continue;
                 var key = String(item.FullName || item.Name || "");
                 if (!key) continue;
                 var name = String(item.Name || leaf(key) || key);
@@ -985,6 +1509,24 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
             var active = app.ActiveDocument;
             current = String(active && (active.FullName || active.Name) || "");
         } catch (e) { return; /* retry during the next stable editor state */ }
+        var activeMeta = null;
+        for (var m = 0; m < openDocs.length; m++) {
+            if (WG.samePath(openDocs[m].key, current)) { activeMeta = openDocs[m]; break; }
+        }
+        var activeLocatable = (activeMeta && activeMeta.fullPath && isLocatableDoc(activeMeta.fullPath))
+            ? activeMeta.fullPath
+            : (isLocatableDoc(current) ? current : "");
+        at("locate-active").disabled = !activeLocatable;
+        if (current && !WG.samePath(current, lastFollowedActive)) {
+            lastFollowedActive = current;
+            if (activeLocatable && !folderManuallyPinned && (!root || !isInsideFolder(activeLocatable, root))) {
+                var autoFolder = preferredFolderForDoc(activeLocatable);
+                if (autoFolder && !WG.samePath(autoFolder, root)) {
+                    setFolder(autoFolder, false);
+                    return;
+                }
+            }
+        }
         var historyChanged = false;
         for (var j = openOrder.length - 1; j >= 0; j--) {
             var previous = openOrder[j];
@@ -1042,16 +1584,19 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         }).slice(0, recentLimit).map(function (path) {
             return { path: path, name: leaf(path), fullPath: path, open: false, history: true, active: false };
         }) : [];
-        var signature = JSON.stringify({ open: openTabs, history: historyTabs });
+        var hintCandidates = openTabs.concat(historyTabs)
+            .map(function (file) { return file.fullPath || ""; })
+            .filter(function (p) { return p && !isSessionPath(p) && (p.indexOf("\\") >= 0 || p.indexOf("/") >= 0); });
+        var hints = folderHints(hintCandidates);
+        latestHistoryTabs = historyTabs;
+        latestHints = hints;
+        updateTopRecentBar();
+        var signature = JSON.stringify({ open: openTabs, history: historyTabs, pos: tabsPosition });
         if (signature === shown) return;
         var target = at("external");
         var scroll = target.scrollTop;
         shown = signature;
         target.textContent = (openTabs.length || historyTabs.length) ? "" : WG.T("workspace.noOpen");
-        var hintCandidates = openTabs.concat(historyTabs)
-            .map(function (file) { return file.fullPath || ""; })
-            .filter(function (p) { return p && !isSessionPath(p) && (p.indexOf("\\") >= 0 || p.indexOf("/") >= 0); });
-        var hints = folderHints(hintCandidates);
         openTabs.forEach(function (file) { target.appendChild(workspaceTab(file, hints, openTabs)); });
         if (historyTabs.length) {
             var divider = document.createElement("div");
@@ -1076,9 +1621,224 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         }
         target.scrollTop = scroll;
     }
+    function updateTopRecentBar() {
+        var bar = at("top-recent-bar");
+        var btn = at("top-recent-btn");
+        if (!bar || !btn) return;
+        var show = tabsPosition === "top" && latestHistoryTabs.length > 0;
+        bar.hidden = !show;
+        if (show) {
+            btn.innerHTML = "";
+            var textSpan = document.createElement("span");
+            textSpan.textContent = WG.T("workspace.recentButton", latestHistoryTabs.length);
+            var arrowSpan = document.createElement("span");
+            arrowSpan.textContent = "▾";
+            btn.appendChild(textSpan);
+            btn.appendChild(arrowSpan);
+        }
+    }
+
+    function applyWorkspaceSplit() {
+        var mainEl = at("ws-main");
+        var splitEl = at("ws-splitter");
+        var topFr = workspaceOrder === "tabs-first" ? (100 - workspaceSplit) : workspaceSplit;
+        var bottomFr = 100 - topFr;
+        // Avoid `calc(var(--ws-split) * 1fr)`, which browsers drop as invalid CSS Grid syntax.
+        mainEl.style.gridTemplateRows = "minmax(76px, " + topFr + "fr) 7px minmax(76px, " + bottomFr + "fr) auto";
+        mainEl.style.setProperty("--ws-split", String(workspaceSplit));
+        splitEl.setAttribute("aria-valuenow", String(workspaceSplit));
+    }
+
+    function applyWorkspaceLayout(cfg) {
+        var layout = typeof WG.normalizePaneLayout === "function" ? WG.normalizePaneLayout(cfg) : (cfg || {});
+        workspaceOrder = layout.workspaceOrder === "tabs-first" ? "tabs-first" : "files-first";
+        workspaceSplit = typeof layout.workspaceSplit === "number" ? layout.workspaceSplit : 66;
+        // WPS provides its own top document tab bar, so ignore Word's shared `tabsPosition: "top"`
+        // and always keep the sidebar document tabs section visible.
+        tabsPosition = "sidebar";
+
+        var mainEl = at("ws-main");
+        var filesEl = at("files-section");
+        var tabsEl = at("tabs-section");
+        var splitEl = at("ws-splitter");
+        var recentBar = at("top-recent-bar");
+        var statusEl = at("status");
+
+        var topMode = false;
+        mainEl.classList.toggle("tabs-top", topMode);
+        mainEl.classList.toggle("tabs-first", !topMode && workspaceOrder === "tabs-first");
+        applyWorkspaceSplit();
+
+        tabsEl.hidden = topMode;
+        splitEl.hidden = topMode;
+
+        if (!topMode) {
+            if (workspaceOrder === "tabs-first") {
+                mainEl.insertBefore(tabsEl, recentBar);
+                mainEl.insertBefore(splitEl, recentBar);
+                mainEl.insertBefore(filesEl, recentBar);
+            } else {
+                mainEl.insertBefore(filesEl, recentBar);
+                mainEl.insertBefore(splitEl, recentBar);
+                mainEl.insertBefore(tabsEl, recentBar);
+            }
+        } else {
+            mainEl.insertBefore(filesEl, recentBar);
+        }
+        mainEl.appendChild(statusEl);
+        updateTopRecentBar();
+    }
+
+    function swapWorkspaceSections() {
+        if (tabsPosition === "top") return;
+        workspaceOrder = workspaceOrder === "tabs-first" ? "files-first" : "tabs-first";
+        applyWorkspaceLayout({
+            workspaceOrder: workspaceOrder,
+            workspaceSplit: workspaceSplit,
+            tabsPosition: tabsPosition
+        });
+        if (typeof WG.savePaneLayout === "function") {
+            WG.savePaneLayout({ workspaceOrder: workspaceOrder });
+        }
+    }
+
+    function clearWorkspaceDropCue() {
+        at("ws-splitter").classList.remove("drop-cue");
+        at("files-header").classList.remove("dragging-header");
+        at("tabs-header").classList.remove("dragging-header");
+        at("files-section").classList.remove("drop-cue-top", "drop-cue-bottom");
+        at("tabs-section").classList.remove("drop-cue-top", "drop-cue-bottom");
+    }
+
+    function bindHeaderVerticalDrag(headerEl, isFiles) {
+        var dragStart = null;
+        headerEl.addEventListener("pointerdown", function (event) {
+            if (event.button !== 0 || tabsPosition === "top") return;
+            if (event.target && event.target.closest && event.target.closest("button")) return;
+            dragStart = event.clientY;
+            try { headerEl.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+        });
+        headerEl.addEventListener("pointermove", function (event) {
+            if (dragStart === null || tabsPosition === "top") return;
+            if ((event.buttons & 1) === 0) { dragStart = null; clearWorkspaceDropCue(); return; }
+            var deltaY = event.clientY - dragStart;
+            var isTop = (isFiles && workspaceOrder === "files-first") || (!isFiles && workspaceOrder === "tabs-first");
+            var towardTarget = (isTop && deltaY >= 4) || (!isTop && deltaY <= -4);
+            headerEl.classList.toggle("dragging-header", Math.abs(deltaY) >= 4);
+            at("ws-splitter").classList.toggle("drop-cue", towardTarget);
+            var targetSection = isFiles ? at("tabs-section") : at("files-section");
+            targetSection.classList.toggle("drop-cue-bottom", towardTarget && isTop);
+            targetSection.classList.toggle("drop-cue-top", towardTarget && !isTop);
+            if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18)) {
+                dragStart = event.clientY;
+                clearWorkspaceDropCue();
+                swapWorkspaceSections();
+            }
+        });
+        headerEl.addEventListener("pointerup", function () { dragStart = null; clearWorkspaceDropCue(); });
+        headerEl.addEventListener("pointercancel", function () { dragStart = null; clearWorkspaceDropCue(); });
+    }
+    bindHeaderVerticalDrag(at("files-header"), true);
+    bindHeaderVerticalDrag(at("tabs-header"), false);
+
+    (function bindWorkspaceSplitter() {
+        var splitEl = at("ws-splitter");
+        var mainEl = at("ws-main");
+        var dragging = false;
+        function updateFromPointer(clientY) {
+            var rect = mainEl.getBoundingClientRect();
+            var statusH = at("status") ? at("status").offsetHeight : 0;
+            var usable = rect.height - statusH - 36;
+            if (usable <= 60) return;
+            var rel = Math.max(0, Math.min(usable, clientY - rect.top - 10));
+            var topPct = Math.round(rel * 100 / usable);
+            var filesPct = workspaceOrder === "tabs-first" ? (100 - topPct) : topPct;
+            workspaceSplit = Math.max(15, Math.min(85, filesPct));
+            applyWorkspaceSplit();
+        }
+        splitEl.addEventListener("pointerdown", function (event) {
+            if (tabsPosition === "top" || event.button !== 0) return;
+            dragging = true;
+            try { splitEl.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+        });
+        splitEl.addEventListener("pointermove", function (event) {
+            if (!dragging) return;
+            updateFromPointer(event.clientY);
+        });
+        function finishSplitDrag() {
+            if (!dragging) return;
+            dragging = false;
+            if (typeof WG.savePaneLayout === "function") {
+                WG.savePaneLayout({ workspaceSplit: workspaceSplit });
+            }
+        }
+        splitEl.addEventListener("pointerup", finishSplitDrag);
+        splitEl.addEventListener("pointercancel", finishSplitDrag);
+        splitEl.addEventListener("keydown", function (event) {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            var delta = event.key === "ArrowDown" ? 4 : -4;
+            if (workspaceOrder === "tabs-first") delta = -delta;
+            workspaceSplit = Math.max(15, Math.min(85, workspaceSplit + delta));
+            applyWorkspaceSplit();
+            if (typeof WG.savePaneLayout === "function") {
+                WG.savePaneLayout({ workspaceSplit: workspaceSplit });
+            }
+        });
+    })();
+
+    at("top-recent-btn").addEventListener("click", function (event) {
+        event.stopPropagation();
+        if (!latestHistoryTabs.length) return;
+        var rect = at("top-recent-btn").getBoundingClientRect();
+        var actions = latestHistoryTabs.map(function (file) {
+            var hint = latestHints && latestHints[file.path];
+            var label = hint ? (file.name + "  (" + hint + ")") : file.name;
+            return {
+                label: label,
+                run: function () { open(file.path).then(function (ok) { if (ok) refreshExternal(); }); }
+            };
+        });
+        actions.push("-");
+        actions.push({
+            label: WG.T("workspace.clear"),
+            run: function () {
+                history = [];
+                saveHistory();
+                shown = "";
+                refreshExternal();
+            }
+        });
+        showTreeMenu({ preventDefault: function () {}, clientX: rect.left, clientY: Math.max(8, rect.top - 8) }, actions);
+    });
+
+    if (typeof WG.readStoredPaneLayout === "function") {
+        applyWorkspaceLayout(WG.readStoredPaneLayout());
+    }
+
     at("choose").addEventListener("click", function () {
         var path = WG.pickFolder(WG.T("workspace.pickFolder"), root);
-        if (path) { note(""); setFolder(path); }
+        if (path) { note(""); setFolder(path, true); }
+    });
+    at("locate-active").addEventListener("click", async function () {
+        var target = activeLocalDocPath();
+        if (!target) {
+            note(WG.T("workspace.locateNoLocalDoc"));
+            return;
+        }
+        note("");
+        var wasPinned = folderManuallyPinned;
+        folderManuallyPinned = false;
+        lastFollowedActive = target;
+        var preferred = preferredFolderForDoc(target);
+        var targetRoot = (!wasPinned && root && isInsideFolder(target, root)) ? root : (preferred || root);
+        var waitTree = Promise.resolve(true);
+        if (targetRoot && !WG.samePath(targetRoot, root)) {
+            waitTree = setFolder(targetRoot, false);
+        }
+        var gen = treeGeneration;
+        await waitTree;
+        await revealFileInTree(target, gen);
     });
     at("copy-path").addEventListener("click", async function () {
         if (!root) return;
@@ -1110,11 +1870,13 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
         if (path && await open(path)) refreshExternal();
     });
     try {
-        root = app.PluginStorage.getItem(folderKey) || "";
+        var initialDoc = activeLocalDocPath();
+        if (initialDoc) {
+            root = preferredFolderForDoc(initialDoc);
+            lastFollowedActive = initialDoc;
+        }
         if (!root) {
-            var doc = app.ActiveDocument;
-            var path = String(doc && doc.FullName || "");
-            if (isLocal(path)) root = path.slice(0, path.length - leaf(path).length);
+            root = app.PluginStorage.getItem(folderKey) || "";
         }
     } catch (e) { /* no document open */ }
     try {
@@ -1133,21 +1895,31 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
     try { lastTouch = app.PluginStorage.getItem("wordgit.changed") || ""; } catch (e) { /* ignore */ }
     setFolder(root);
     if (typeof WG.loadSettings === "function") {
-        WG.loadSettings().then(function () { shown = ""; refreshExternal(); }).catch(function () { /* keep stored fallback */ });
+        WG.loadSettings().then(function (s) {
+            if (s && s.panes) applyWorkspaceLayout(s.panes);
+            shown = "";
+            refreshExternal();
+        }).catch(function () { /* keep stored fallback */ });
     }
     ["DocumentOpen", "WindowActivate", "DocumentAfterClose"].forEach(function (event) {
         try { app.ApiEvent.AddApiEventListener(event, function () {
-            setTimeout(refreshExternal, 150);
+            setTimeout(function () { if (!WG.pollingPaused("wordgit.workspace")) refreshExternal(); }, 150);
         }); } catch (e) { /* fallback timer below */ }
     });
     setInterval(function () {
+        if (document.hidden || WG.pollingPaused("wordgit.workspace")) return;
         refreshExternal();
         try {
             var touch = app.PluginStorage.getItem("wordgit.changed") || "";
             if (touch && touch !== lastTouch) {
                 lastTouch = touch;
                 WG.applyTheme(WG.readStoredTheme(), false);
-                if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) WG.applyText();
+                if (typeof WG.readStoredPaneLayout === "function") applyWorkspaceLayout(WG.readStoredPaneLayout());
+                if (typeof WG.syncLanguage === "function" && WG.syncLanguage()) {
+                    WG.applyText();
+                    document.title = "WordGit " + WG.T("workspace.title");
+                    at("root-path").title = root || WG.T("workspace.chooseHint");
+                }
                 shown = "";
                 if (root) setFolder(root);
                 else refreshExternal();

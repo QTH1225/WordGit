@@ -8,6 +8,17 @@
 </head>
 <body class="dialog">
     <div class="grow">
+        <div id="diffBar" class="diff-bar" style="display:none" role="region" data-text-aria="commit.diffBarName">
+            <span id="diffGlance" class="diff-glance muted" data-text="commit.diffLoading"></span>
+            <button id="diffToggle" type="button" class="small" disabled data-text="commit.diffDetails"></button>
+        </div>
+        <div id="diffPanel" class="diff-panel" style="display:none">
+            <div id="diffViewerHost"></div>
+            <div class="row" style="justify-content:space-between; margin-top:6px">
+                <span id="diffMatchCount" class="muted" style="font-size:12px"></span>
+                <button id="diffCopy" type="button" class="small" data-text="summary.copy"></button>
+            </div>
+        </div>
         <div class="ai-bar">
             <label id="label" class="hint" style="margin:0"></label>
             <div id="aiActions" class="ai-actions" style="display:none">
@@ -74,6 +85,91 @@
 
         var cachedDiff = null;
         if (data.diffDocument) {
+            var diffBar = document.getElementById("diffBar");
+            var diffGlance = document.getElementById("diffGlance");
+            var diffToggle = document.getElementById("diffToggle");
+            var diffPanel = document.getElementById("diffPanel");
+            var diffViewerHost = document.getElementById("diffViewerHost");
+            var diffMatchCount = document.getElementById("diffMatchCount");
+            var diffCopy = document.getElementById("diffCopy");
+            var inlineViewer = null;
+            var diffPromise = null;
+            diffBar.style.display = "flex";
+
+            function loadDiffOnce() {
+                if (cachedDiff) return Promise.resolve(cachedDiff);
+                if (!diffPromise) {
+                    diffPromise = WordGit.call("version/diff-summary", {
+                        document: data.diffDocument,
+                        currentSnapshot: data.diffSnapshot || null
+                    }).then(function (diff) {
+                        cachedDiff = diff;
+                        return diff;
+                    }).catch(function (err) {
+                        diffPromise = null;
+                        throw err;
+                    });
+                }
+                return diffPromise;
+            }
+
+            function formatGlance(diff) {
+                var view = (diff && diff.view) || {};
+                var raw = view.glance || diff.suggestedSubject || view.text || "";
+                return (!diff.hasHead || diff.unchanged) ? raw : WordGit.T("commit.diffPrefix", raw);
+            }
+
+            function toggleDiffDetails() {
+                if (!cachedDiff) return;
+                var open = diffPanel.style.display === "none";
+                if (open && !inlineViewer) {
+                    inlineViewer = WordGit.mountDiffViewer(diffViewerHost, {
+                        compact: true,
+                        heading: (cachedDiff.view && cachedDiff.view.heading) || "",
+                        text: (cachedDiff.view && cachedDiff.view.text) || cachedDiff.diffText || "",
+                        blocks: cachedDiff.blocks || [],
+                        omittedBlocks: cachedDiff.omittedBlocks || 0,
+                        onJump: data.diffDocument ? function (block, index) {
+                            return WordGit.jumpToDiffBlock(data.diffDocument, block, index);
+                        } : null,
+                        onStatus: function (statusText, filtered, isWarning) {
+                            diffMatchCount.textContent = statusText;
+                            diffMatchCount.className = isWarning ? "error" : "muted";
+                            diffCopy.textContent = WordGit.T("summary.copy");
+                        }
+                    });
+                }
+                diffPanel.style.display = open ? "block" : "none";
+                diffToggle.textContent = WordGit.T(open ? "commit.diffHideDetails" : "commit.diffDetails");
+                if (open) diffCopy.textContent = WordGit.T("summary.copy");
+            }
+
+            diffToggle.onclick = toggleDiffDetails;
+            diffGlance.onclick = function () { if (cachedDiff) toggleDiffDetails(); };
+            diffCopy.onclick = async function () {
+                var text = inlineViewer ? inlineViewer.getCopyText() : ((cachedDiff && cachedDiff.view && cachedDiff.view.text) || "");
+                try {
+                    await WordGit.copyText(text);
+                    diffCopy.textContent = WordGit.T("summary.copied");
+                } catch (e) {
+                    diffMatchCount.textContent = WordGit.T("summary.copyFailed", WordGit.modKey);
+                    diffMatchCount.className = "error";
+                }
+            };
+
+            void loadDiffOnce().then(function (diff) {
+                var glance = formatGlance(diff);
+                diffGlance.textContent = diffGlance.title = glance;
+                diffGlance.classList.toggle("muted", !!diff.unchanged);
+                diffGlance.classList.add("clickable");
+                diffToggle.disabled = false;
+            }).catch(function (err) {
+                return WordGit.formatError(err).then(function (msg) {
+                    var failText = WordGit.T("commit.diffUnavailable", msg);
+                    diffGlance.textContent = diffGlance.title = failText;
+                });
+            });
+
             var aiActions = document.getElementById("aiActions");
             var aiGenerate = document.getElementById("aiGenerate");
             var aiToggle = document.getElementById("aiToggle");
@@ -147,41 +243,56 @@
                 }
             };
             document.getElementById("aiSave").onclick = async function () {
+                var saveBtn = document.getElementById("aiSave");
+                if (saveBtn.disabled) return;
                 var url = aiBaseUrl.value.trim(), model = aiModel.value.trim(), key = aiKey.value.trim();
                 if (!/^https?:\/\//i.test(url)) { errorBox.textContent = WordGit.T("ai.badUrl"); return; }
                 if (!model) { errorBox.textContent = WordGit.T("ai.needModel"); return; }
                 if (!WordGit.isLocalAiUrl(url) && !key && !aiConfig.hasApiKey) { errorBox.textContent = WordGit.T("ai.needKey"); return; }
                 errorBox.textContent = "";
+                saveBtn.disabled = true;
                 try {
                     await WordGit.saveAiSettings({ baseUrl: url, model: model, apiKey: key, style: aiStyle.value });
+                    aiPanel.style.display = "none";
+                    await refreshAiUi();
+                    aiStatus.textContent = WordGit.T("commit.aiSaved");
                 } catch (err) {
                     errorBox.textContent = await WordGit.formatError(err);
-                    return;
+                } finally {
+                    saveBtn.disabled = false;
                 }
-                aiPanel.style.display = "none";
-                await refreshAiUi();
-                aiStatus.textContent = WordGit.T("commit.aiSaved");
             };
             document.getElementById("aiClear").onclick = async function () {
+                var clearBtn = document.getElementById("aiClear");
+                if (clearBtn.disabled) return;
                 errorBox.textContent = "";
+                clearBtn.disabled = true;
                 try {
                     await WordGit.clearAiSettings();
+                    aiPanel.style.display = "none";
+                    await refreshAiUi();
+                    aiStatus.textContent = WordGit.T("commit.aiCleared");
                 } catch (err) {
                     errorBox.textContent = await WordGit.formatError(err);
-                    return;
+                } finally {
+                    clearBtn.disabled = false;
                 }
-                aiPanel.style.display = "none";
-                await refreshAiUi();
-                aiStatus.textContent = WordGit.T("commit.aiCleared");
             };
             aiGenerate.onclick = async function () {
+                var aiSaveBtn = document.getElementById("aiSave");
+                var aiClearBtn = document.getElementById("aiClear");
+                var aiTestBtn = document.getElementById("aiTest");
                 errorBox.textContent = "";
                 aiGenerate.disabled = true;
                 aiToggle.disabled = true;
+                if (aiSaveBtn) aiSaveBtn.disabled = true;
+                if (aiClearBtn) aiClearBtn.disabled = true;
+                if (aiTestBtn) aiTestBtn.disabled = true;
                 aiGenerate.textContent = WordGit.T("commit.generating");
                 aiStatus.textContent = WordGit.T("commit.analyzing");
                 try {
-                    var result = await WordGit.generateCommitMessage(data.diffDocument, data.diffSnapshot, data.documentName, cachedDiff);
+                    var diff = await loadDiffOnce();
+                    var result = await WordGit.generateCommitMessage(data.diffDocument, data.diffSnapshot, data.documentName, diff);
                     cachedDiff = result.diff;
                     if (result.subject) {
                         value.value = result.subject;
@@ -196,7 +307,10 @@
                 } finally {
                     aiGenerate.disabled = false;
                     aiToggle.disabled = false;
-                    refreshAiUi();
+                    if (aiSaveBtn) aiSaveBtn.disabled = false;
+                    if (aiClearBtn) aiClearBtn.disabled = false;
+                    if (aiTestBtn) aiTestBtn.disabled = false;
+                    await refreshAiUi();
                 }
             };
         }
@@ -210,7 +324,19 @@
         document.getElementById("cancel").onclick = function () { WordGit.finishDialog(null); };
         document.addEventListener("keydown", function (e) {
             if (e.key === "Enter" && (e.target === value || e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
-            if (e.key === "Escape") WordGit.finishDialog(null);
+            if (e.key === "Escape") {
+                var panel = document.getElementById("aiPanel");
+                var dPanel = document.getElementById("diffPanel");
+                if (panel && panel.style.display !== "none") { e.preventDefault(); panel.style.display = "none"; return; }
+                if (dPanel && dPanel.style.display !== "none") {
+                    e.preventDefault();
+                    dPanel.style.display = "none";
+                    var dToggle = document.getElementById("diffToggle");
+                    if (dToggle) dToggle.textContent = WordGit.T("commit.diffDetails");
+                    return;
+                }
+                WordGit.finishDialog(null);
+            }
         });
         value.focus();
         value.select();

@@ -102,7 +102,7 @@ fn error_response(error: &Error) -> Response {
 }
 
 /// Runs a blocking operation off the async runtime.
-async fn blocking<T, F>(state: AppState, mut body: Value, run: F) -> Response
+async fn blocking<T, F>(state: AppState, mut body: Value, exclusive: bool, run: F) -> Response
 where
     T: DeserializeOwned + Send + 'static,
     F: FnOnce(&Context, T) -> wordgit_core::Result<Value> + Send + 'static,
@@ -126,7 +126,15 @@ where
         let ctx = &running.ctx;
         data_directory::ensure_access(&ctx.paths)?;
         ctx.maintenance.touch();
-        let result = run(ctx, request);
+        // A directory move must exclude the entire resolve-to-use window, including
+        // after Windows repository handles have been closed for the rename.
+        let result = if exclusive {
+            let _gate = ctx.history_gate.write().unwrap_or_else(|e| e.into_inner());
+            run(ctx, request)
+        } else {
+            let _gate = ctx.history_gate.read().unwrap_or_else(|e| e.into_inner());
+            run(ctx, request)
+        };
         ctx.maintenance.touch();
         if let Err(error) = &result {
             if matches!(error, Error::Io(_) | Error::Data(_)) {
@@ -148,7 +156,16 @@ macro_rules! route {
         $router = $router.route(
             $path,
             post(|State(state): State<AppState>, Json(body): Json<Value>| async move {
-                blocking(state, body, |ctx, request| $method(ctx, &request)).await
+                let exclusive = matches!(
+                    $path,
+                    "/api/v1/storage/bindings"
+                        | "/api/v1/storage/delete-document-history"
+                        | "/api/v1/project/create"
+                        | "/api/v1/project/relink"
+                        | "/api/v1/workspace/rename"
+                        | "/api/v1/workspace/migrate-history"
+                );
+                blocking(state, body, exclusive, |ctx, request| $method(ctx, &request)).await
             }),
         );
     };
@@ -269,6 +286,8 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/git/install", Context::git_install);
     route!(api, "/api/v1/storage/stats", Context::storage_stats);
     route!(api, "/api/v1/storage/clean-cache", Context::clean_cache);
+    route!(api, "/api/v1/storage/delete-document-history", Context::delete_document_history);
+    route!(api, "/api/v1/storage/bindings", Context::bindings);
     route!(api, "/api/v1/version/restore", Context::restore_prepare);
     route!(api, "/api/v1/merge/collaboration", Context::collaboration_plan);
     route!(api, "/api/v1/merge/branch", Context::merge_branch_plan);
@@ -285,6 +304,13 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/remote/clone", Context::remote_clone);
     route!(api, "/api/v1/workspace/list", Context::workspace_list);
     route!(api, "/api/v1/workspace/open", Context::workspace_open);
+    route!(api, "/api/v1/workspace/create-doc", Context::workspace_create_doc);
+    route!(api, "/api/v1/workspace/create-folder", Context::workspace_create_folder);
+    route!(api, "/api/v1/workspace/duplicate", Context::workspace_duplicate);
+    route!(api, "/api/v1/workspace/rename", Context::workspace_rename);
+    route!(api, "/api/v1/workspace/migrate-history", Context::workspace_migrate_history);
+    route!(api, "/api/v1/workspace/trash", Context::workspace_trash);
+    route!(api, "/api/v1/workspace/reveal", Context::workspace_reveal);
     route!(api, "/api/v1/project/create", Context::project_create);
     route!(api, "/api/v1/project/status", Context::project_status);
     route!(api, "/api/v1/project/commit", Context::project_commit);
@@ -387,6 +413,43 @@ pub fn write_service_file(path: &Path, port: u16, token: &str) -> std::io::Resul
     std::fs::rename(&temporary, path)
 }
 
+const MAX_PING_RESPONSE_BYTES: u64 = 4096;
+
+fn extract_ping_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let pattern = format!("\"{key}\"");
+    let mut rest = text;
+    while let Some(pos) = rest.find(&pattern) {
+        let after_key = rest[pos + pattern.len()..].trim_start();
+        if let Some(after_colon) = after_key.strip_prefix(':') {
+            let after_colon = after_colon.trim_start();
+            if let Some(value_rest) = after_colon.strip_prefix('"') {
+                let end = value_rest.find('"')?;
+                let value = &value_rest[..end];
+                if !value.contains('\\') && value.len() <= 64 {
+                    return Some(value);
+                }
+            }
+        }
+        rest = &rest[pos + pattern.len()..];
+    }
+    None
+}
+
+fn parse_ping_version(response: &str) -> Option<String> {
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .or_else(|| response.split_once("\n\n").map(|(_, b)| b))
+        .unwrap_or(response);
+    if extract_ping_field(body, "service") != Some("wordgit") {
+        return None;
+    }
+    let version = extract_ping_field(body, "version")
+        .filter(|v| v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+        .unwrap_or_default();
+    Some(version.to_owned())
+}
+
 /// Returns the version reported by a WordGit service answering on `port` (`Some("")` if a legacy
 /// response carries `"service":"wordgit"` without a `"version"` string), or `None` if nothing or
 /// another program answers.
@@ -404,18 +467,8 @@ pub fn running_service_version(port: u16) -> Option<String> {
         return None;
     }
     let mut response = String::new();
-    let _ = stream.read_to_string(&mut response);
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, b)| b)
-        .or_else(|| response.split_once("\n\n").map(|(_, b)| b))
-        .unwrap_or(&response);
-    if let Ok(parsed) = serde_json::from_str::<Value>(body.trim()) {
-        if parsed["service"].as_str() == Some("wordgit") {
-            return Some(parsed["version"].as_str().unwrap_or_default().to_owned());
-        }
-    }
-    response.contains("\"service\":\"wordgit\"").then(String::new)
+    let _ = (&mut stream).take(MAX_PING_RESPONSE_BYTES).read_to_string(&mut response);
+    parse_ping_version(&response)
 }
 
 fn parse_semver_triplet(version: &str) -> Option<(u64, u64, u64)> {
@@ -434,6 +487,60 @@ pub fn version_older(running: &str, current: &str) -> bool {
         Some(run) => run < cur,
         None => running.trim().is_empty(),
     }
+}
+
+/// True when `running` is empty or at most `current` in `major.minor.patch` order.
+pub fn version_equal_or_older(running: &str, current: &str) -> bool {
+    let Some(cur) = parse_semver_triplet(current) else { return false };
+    match parse_semver_triplet(running) {
+        Some(run) => run <= cur,
+        None => running.trim().is_empty(),
+    }
+}
+
+const MAX_INFO_RESPONSE_BYTES: u64 = 16_384;
+
+fn parse_info_ok(response: &str) -> bool {
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .or_else(|| response.split_once("\n\n"))
+        .unwrap_or(("", response));
+    let status = head.lines().next().unwrap_or("");
+    if !(status.starts_with("HTTP/1.1 200") || status.starts_with("HTTP/1.0 200")) {
+        return false;
+    }
+    serde_json::from_str::<Value>(body).ok().is_some_and(|value| {
+        value["ok"] == true && value["service"] == "wordgit"
+    })
+}
+
+/// True when `service_file` describes `port` and its token authenticates against `/api/v1/info`.
+pub fn service_matches_file(service_file: &Path, port: u16) -> bool {
+    use std::io::{Read, Write};
+    let Ok(bytes) = std::fs::read(service_file) else { return false };
+    let Ok(info) = serde_json::from_slice::<Value>(&bytes) else { return false };
+    if info["port"].as_u64() != Some(u64::from(port)) {
+        return false;
+    }
+    let Some(token) = info["token"].as_str().filter(|t| !t.is_empty() && !t.contains(['\r', '\n'])) else {
+        return false;
+    };
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        std::time::Duration::from_millis(500),
+    ) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let request = format!(
+        "POST /api/v1/info HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{TOKEN_HEADER}: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut response = String::new();
+    let _ = (&mut stream).take(MAX_INFO_RESPONSE_BYTES).read_to_string(&mut response);
+    parse_info_ok(&response)
 }
 
 /// Whether a WordGit service already answers on `port`.
@@ -462,5 +569,59 @@ mod tests {
         assert!(!version_older("0.15.0", "0.15.0"));
         assert!(!version_older("0.16.0", "0.15.0"));
         assert!(version_older("0.15.0-beta.1", "0.15.1"));
+        assert!(version_equal_or_older("0.15.0", "0.15.0"));
+        assert!(version_equal_or_older("0.12.0", "0.15.0"));
+        assert!(version_equal_or_older("", "0.15.0"));
+        assert!(!version_equal_or_older("0.16.0", "0.15.0"));
+    }
+
+    #[test]
+    fn parses_bounded_ping_responses() {
+        let standard = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"api\":1,\"ok\":true,\"service\":\"wordgit\",\"version\":\"0.15.2\"}";
+        assert_eq!(parse_ping_version(standard).as_deref(), Some("0.15.2"));
+        let spaced = "HTTP/1.1 200 OK\n\n{ \"service\" : \"wordgit\" , \"version\" : \"0.15.3-beta.1\" }";
+        assert_eq!(parse_ping_version(spaced).as_deref(), Some("0.15.3-beta.1"));
+        let legacy = "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"service\":\"wordgit\"}";
+        assert_eq!(parse_ping_version(legacy).as_deref(), Some(""));
+        let other = "HTTP/1.1 200 OK\r\nX-Note: \"service\":\"wordgit\"\r\n\r\n{\"service\":\"other\",\"version\":\"1.0.0\"}";
+        assert_eq!(parse_ping_version(other), None);
+    }
+
+    #[test]
+    fn parses_info_responses_and_matches_service_file() {
+        use std::io::{Read, Write};
+        assert!(parse_info_ok("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"ok\":true,\"service\":\"wordgit\",\"api\":1}"));
+        assert!(!parse_info_ok("HTTP/1.1 401 Unauthorized\r\n\r\n{\"ok\":true,\"service\":\"wordgit\"}"));
+        assert!(!parse_info_ok("HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"service\":\"other\"}"));
+        assert!(!parse_info_ok("HTTP/1.1 200 OK\r\n\r\nnot-json"));
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let expected_token = "tok_expected_123";
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let authorized = req.contains(&format!("{TOKEN_HEADER}: {expected_token}"));
+                let reply = if authorized {
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"ok\":true,\"service\":\"wordgit\",\"api\":1}"
+                } else {
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}"
+                };
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("wg-svc-match-{}", wordgit_core::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("service.json");
+        write_service_file(&path, port, "tok_stale_999").unwrap();
+        assert!(!service_matches_file(&path, port));
+        write_service_file(&path, port, expected_token).unwrap();
+        assert!(service_matches_file(&path, port));
+        let _ = std::fs::remove_dir_all(&dir);
+        server.join().unwrap();
     }
 }

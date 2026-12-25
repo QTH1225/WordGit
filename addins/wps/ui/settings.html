@@ -160,8 +160,43 @@
         }
         .sponsor-card h4 { margin: 0 !important; }
         .sponsor-card .hint { margin: 0; max-width: 420px; line-height: 1.55; }
-        #storageStatus, #cacheStatus, #diagStatus, #aiTestStatus, #resetStatus { overflow-wrap: anywhere; font-size: 12px; margin: 4px 0; }
+        #storageStatus, #cacheStatus, #docHistoryStatus, #diagStatus, #aiTestStatus, #resetStatus { overflow-wrap: anywhere; font-size: 12px; margin: 4px 0; }
         .ok { color: var(--ok); }
+        button.danger:not(:disabled) { background: #dc2626; border-color: #b91c1c; color: #ffffff; }
+        button.danger:hover:not(:disabled) { background: #b91c1c; border-color: #991b1b; color: #ffffff; }
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 18px;
+            z-index: 60;
+        }
+        .modal-backdrop[hidden] { display: none; }
+        .modal-card {
+            width: 100%;
+            max-width: 470px;
+            background: var(--canvas);
+            color: var(--fg);
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 16px 18px 14px;
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+        }
+        .modal-card h4 { margin: 0 0 8px; font-size: 14px; }
+        .modal-intro {
+            margin: 0 0 10px;
+            font-size: 12.5px;
+            line-height: 1.55;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .modal-card .check { align-items: flex-start; margin: 8px 0 10px; line-height: 1.45; }
+        .modal-card .check input { margin-top: 2px; }
+        .modal-prompt { display: block; font-size: 12.5px; margin: 4px 0 6px; overflow-wrap: anywhere; }
+        .modal-card input[type=text] { width: 100%; box-sizing: border-box; }
         .footer {
             display: flex;
             align-items: center;
@@ -248,6 +283,21 @@
                     <label class="check"><input type="checkbox" id="autoOpenWorkspace"> <span data-text="settings.autoOpenWorkspace"></span></label>
                     <label class="check"><input type="checkbox" id="autoOpenHistory"> <span data-text="settings.autoOpenHistory"></span></label>
                     <p class="hint" data-text="settings.startupPanesNote"></p>
+                    <div class="field">
+                        <label for="workspaceDock" data-text="settings.workspaceDock"></label>
+                        <select id="workspaceDock">
+                            <option value="left" data-text="settings.dockLeftDefault"></option>
+                            <option value="right" data-text="settings.dockRight"></option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="historyDock" data-text="settings.historyDock"></label>
+                        <select id="historyDock">
+                            <option value="right" data-text="settings.dockRightDefault"></option>
+                            <option value="left" data-text="settings.dockLeft"></option>
+                        </select>
+                    </div>
+                    <p class="hint" data-text="settings.paneLayoutNote"></p>
                     <div class="field">
                         <label for="recentClosedLimit" data-text="settings.recentClosedLimit"></label>
                         <div><input type="number" id="recentClosedLimit" min="0" max="50" step="1"></div>
@@ -343,6 +393,26 @@
                     </div>
                     <p id="cacheStatus" class="message muted" role="status" aria-live="polite"></p>
                     <p class="hint" data-text="settings.storageCleanNote"></p>
+
+                    <h4 data-text="settings.docHistoryHeading"></h4>
+                    <div id="docHistorySummary" class="info-card" data-text="settings.storageLoading"></div>
+                    <div class="row">
+                        <button type="button" id="manageHistory" data-text="binding.title" aria-expanded="false" aria-controls="bindings"></button>
+                        <button type="button" id="deleteDocHistory" data-text="settings.docHistoryDelete" disabled></button>
+                    </div>
+                    <div id="bindings" hidden>
+                        <p id="bindingHint" role="status" class="hint"></p>
+                        <input type="text" id="bindingSearch" data-text-placeholder="binding.search" data-text-aria="binding.search" style="width:100%">
+                        <select size="6" id="bindingRows" data-text-aria="binding.title" style="height:auto;width:100%;margin:6px 0"></select>
+                        <textarea id="bindingDetail" readonly rows="6" style="width:100%;min-height:110px"></textarea>
+                        <div class="row">
+                            <button type="button" id="bindingStart" data-text="binding.start" disabled></button>
+                            <button type="button" id="bindingInherit" data-text="binding.inherit" disabled></button>
+                            <button type="button" id="bindingLink" data-text="binding.link" disabled></button>
+                        </div>
+                    </div>
+                    <p id="docHistoryStatus" class="message muted" role="status" aria-live="polite"></p>
+                    <p class="hint" data-text="settings.docHistoryNote"></p>
                 </section>
 
                 <section id="tab-updates" class="tab-panel" role="tabpanel" hidden>
@@ -412,6 +482,23 @@
         </main>
     </div>
 
+    <div id="deleteModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle" hidden>
+        <div class="modal-card">
+            <h4 id="deleteModalTitle" data-text="settings.deleteHistoryTitle"></h4>
+            <p id="deleteModalIntro" class="modal-intro"></p>
+            <label class="check">
+                <input type="checkbox" id="deleteHistoryAck">
+                <span data-text="settings.deleteHistoryAck"></span>
+            </label>
+            <label class="modal-prompt" for="deleteHistoryName" id="deleteModalPrompt"></label>
+            <input type="text" id="deleteHistoryName" autocomplete="off" spellcheck="false">
+            <div class="buttons" style="margin-top:12px">
+                <button type="button" id="cancelDeleteHistory" data-text="common.cancel"></button>
+                <button type="button" id="confirmDeleteHistory" class="danger" data-text="settings.deleteHistoryConfirm" disabled></button>
+            </div>
+        </div>
+    </div>
+
     <script>
         WordGit.applyText();
         // data: { settings (settings/get), info, error, git, userName, tab } from flows.js (WG.settings).
@@ -422,6 +509,8 @@
         var git = data.git || null;
         var committedTheme = current.theme || WordGit.readStoredTheme();
         var finished = false;
+        var migrating = false;
+        var changed = false;
         var statusEl = $("status");
 
         WordGit.applyTheme(committedTheme, false);
@@ -435,12 +524,28 @@
             WordGit.finishDialog({
                 effectiveLanguage: current.effectiveLanguage || null,
                 theme: committedTheme,
+                panes: current.panes || null,
+                changed: changed,
                 action: action || null
             });
         }
-        $("close").onclick = function () { finish(null); };
+        $("close").onclick = function () { if (!migrating) finish(null); };
         window.addEventListener("pagehide", function () { if (!finished) finish(null); });
-        document.addEventListener("keydown", function (e) { if (e.key === "Escape") finish(null); });
+        document.addEventListener("keydown", function (e) {
+            if (e.key === "Escape") {
+                if (migrating) {
+                    e.preventDefault();
+                    return;
+                }
+                var modal = $("deleteModal");
+                if (modal && !modal.hidden) {
+                    e.preventDefault();
+                    closeDeleteModal();
+                    return;
+                }
+                finish(null);
+            }
+        });
 
         function setStatus(text, error) {
             statusEl.textContent = text || "";
@@ -501,13 +606,18 @@
         var aiPreset = $("aiPreset"), aiBaseUrl = $("aiBaseUrl"), aiModel = $("aiModel");
         var aiKey = $("aiKey"), aiStyle = $("aiStyle"), aiLanguage = $("aiLanguage"), aiExtraPrompt = $("aiExtraPrompt");
         var aiTestStatus = $("aiTestStatus");
-        var presets = WordGit.aiPresets();
-        presets.forEach(function (preset, index) {
-            var option = document.createElement("option");
-            option.value = String(index);
-            option.textContent = preset.name;
-            aiPreset.appendChild(option);
-        });
+        var presets = [];
+        function fillAiPresets() {
+            presets = WordGit.aiPresets();
+            aiPreset.innerHTML = "";
+            presets.forEach(function (preset, index) {
+                var option = document.createElement("option");
+                option.value = String(index);
+                option.textContent = preset.name;
+                aiPreset.appendChild(option);
+            });
+        }
+        fillAiPresets();
         aiPreset.onchange = function () {
             var preset = presets[Number(aiPreset.value)];
             if (preset && preset.baseUrl) {
@@ -583,6 +693,8 @@
             var panes = current.panes || {};
             $("autoOpenWorkspace").checked = !!panes.autoOpenWorkspace;
             $("autoOpenHistory").checked = !!panes.autoOpenHistory;
+            $("workspaceDock").value = panes.workspaceDock === "right" ? "right" : "left";
+            $("historyDock").value = panes.historyDock === "left" ? "left" : "right";
             var recentLimit = typeof panes.recentClosedLimit === "number" ? panes.recentClosedLimit : 10;
             $("recentClosedLimit").value = String(recentLimit);
             $("recentClosedLimit").min = typeof panes.minRecentClosedLimit === "number" ? panes.minRecentClosedLimit : 0;
@@ -613,10 +725,33 @@
                 setStatus(WordGit.T("settings.authorEmailInvalid"), true);
                 return;
             }
-            var minutes = Math.round(Number($("reminderMinutes").value));
+            var minRecentAttr = Number($("recentClosedLimit").min);
+            var maxRecentAttr = Number($("recentClosedLimit").max);
+            var minRecent = isFinite(minRecentAttr) ? minRecentAttr : 0;
+            var maxRecent = isFinite(maxRecentAttr) && maxRecentAttr > 0 ? maxRecentAttr : 50;
             var rawRecent = $("recentClosedLimit").value.trim();
-            var parsedRecent = rawRecent === "" ? NaN : Math.round(Number(rawRecent));
-            var recentClosedLimit = (isFinite(parsedRecent) && parsedRecent >= 0) ? parsedRecent : 9999;
+            var parsedRecent = rawRecent === "" ? NaN : Number(rawRecent);
+            if (!isFinite(parsedRecent) || Math.floor(parsedRecent) !== parsedRecent || parsedRecent < minRecent || parsedRecent > maxRecent) {
+                showTab("general");
+                $("recentClosedLimit").focus();
+                setStatus(WordGit.T("settings.recentClosedInvalid", minRecent, maxRecent), true);
+                return;
+            }
+            var recentClosedLimit = parsedRecent;
+            var reminderOn = $("reminderEnabled").checked;
+            var rawMinutes = $("reminderMinutes").value.trim();
+            var parsedMinutes = rawMinutes === "" ? NaN : Number(rawMinutes);
+            var minMinutesAttr = Number($("reminderMinutes").min);
+            var maxMinutesAttr = Number($("reminderMinutes").max);
+            var minMinutes = isFinite(minMinutesAttr) && minMinutesAttr > 0 ? minMinutesAttr : 1;
+            var maxMinutes = isFinite(maxMinutesAttr) && maxMinutesAttr > 0 ? maxMinutesAttr : 1440;
+            if (reminderOn && (!isFinite(parsedMinutes) || Math.floor(parsedMinutes) !== parsedMinutes || parsedMinutes < minMinutes || parsedMinutes > maxMinutes)) {
+                showTab("general");
+                $("reminderMinutes").focus();
+                setStatus(WordGit.T("settings.reminderMinutesInvalid", minMinutes, maxMinutes), true);
+                return;
+            }
+            var minutes = isFinite(parsedMinutes) ? Math.round(parsedMinutes) : ((current.reminder && current.reminder.minutes) || 0);
             var ai = {
                 baseUrl: aiBaseUrl.value.trim(),
                 model: aiModel.value.trim(),
@@ -632,10 +767,12 @@
                 panes: {
                     autoOpenWorkspace: $("autoOpenWorkspace").checked,
                     autoOpenHistory: $("autoOpenHistory").checked,
+                    workspaceDock: $("workspaceDock").value === "right" ? "right" : "left",
+                    historyDock: $("historyDock").value === "left" ? "left" : "right",
                     recentClosedLimit: recentClosedLimit
                 },
                 author: { name: $("authorName").value.trim(), email: email },
-                reminder: { enabled: $("reminderEnabled").checked, minutes: isFinite(minutes) ? minutes : 0 },
+                reminder: { enabled: reminderOn, minutes: minutes },
                 ai: ai,
                 updates: { beta: $("beta").checked, autoCheck: $("autoCheckUpdates").checked }
             };
@@ -649,9 +786,11 @@
                 if (current.effectiveLanguage && current.effectiveLanguage !== before) {
                     WordGit.setLanguage(current.effectiveLanguage);
                     WordGit.applyText();
+                    fillAiPresets();
                     $("aboutVersion").textContent = WordGit.T("about.version", window.WORDGIT_VERSION || "");
                 }
                 render();
+                changed = true;
                 WordGit.touch();
                 var text = WordGit.T("settings.saved");
                 if (current.effectiveLanguage && current.effectiveLanguage !== before) {
@@ -696,7 +835,8 @@
             }
         };
         move.onclick = async function () {
-            directory.disabled = browse.disabled = openDir.disabled = move.disabled = $("close").disabled = true;
+            migrating = true;
+            directory.disabled = browse.disabled = openDir.disabled = move.disabled = $("close").disabled = $("save").disabled = true;
             storageStatus.className = "message muted";
             storageStatus.textContent = WordGit.T("dataDirectory.moving");
             try {
@@ -705,30 +845,130 @@
                 directory.value = currentDirectory;
                 storageStatus.textContent = result.message;
                 if (info) info.dataDirectory = currentDirectory;
+                changed = true;
                 WordGit.touch();
                 loadStorageStats();
             } catch (error) {
                 storageStatus.className = "message error";
                 storageStatus.textContent = await WordGit.formatError(error);
             } finally {
-                directory.disabled = browse.disabled = $("close").disabled = false;
+                migrating = false;
+                directory.disabled = browse.disabled = $("close").disabled = $("save").disabled = false;
                 updateMove();
             }
         };
 
+        var docHistorySummary = $("docHistorySummary");
+        var docHistoryStatus = $("docHistoryStatus");
+        var deleteDocHistoryBtn = $("deleteDocHistory");
+        var currentDocHistory = null;
+
+        function currentActiveDocument() {
+            try { return WordGit.localPath(WordGit.activeDocument(), false); }
+            catch (e) { return data.activeDocument || null; }
+        }
+
+        var bindingList, bindingVersion = 0;
+        var bindingRows = $("bindingRows"), bindingDetail = $("bindingDetail");
+        function disableBindings() {
+            $("bindingStart").disabled = $("bindingInherit").disabled = $("bindingLink").disabled = true;
+        }
+        async function selectBinding() {
+            var version = ++bindingVersion;
+            disableBindings();
+            var row = bindingList.rows.find(function (r) { return r.key === bindingRows.value; });
+            if (!row) { bindingDetail.value = WordGit.T("binding.empty"); return; }
+            bindingDetail.value = WordGit.T("settings.storageLoading");
+            try {
+                var result = await WordGit.call("storage/bindings", {action:"detail", key:row.key});
+                if (version !== bindingVersion) return;
+                bindingDetail.value = WordGit.T("binding.detail", result.count, result.branches.join(", ")) + "\n" + result.detail;
+                $("bindingStart").disabled = !row.current || !bindingList.canStart;
+                $("bindingInherit").disabled = !row.current || !bindingList.conflict;
+                $("bindingLink").disabled = !row.canLink;
+            } catch (error) { if (version === bindingVersion) bindingDetail.value = WordGit.errorText(error); }
+        }
+        function filterBindings() {
+            if (!bindingList) return;
+            var term = $("bindingSearch").value.trim().toLowerCase();
+            bindingRows.textContent = "";
+            bindingList.rows.forEach(function (row) {
+                if (row.label.toLowerCase().indexOf(term) < 0) return;
+                var option = document.createElement("option");
+                option.value = row.key;
+                option.textContent = option.title = row.label;
+                bindingRows.appendChild(option);
+            });
+            if (bindingRows.options.length) bindingRows.selectedIndex = 0;
+            selectBinding();
+        }
+        async function loadBindings() {
+            ++bindingVersion;
+            disableBindings();
+            bindingList = null;
+            bindingRows.textContent = "";
+            bindingDetail.value = WordGit.T("settings.storageLoading");
+            try {
+                bindingList = await WordGit.call("storage/bindings", {action:"list", document:currentActiveDocument() || ""});
+                $("bindingHint").textContent = WordGit.T(bindingList.conflict ? "binding.conflict" : "binding.hint");
+                $("bindingSearch").value = "";
+                filterBindings();
+            } catch (error) { bindingDetail.value = WordGit.errorText(error); }
+        }
+        $("manageHistory").onclick = function () {
+            var panel = $("bindings");
+            panel.hidden = !panel.hidden;
+            this.setAttribute("aria-expanded", String(!panel.hidden));
+            if (!panel.hidden) { loadBindings(); panel.scrollIntoView({block:"nearest"}); }
+        };
+        $("bindingSearch").oninput = filterBindings;
+        bindingRows.onchange = selectBinding;
+        ["start","inherit","link"].forEach(function (action) {
+            $("binding" + action[0].toUpperCase() + action.slice(1)).onclick = async function () {
+                if (!bindingList || bindingRows.selectedIndex < 0 || !bindingRows.options[bindingRows.selectedIndex]) return;
+                var doc = bindingList.document;
+                var label = bindingRows.options[bindingRows.selectedIndex].textContent;
+                if (!WordGit.holdDialog(function () { return window.confirm(action === "start" ? WordGit.T("binding.startConfirm",doc) : WordGit.T("binding.linkConfirm",doc,label)); })) return;
+                disableBindings();
+                bindingRows.disabled = $("bindingSearch").disabled = true;
+                try {
+                    await WordGit.call("storage/bindings", {action:action,document:doc,key:bindingRows.value,token:bindingList.token});
+                    WordGit.touch();
+                    await loadStorageStats();
+                    await loadBindings();
+                } catch (error) { bindingDetail.value = WordGit.errorText(error); }
+                finally { bindingRows.disabled = $("bindingSearch").disabled = false; }
+            };
+        });
+
+        function applyDocumentHistory(docHist) {
+            currentDocHistory = docHist || null;
+            docHistorySummary.textContent = (docHist && docHist.summary)
+                ? docHist.summary
+                : WordGit.T("settings.docHistoryOffline");
+            deleteDocHistoryBtn.disabled = !(docHist && docHist.canDelete && docHist.document && docHist.fileName);
+        }
+
         async function loadStorageStats() {
             storageUsage.textContent = WordGit.T("settings.storageLoading");
+            docHistorySummary.textContent = info ? WordGit.T("settings.storageLoading") : WordGit.T("settings.docHistoryOffline");
+            deleteDocHistoryBtn.disabled = true;
             $("refreshStorage").disabled = true;
             try {
-                var stats = await WordGit.storageStats();
+                var stats = await WordGit.storageStats(currentActiveDocument());
                 storageUsage.textContent = stats.summary || "";
                 if (stats.dataDirectory) {
                     currentDirectory = stats.dataDirectory;
                     directory.value = currentDirectory;
                     updateMove();
                 }
+                applyDocumentHistory(stats.documentHistory);
             } catch (error) {
-                storageUsage.textContent = await WordGit.formatError(error);
+                var errText = await WordGit.formatError(error);
+                storageUsage.textContent = errText;
+                docHistorySummary.textContent = errText;
+                currentDocHistory = null;
+                deleteDocHistoryBtn.disabled = true;
             } finally {
                 $("refreshStorage").disabled = false;
             }
@@ -750,6 +990,74 @@
             } finally {
                 button.disabled = false;
                 button.textContent = WordGit.T("settings.cleanCache");
+            }
+        };
+
+        var deleteModal = $("deleteModal");
+        var deleteAck = $("deleteHistoryAck");
+        var deleteNameInput = $("deleteHistoryName");
+        var confirmDeleteBtn = $("confirmDeleteHistory");
+
+        function updateDeleteConfirmState() {
+            var expected = currentDocHistory && currentDocHistory.fileName ? String(currentDocHistory.fileName) : "";
+            confirmDeleteBtn.disabled = !(expected && deleteAck.checked && deleteNameInput.value.trim() === expected);
+        }
+
+        function openDeleteModal() {
+            if (!currentDocHistory || !currentDocHistory.canDelete || !currentDocHistory.fileName) return;
+            var fileName = String(currentDocHistory.fileName);
+            var sizeText = String(currentDocHistory.sizeText || "0 B");
+            $("deleteModalIntro").textContent = WordGit.T("settings.deleteHistoryIntro", fileName, sizeText);
+            $("deleteModalPrompt").textContent = WordGit.T("settings.deleteHistoryNamePrompt", fileName);
+            deleteAck.checked = false;
+            deleteNameInput.value = "";
+            confirmDeleteBtn.disabled = true;
+            deleteModal.hidden = false;
+            $("cancelDeleteHistory").focus();
+        }
+
+        function closeDeleteModal() {
+            deleteModal.hidden = true;
+        }
+
+        deleteDocHistoryBtn.onclick = openDeleteModal;
+        $("cancelDeleteHistory").onclick = closeDeleteModal;
+        deleteModal.onclick = function (e) { if (e.target === deleteModal) closeDeleteModal(); };
+        deleteAck.onchange = updateDeleteConfirmState;
+        deleteNameInput.oninput = updateDeleteConfirmState;
+        deleteNameInput.onkeydown = function (e) {
+            if (e.key === "Enter" && !confirmDeleteBtn.disabled) {
+                e.preventDefault();
+                confirmDeleteBtn.click();
+            }
+        };
+
+        confirmDeleteBtn.onclick = async function () {
+            if (confirmDeleteBtn.disabled || !currentDocHistory || !currentDocHistory.document) return;
+            var targetDoc = currentDocHistory.document;
+            var confirmedName = deleteNameInput.value.trim();
+            var acknowledged = deleteAck.checked;
+            closeDeleteModal();
+            deleteDocHistoryBtn.disabled = true;
+            deleteDocHistoryBtn.textContent = WordGit.T("settings.docHistoryDeleting");
+            docHistoryStatus.textContent = "";
+            try {
+                var result = await WordGit.deleteDocumentHistory(targetDoc, confirmedName, acknowledged);
+                if (result.stats) {
+                    if (result.stats.summary) storageUsage.textContent = result.stats.summary;
+                    applyDocumentHistory(result.stats.documentHistory);
+                } else {
+                    await loadStorageStats();
+                }
+                docHistoryStatus.className = "message muted";
+                docHistoryStatus.textContent = result.message || "";
+                WordGit.touch();
+            } catch (error) {
+                docHistoryStatus.className = "message error";
+                docHistoryStatus.textContent = await WordGit.formatError(error);
+            } finally {
+                deleteDocHistoryBtn.textContent = WordGit.T("settings.docHistoryDelete");
+                deleteDocHistoryBtn.disabled = !(currentDocHistory && currentDocHistory.canDelete);
             }
         };
 
@@ -835,8 +1143,8 @@
         // ---- about & reset ----
         function currentDocsUrl() {
             return (current.effectiveLanguage === "en")
-                ? "https://qth1225.github.io/WordGit/en/"
-                : "https://qth1225.github.io/WordGit/";
+                ? "https://wordgit.cn/en/"
+                : "https://wordgit.cn/";
         }
         function bindLink(id, urlOrFn) {
             var el = $(id);
@@ -858,7 +1166,7 @@
         bindLink("linkIssues", "https://github.com/QTH1225/WordGit/issues");
 
         $("resetSettings").onclick = async function () {
-            if (!window.confirm(WordGit.T("settings.resetConfirm"))) return;
+            if (!WordGit.holdDialog(function () { return window.confirm(WordGit.T("settings.resetConfirm")); })) return;
             var button = this;
             button.disabled = true;
             try {
@@ -869,9 +1177,11 @@
                 if (current.effectiveLanguage && current.effectiveLanguage !== beforeResetLang) {
                     WordGit.setLanguage(current.effectiveLanguage);
                     WordGit.applyText();
+                    fillAiPresets();
                     $("aboutVersion").textContent = WordGit.T("about.version", window.WORDGIT_VERSION || "");
                 }
                 render();
+                changed = true;
                 WordGit.touch();
                 $("resetStatus").textContent = WordGit.T("settings.resetDone");
                 setStatus(WordGit.T("settings.resetDone"));
@@ -884,6 +1194,13 @@
 
         render();
         showTab(data.tab || "general");
+        if (data.openBindings) {
+            var bindingsPanel = $("bindings");
+            bindingsPanel.hidden = false;
+            $("manageHistory").setAttribute("aria-expanded", "true");
+            loadBindings();
+            bindingsPanel.scrollIntoView({ block: "nearest" });
+        }
     </script>
 </body>
 </html>

@@ -102,6 +102,7 @@ namespace WordGit
         internal bool IsCompatibility;
         internal bool IsProtectedView;
         internal bool IsUnsavedNew;
+        internal bool IsDetached;
         internal bool EphemeralSession;
         internal WorkspaceDocKind Kind;
 
@@ -177,17 +178,27 @@ namespace WordGit
         internal Action NewDocument;
         internal Action<string> CloseFile;
         internal Action<string> CloseOtherFiles;
+        internal Action<string> CloseAfterFiles;
         internal Action CloseAllFiles;
         internal Func<string, bool> ToggleLockTab;
         internal Func<string, int, bool> ReorderTab;
+        internal Action<string> DetachFile;
+        internal Action<string> ReattachFile;
+        internal Action<string> SideBySideFile;
         internal Action<string> SaveFile;
         internal Action<string> SaveFileAs;
         internal Action<string> EnableEditing;
         internal Action<string> RenameFile;
+        internal Func<string, string> CreateDocInFolder;
+        internal Func<string, string> CreateFolderInFolder;
+        internal Func<string, string> DuplicateTreeFile;
+        internal Func<string, bool, string> RenameTreeItem;
+        internal Func<string, bool, bool> DeleteTreeItem;
         internal Action<string> RevealInExplorer;
         internal Action<string> RemoveHistory;
         internal Action ClearHistory;
         internal Action<string> SelectFolder;
+        internal Func<bool> LocateActiveDocument;
         internal Action<string, bool> OpenProject;
         internal Action PickDocument;
         internal Action RefreshTree;
@@ -209,6 +220,7 @@ namespace WordGit
         internal readonly bool IsCompatibility;
         internal readonly bool IsProtectedView;
         internal readonly bool IsUnsavedNew;
+        internal readonly bool IsDetached;
         internal readonly bool IsLocked;
         internal readonly WorkspaceDocKind Kind;
 
@@ -250,6 +262,7 @@ namespace WordGit
             IsCompatibility = doc.IsCompatibility;
             IsProtectedView = doc.IsProtectedView;
             IsUnsavedNew = doc.IsUnsavedNew;
+            IsDetached = doc.IsDetached;
             IsLocked = locked;
             Kind = doc.Kind;
         }
@@ -263,7 +276,44 @@ namespace WordGit
             FullPath = "";
         }
 
+        private WorkspaceTab(string key, string displayName, string fullPath, bool opened)
+        {
+            Path = key ?? "";
+            DisplayName = String.IsNullOrEmpty(displayName) ? Path : displayName;
+            FullPath = fullPath ?? "";
+            CanClose = opened;
+            History = !opened;
+        }
+
         internal static WorkspaceTab Section(string label) { return new WorkspaceTab(label); }
+
+        // Pure in-memory placeholder tab used during early preload so TopTabsPane reserves its
+        // bar height and renders the active filename before any File.Exists or kernel call runs.
+        internal static WorkspaceTab Placeholder(string key, string displayName)
+        {
+            var raw = key ?? "";
+            var name = String.IsNullOrEmpty(displayName) ? raw : displayName;
+            var full = "";
+            if (!String.IsNullOrEmpty(raw) && !WorkspaceOpenDoc.IsProtectedKey(raw))
+            {
+                try
+                {
+                    if (raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                        raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                        System.IO.Path.IsPathRooted(raw))
+                    {
+                        full = raw;
+                        if (String.IsNullOrEmpty(displayName))
+                        {
+                            var fileName = System.IO.Path.GetFileName(raw);
+                            if (!String.IsNullOrEmpty(fileName)) name = fileName;
+                        }
+                    }
+                }
+                catch (ArgumentException) { }
+            }
+            return new WorkspaceTab(raw, name, full, true);
+        }
 
         internal WorkspaceTabBadge[] Badges()
         {
@@ -284,6 +334,8 @@ namespace WordGit
                     list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeMerge, "warning"));
                     break;
             }
+            if (IsDetached)
+                list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeDetached, "accent"));
             if (IsCompatibility)
                 list.Add(new WorkspaceTabBadge(UiText.WorkspaceBadgeCompat, "muted"));
             if (IsReadOnly && !IsProtectedView)
@@ -297,7 +349,7 @@ namespace WordGit
                 History == other.History && CanClose == other.CanClose &&
                 IsModified == other.IsModified && IsReadOnly == other.IsReadOnly &&
                 IsCompatibility == other.IsCompatibility && IsProtectedView == other.IsProtectedView &&
-                IsUnsavedNew == other.IsUnsavedNew && IsLocked == other.IsLocked &&
+                IsUnsavedNew == other.IsUnsavedNew && IsDetached == other.IsDetached && IsLocked == other.IsLocked &&
                 Kind == other.Kind && DisplayName == other.DisplayName &&
                 String.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase);
         }
@@ -354,6 +406,52 @@ namespace WordGit
             var count = Math.Min(depth, folder.Length);
             return String.Join(separator, folder.Skip(folder.Length - count));
         }
+
+        // Single immediate parent folder name for compact recent-closed hover tooltips (e.g. "桌面", "2026-12").
+        internal static string ParentFolder(string fullPath)
+        {
+            if (String.IsNullOrEmpty(fullPath)) return "";
+            var location = WorkspaceOpenDoc.IsProtectedKey(fullPath) ? WorkspaceOpenDoc.UnwrapProtectedPath(fullPath) : fullPath;
+            if (String.IsNullOrEmpty(location) || location.Contains("://")) return "";
+            if (location.IndexOf('\\') < 0 && location.IndexOf('/') < 0) return "";
+            if (AppPaths.IsSessionFile(location)) return "";
+            var sep = location.IndexOf('\\') >= 0 ? "\\" : "/";
+            var parts = Segments(location);
+            if (parts.Length < 2) return "";
+            var last = parts[parts.Length - 2];
+            return last.Length == 2 && last[1] == ':' ? last + sep : last;
+        }
+
+        // Concise 1-2 folder location for hover tooltips (e.g. "桌面", "稿件\2026-12", "…\Papers\2026-12")
+        // so long cloud/OneDrive absolute paths do not cover neighboring rows.
+        internal static string ShortLocation(string fullPath, int maxTwoFolderChars = 24)
+        {
+            if (String.IsNullOrEmpty(fullPath)) return "";
+            var location = WorkspaceOpenDoc.IsProtectedKey(fullPath) ? WorkspaceOpenDoc.UnwrapProtectedPath(fullPath) : fullPath;
+            if (String.IsNullOrEmpty(location) || location.Contains("://")) return "";
+            if (location.IndexOf('\\') < 0 && location.IndexOf('/') < 0) return "";
+            if (AppPaths.IsSessionFile(location)) return "";
+            var sep = location.IndexOf('\\') >= 0 ? "\\" : "/";
+            var parts = Segments(location);
+            if (parts.Length < 2) return "";
+            var folders = parts.Take(parts.Length - 1).ToArray();
+            var last = folders[folders.Length - 1];
+            if (folders.Length == 1)
+                return last.Length == 2 && last[1] == ':' ? last + sep : last;
+            var prev = folders[folders.Length - 2];
+            var prevIsDrive = prev.Length == 2 && prev[1] == ':';
+            if (!prevIsDrive)
+            {
+                var pair = prev + sep + last;
+                if (pair.Length <= maxTwoFolderChars)
+                {
+                    var rootIsDrive = folders[0].Length == 2 && folders[0][1] == ':';
+                    var hiddenFolders = folders.Length - 2 - (rootIsDrive ? 1 : 0);
+                    return hiddenFolders > 0 ? "…" + sep + pair : pair;
+                }
+            }
+            return last;
+        }
     }
 
     [ComVisible(true), Guid("0A5CA3F1-133A-4E74-9498-50CD373364BE"), ProgId(WorkspacePane.ProgId)]
@@ -363,26 +461,58 @@ namespace WordGit
         internal const string ProgId = "WordGit.WorkspacePane";
         private readonly Button choose = new Button { Name = "chooseFolder", Text = UiText.WorkspaceChooseFolder, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly Button refresh = new Button { Name = "refreshTree", Text = UiText.CommonRefresh, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        private readonly Button copyPath = new Button { Name = "copyPath", Text = UiText.WorkspaceCopy, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(4, 0, 0, 0) };
+        private readonly Button locateActive = new Button { Name = "locateActive", Text = "", AutoSize = false, Margin = new Padding(4, 0, 0, 0) };
+        private readonly Button copyPath = new Button { Name = "copyPath", Text = UiText.WorkspaceCopy, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(3, 0, 0, 0) };
         private readonly Button newDoc = new Button { Name = "newDocument", Text = UiText.WorkspaceNewDoc, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 4, 0) };
         private readonly Button add = new Button { Name = "openFile", Text = UiText.WorkspaceOpenFile, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        private readonly Button clearRecent = new Button { Name = "clearRecentClosed", Text = UiText.WorkspaceClearHistory, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Visible = false };
         private readonly Button projectAction = new Button { Name = "projectOverview", Text = UiText.ProjectOverview, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(6, 0, 0, 0) };
-        private readonly Label pathCaption = new Label { Text = UiText.WorkspaceCurrentFolder, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 4, 5, 0) };
+        private readonly Label pathCaption = new Label { Text = UiText.WorkspaceCurrentFolder, AutoSize = true, Anchor = AnchorStyles.Left, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 0, 5, 0) };
         private readonly TextBox pathBox = new TextBox { Name = "folderPath", Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Margin = new Padding(0) };
-        private readonly TableLayoutPanel pathBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 2, 0, 2) };
+        private readonly TableLayoutPanel pathBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 2, 0, 2) };
         private readonly Label projectStatus = new Label { Name = "projectStatus", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly TableLayoutPanel projectBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 2, 0, 4), Visible = false };
-        private readonly Label status = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, Height = 22, TextAlign = ContentAlignment.MiddleLeft };
-        private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
+        private readonly Label status = new Label { Dock = DockStyle.Bottom, AutoEllipsis = true, Height = 22, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly WorkspaceTreeView tree = new WorkspaceTreeView { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, HideSelection = false, FullRowSelect = true, ShowNodeToolTips = true };
         private readonly TabListBox outside = new TabListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
         private readonly Panel pathFrame;
         private readonly Panel treeFrame;
         private readonly Panel outsideFrame;
+        private readonly TableLayoutPanel filesSection;
+        private readonly TableLayoutPanel tabsSection;
+        private readonly SplitContainer sectionSplit;
         private readonly List<Label> sectionLabels = new List<Label>();
+        private string workspaceOrder = "files-first";
+        private int workspaceSplit = AppSettings.DefaultWorkspaceSplit;
+        private bool tabsHidden;
+        private bool hasRecentClosedItems;
+        private Label tabsSectionLabel;
+        private bool splitterDragging;
+        private bool adjustingSplitter;
+        private bool draggingSectionHeader;
+        private bool draggedSectionIsFiles;
+        private bool headerDragDropHint;
+        private bool hoverFilesHeader;
+        private bool hoverTabsHeader;
+        private Control filesToolbarRow;
+        private Control tabsToolbarRow;
+        private Point headerDragStartScreen;
         private readonly ImageList icons = WorkspaceIcons.Create();
         private readonly Timer timer = new Timer { Interval = 950 };
         private readonly Timer watchDebounce = new Timer { Interval = 650 };
+        private readonly Timer locateFlashTimer = new Timer { Interval = 30 };
         private readonly Timer clickToggleTimer = new Timer();
+        private readonly System.Diagnostics.Stopwatch locateFlashClock = new System.Diagnostics.Stopwatch();
+        private TreeNode locateFlashNode;
+        private string locateFlashPath;
+        private int refreshGeneration;
+        private const int LocateFlashHoldMs = 450;
+        private const int LocateFlashFadeMs = 1550;
+        private const int LocateFlashTotalMs = LocateFlashHoldMs + LocateFlashFadeMs;
+        private static readonly HashSet<string> WatchedDocExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".docx", ".doc", ".docm", ".rtf", ".odt", ".wps"
+        };
         private readonly ToolTip tips = new ToolTip();
         private readonly ContextMenuStrip tabOptions = new ContextMenuStrip();
         private readonly ContextMenuStrip treeOptions = new ContextMenuStrip();
@@ -395,6 +525,7 @@ namespace WordGit
         private Dictionary<string, WorkspaceListing> folderEntries;
         private string root;
         private string activePath;
+        private string pendingRevealPath;
         // Folder hint drawn after a document name that another listed document shares (path -> hint).
         private Dictionary<string, string> tabHints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private WorkspaceProjectSummary currentProject;
@@ -408,8 +539,99 @@ namespace WordGit
         private bool isDraggingTab;
         private bool suppressClickAfterDrag;
 
+        private sealed class WorkspaceTreeView : TreeView
+        {
+            private const int TvmSetExtendedStyle = 0x112C;
+            private const int TvsExDoubleBuffer = 0x0004;
+            private const int WmReflectNotify = 0x204E;
+            private const int NmCustomDrawCode = -12;
+            private const int CddsPrePaint = 0x00000001;
+            private const int CddsItemPrePaint = 0x00010001;
+            private const int CdrfNewFont = 0x0002;
+            private const int CdrfNotifyItemDraw = 0x0020;
+            private const uint CdisSelected = 0x0001;
+            private const uint CdisFocus = 0x0010;
+
+            internal IntPtr FlashItemHandle;
+            internal Color? FlashBackColor;
+            internal Color? FlashForeColor;
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct NmHdr { internal IntPtr hwndFrom; internal IntPtr idFrom; internal int code; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct NativeRect { internal int left, top, right, bottom; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct NmCustomDraw
+            {
+                internal NmHdr hdr;
+                internal int dwDrawStage;
+                internal IntPtr hdc;
+                internal NativeRect rc;
+                internal IntPtr dwItemSpec;
+                internal uint uItemState;
+                internal IntPtr lItemlParam;
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct NmTvCustomDraw
+            {
+                internal NmCustomDraw nmcd;
+                internal uint clrText;
+                internal uint clrTextBk;
+                internal int iLevel;
+            }
+
+            [DllImport("user32.dll")]
+            private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+            private static uint ToColorRef(Color color)
+            {
+                return (uint)(color.R | (color.G << 8) | (color.B << 16));
+            }
+
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                SendMessage(Handle, TvmSetExtendedStyle, (IntPtr)TvsExDoubleBuffer, (IntPtr)TvsExDoubleBuffer);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WmReflectNotify && m.LParam != IntPtr.Zero)
+                {
+                    var hdr = (NmHdr)Marshal.PtrToStructure(m.LParam, typeof(NmHdr));
+                    if (hdr.code == NmCustomDrawCode)
+                    {
+                        var nm = (NmTvCustomDraw)Marshal.PtrToStructure(m.LParam, typeof(NmTvCustomDraw));
+                        if (nm.nmcd.dwDrawStage == CddsPrePaint)
+                        {
+                            m.Result = (IntPtr)CdrfNotifyItemDraw;
+                            return;
+                        }
+                        if (nm.nmcd.dwDrawStage == CddsItemPrePaint &&
+                            FlashBackColor.HasValue && FlashItemHandle != IntPtr.Zero &&
+                            nm.nmcd.dwItemSpec == FlashItemHandle)
+                        {
+                            nm.clrTextBk = ToColorRef(FlashBackColor.Value);
+                            if (FlashForeColor.HasValue)
+                                nm.clrText = ToColorRef(FlashForeColor.Value);
+                            // Suppress dull unfocused/focused native selection fill while the locate pulse plays.
+                            nm.nmcd.uItemState &= ~(CdisSelected | CdisFocus);
+                            Marshal.StructureToPtr(nm, m.LParam, false);
+                            m.Result = (IntPtr)CdrfNewFont;
+                            return;
+                        }
+                    }
+                }
+                base.WndProc(ref m);
+            }
+        }
+
         private sealed class TabListBox : ListBox
         {
+            private const int WmEraseBkgnd = 0x0014;
             private const int WmMouseMove = 0x0200;
             private const int WmLButtonDown = 0x0201;
             private const int WmLButtonUp = 0x0202;
@@ -447,6 +669,23 @@ namespace WordGit
 
             protected override void WndProc(ref Message m)
             {
+                if (m.Msg == WmEraseBkgnd)
+                {
+                    var hdc = m.WParam;
+                    if (hdc != IntPtr.Zero && IsHandleCreated)
+                    {
+                        var count = Items.Count;
+                        var top = count == 0 ? 0 : (count - TopIndex) * ItemHeight;
+                        if (top < ClientSize.Height)
+                        {
+                            using (var g = Graphics.FromHdc(hdc))
+                            using (var brush = new SolidBrush(BackColor))
+                                g.FillRectangle(brush, 0, Math.Max(0, top), ClientSize.Width, ClientSize.Height - Math.Max(0, top));
+                        }
+                        m.Result = (IntPtr)1;
+                        return;
+                    }
+                }
                 // Bypass native Win32 LISTBOX WM_LBUTTONDOWN modal xxxTrackMouse loop, which otherwise
                 // swallows WM_MOUSEMOVE messages whenever the ListBox already has keyboard focus.
                 if (m.Msg == WmLButtonDown)
@@ -504,33 +743,58 @@ namespace WordGit
             }
         }
 
+        private static readonly System.Reflection.PropertyInfo DoubleBufferedProperty =
+            typeof(Control).GetProperty("DoubleBuffered",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        private static void EnableContainerDoubleBuffer(params Control[] controls)
+        {
+            if (DoubleBufferedProperty == null || controls == null) return;
+            for (var i = 0; i < controls.Length; i++)
+            {
+                if (controls[i] == null) continue;
+                try { DoubleBufferedProperty.SetValue(controls[i], true, null); }
+                catch { }
+            }
+        }
+
         public WorkspacePane()
         {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Font = DialogLayout.UiFont;
             tree.ImageList = icons;
             tree.ItemHeight = Math.Max(Font.Height + 4, icons.ImageSize.Height + 4);
             outside.ItemHeight = Math.Max(26, Font.Height + 10);
             outside.DrawItem += DrawExternal;
-            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
+            PaneTheme.ConfigureScrollbars(tree, () => theme);
+            PaneTheme.ConfigureScrollbars(outside, () => theme);
+            foreach (var button in new[] { choose, refresh, newDoc, add, clearRecent, projectAction })
             {
                 button.Padding = new Padding(6, 0, 6, 0);
                 PaneTheme.ConfigureButton(button, false, () => theme);
             }
-            pathFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 1, 0, 1) };
+            copyPath.Padding = new Padding(0);
+            PaneTheme.ConfigureButton(copyPath, false, () => theme);
+            locateActive.Padding = new Padding(0);
+            PaneTheme.ConfigureButton(locateActive, false, () => theme);
+            locateActive.Paint += PaintLocateActiveButton;
+            pathFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0) };
             var pathInset = new Panel { Dock = DockStyle.Fill };
             pathInset.Controls.Add(pathBox);
             pathFrame.Controls.Add(pathInset);
             pathFrame.Tag = pathInset;
-            ApplyFontMetrics();
             FontChanged += (sender, args) => ApplyFontMetrics();
 
             pathBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pathBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             pathBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            pathBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pathBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             pathBar.Controls.Add(pathCaption, 0, 0);
             pathBar.Controls.Add(pathFrame, 1, 0);
-            pathBar.Controls.Add(copyPath, 2, 0);
+            pathBar.Controls.Add(locateActive, 2, 0);
+            pathBar.Controls.Add(copyPath, 3, 0);
 
             projectBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             projectBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -538,30 +802,81 @@ namespace WordGit
             projectBar.Controls.Add(projectStatus, 0, 0);
             projectBar.Controls.Add(projectAction, 1, 0);
 
-            treeFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 2, 0, 4) };
+            treeFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 2, 0, 2) };
             treeFrame.Controls.Add(tree);
             outsideFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 2, 0, 2) };
             outsideFrame.Controls.Add(outside);
 
-            var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(9) };
-            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            split.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            split.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            split.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            split.RowStyles.Add(new RowStyle(SizeType.Percent, 66));
-            split.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            split.RowStyles.Add(new RowStyle(SizeType.Percent, 34));
-            split.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            split.Controls.Add(Toolbar(UiText.WorkspaceFiles, choose, refresh), 0, 0);
-            split.Controls.Add(pathBar, 0, 1);
-            split.Controls.Add(projectBar, 0, 2);
-            split.Controls.Add(treeFrame, 0, 3);
-            split.Controls.Add(Toolbar(UiText.WorkspaceTabs, newDoc, add), 0, 4);
-            split.Controls.Add(outsideFrame, 0, 5);
-            split.Controls.Add(status, 0, 6);
-            Controls.Add(split);
+            filesSection = new TableLayoutPanel
+            {
+                Name = "workspaceFilesSection",
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 4,
+                Margin = new Padding(0)
+            };
+            filesSection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            filesSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            filesSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            filesSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            filesSection.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            filesSection.Controls.Add(Toolbar(UiText.WorkspaceFiles, true, choose, refresh), 0, 0);
+            filesSection.Controls.Add(pathBar, 0, 1);
+            filesSection.Controls.Add(projectBar, 0, 2);
+            filesSection.Controls.Add(treeFrame, 0, 3);
+
+            tabsSection = new TableLayoutPanel
+            {
+                Name = "workspaceTabsSection",
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0)
+            };
+            tabsSection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            tabsSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            tabsSection.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            tabsSection.Controls.Add(Toolbar(UiText.WorkspaceTabs, false, newDoc, add, clearRecent), 0, 0);
+            tabsSection.Controls.Add(outsideFrame, 0, 1);
+
+            sectionSplit = new SplitContainer
+            {
+                Name = "workspaceSectionSplit",
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Horizontal,
+                SplitterWidth = 6,
+                BorderStyle = BorderStyle.None
+            };
+            sectionSplit.Paint += PaintSectionSplitter;
+            sectionSplit.Resize += (sender, args) => AdjustSectionSplitter();
+            sectionSplit.MouseDown += (sender, args) => { splitterDragging = true; };
+            sectionSplit.MouseUp += (sender, args) =>
+            {
+                if (splitterDragging)
+                {
+                    splitterDragging = false;
+                    PersistCurrentSplitterRatio();
+                }
+            };
+            sectionSplit.SplitterMoved += (sender, args) =>
+            {
+                if (splitterDragging && !adjustingSplitter) UpdateSplitterRatioFromDistance();
+            };
+
+            var rootLayout = new Panel { Dock = DockStyle.Fill, Padding = new Padding(9) };
+            rootLayout.Controls.Add(sectionSplit);
+            rootLayout.Controls.Add(status);
+            Controls.Add(rootLayout);
+            ApplyFontMetrics();
+            EnableContainerDoubleBuffer(rootLayout, sectionSplit, sectionSplit.Panel1, sectionSplit.Panel2,
+                filesSection, tabsSection, pathBar, projectBar, pathFrame, pathInset, treeFrame, outsideFrame,
+                filesToolbarRow, tabsToolbarRow);
+
+            ApplyLayoutFromSettings(false);
 
             pathBox.AccessibleName = UiText.WorkspacePathName;
+            locateActive.AccessibleName = UiText.WorkspaceLocateActiveTip;
+            tips.SetToolTip(locateActive, UiText.WorkspaceLocateActiveTip);
             copyPath.AccessibleName = UiText.WorkspaceCopyPathName;
             tips.SetToolTip(copyPath, UiText.WorkspaceCopyFullPathTip);
             newDoc.AccessibleName = UiText.WorkspaceNewDocTip;
@@ -583,7 +898,7 @@ namespace WordGit
             tree.MouseUp += (sender, args) => { suppressNativeDoubleClickToggle = false; };
             tree.NodeMouseClick += HandleTreeNodeClick;
             tree.NodeMouseDoubleClick += HandleTreeNodeDoubleClick;
-            tree.KeyDown += (sender, args) => { if (args.KeyCode == Keys.Enter) { Activate(tree.SelectedNode); args.Handled = true; args.SuppressKeyPress = true; } };
+            tree.KeyDown += HandleTreeKeyDown;
             outside.MouseDown += RememberContextTab;
             outside.MouseClick += ClickExternal;
             outside.MouseUp += ReleaseExternal;
@@ -594,6 +909,11 @@ namespace WordGit
                 var selected = outside.SelectedItem as WorkspaceTab;
                 if (selected == null || selected.IsSection) return;
                 if (args.KeyCode == Keys.Enter) OpenExternal(selected);
+                else if (args.KeyCode == Keys.F2 && selected.CanClose && !selected.IsLocked && host != null && host.RenameFile != null)
+                {
+                    host.RenameFile(selected.Path);
+                    RefreshExternal();
+                }
                 else if (args.KeyCode == Keys.Delete && selected.CanClose)
                 {
                     if (selected.IsLocked) status.Text = UiText.WorkspaceLockedTip;
@@ -613,18 +933,22 @@ namespace WordGit
                     if (picker.ShowDialog(this) == DialogResult.OK && host != null && host.SelectFolder != null) host.SelectFolder(picker.SelectedPath);
             };
             refresh.Click += (sender, args) => { if (host != null && host.RefreshTree != null) host.RefreshTree(); else ReloadTreeInPlace(); };
+            locateActive.Click += (sender, args) => HandleLocateActiveClick();
             copyPath.Click += (sender, args) => CopyCurrentPath();
             newDoc.Click += (sender, args) => { if (host != null && host.NewDocument != null) host.NewDocument(); };
             add.Click += (sender, args) => { if (host != null && host.PickDocument != null) host.PickDocument(); };
+            clearRecent.Click += (sender, args) => { if (host != null && host.ClearHistory != null) { host.ClearHistory(); RefreshExternal(); } };
             projectAction.Click += (sender, args) => {
                 if (host != null && host.OpenProject != null && currentProject != null)
                     host.OpenProject(currentProject.Root, true);
             };
-            timer.Tick += (sender, args) => { if (dragTab != null) return; RefreshTheme(); RefreshExternal(); };
+            status.TextChanged += (sender, args) => tips.SetToolTip(status, String.IsNullOrEmpty(status.Text) ? null : status.Text);
+            timer.Tick += (sender, args) => { if (dragTab != null || UiThread.IsModalDialogOpen()) return; RefreshTheme(); RefreshExternal(); };
             watchDebounce.Tick += (sender, args) => {
                 watchDebounce.Stop();
                 if (!IsDisposed && Visible && !String.IsNullOrEmpty(root)) ReloadTreeInPlace();
             };
+            locateFlashTimer.Tick += OnLocateFlashTick;
             VisibleChanged += (sender, args) => {
                 if (Visible) RefreshTheme();
                 timer.Enabled = Visible && host != null && host.ReadTabs != null;
@@ -655,19 +979,28 @@ namespace WordGit
             outside.ItemHeight = Math.Max(26, Font.Height + 10);
             if (badgeFont != null) badgeFont.Dispose();
             badgeFont = new Font(Font.FontFamily, Math.Max(7.5f, Font.SizeInPoints - 1.2f), FontStyle.Regular, GraphicsUnit.Point);
-            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
-                button.MinimumSize = new Size(0, Font.Height + 10);
+            var buttonHeight = Font.Height + 10;
+            foreach (var button in new[] { choose, refresh, newDoc, add, clearRecent, projectAction })
+                button.MinimumSize = new Size(0, buttonHeight);
+            var pathRowHeight = Math.Max(buttonHeight + 1, pathBox.PreferredHeight + 6);
+            var copyWidth = TextRenderer.MeasureText(copyPath.Text, Font).Width + 18;
+            copyPath.AutoSize = false;
+            copyPath.MinimumSize = new Size(copyWidth, pathRowHeight);
+            copyPath.MaximumSize = new Size(copyWidth, pathRowHeight);
+            copyPath.Size = new Size(copyWidth, pathRowHeight);
+            locateActive.MinimumSize = new Size(pathRowHeight, pathRowHeight);
+            locateActive.MaximumSize = new Size(pathRowHeight, pathRowHeight);
+            locateActive.Size = new Size(pathRowHeight, pathRowHeight);
             status.Height = Font.Height + 6;
             if (pathFrame != null)
             {
-                var pathHeight = Math.Max(Font.Height + 10, pathBox.PreferredHeight + 6);
-                pathFrame.MinimumSize = new Size(0, pathHeight);
-                pathFrame.MaximumSize = new Size(0, pathHeight);
-                pathFrame.Height = pathHeight;
+                pathFrame.MinimumSize = new Size(0, pathRowHeight);
+                pathFrame.MaximumSize = new Size(0, pathRowHeight);
+                pathFrame.Height = pathRowHeight;
                 var pathInset = pathFrame.Tag as Panel;
                 if (pathInset != null)
                 {
-                    var insetTop = Math.Max(1, (pathHeight - 2 - pathBox.PreferredHeight) / 2);
+                    var insetTop = Math.Max(1, (pathRowHeight - 2 - pathBox.PreferredHeight) / 2);
                     pathInset.Padding = new Padding(5, insetTop, 5, 0);
                 }
             }
@@ -693,13 +1026,23 @@ namespace WordGit
             tree.LineColor = theme.Border;
             outside.BackColor = theme.Surface;
             outside.ForeColor = theme.Ink;
-            foreach (var button in new[] { choose, refresh, copyPath, newDoc, add, projectAction })
+            foreach (var button in new[] { choose, refresh, locateActive, copyPath, newDoc, add, clearRecent, projectAction })
                 PaneTheme.ApplyButtonColors(button, theme, false);
+            locateActive.Invalidate();
+            if (sectionSplit != null)
+            {
+                sectionSplit.BackColor = theme.Canvas;
+                sectionSplit.Panel1.BackColor = theme.Canvas;
+                sectionSplit.Panel2.BackColor = theme.Canvas;
+                sectionSplit.Invalidate();
+            }
             if (currentProject != null && currentProject.View != null)
                 projectStatus.ForeColor = theme.ToneInk(currentProject.View.Tone);
             PaneTheme.ApplyMenuTheme(tabOptions, theme);
             PaneTheme.ApplyMenuTheme(treeOptions, theme);
+            PaneTheme.ApplyToolTipTheme(tips, () => theme);
             ApplyTreeTheme(tree.Nodes);
+            ApplyLocateFlashFrame();
             ApplyControlScrollbars();
             outside.Invalidate();
             Invalidate(true);
@@ -729,11 +1072,285 @@ namespace WordGit
             ApplyControlScrollbars();
         }
 
-        private Control Toolbar(string label, params Control[] actions)
+        internal string SectionOrder { get { return workspaceOrder; } }
+        internal int FilesSplitPercent { get { return workspaceSplit; } }
+        internal bool TabsHidden { get { return tabsHidden; } }
+
+        internal void ApplyLayoutFromSettings(bool force = true)
+        {
+            string nextOrder;
+            int nextSplit;
+            bool nextHideTabs;
+            SharedSettings.ReadWorkspaceLayout(out nextOrder, out nextSplit, out nextHideTabs);
+            var modeChanged = nextHideTabs != tabsHidden;
+            var changed = force || nextOrder != workspaceOrder || nextSplit != workspaceSplit || modeChanged ||
+                sectionSplit.Panel1.Controls.Count == 0;
+            workspaceOrder = nextOrder;
+            workspaceSplit = nextSplit;
+            tabsHidden = nextHideTabs;
+            if (!changed) return;
+            if (modeChanged && host != null && host.ReadTabs != null)
+                RefreshExternal();
+            MountSections();
+        }
+
+        internal void SwapSections()
+        {
+            if (tabsHidden) return;
+            workspaceOrder = workspaceOrder == "tabs-first" ? "files-first" : "tabs-first";
+            MountSections();
+            SharedSettings.SavePaneLayout(workspaceOrder: workspaceOrder);
+        }
+
+        internal void SetFilesSplitPercent(int percent, bool persist = true)
+        {
+            workspaceSplit = AppSettings.ClampPaneSplit(percent, AppSettings.DefaultWorkspaceSplit);
+            AdjustSectionSplitter();
+            if (persist) SharedSettings.SavePaneLayout(workspaceSplit: workspaceSplit);
+        }
+
+        private void MountSections()
+        {
+            if (sectionSplit == null) return;
+            sectionSplit.SuspendLayout();
+            try
+            {
+                var first = workspaceOrder == "tabs-first" ? (Control)tabsSection : filesSection;
+                var second = workspaceOrder == "tabs-first" ? (Control)filesSection : tabsSection;
+                if (sectionSplit.Panel1.Controls.Count != 1 || !ReferenceEquals(sectionSplit.Panel1.Controls[0], first) ||
+                    sectionSplit.Panel2.Controls.Count != 1 || !ReferenceEquals(sectionSplit.Panel2.Controls[0], second))
+                {
+                    sectionSplit.Panel1.Controls.Clear();
+                    sectionSplit.Panel2.Controls.Clear();
+                    sectionSplit.Panel1.Controls.Add(first);
+                    sectionSplit.Panel2.Controls.Add(second);
+                }
+                if (tabsSectionLabel != null)
+                    tabsSectionLabel.Text = tabsHidden ? UiText.WorkspaceRecent : UiText.WorkspaceTabs;
+                newDoc.Visible = !tabsHidden;
+                add.Visible = !tabsHidden;
+                clearRecent.Visible = tabsHidden && hasRecentClosedItems && host != null && host.ClearHistory != null;
+                outside.AccessibleName = tabsHidden ? UiText.WorkspaceRecent : UiText.WorkspaceTabs;
+                foreach (var label in sectionLabels)
+                    label.Cursor = tabsHidden ? Cursors.Default : Cursors.SizeNS;
+                var collapseBottom = tabsHidden && !hasRecentClosedItems;
+                if (collapseBottom)
+                {
+                    if (workspaceOrder == "tabs-first")
+                    {
+                        sectionSplit.Panel2Collapsed = false;
+                        sectionSplit.Panel1Collapsed = true;
+                    }
+                    else
+                    {
+                        sectionSplit.Panel1Collapsed = false;
+                        sectionSplit.Panel2Collapsed = true;
+                    }
+                }
+                else
+                {
+                    sectionSplit.Panel1Collapsed = false;
+                    sectionSplit.Panel2Collapsed = false;
+                }
+            }
+            finally { sectionSplit.ResumeLayout(true); }
+            AdjustSectionSplitter();
+        }
+
+        private void AdjustSectionSplitter()
+        {
+            if (sectionSplit == null || sectionSplit.Panel1Collapsed || sectionSplit.Panel2Collapsed) return;
+            var total = sectionSplit.Height;
+            var usable = total - sectionSplit.SplitterWidth;
+            if (usable <= 40) return;
+            var minSize = Math.Min(72, Math.Max(28, usable * AppSettings.MinSplit / 100));
+            var topPct = workspaceOrder == "tabs-first" ? (100 - workspaceSplit) : workspaceSplit;
+            var desired = usable * topPct / 100;
+            var clamped = Math.Max(minSize, Math.Min(usable - minSize, desired));
+            adjustingSplitter = true;
+            try
+            {
+                sectionSplit.Panel1MinSize = 0;
+                sectionSplit.Panel2MinSize = 0;
+                sectionSplit.SplitterDistance = clamped;
+                sectionSplit.Panel1MinSize = minSize;
+                sectionSplit.Panel2MinSize = minSize;
+            }
+            catch (InvalidOperationException) { }
+            catch (ArgumentOutOfRangeException) { }
+            finally { adjustingSplitter = false; }
+        }
+
+        private void UpdateSplitterRatioFromDistance()
+        {
+            if (sectionSplit == null || sectionSplit.Panel1Collapsed || sectionSplit.Panel2Collapsed) return;
+            var usable = sectionSplit.Height - sectionSplit.SplitterWidth;
+            if (usable <= 40) return;
+            var topPct = (int)Math.Round(sectionSplit.SplitterDistance * 100.0 / usable);
+            var filesPct = workspaceOrder == "tabs-first" ? (100 - topPct) : topPct;
+            workspaceSplit = AppSettings.ClampPaneSplit(filesPct, AppSettings.DefaultWorkspaceSplit);
+        }
+
+        private void PersistCurrentSplitterRatio()
+        {
+            UpdateSplitterRatioFromDistance();
+            SharedSettings.SavePaneLayout(workspaceSplit: workspaceSplit);
+        }
+
+        private static void DrawSixDotGrip(Graphics g, int left, int centerY, Color color)
+        {
+            var saved = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var brush = new SolidBrush(color))
+            {
+                for (var row = -1; row <= 1; row++)
+                {
+                    var y = centerY + row * 4 - 1;
+                    g.FillEllipse(brush, left, y, 2.1f, 2.1f);
+                    g.FillEllipse(brush, left + 3.6f, y, 2.1f, 2.1f);
+                }
+            }
+            g.Restore(saved);
+        }
+
+        private void PaintSectionSplitter(object sender, PaintEventArgs args)
+        {
+            if (sectionSplit.Panel1Collapsed || sectionSplit.Panel2Collapsed) return;
+            var rect = sectionSplit.SplitterRectangle;
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+            var y = rect.Y + rect.Height / 2;
+            if (headerDragDropHint)
+            {
+                using (var accentPen = new Pen(theme.Accent, 2f))
+                    args.Graphics.DrawLine(accentPen, rect.X + 2, y, Math.Max(rect.X + 2, rect.Right - 2), y);
+                return;
+            }
+            var gripWidth = Math.Min(32, Math.Max(16, rect.Width / 6));
+            var x = rect.X + (rect.Width - gripWidth) / 2;
+            using (var pen = new Pen(theme.Border, 1.4f))
+                args.Graphics.DrawLine(pen, x, y, x + gripWidth, y);
+        }
+
+        private void SetHeaderHover(bool isFilesSection, bool hovered)
+        {
+            if (isFilesSection)
+            {
+                if (hoverFilesHeader == hovered) return;
+                hoverFilesHeader = hovered;
+            }
+            else
+            {
+                if (hoverTabsHeader == hovered) return;
+                hoverTabsHeader = hovered;
+            }
+            foreach (var lbl in sectionLabels) lbl.Invalidate();
+        }
+
+        private void SetHeaderDropHint(bool active)
+        {
+            if (headerDragDropHint == active) return;
+            headerDragDropHint = active;
+            if (sectionSplit != null) sectionSplit.Invalidate();
+            if (filesToolbarRow != null) filesToolbarRow.Invalidate();
+            if (tabsToolbarRow != null) tabsToolbarRow.Invalidate();
+            foreach (var lbl in sectionLabels) lbl.Invalidate();
+        }
+
+        private void AttachHeaderDrag(Control surface, bool isFilesSection, Cursor restingCursor)
+        {
+            surface.MouseEnter += (sender, args) =>
+            {
+                if (!tabsHidden) SetHeaderHover(isFilesSection, true);
+            };
+            surface.MouseLeave += (sender, args) =>
+            {
+                if (!draggingSectionHeader) SetHeaderHover(isFilesSection, false);
+            };
+            surface.MouseDown += (sender, args) =>
+            {
+                if (args.Button != MouseButtons.Left || tabsHidden) return;
+                draggingSectionHeader = true;
+                draggedSectionIsFiles = isFilesSection;
+                headerDragStartScreen = Control.MousePosition;
+            };
+            surface.MouseMove += (sender, args) =>
+            {
+                if (!draggingSectionHeader || tabsHidden) return;
+                if ((Control.MouseButtons & MouseButtons.Left) == 0)
+                {
+                    draggingSectionHeader = false;
+                    SetHeaderDropHint(false);
+                    var restore = tabsHidden ? Cursors.Default : restingCursor;
+                    if (surface.Cursor != restore) surface.Cursor = restore;
+                    return;
+                }
+                var deltaY = Control.MousePosition.Y - headerDragStartScreen.Y;
+                var isTop = (draggedSectionIsFiles && workspaceOrder == "files-first") ||
+                            (!draggedSectionIsFiles && workspaceOrder == "tabs-first");
+                var movingTowardTarget = (isTop && deltaY >= 4) || (!isTop && deltaY <= -4);
+                SetHeaderDropHint(movingTowardTarget);
+                if (Math.Abs(deltaY) >= 5 && surface.Cursor != Cursors.SizeNS)
+                    surface.Cursor = Cursors.SizeNS;
+                if ((isTop && deltaY >= 18) || (!isTop && deltaY <= -18))
+                {
+                    headerDragStartScreen = Control.MousePosition;
+                    SetHeaderDropHint(false);
+                    SwapSections();
+                    try { surface.Capture = true; } catch { }
+                }
+            };
+            Action cancelHeaderDrag = () =>
+            {
+                if (!draggingSectionHeader) return;
+                draggingSectionHeader = false;
+                SetHeaderDropHint(false);
+                var restore = tabsHidden ? Cursors.Default : restingCursor;
+                if (surface.Cursor != restore) surface.Cursor = restore;
+            };
+            surface.MouseUp += (sender, args) => cancelHeaderDrag();
+            surface.MouseCaptureChanged += (sender, args) => { if (!surface.Capture) cancelHeaderDrag(); };
+        }
+
+        private Control Toolbar(string label, bool isFilesSection, params Control[] actions)
         {
             var row = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 2) };
-            var heading = new Label { Text = label, AutoSize = true, ForeColor = theme.Ink, Margin = new Padding(0, 6, 6, 0) };
+            var heading = new Label
+            {
+                Text = label,
+                AutoSize = true,
+                ForeColor = theme.Ink,
+                Padding = new Padding(0, 0, 10, 0),
+                Margin = new Padding(0, 6, 2, 0),
+                Cursor = Cursors.SizeNS
+            };
+            if (!isFilesSection) tabsSectionLabel = heading;
+            heading.Paint += (sender, args) =>
+            {
+                if (tabsHidden) return;
+                var activeDrag = draggingSectionHeader && draggedSectionIsFiles == isFilesSection;
+                var hovered = isFilesSection ? hoverFilesHeader : hoverTabsHeader;
+                if (!hovered && !activeDrag) return;
+                DrawSixDotGrip(args.Graphics, Math.Max(0, heading.Width - 8), heading.Height / 2,
+                    activeDrag ? theme.Accent : theme.MutedInk);
+            };
+            row.Paint += (sender, args) =>
+            {
+                if (!headerDragDropHint || tabsHidden) return;
+                var targetIsThis = draggedSectionIsFiles != isFilesSection;
+                if (!targetIsThis) return;
+                var thisIsTop = (isFilesSection && workspaceOrder == "files-first") ||
+                                (!isFilesSection && workspaceOrder == "tabs-first");
+                var y = thisIsTop ? 1 : Math.Max(0, row.Height - 2);
+                using (var accentPen = new Pen(theme.Accent, 2f))
+                    args.Graphics.DrawLine(accentPen, 0, y, row.Width, y);
+            };
+            if (isFilesSection) filesToolbarRow = row;
+            else tabsToolbarRow = row;
+            tips.SetToolTip(heading, UiText.PaneSwapSectionsTip);
+            tips.SetToolTip(row, UiText.PaneSwapSectionsTip);
             sectionLabels.Add(heading);
+            AttachHeaderDrag(row, isFilesSection, Cursors.Default);
+            AttachHeaderDrag(heading, isFilesSection, Cursors.SizeNS);
             row.Controls.Add(heading);
             row.Controls.AddRange(actions);
             return row;
@@ -743,6 +1360,7 @@ namespace WordGit
             WorkspaceHost callbacks, string incomingDocument)
         {
             RefreshTheme();
+            ApplyLayoutFromSettings(false);
             host = callbacks;
             expandedFolders = expanded;
             if (!ReferenceEquals(folderEntries, entries) || !String.Equals(root, path, StringComparison.OrdinalIgnoreCase) || tree.Nodes.Count == 0)
@@ -762,13 +1380,465 @@ namespace WordGit
         internal void ReloadTreeInPlace()
         {
             if (IsDisposed || String.IsNullOrEmpty(root) || folderEntries == null) return;
-            folderEntries.Clear();
-            LoadRoot();
+            var reader = host == null ? null : host.ReadFolder;
+            if (tree.Nodes.Count == 0 || reader == null)
+            {
+                folderEntries.Clear();
+                LoadRoot();
+                return;
+            }
+            var generation = ++refreshGeneration;
+            var targetRoot = root;
+            var cache = folderEntries;
+            var pathsToRefresh = new List<string>();
+            CollectExpandedFolderPaths(tree.Nodes[0], pathsToRefresh);
+            if (pathsToRefresh.Count == 0) pathsToRefresh.Add(targetRoot);
+
+            Task.Run(() =>
+            {
+                var results = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 0; i < pathsToRefresh.Count; i++)
+                {
+                    var folder = pathsToRefresh[i];
+                    try { results[folder] = reader(folder); }
+                    catch (Exception) { }
+                }
+                PostToUi(() =>
+                {
+                    if (IsDisposed || generation != refreshGeneration ||
+                        !ReferenceEquals(cache, folderEntries) ||
+                        !String.Equals(root, targetRoot, StringComparison.OrdinalIgnoreCase) ||
+                        tree.Nodes.Count == 0)
+                        return;
+                    ApplySilentTreeRefresh(tree.Nodes[0], cache, results);
+                });
+            });
+        }
+
+        private static void CollectExpandedFolderPaths(TreeNode node, List<string> paths)
+        {
+            if (node == null) return;
+            var entry = node.Tag as WorkspaceEntry;
+            if (entry == null || !entry.Directory || entry.ParentLink) return;
+            if (node.Parent == null || (node.IsExpanded && !Pending(node)))
+            {
+                paths.Add(entry.Path);
+                foreach (TreeNode child in node.Nodes)
+                    CollectExpandedFolderPaths(child, paths);
+            }
+        }
+
+        private static bool ListingsEqual(WorkspaceListing left, WorkspaceListing right)
+        {
+            if (left == null || right == null) return left == null && right == null;
+            if (left.Truncated != right.Truncated || left.Limit != right.Limit) return false;
+            var lp = left.Project;
+            var rp = right.Project;
+            if ((lp == null) != (rp == null)) return false;
+            if (lp != null && rp != null)
+            {
+                if (!String.Equals(lp.Root, rp.Root, StringComparison.OrdinalIgnoreCase)) return false;
+                var lv = lp.View;
+                var rv = rp.View;
+                if ((lv == null) != (rv == null)) return false;
+                if (lv != null && rv != null && (lv.Label != rv.Label || lv.Tone != rv.Tone || lv.Tooltip != rv.Tooltip))
+                    return false;
+            }
+            var le = left.Entries ?? new WorkspaceEntry[0];
+            var re = right.Entries ?? new WorkspaceEntry[0];
+            if (le.Length != re.Length) return false;
+            for (var i = 0; i < le.Length; i++)
+            {
+                var a = le[i];
+                var b = re[i];
+                if (a.Directory != b.Directory || a.Name != b.Name ||
+                    !String.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) ||
+                    a.Badge != b.Badge || a.Tone != b.Tone || a.Tooltip != b.Tooltip)
+                    return false;
+            }
+            return true;
+        }
+
+        private void ApplySilentTreeRefresh(TreeNode rootNode, Dictionary<string, WorkspaceListing> cache,
+            Dictionary<string, WorkspaceListing> fetched)
+        {
+            var nodesToPatch = new List<KeyValuePair<TreeNode, WorkspaceListing>>();
+            GatherChangedFolders(rootNode, cache, fetched, nodesToPatch);
+            if (nodesToPatch.Count == 0) return;
+
+            var topNode = tree.TopNode;
+            var topPath = (topNode != null && topNode.Tag is WorkspaceEntry) ? ((WorkspaceEntry)topNode.Tag).Path : null;
+            var selNode = tree.SelectedNode;
+            var selPath = (selNode != null && selNode.Tag is WorkspaceEntry) ? ((WorkspaceEntry)selNode.Tag).Path : null;
+            var flashPath = locateFlashNode != null ? locateFlashPath : null;
+
+            tree.BeginUpdate();
+            try
+            {
+                for (var i = 0; i < nodesToPatch.Count; i++)
+                {
+                    var node = nodesToPatch[i].Key;
+                    var listing = nodesToPatch[i].Value;
+                    var entry = (WorkspaceEntry)node.Tag;
+                    cache[entry.Path] = listing;
+                    if (node.Parent == null) UpdateProjectBar(listing.Project);
+                    PatchChildrenInPlace(node, entry, listing);
+                }
+                if (!String.IsNullOrEmpty(selPath))
+                {
+                    var restoredSel = FindNodeByPath(rootNode, selPath);
+                    if (restoredSel != null) tree.SelectedNode = restoredSel;
+                }
+                if (!String.IsNullOrEmpty(topPath))
+                {
+                    var restoredTop = FindNodeByPath(rootNode, topPath);
+                    if (restoredTop != null) tree.TopNode = restoredTop;
+                }
+                if (!String.IsNullOrEmpty(flashPath))
+                {
+                    locateFlashNode = FindNodeByPath(rootNode, flashPath);
+                    tree.FlashItemHandle = locateFlashNode != null && locateFlashNode.IsVisible ? locateFlashNode.Handle : IntPtr.Zero;
+                }
+            }
+            finally { tree.EndUpdate(); }
+            TryCompletePendingReveal();
+        }
+
+        private static void GatherChangedFolders(TreeNode node, Dictionary<string, WorkspaceListing> cache,
+            Dictionary<string, WorkspaceListing> fetched, List<KeyValuePair<TreeNode, WorkspaceListing>> changed)
+        {
+            var entry = node.Tag as WorkspaceEntry;
+            if (entry == null || !entry.Directory || entry.ParentLink) return;
+            WorkspaceListing next;
+            if (fetched.TryGetValue(entry.Path, out next))
+            {
+                WorkspaceListing prev;
+                if (!cache.TryGetValue(entry.Path, out prev) || !ListingsEqual(prev, next))
+                    changed.Add(new KeyValuePair<TreeNode, WorkspaceListing>(node, next));
+            }
+            foreach (TreeNode child in node.Nodes)
+                GatherChangedFolders(child, cache, fetched, changed);
+        }
+
+        private void PatchChildrenInPlace(TreeNode node, WorkspaceEntry entry, WorkspaceListing listing)
+        {
+            var parentPath = node.Parent == null ? ParentFolder(entry.Path) : null;
+            var existingByPath = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase);
+            foreach (TreeNode child in node.Nodes)
+            {
+                var ce = child.Tag as WorkspaceEntry;
+                if (ce != null && !ce.ParentLink && !String.IsNullOrEmpty(ce.Path) && !existingByPath.ContainsKey(ce.Path))
+                    existingByPath[ce.Path] = child;
+            }
+
+            var desired = new List<TreeNode>();
+            if (!String.IsNullOrEmpty(parentPath))
+            {
+                TreeNode existingParent = null;
+                foreach (TreeNode child in node.Nodes)
+                {
+                    var ce = child.Tag as WorkspaceEntry;
+                    if (ce != null && ce.ParentLink) { existingParent = child; break; }
+                }
+                desired.Add(existingParent ?? ParentNode(parentPath));
+            }
+            var entries = listing.Entries ?? new WorkspaceEntry[0];
+            for (var i = 0; i < entries.Length; i++)
+            {
+                var item = entries[i];
+                TreeNode reused;
+                if (existingByPath.TryGetValue(item.Path, out reused))
+                {
+                    var oldEntry = reused.Tag as WorkspaceEntry;
+                    if (oldEntry == null || oldEntry.Directory == item.Directory)
+                    {
+                        reused.Tag = item;
+                        var text = String.IsNullOrEmpty(item.Badge) ? item.Name : item.Name + "  " + item.Badge;
+                        if (reused.Text != text) reused.Text = text;
+                        var tip = item.Tooltip ?? "";
+                        if (reused.ToolTipText != tip) reused.ToolTipText = tip;
+                        var desiredColor = EntryColor(item);
+                        if (reused.ForeColor != desiredColor) reused.ForeColor = desiredColor;
+                        desired.Add(reused);
+                        continue;
+                    }
+                }
+                desired.Add(item.Directory ? FolderNode(item.Name, item.Path) : EntryNode(item));
+            }
+            if (listing.Truncated)
+            {
+                var limit = listing.Limit > 0 ? listing.Limit : entries.Length;
+                desired.Add(new TreeNode(UiText.Format(UiText.WorkspaceTruncated, limit))
+                {
+                    Tag = false,
+                    ForeColor = theme.MutedInk,
+                    ImageKey = WorkspaceIcons.Other,
+                    SelectedImageKey = WorkspaceIcons.Other
+                });
+            }
+
+            var keepSet = new HashSet<TreeNode>(desired);
+            for (var i = node.Nodes.Count - 1; i >= 0; i--)
+                if (!keepSet.Contains(node.Nodes[i])) node.Nodes.RemoveAt(i);
+            for (var i = 0; i < desired.Count; i++)
+            {
+                var target = desired[i];
+                if (target.Parent != node) node.Nodes.Insert(i, target);
+                else if (node.Nodes[i] != target)
+                {
+                    node.Nodes.Remove(target);
+                    node.Nodes.Insert(i, target);
+                }
+            }
+        }
+
+        private static TreeNode FindNodeByPath(TreeNode rootNode, string targetPath)
+        {
+            if (rootNode == null || String.IsNullOrEmpty(targetPath)) return null;
+            var entry = rootNode.Tag as WorkspaceEntry;
+            if (entry != null && !entry.ParentLink && String.Equals(entry.Path, targetPath, StringComparison.OrdinalIgnoreCase))
+                return rootNode;
+            foreach (TreeNode child in rootNode.Nodes)
+            {
+                var found = FindNodeByPath(child, targetPath);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        internal double CurrentLocateFlashAlpha()
+        {
+            if (locateFlashNode == null || !locateFlashClock.IsRunning) return 0;
+            var elapsed = locateFlashClock.ElapsedMilliseconds;
+            if (elapsed >= LocateFlashTotalMs) return 0;
+            if (elapsed <= LocateFlashHoldMs) return 1.0;
+            var t = (double)(elapsed - LocateFlashHoldMs) / LocateFlashFadeMs;
+            var remain = Math.Max(0.0, 1.0 - t);
+            return remain * remain;
+        }
+
+        internal string CurrentLocateFlashPath { get { return locateFlashNode == null ? null : locateFlashPath; } }
+
+        private static Color BlendColor(Color from, Color to, double amount)
+        {
+            var t = Math.Max(0.0, Math.Min(1.0, amount));
+            var r = (int)Math.Round(to.R + (from.R - to.R) * t);
+            var g = (int)Math.Round(to.G + (from.G - to.G) * t);
+            var b = (int)Math.Round(to.B + (from.B - to.B) * t);
+            return Color.FromArgb(r, g, b);
+        }
+
+        private void StartLocateFlash(TreeNode node, string path)
+        {
+            if (node == null || node.TreeView != tree || IsDisposed) return;
+            InvalidateFlashRow();
+            locateFlashNode = node;
+            locateFlashPath = path;
+            locateFlashClock.Restart();
+            ApplyLocateFlashFrame();
+            if (!locateFlashTimer.Enabled) locateFlashTimer.Start();
+        }
+
+        private void StopLocateFlash()
+        {
+            locateFlashTimer.Stop();
+            locateFlashClock.Stop();
+            var prev = locateFlashNode;
+            locateFlashNode = null;
+            locateFlashPath = null;
+            tree.FlashItemHandle = IntPtr.Zero;
+            tree.FlashBackColor = null;
+            tree.FlashForeColor = null;
+            InvalidateNodeRow(prev);
+        }
+
+        private void ApplyLocateFlashFrame()
+        {
+            if (locateFlashNode == null || locateFlashNode.TreeView != tree || !tree.IsHandleCreated)
+            {
+                tree.FlashItemHandle = IntPtr.Zero;
+                tree.FlashBackColor = null;
+                tree.FlashForeColor = null;
+                return;
+            }
+            var alpha = CurrentLocateFlashAlpha();
+            if (alpha <= 0.01)
+            {
+                StopLocateFlash();
+                return;
+            }
+            var peak = theme.IsDark ? Color.FromArgb(46, 118, 224) : Color.FromArgb(148, 194, 255);
+            tree.FlashItemHandle = locateFlashNode.Handle;
+            tree.FlashBackColor = BlendColor(peak, theme.Surface, alpha);
+            tree.FlashForeColor = theme.IsDark && alpha > 0.35 ? Color.White : theme.Ink;
+            InvalidateNodeRow(locateFlashNode);
+        }
+
+        private void InvalidateFlashRow()
+        {
+            InvalidateNodeRow(locateFlashNode);
+        }
+
+        private void InvalidateNodeRow(TreeNode node)
+        {
+            if (node == null || node.TreeView != tree || IsDisposed || !tree.IsHandleCreated) return;
+            try
+            {
+                var bounds = node.Bounds;
+                if (bounds.Height > 0)
+                    tree.Invalidate(new Rectangle(0, bounds.Top, Math.Max(1, tree.ClientSize.Width), bounds.Height));
+            }
+            catch { }
+        }
+
+        private void OnLocateFlashTick(object sender, EventArgs args)
+        {
+            if (IsDisposed || locateFlashNode == null) { StopLocateFlash(); return; }
+            ApplyLocateFlashFrame();
         }
 
         private void CopyCurrentPath()
         {
             CopyPath(root, UiText.WorkspacePathCopied);
+        }
+
+        private void PaintLocateActiveButton(object sender, PaintEventArgs args)
+        {
+            var rect = locateActive.ClientRectangle;
+            if (rect.Width <= 6 || rect.Height <= 6) return;
+            var cx = (rect.Width - 1) / 2f;
+            var cy = (rect.Height - 1) / 2f;
+            var r = Math.Max(3.5f, Math.Min(rect.Width, rect.Height) * 0.23f);
+            var tickOuter = r + 2.2f;
+            var tickInner = Math.Max(1.6f, r - 1.2f);
+            var fg = locateActive.Enabled ? theme.Ink : theme.BtnDisabledFg;
+            var saved = args.Graphics.Save();
+            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pen = new Pen(fg, 1.35f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                args.Graphics.DrawEllipse(pen, cx - r, cy - r, r * 2f, r * 2f);
+                args.Graphics.DrawLine(pen, cx, cy - tickOuter, cx, cy - tickInner);
+                args.Graphics.DrawLine(pen, cx, cy + tickInner, cx, cy + tickOuter);
+                args.Graphics.DrawLine(pen, cx - tickOuter, cy, cx - tickInner, cy);
+                args.Graphics.DrawLine(pen, cx + tickInner, cy, cx + tickOuter, cy);
+            }
+            using (var brush = new SolidBrush(fg))
+                args.Graphics.FillEllipse(brush, cx - 1.35f, cy - 1.35f, 2.7f, 2.7f);
+            args.Graphics.Restore(saved);
+        }
+
+        private void UpdateLocateActiveState()
+        {
+            var candidate = activePath;
+            if (String.IsNullOrEmpty(candidate) && host != null && host.ActiveFile != null)
+            {
+                try { candidate = host.ActiveFile(); }
+                catch (COMException) { candidate = null; }
+            }
+            var canLocate = host != null && WorkspaceController.IsLocatableDocumentPath(candidate);
+            if (locateActive.Enabled != canLocate)
+            {
+                locateActive.Enabled = canLocate;
+                locateActive.Invalidate();
+            }
+        }
+
+        private void HandleLocateActiveClick()
+        {
+            if (host == null) return;
+            if (host.LocateActiveDocument != null)
+            {
+                if (!host.LocateActiveDocument())
+                    status.Text = UiText.WorkspaceLocateNoLocalDoc;
+                return;
+            }
+            var candidate = activePath ?? (host.ActiveFile == null ? null : host.ActiveFile());
+            if (!WorkspaceController.IsLocatableDocumentPath(candidate))
+            {
+                status.Text = UiText.WorkspaceLocateNoLocalDoc;
+                return;
+            }
+            var raw = WorkspaceOpenDoc.UnwrapProtectedPath(candidate);
+            if (String.IsNullOrEmpty(root) || !WorkspaceController.IsPathInsideFolder(raw, root))
+            {
+                var targetFolder = WorkspaceController.PreferredWorkspaceForDocument(raw, false);
+                if (!String.IsNullOrEmpty(targetFolder) && host.SelectFolder != null)
+                    host.SelectFolder(targetFolder);
+            }
+            RevealFileInTree(raw);
+        }
+
+        internal void RevealFileInTree(string filePath)
+        {
+            var target = WorkspaceOpenDoc.UnwrapProtectedPath(filePath);
+            if (String.IsNullOrEmpty(target) || String.IsNullOrEmpty(root)) return;
+            status.Text = "";
+            if (expandedFolders != null && WorkspaceController.IsPathInsideFolder(target, root))
+            {
+                var trimmedRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var dir = Path.GetDirectoryName(target);
+                while (!String.IsNullOrEmpty(dir))
+                {
+                    var trimmedDir = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (String.Equals(trimmedDir, trimmedRoot, StringComparison.OrdinalIgnoreCase) ||
+                        !WorkspaceController.IsPathInsideFolder(trimmedDir, root))
+                        break;
+                    expandedFolders.Add(dir);
+                    dir = ParentFolder(dir);
+                }
+            }
+            pendingRevealPath = target;
+            TryCompletePendingReveal();
+        }
+
+        private static bool IsLoadingPlaceholder(TreeNode node)
+        {
+            if (node.Nodes.Count != 1) return false;
+            var tag = node.Nodes[0].Tag;
+            return tag == null || (tag is bool && !(bool)tag && node.Nodes[0].Text == UiText.WorkspaceLoading);
+        }
+
+        private bool TryCompletePendingReveal()
+        {
+            if (String.IsNullOrEmpty(pendingRevealPath) || tree.Nodes.Count == 0) return false;
+            var target = pendingRevealPath;
+            var current = tree.Nodes[0];
+            while (current != null)
+            {
+                if (!current.IsExpanded) current.Expand();
+                if (IsLoadingPlaceholder(current)) return false;
+
+                TreeNode nextFolder = null;
+                foreach (TreeNode child in current.Nodes)
+                {
+                    var item = child.Tag as WorkspaceEntry;
+                    if (item == null || item.ParentLink) continue;
+                    if (String.Equals(item.Path, target, StringComparison.OrdinalIgnoreCase))
+                    {
+                        pendingRevealPath = null;
+                        tree.SelectedNode = child;
+                        child.EnsureVisible();
+                        StartLocateFlash(child, target);
+                        return true;
+                    }
+                    if (item.Directory && nextFolder == null && WorkspaceController.IsPathInsideFolder(target, item.Path))
+                        nextFolder = child;
+                }
+                if (nextFolder == null)
+                {
+                    pendingRevealPath = null;
+                    return false;
+                }
+                if (expandedFolders != null)
+                {
+                    var folderEntry = nextFolder.Tag as WorkspaceEntry;
+                    if (folderEntry != null) expandedFolders.Add(folderEntry.Path);
+                }
+                current = nextFolder;
+            }
+            return false;
         }
 
         private void CopyPath(string path, string notice)
@@ -803,7 +1873,7 @@ namespace WordGit
             if (args.Button == MouseButtons.Right)
             {
                 CancelPendingToggle();
-                contextTreeNode = hit.Node;
+                contextTreeNode = hit.Node ?? (tree.Nodes.Count > 0 ? tree.Nodes[0] : null);
                 if (hit.Node != null) tree.SelectedNode = hit.Node;
                 return;
             }
@@ -864,30 +1934,199 @@ namespace WordGit
             OnClickToggleTick(null, EventArgs.Empty);
         }
 
+        private void HandleTreeKeyDown(object sender, KeyEventArgs args)
+        {
+            var selected = tree.SelectedNode;
+            if (selected == null) return;
+            if (args.KeyCode == Keys.Enter)
+            {
+                Activate(selected);
+                args.Handled = true;
+                args.SuppressKeyPress = true;
+                return;
+            }
+            var entry = selected.Tag as WorkspaceEntry;
+            if (entry == null || entry.ParentLink || selected.Parent == null) return;
+            if (args.KeyCode == Keys.F2)
+            {
+                TriggerTreeRename(entry);
+                args.Handled = true;
+                args.SuppressKeyPress = true;
+            }
+            else if (args.KeyCode == Keys.Delete)
+            {
+                TriggerTreeDelete(entry);
+                args.Handled = true;
+                args.SuppressKeyPress = true;
+            }
+        }
+
+        private void TriggerCreateDocInTree(string targetFolder)
+        {
+            if (host == null || host.CreateDocInFolder == null || String.IsNullOrEmpty(targetFolder)) return;
+            var created = host.CreateDocInFolder(targetFolder);
+            if (!String.IsNullOrEmpty(created)) RevealFileInTree(created);
+        }
+
+        private void TriggerCreateFolderInTree(string targetFolder)
+        {
+            if (host == null || host.CreateFolderInFolder == null || String.IsNullOrEmpty(targetFolder)) return;
+            var created = host.CreateFolderInFolder(targetFolder);
+            if (!String.IsNullOrEmpty(created)) RevealFileInTree(created);
+        }
+
+        private void TriggerTreeDuplicate(WorkspaceEntry item)
+        {
+            if (host == null || host.DuplicateTreeFile == null || item == null || item.Directory) return;
+            var copied = host.DuplicateTreeFile(item.Path);
+            if (!String.IsNullOrEmpty(copied))
+            {
+                RevealFileInTree(copied);
+                status.Text = UiText.Format(UiText.WorkspaceDuplicateDone, Path.GetFileName(copied));
+            }
+        }
+
+        private void TriggerTreeRename(WorkspaceEntry item)
+        {
+            if (host == null || host.RenameTreeItem == null || item == null || item.ParentLink) return;
+            var renamed = host.RenameTreeItem(item.Path, item.Directory);
+            if (!String.IsNullOrEmpty(renamed)) RevealFileInTree(renamed);
+        }
+
+        private void TriggerTreeDelete(WorkspaceEntry item)
+        {
+            if (host == null || host.DeleteTreeItem == null || item == null || item.ParentLink) return;
+            var displayName = String.IsNullOrEmpty(item.Name) ? Path.GetFileName(item.Path) : item.Name;
+            if (host.DeleteTreeItem(item.Path, item.Directory))
+                status.Text = UiText.Format(UiText.WorkspaceDeletedNotice, displayName);
+        }
+
         private void PopulateTreeMenu(object sender, System.ComponentModel.CancelEventArgs args)
         {
             treeOptions.Items.Clear();
-            var node = contextTreeNode ?? tree.SelectedNode;
+            var node = contextTreeNode ?? tree.SelectedNode ?? (tree.Nodes.Count > 0 ? tree.Nodes[0] : null);
+            contextTreeNode = null;
             var item = node == null ? null : node.Tag as WorkspaceEntry;
             if (item == null || host == null) { args.Cancel = true; return; }
             if (item.ParentLink)
             {
-                treeOptions.Items.Add(UiText.WorkspaceUp, null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); });
+                treeOptions.Items.Add(UiText.WorkspaceUp, null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); }).Name = "upFolder";
+                PaneTheme.ApplyMenuTheme(treeOptions, theme);
                 return;
             }
             if (item.Directory)
             {
-                if (node.Parent != null)
+                var isSubfolder = node.Parent != null;
+                if (isSubfolder)
                 {
                     treeOptions.Items.Add(UiText.WorkspaceEnter, null, (s, e) => { if (host.SelectFolder != null) host.SelectFolder(item.Path); }).Name = "enterFolder";
-                    treeOptions.Items.Add(node.IsExpanded ? UiText.WorkspaceCollapse : UiText.WorkspaceExpand, null, (s, e) => { if (node.TreeView == tree) node.Toggle(); });
+                    treeOptions.Items.Add(node.IsExpanded ? UiText.WorkspaceCollapse : UiText.WorkspaceExpand, null, (s, e) => { if (node.TreeView == tree) node.Toggle(); }).Name = "toggleFolder";
                     treeOptions.Items.Add(new ToolStripSeparator());
                 }
-                treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFolderCopied));
+                var newDocInDir = new ToolStripMenuItem(UiText.WorkspaceNewDocHere, null, (s, e) => TriggerCreateDocInTree(item.Path))
+                {
+                    Name = "newDocHere",
+                    Enabled = host.CreateDocInFolder != null
+                };
+                var newFolderInDir = new ToolStripMenuItem(UiText.WorkspaceNewFolderHere, null, (s, e) => TriggerCreateFolderInTree(item.Path))
+                {
+                    Name = "newFolderHere",
+                    Enabled = host.CreateFolderInFolder != null
+                };
+                treeOptions.Items.Add(newDocInDir);
+                treeOptions.Items.Add(newFolderInDir);
+
+                if (isSubfolder)
+                {
+                    treeOptions.Items.Add(new ToolStripSeparator());
+                    var renameDirItem = new ToolStripMenuItem(UiText.WorkspaceRenameDoc, null, (s, e) => TriggerTreeRename(item))
+                    {
+                        Name = "renameTreeItem",
+                        ShortcutKeyDisplayString = "F2",
+                        Enabled = host.RenameTreeItem != null
+                    };
+                    var deleteDirItem = new ToolStripMenuItem(UiText.WorkspaceDeleteItem, null, (s, e) => TriggerTreeDelete(item))
+                    {
+                        Name = "deleteTreeItem",
+                        ShortcutKeyDisplayString = "Del",
+                        Enabled = host.DeleteTreeItem != null
+                    };
+                    treeOptions.Items.Add(renameDirItem);
+                    treeOptions.Items.Add(deleteDirItem);
+                }
+                else
+                {
+                    treeOptions.Items.Add(new ToolStripSeparator());
+                    treeOptions.Items.Add(UiText.CommonRefresh, null, (s, e) =>
+                    {
+                        if (host.RefreshTree != null) host.RefreshTree();
+                        else ReloadTreeInPlace();
+                    }).Name = "refreshFolder";
+                }
+
+                treeOptions.Items.Add(new ToolStripSeparator());
+                if (host.RevealInExplorer != null)
+                    treeOptions.Items.Add(UiText.WorkspaceRevealExplorer, null, (s, e) => host.RevealInExplorer(item.Path)).Name = "revealTreeExplorer";
+                treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFolderCopied)).Name = "copyTreePath";
+                PaneTheme.ApplyMenuTheme(treeOptions, theme);
                 return;
             }
-            treeOptions.Items.Add(UiText.WorkspaceOpenFileItem, null, (s, e) => { if (host.OpenFile != null) host.OpenFile(item.Path, root); });
-            treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFilePathCopied));
+
+            var parentFolder = Path.GetDirectoryName(item.Path);
+            if (String.IsNullOrEmpty(parentFolder)) parentFolder = root;
+            var fileName = String.IsNullOrEmpty(item.Name) ? Path.GetFileName(item.Path) : item.Name;
+
+            var openFileItem = new ToolStripMenuItem(UiText.WorkspaceOpenFileItem, null, (s, e) => { if (host.OpenFile != null) host.OpenFile(item.Path, root); })
+            {
+                Name = "openTreeFile",
+                ShortcutKeyDisplayString = "Enter",
+                Enabled = host.OpenFile != null
+            };
+            treeOptions.Items.Add(openFileItem);
+            treeOptions.Items.Add(new ToolStripSeparator());
+
+            var duplicateItem = new ToolStripMenuItem(UiText.WorkspaceDuplicateFile, null, (s, e) => TriggerTreeDuplicate(item))
+            {
+                Name = "duplicateTreeFile",
+                Enabled = host.DuplicateTreeFile != null
+            };
+            var renameFileItem = new ToolStripMenuItem(UiText.WorkspaceRenameDoc, null, (s, e) => TriggerTreeRename(item))
+            {
+                Name = "renameTreeItem",
+                ShortcutKeyDisplayString = "F2",
+                Enabled = host.RenameTreeItem != null
+            };
+            var deleteFileItem = new ToolStripMenuItem(UiText.WorkspaceDeleteItem, null, (s, e) => TriggerTreeDelete(item))
+            {
+                Name = "deleteTreeItem",
+                ShortcutKeyDisplayString = "Del",
+                Enabled = host.DeleteTreeItem != null
+            };
+            treeOptions.Items.Add(duplicateItem);
+            treeOptions.Items.Add(renameFileItem);
+            treeOptions.Items.Add(deleteFileItem);
+
+            treeOptions.Items.Add(new ToolStripSeparator());
+            var newDocNearFile = new ToolStripMenuItem(UiText.WorkspaceNewDocHere, null, (s, e) => TriggerCreateDocInTree(parentFolder))
+            {
+                Name = "newDocHere",
+                Enabled = host.CreateDocInFolder != null && !String.IsNullOrEmpty(parentFolder)
+            };
+            var newFolderNearFile = new ToolStripMenuItem(UiText.WorkspaceNewFolderHere, null, (s, e) => TriggerCreateFolderInTree(parentFolder))
+            {
+                Name = "newFolderHere",
+                Enabled = host.CreateFolderInFolder != null && !String.IsNullOrEmpty(parentFolder)
+            };
+            treeOptions.Items.Add(newDocNearFile);
+            treeOptions.Items.Add(newFolderNearFile);
+
+            treeOptions.Items.Add(new ToolStripSeparator());
+            if (host.RevealInExplorer != null)
+                treeOptions.Items.Add(UiText.WorkspaceRevealExplorer, null, (s, e) => host.RevealInExplorer(item.Path)).Name = "revealTreeExplorer";
+            treeOptions.Items.Add(UiText.WorkspaceCopyPath, null, (s, e) => CopyPath(item.Path, UiText.WorkspaceFilePathCopied)).Name = "copyTreePath";
+            if (!String.IsNullOrEmpty(fileName))
+                treeOptions.Items.Add(UiText.WorkspaceCopyFileName, null, (s, e) => CopyPath(fileName, UiText.WorkspaceFileNameCopied)).Name = "copyTreeFileName";
+            PaneTheme.ApplyMenuTheme(treeOptions, theme);
         }
 
         private static string ParentFolder(string path)
@@ -901,53 +2140,141 @@ namespace WordGit
             catch (Exception) { return null; }
         }
 
+        private int watchGeneration;
+
         private void WatchFolder(string path)
         {
             if (String.Equals(watchedPath, path, StringComparison.OrdinalIgnoreCase)) return;
             watchedPath = path;
+            var generation = ++watchGeneration;
             watchDebounce.Stop();
             if (watcher != null)
             {
-                try { watcher.EnableRaisingEvents = false; } catch { }
-                watcher.Dispose();
+                var old = watcher;
                 watcher = null;
-            }
-            if (String.IsNullOrEmpty(path) || !Directory.Exists(path)) return;
-            try
-            {
-                var created = new FileSystemWatcher(path)
+                Task.Run(() =>
                 {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
-                };
-                created.Created += (sender, args) => ScheduleWatchRefresh(args.Name);
-                created.Deleted += (sender, args) => ScheduleWatchRefresh(args.Name);
-                created.Changed += (sender, args) => ScheduleWatchRefresh(args.Name);
-                created.Renamed += (sender, args) => ScheduleWatchRefresh(args.Name);
-                created.EnableRaisingEvents = true;
-                watcher = created;
+                    try { old.EnableRaisingEvents = false; } catch { }
+                    try { old.Dispose(); } catch { }
+                });
             }
-            catch (Exception error)
+            if (String.IsNullOrEmpty(path)) return;
+            // Create and arm FileSystemWatcher off the UI thread so recursive OneDrive / network
+            // directory handles never stall Word while mounting or switching the sidebar.
+            Task.Run(() =>
             {
-                AppPaths.LogError("watch workspace folder: " + error);
-            }
+                if (!Directory.Exists(path)) return;
+                FileSystemWatcher created = null;
+                try
+                {
+                    created = new FileSystemWatcher(path)
+                    {
+                        IncludeSubdirectories = true,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
+                    };
+                    created.Created += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Created);
+                    created.Deleted += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Deleted);
+                    created.Changed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Changed);
+                    created.Renamed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Renamed);
+                    created.Error += (sender, args) =>
+                    {
+                        AppPaths.LogError("watch workspace error: " + args.GetException());
+                        ScheduleWatchRecovery();
+                    };
+                    created.EnableRaisingEvents = true;
+                    if (IsDisposed || Disposing)
+                    {
+                        try { created.EnableRaisingEvents = false; } catch { }
+                        created.Dispose();
+                        return;
+                    }
+                    PostToUi(() =>
+                    {
+                        if (IsDisposed || Disposing || generation != watchGeneration ||
+                            !String.Equals(watchedPath, path, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { created.EnableRaisingEvents = false; } catch { }
+                            created.Dispose();
+                            return;
+                        }
+                        if (watcher != null)
+                        {
+                            try { watcher.EnableRaisingEvents = false; } catch { }
+                            watcher.Dispose();
+                        }
+                        watcher = created;
+                    });
+                }
+                catch (Exception error)
+                {
+                    if (created != null)
+                    {
+                        try { created.EnableRaisingEvents = false; } catch { }
+                        try { created.Dispose(); } catch { }
+                    }
+                    AppPaths.LogError("watch workspace folder: " + error);
+                }
+            });
         }
 
-        private void ScheduleWatchRefresh(string relativeName)
+        private void ScheduleWatchRecovery()
         {
-            if (IsDisposed || !Visible || String.IsNullOrEmpty(relativeName)) return;
+            try
+            {
+                if (!IsHandleCreated) return;
+                BeginInvoke(new Action(() =>
+                {
+                    if (IsDisposed) return;
+                    WatchFolder(root);
+                    if (Visible)
+                    {
+                        watchDebounce.Stop();
+                        watchDebounce.Start();
+                    }
+                }));
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void ScheduleWatchRefresh(string relativeName, WatcherChangeTypes changeType)
+        {
+            if (String.IsNullOrEmpty(relativeName)) return;
             var fileName = Path.GetFileName(relativeName);
             if (String.IsNullOrEmpty(fileName)) return;
             if (fileName.StartsWith("~$", StringComparison.Ordinal) ||
-                fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return;
+                fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".wbk", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".asd", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".crdownload", StringComparison.OrdinalIgnoreCase) ||
+                fileName.EndsWith(".part", StringComparison.OrdinalIgnoreCase)) return;
             if (fileName.StartsWith(".", StringComparison.Ordinal) &&
                 !String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase)) return;
+            // Ignore noisy LastWrite updates (equation editors, OneDrive sync state, logs, caches)
+            // for non-document files and unexpanded subdirectories.
+            if (changeType == WatcherChangeTypes.Changed &&
+                !String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase) &&
+                !WatchedDocExtensions.Contains(Path.GetExtension(fileName)))
+                return;
+            var isWordGitMarker = String.Equals(fileName, ".wordgit", StringComparison.OrdinalIgnoreCase);
+            var relDir = Path.GetDirectoryName(relativeName);
             try
             {
                 if (!IsHandleCreated) return;
                 BeginInvoke(new Action(() =>
                 {
                     if (IsDisposed || !Visible) return;
+                    // Inspect WinForms state and `folderEntries` exclusively on the UI thread.
+                    var currentRoot = root;
+                    var cache = folderEntries;
+                    if (!isWordGitMarker && !String.IsNullOrEmpty(currentRoot) && cache != null)
+                    {
+                        var watchedDir = String.IsNullOrEmpty(relDir) ? currentRoot : Path.Combine(currentRoot, relDir);
+                        if (!String.Equals(watchedDir.TrimEnd(Path.DirectorySeparatorChar), currentRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) &&
+                            !cache.ContainsKey(watchedDir))
+                            return;
+                    }
                     watchDebounce.Stop();
                     watchDebounce.Start();
                 }));
@@ -974,7 +2301,10 @@ namespace WordGit
         private void LoadRoot()
         {
             CancelPendingToggle();
+            StopLocateFlash();
+            ++refreshGeneration;
             contextTreeNode = null;
+            pendingRevealPath = null;
             tree.Nodes.Clear();
             var hasRoot = !String.IsNullOrEmpty(root);
             pathBox.Text = hasRoot ? root : UiText.WorkspaceNoFolder;
@@ -983,6 +2313,7 @@ namespace WordGit
             status.Text = "";
             refresh.Enabled = hasRoot;
             copyPath.Enabled = hasRoot;
+            UpdateLocateActiveState();
             if (!hasRoot)
             {
                 UpdateProjectBar(null);
@@ -1140,6 +2471,7 @@ namespace WordGit
                 node.Expand();
                 foreach (TreeNode child in node.Nodes) RestoreFolders(child);
             }
+            TryCompletePendingReveal();
         }
 
         internal void Activate(TreeNode node)
@@ -1284,29 +2616,43 @@ namespace WordGit
                     lockItem.Name = "lockTab";
                     lockItem.Enabled = host != null && host.ToggleLockTab != null;
 
+                    var openRegularItems = outside.Items.Cast<WorkspaceTab>()
+                        .Where(tab => !tab.IsSection && tab.CanClose && !tab.IsProtectedView).ToArray();
+                    var attachedRegularCount = openRegularItems.Count(tab => !tab.IsDetached);
+                    if (!target.IsProtectedView && (host != null && (host.DetachFile != null || host.ReattachFile != null || host.SideBySideFile != null)))
+                    {
+                        if (target.IsDetached)
+                        {
+                            var reattachItem = tabOptions.Items.Add(UiText.WorkspaceReattachWindow, null, (s, e) =>
+                            {
+                                if (host != null && host.ReattachFile != null)
+                                    BeginInvoke(new Action(() => { if (!IsDisposed) { host.ReattachFile(target.Path); RefreshExternal(); } }));
+                            });
+                            reattachItem.Name = "reattachTab";
+                            reattachItem.Enabled = host != null && host.ReattachFile != null;
+                        }
+                        else
+                        {
+                            var detachItem = tabOptions.Items.Add(UiText.WorkspaceDetachWindow, null, (s, e) =>
+                            {
+                                if (host != null && host.DetachFile != null)
+                                    BeginInvoke(new Action(() => { if (!IsDisposed) { host.DetachFile(target.Path); RefreshExternal(); } }));
+                            });
+                            detachItem.Name = "detachTab";
+                            detachItem.Enabled = attachedRegularCount >= 2 && host != null && host.DetachFile != null;
+                        }
+                        var sideBySideItem = tabOptions.Items.Add(UiText.WorkspaceSideBySideWindow, null, (s, e) =>
+                        {
+                            if (host != null && host.SideBySideFile != null)
+                                BeginInvoke(new Action(() => { if (!IsDisposed) { host.SideBySideFile(target.Path); RefreshExternal(); } }));
+                        });
+                        sideBySideItem.Name = "sideBySideTab";
+                        sideBySideItem.Enabled = openRegularItems.Length >= 2 && host != null && host.SideBySideFile != null;
+                    }
+
                     var closeItem = tabOptions.Items.Add(UiText.Format(UiText.WorkspaceCloseTab, name), null, (s, e) => CloseExternal(target));
                     closeItem.Name = "closeTab";
                     closeItem.Enabled = !target.IsLocked;
-
-                    var openItems = outside.Items.Cast<WorkspaceTab>().Where(tab => !tab.IsSection && tab.CanClose).ToArray();
-                    var hasUnlockedOthers = openItems.Any(tab => !tab.IsLocked && !String.Equals(tab.Path, target.Path, StringComparison.OrdinalIgnoreCase));
-                    var hasUnlockedAny = openItems.Any(tab => !tab.IsLocked);
-
-                    var closeOthersItem = tabOptions.Items.Add(UiText.WorkspaceCloseOthers, null, (s, e) =>
-                    {
-                        if (host != null && host.CloseOtherFiles != null)
-                            BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseOtherFiles(target.Path); RefreshExternal(); } }));
-                    });
-                    closeOthersItem.Name = "closeOtherTabs";
-                    closeOthersItem.Enabled = hasUnlockedOthers && host != null && host.CloseOtherFiles != null;
-
-                    var closeAllItem = tabOptions.Items.Add(UiText.WorkspaceCloseAllTabs, null, (s, e) =>
-                    {
-                        if (host != null && host.CloseAllFiles != null)
-                            BeginInvoke(new Action(() => { if (!IsDisposed) { host.CloseAllFiles(); RefreshExternal(); } }));
-                    });
-                    closeAllItem.Name = "closeAllTabs";
-                    closeAllItem.Enabled = hasUnlockedAny && host != null && host.CloseAllFiles != null;
                 }
                 else if (target.History)
                 {
@@ -1336,11 +2682,17 @@ namespace WordGit
                 if (!String.IsNullOrEmpty(name))
                     tabOptions.Items.Add(UiText.WorkspaceCopyFileName, null, (s, e) => CopyPath(name, UiText.WorkspaceFileNameCopied)).Name = "copyFileName";
             }
-            var hasHistory = outside.Items.Cast<WorkspaceTab>().Any(tab => tab.History);
-            if (hasHistory && host != null && host.ClearHistory != null)
+            var closedItems = outside.Items.Cast<WorkspaceTab>().Where(tab => tab.History).ToArray();
+            if (closedItems.Length > 0 && host != null)
             {
                 if (tabOptions.Items.Count > 0) tabOptions.Items.Add(new ToolStripSeparator());
-                tabOptions.Items.Add(UiText.WorkspaceClearHistory, null, (s, e) => { host.ClearHistory(); RefreshExternal(); });
+                if (host.OpenFile != null && (target == null || !target.History))
+                {
+                    var latestClosed = closedItems[0];
+                    tabOptions.Items.Add(UiText.WorkspaceReopenLastClosed, null, (s, e) => OpenExternal(latestClosed)).Name = "reopenLastClosed";
+                }
+                if (host.ClearHistory != null)
+                    tabOptions.Items.Add(UiText.WorkspaceClearHistory, null, (s, e) => { host.ClearHistory(); RefreshExternal(); });
             }
             if (WorkspaceClosePreferences.Action != WorkspaceCloseAction.Ask)
             {
@@ -1501,18 +2853,14 @@ namespace WordGit
                 if (!item.IsSection)
                 {
                     var name = String.IsNullOrEmpty(item.DisplayName) ? Path.GetFileName(item.Path) : item.DisplayName;
-                    if (TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
+                    if (item.History)
+                    {
+                        tooltip = WorkspaceTab.ParentFolder(item.FullPath);
+                    }
+                    else if (TabActionBounds(outside.GetItemRectangle(index)).Contains(args.Location))
                     {
                         if (item.CanClose)
                             tooltip = item.IsLocked ? UiText.WorkspaceLockedTip : UiText.Format(UiText.WorkspaceCloseTab, name);
-                        else if (item.History)
-                            tooltip = UiText.WorkspaceHistoryTabTip;
-                    }
-                    else if (item.History)
-                    {
-                        tooltip = String.IsNullOrEmpty(item.FullPath)
-                            ? UiText.WorkspaceHistoryTabTip
-                            : item.FullPath + "\n" + UiText.WorkspaceHistoryTabTip;
                     }
                     else
                     {
@@ -1521,13 +2869,24 @@ namespace WordGit
                         foreach (var badge in item.Badges()) tags.Add(badge.Text);
                         var header = (item.IsModified ? "* " : "") + name +
                             (tags.Count > 0 ? " [" + String.Join(" · ", tags) + "]" : "");
-                        tooltip = String.IsNullOrEmpty(item.FullPath)
-                            ? header + "\n" + UiText.WorkspaceTabTipHint
-                            : header + "\n" + item.FullPath + "\n" + UiText.WorkspaceTabTipHint;
+                        var shortLoc = ShortLocationForTab(item);
+                        var tipHint = item.IsDetached ? UiText.WorkspaceDetachedTip + "\n" + UiText.WorkspaceTabTipHint : UiText.WorkspaceTabTipHint;
+                        tooltip = String.IsNullOrEmpty(shortLoc)
+                            ? header + "\n" + tipHint
+                            : header + "\n" + shortLoc + "\n" + tipHint;
                     }
                 }
             }
             if (tips.GetToolTip(outside) != tooltip) tips.SetToolTip(outside, tooltip);
+        }
+
+        private string ShortLocationForTab(WorkspaceTab item)
+        {
+            if (item == null) return "";
+            string hint;
+            if (!String.IsNullOrEmpty(item.Path) && tabHints.TryGetValue(item.Path, out hint) && !String.IsNullOrEmpty(hint))
+                return hint;
+            return WorkspaceTab.ShortLocation(item.FullPath);
         }
 
         private void OpenExternal(WorkspaceTab item)
@@ -1550,18 +2909,27 @@ namespace WordGit
         internal void RefreshExternal(string incomingDocument = null)
         {
             if (host == null || host.ReadTabs == null || IsDisposed) return;
-            WorkspaceTab[] tabs;
+            WorkspaceTab[] rawTabs;
             try
             {
-                tabs = host.ReadTabs();
+                rawTabs = host.ReadTabs();
                 var path = incomingDocument ?? (host.ActiveFile == null ? null : host.ActiveFile());
                 if (!String.Equals(activePath, path, StringComparison.OrdinalIgnoreCase))
                 {
                     activePath = path;
                     outside.Invalidate();
                 }
+                UpdateLocateActiveState();
             }
             catch (COMException) { return; }
+            var nextHasRecent = rawTabs != null && rawTabs.Any(tab => tab != null && tab.History);
+            var recentChanged = nextHasRecent != hasRecentClosedItems;
+            hasRecentClosedItems = nextHasRecent;
+            var tabs = tabsHidden
+                ? (rawTabs == null ? new WorkspaceTab[0] : rawTabs.Where(tab => tab != null && tab.History).ToArray())
+                : (rawTabs ?? new WorkspaceTab[0]);
+            if (recentChanged && tabsHidden)
+                MountSections();
             if (tabs.Length == outside.Items.Count && tabs.Select((tab, index) => tab.Matches((WorkspaceTab)outside.Items[index])).All(match => match)) return;
             tabHints = WorkspaceTab.FolderHints(tabs);
             var selected = outside.SelectedItem as WorkspaceTab;
@@ -1640,7 +3008,7 @@ namespace WordGit
             }
             var name = String.IsNullOrEmpty(item.DisplayName) ? Path.GetFileName(item.Path) : item.DisplayName;
             string hint;
-            if (tabHints.TryGetValue(item.Path, out hint) && !String.IsNullOrEmpty(hint))
+            if (!item.History && tabHints.TryGetValue(item.Path, out hint) && !String.IsNullOrEmpty(hint))
             {
                 // Same-named documents: the name keeps priority, the folder hint follows in muted ink.
                 var nameWidth = Math.Min(text.Width, TextRenderer.MeasureText(args.Graphics, name, outside.Font, text.Size, flags).Width);
@@ -1737,8 +3105,14 @@ namespace WordGit
             {
                 SystemEvents.UserPreferenceChanged -= themePreferenceHandler;
                 watchDebounce.Dispose();
+                locateFlashTimer.Dispose();
                 clickToggleTimer.Dispose();
-                if (watcher != null) { watcher.Dispose(); watcher = null; }
+                if (watcher != null)
+                {
+                    try { watcher.EnableRaisingEvents = false; } catch { }
+                    watcher.Dispose();
+                    watcher = null;
+                }
                 if (badgeFont != null) { badgeFont.Dispose(); badgeFont = null; }
                 timer.Dispose();
                 tips.Dispose();

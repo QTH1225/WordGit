@@ -2,6 +2,20 @@
 
 This page summarizes the release highlights of WordGit. To download any stable or Beta preview installer, go to [Download & Install](/en/guide/installation) and select the version from the drop-down.
 
+## v0.16.0
+
+- Added a Word top document tab bar, detach/side-by-side windows, and auto-exit when closing all tabs
+- Added configurable sidebar docking and drag-to-reorder section headers
+- Embedded a "Current Changes" preview in the right pane with inline diffs, search, filters, and jump-to-text ([#12](https://github.com/QTH1225/WordGit/issues/12))
+- Added click-to-jump for tables, images, and charts, plus formatting and empty-paragraph stats ([#12](https://github.com/QTH1225/WordGit/issues/12))
+- Added replaced-document detection, history archive/re-link, and rename history sync ([#10](https://github.com/QTH1225/WordGit/issues/10))
+- Smartly follow the active document in the Project Panel with file actions and confirmed single-document history deletion
+- Faster in-process Word comparison, smoother startup without flicker, and better handling of comment-heavy documents
+- Fixed caption IME interruptions, stuck WPS dialog busy states ([#11](https://github.com/QTH1225/WordGit/issues/11), [#13](https://github.com/QTH1225/WordGit/issues/13)), and unnecessary background polling
+- Fixed installer issues with spaces in paths ([#9](https://github.com/QTH1225/WordGit/issues/9)), macOS WPS dialog lockups, and cross-mount Trash moves
+
+---
+
 ## v0.15.2
 
 - Upgraded Project Panel document tabs to an OfficeTab-style workflow: single-window tabs for all document and session types, status badges, New button, drag-to-reorder, middle-click close, tab locking, and in-place rename

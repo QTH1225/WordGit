@@ -151,9 +151,57 @@ pub fn repository_for(document: &Path, storage: &Path) -> PathBuf {
     storage.join(format!("{}.git", sha256_hex(key.as_bytes())))
 }
 
+/// Moves a standalone document's bare repository when the document (or an enclosing folder) is
+/// renamed, and refreshes its local document-identity binding to the new path.
+pub fn migrate_standalone_repository(
+    old_document: &Path,
+    new_document: &Path,
+    storage: &Path,
+    executable: Option<&Path>,
+) -> Result<bool> {
+    let old_repo = repository_for(old_document, storage);
+    let new_repo = repository_for(new_document, storage);
+    if fsutil::same_path(&old_repo, &new_repo) {
+        if new_repo.join("HEAD").is_file() {
+            if let Ok(repo) = Repo::open(new_repo, executable, None) {
+                let _ = crate::identity::bind(&repo, new_document);
+            }
+        }
+        return Ok(false);
+    }
+    if !old_repo.join("HEAD").is_file() || new_repo.exists() {
+        return Ok(false);
+    }
+    std::fs::rename(&old_repo, &new_repo)?;
+    fsutil::sync_parent(&new_repo);
+    if let Ok(repo) = Repo::open(new_repo, executable, None) {
+        let _ = crate::identity::bind(&repo, new_document);
+    }
+    Ok(true)
+}
+
+/// Checks whether a single file or folder leaf name is safe across Windows, macOS and Linux.
+pub fn is_safe_leaf_name(trimmed: &str) -> bool {
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.ends_with('.')
+        || trimmed.ends_with(' ')
+        || trimmed.starts_with("~$")
+        || trimmed.eq_ignore_ascii_case(crate::project::MARKER)
+    {
+        return false;
+    }
+    if trimmed.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c)) {
+        return false;
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    !RESERVED_NAMES.iter().any(|reserved| stem.eq_ignore_ascii_case(reserved))
+}
+
 /// .NET `ToUpperInvariant`: one-to-one simple case mapping, characters without a single-character
 /// upper case form are kept.
-pub(crate) fn upper_invariant(text: &str) -> String {
+pub fn upper_invariant(text: &str) -> String {
     text.chars()
         .map(|c| {
             let mut upper = c.to_uppercase();
@@ -1237,6 +1285,51 @@ impl Repo {
         Ok(hashing.finish())
     }
 
+    /// Reads small ZIP members from `revision` without extracting the whole snapshot. For chunked
+    /// snapshots, only the chunks covering the ZIP central directory and requested members are read.
+    pub(crate) fn read_snapshot_members(&self, revision: &str, members: &[(&str, usize)]) -> Result<Vec<Option<Vec<u8>>>> {
+        let revision = object_id(revision)?;
+        let stored = self.locate(&revision)?;
+        match stored.kind {
+            SnapshotKind::Chunked => {
+                let manifest = self.read_manifest(&stored)?;
+                let mut reader = ChunkedSnapshotReader::new(self, &revision, manifest);
+                read_zip_members(&mut reader, members)
+            }
+            SnapshotKind::Expanded => {
+                let text = String::from_utf8(self.read_small_blob(&stored, META_LIMIT)?)
+                    .map_err(|_| Error::data(t!("docx.badMeta")))?;
+                let meta = docx::parse_meta(&text)?;
+                let mut out = Vec::with_capacity(members.len());
+                for &(name, limit) in members {
+                    let found = meta
+                        .entries
+                        .iter()
+                        .find(|entry| entry.name.eq_ignore_ascii_case(name) && entry.size <= limit as u64);
+                    let content = match found {
+                        Some(entry) => {
+                            let spec = format!("{revision}:{}", entry.name);
+                            let bytes = self.run(None, None, &["cat-file", "blob", &spec])?.stdout;
+                            (bytes.len() as u64 == entry.size).then_some(bytes)
+                        }
+                        None => None,
+                    };
+                    out.push(content);
+                }
+                Ok(out)
+            }
+            SnapshotKind::Whole => {
+                const MAX_WHOLE_INSPECT: u64 = 64 * 1024 * 1024;
+                if stored.size > MAX_WHOLE_INSPECT {
+                    return Ok(vec![None; members.len()]);
+                }
+                let bytes = self.read_small_blob(&stored, MAX_WHOLE_INSPECT)?;
+                let mut cursor = std::io::Cursor::new(bytes);
+                read_zip_members(&mut cursor, members)
+            }
+        }
+    }
+
     // ---- commits -----------------------------------------------------------------------------
 
     /// Commits the file at `path`; returns `None` when it equals the expected head (no-op).
@@ -1584,6 +1677,92 @@ impl Write for HashingWriter {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+/// Random-access reader over a chunked snapshot that fetches only the chunks actually touched.
+struct ChunkedSnapshotReader<'a> {
+    repo: &'a Repo,
+    revision: &'a str,
+    manifest: DocumentSnapshot,
+    starts: Vec<u64>,
+    pos: u64,
+    cache: std::collections::HashMap<usize, Vec<u8>>,
+}
+
+impl<'a> ChunkedSnapshotReader<'a> {
+    fn new(repo: &'a Repo, revision: &'a str, manifest: DocumentSnapshot) -> Self {
+        let mut starts = Vec::with_capacity(manifest.sizes.len());
+        let mut offset = 0u64;
+        for &size in &manifest.sizes {
+            starts.push(offset);
+            offset += size as u64;
+        }
+        Self { repo, revision, manifest, starts, pos: 0, cache: std::collections::HashMap::new() }
+    }
+
+    fn chunk(&mut self, index: usize) -> std::io::Result<&[u8]> {
+        if !self.cache.contains_key(&index) {
+            let spec = format!("{}:{}/{}", self.revision, snapshot::CHUNKS_FOLDER, self.manifest.objects[index]);
+            let bytes = self
+                .repo
+                .run(None, None, &["cat-file", "blob", &spec])
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .stdout;
+            if bytes.len() != self.manifest.sizes[index] {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "snapshot chunk size mismatch"));
+            }
+            self.cache.insert(index, bytes);
+        }
+        Ok(self.cache[&index].as_slice())
+    }
+}
+
+impl Seek for ChunkedSnapshotReader<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let next = match pos {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::End(delta) => self.manifest.length.checked_add_signed(delta),
+            SeekFrom::Current(delta) => self.pos.checked_add_signed(delta),
+        };
+        let Some(target) = next else {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid seek to a negative or overflowing position"));
+        };
+        self.pos = target;
+        Ok(self.pos)
+    }
+}
+
+impl Read for ChunkedSnapshotReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() || self.pos >= self.manifest.length || self.starts.is_empty() {
+            return Ok(0);
+        }
+        let index = self.starts.partition_point(|&start| start <= self.pos).saturating_sub(1);
+        let in_chunk = (self.pos - self.starts[index]) as usize;
+        let chunk = self.chunk(index)?;
+        let available = chunk.len().saturating_sub(in_chunk);
+        let take = buf.len().min(available);
+        buf[..take].copy_from_slice(&chunk[in_chunk..in_chunk + take]);
+        self.pos += take as u64;
+        Ok(take)
+    }
+}
+
+fn read_zip_members<R: Read + Seek>(stream: &mut R, members: &[(&str, usize)]) -> Result<Vec<Option<Vec<u8>>>> {
+    let entries = crate::zipread::read_central_directory(stream).map_err(|_| Error::data(t!("docx.notDocx")))?;
+    let mut out = Vec::with_capacity(members.len());
+    for &(name, limit) in members {
+        let content = entries
+            .iter()
+            .find(|entry| {
+                entry.name.eq_ignore_ascii_case(name)
+                    && entry.compressed_size <= limit as u64
+                    && entry.uncompressed_size <= limit as u64
+            })
+            .and_then(|entry| crate::diff::read_zip_member(stream, entry, limit).ok());
+        out.push(content);
+    }
+    Ok(out)
 }
 
 /// Restores `revision` to `path`. The target only appears once the version has been fully

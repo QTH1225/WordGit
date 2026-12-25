@@ -176,8 +176,29 @@ fn configure_directory(args: &[String]) -> Result<(), String> {
 fn serve(args: &[String]) -> Result<(), String> {
     let port: u16 = option(args, "--port").map(|p| p.parse().map_err(|_| t!("cli.badPort"))).transpose()?.unwrap_or(service::DEFAULT_PORT);
     let base = AppPaths::from_environment();
+    let service_file = base.root.join("service.json");
     if let Some(running_version) = service::running_service_version(port) {
-        if service::version_older(&running_version, env!("CARGO_PKG_VERSION")) {
+        let stale_version = service::version_older(&running_version, env!("CARGO_PKG_VERSION"));
+        if !stale_version {
+            if service::service_matches_file(&service_file, port) {
+                println!("{}", t!("cli.alreadyRunning", port));
+                return Ok(());
+            }
+            // Give a sibling process holding `service.lock` a brief window to finish writing `service.json`.
+            if wordgit_core::fsutil::try_lock(&base.root.join("service.lock")).ok().flatten().is_none() {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    if service::service_matches_file(&service_file, port) {
+                        println!("{}", t!("cli.alreadyRunning", port));
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        // Replace an older service, or an orphaned same-version service whose token no longer matches `service.json`.
+        // Never kill a strictly newer version.
+        if stale_version || service::version_equal_or_older(&running_version, env!("CARGO_PKG_VERSION")) {
             #[cfg(windows)]
             install::stop_windows_service(&base, port);
             #[cfg(target_os = "linux")]
@@ -186,8 +207,11 @@ fn serve(args: &[String]) -> Result<(), String> {
             let _ = install::macos::stop_service(&base);
         }
         if service::service_running(port) {
-            println!("{}", t!("cli.alreadyRunning", port));
-            return Ok(());
+            if service::service_matches_file(&service_file, port) {
+                println!("{}", t!("cli.alreadyRunning", port));
+                return Ok(());
+            }
+            return Err(t!("cli.serviceRunning"));
         }
     }
     let _service = service_lock(&base)?;
@@ -258,12 +282,20 @@ fn install(args: &[String]) -> Result<(), String> {
         let executable = platform::install_executable(&executable, &paths).map_err(|error| error.to_string())?;
         println!("{}", install::enable_autostart(&executable).map_err(|e| e.to_string())?);
         #[cfg(target_os = "macos")]
-        let started_by_launchd = if platform::load_launch_agent(&platform::plist_path()) {
-            platform::wait_for_launchd_service(&paths).map_err(|error| error.to_string())?;
-            println!("{}", t!("cli.serviceStarted"));
-            true
-        } else {
-            false
+        let started_by_launchd = match platform::load_launch_agent(&platform::plist_path()) {
+            Ok(()) => {
+                platform::wait_for_launchd_service(&paths).map_err(|error| error.to_string())?;
+                println!("{}", t!("cli.serviceStarted"));
+                true
+            }
+            Err(reason) => {
+                if !reason.is_empty() {
+                    let detail = format!("launchctl failed ({reason})");
+                    paths.log_error(&detail);
+                    eprintln!("Warning: {detail}");
+                }
+                false
+            }
         };
         #[cfg(not(target_os = "macos"))]
         let started_by_launchd = false;
@@ -278,7 +310,16 @@ fn install(args: &[String]) -> Result<(), String> {
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;
-                command.process_group(0);
+                // SAFETY: setsid is async-signal-safe; detaches the fallback service from the
+                // controlling terminal so closing Install.command does not send it SIGHUP.
+                unsafe {
+                    command.pre_exec(|| {
+                        if libc::setsid() == -1 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
             }
             let _child = command.spawn().map_err(|e| t!("cli.startFailed", error = e))?;
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -338,6 +379,10 @@ pub fn dispatch(ctx: &Context, endpoint: &str, mut body: Value) -> Result<Value,
         "version/restore" => ctx.restore_prepare(&parse(body)?),
         "git/status" => ctx.git_status(&parse(body)?),
         "git/install" => ctx.git_install(&parse(body)?),
+        "storage/stats" => ctx.storage_stats(&parse(body)?),
+        "storage/bindings" => ctx.bindings(&parse(body)?),
+        "storage/clean-cache" => ctx.clean_cache(&parse(body)?),
+        "storage/delete-document-history" => ctx.delete_document_history(&parse(body)?),
         "merge/collaboration" => collaboration::plan(&parse(body)?),
         "merge/branch" => ctx.merge_branch_plan(&parse(body)?),
         "merge/versions" => ctx.merge_versions_plan(&parse(body)?),

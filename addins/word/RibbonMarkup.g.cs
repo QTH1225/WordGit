@@ -119,7 +119,7 @@ namespace WordGit
             new[]
             {
                 "保存当前文档并创建本地提交。",
-                "在右侧查看批注、修订、分支和提交记录，预览或对比历史版本。",
+                "展开或收起提交图侧栏，查看批注、修订、分支和提交记录，预览或对比历史版本。",
                 "选择送审版本和返稿文件，生成修订合并稿，可选择将原始返稿保存为独立分支。",
                 "选一版与当前稿对比，或多选两版对比。",
                 "选择起始版本并输入新分支名称。",
@@ -129,7 +129,7 @@ namespace WordGit
                 "选一个历史版本，只读打开。",
                 "将所选版本另存为新的 DOCX 文档。",
                 "先保存当前稿，再恢复所选版本，并记录一次新提交。",
-                "在左侧浏览项目目录和已打开的文档。",
+                "展开或收起项目管理侧栏，浏览项目目录和已打开的文档。",
                 "设为 WordGit 项目，或查看稿件版本状态、批量提交并同步整个项目。",
                 "获取后更新当前稿；双方有修改时生成修订合并稿。",
                 "推送当前分支已经提交的版本。服务器拒绝非快进更新时请先拉取。",
@@ -142,7 +142,7 @@ namespace WordGit
             new[]
             {
                 "Save the current document and create a local commit.",
-                "Show comments, tracked changes, branches and commits in the side pane; preview or compare past versions.",
+                "Show or hide the Commit Graph pane for comments, tracked changes, branches, and commits.",
                 "Choose the version sent for review and the returned file to create a merged draft with tracked changes; optionally keep the returned draft as its own branch.",
                 "Compare one version with the current draft, or select two versions to compare.",
                 "Choose a starting version and name the new branch.",
@@ -152,7 +152,7 @@ namespace WordGit
                 "Open a past version read-only.",
                 "Save the selected version as a new DOCX document.",
                 "Commit the current draft, then restore the selected version as a new commit.",
-                "Browse the project folder and open documents in the left pane.",
+                "Show or hide the Project Panel to browse the project folder and open documents.",
                 "Make a WordGit project, or see every document's status, commit several at once and sync the whole project.",
                 "Fetch, then update the current draft; when both sides changed, a merged draft with tracked changes is created.",
                 "Push the committed versions of the current branch. If the server rejects a non-fast-forward update, pull first.",

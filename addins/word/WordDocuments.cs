@@ -101,7 +101,7 @@ namespace WordGit
         public string Author, Text, ScopeText;
         public DateTime Date;
         public bool Resolved;
-        public string Caption { get { return Author + " · " + UiText.Format(UiText.ReviewPage, Page); } }
+        public string Caption { get { return Page > 0 ? Author + " · " + UiText.Format(UiText.ReviewPage, Page) : Author; } }
     }
 
     internal sealed class DocumentReviewItem
@@ -133,7 +133,7 @@ namespace WordGit
                 }
             }
         }
-        public string Caption { get { return Kind + " · " + Author + " · " + UiText.Format(UiText.ReviewPage, Page); } }
+        public string Caption { get { return Page > 0 ? Kind + " · " + Author + " · " + UiText.Format(UiText.ReviewPage, Page) : Kind + " · " + Author; } }
         public string Key { get { return (IsComment ? "comment" : "revision") + ":" + StoryType + ":" + StoryIndex + ":" + Index; } }
 
         public static DocumentReviewItem ForComment(DocumentComment comment)
@@ -161,6 +161,16 @@ namespace WordGit
         {
             this.path = path;
             this.readState = readState;
+        }
+
+        internal void Seed(WorkingView initial, long size, DateTime lastWriteUtc, DateTime creationUtc)
+        {
+            if (initial == null || size < 0) return;
+            cached = initial;
+            length = size;
+            modified = lastWriteUtc;
+            created = creationUtc;
+            read = DateTime.UtcNow;
         }
 
         public WorkingView State()
@@ -222,28 +232,153 @@ namespace WordGit
             return value;
         }
 
-        public static List<DocumentComment> Comments(object value, bool includeReviewStatus = false)
+        internal const int MaxPaneRevisions = 80;
+        internal const int MaxPaneComments = 80;
+        private const int MaxPaneCollectionScan = 400;
+        private const int AutoLiveDiffCharLimit = 60000;
+        private const int AutoLiveDiffImageLimit = 15;
+
+        private static int SafeCollectionCount(Func<object> getter)
+        {
+            object collection = null;
+            try
+            {
+                collection = getter();
+                return collection == null ? 0 : (int)((dynamic)collection).Count;
+            }
+            catch (COMException) { return -1; }
+            catch (InvalidComObjectException) { return -1; }
+            finally { Release(collection); }
+        }
+
+        internal static LiveDiffProbe ProbeLiveDiff(object value, string path)
+        {
+            if (value == null) return new LiveDiffProbe();
+            dynamic document = value;
+            object content = null, paragraphs = null, comments = null, revisions = null, shapes = null, tables = null;
+            try
+            {
+                var saved = (bool)document.Saved;
+                content = (object)document.Content;
+                var charEnd = content == null ? 0 : (int)((dynamic)content).End;
+                paragraphs = (object)document.Paragraphs;
+                var paraCount = paragraphs == null ? 0 : (int)((dynamic)paragraphs).Count;
+                comments = (object)document.Comments;
+                var commentCount = comments == null ? 0 : (int)((dynamic)comments).Count;
+                revisions = (object)document.Revisions;
+                var revCount = revisions == null ? 0 : (int)((dynamic)revisions).Count;
+                shapes = (object)document.InlineShapes;
+                var shapeCount = shapes == null ? 0 : (int)((dynamic)shapes).Count;
+                tables = (object)document.Tables;
+                var tableCount = tables == null ? 0 : (int)((dynamic)tables).Count;
+                var floatingCount = SafeCollectionCount(() => (object)document.Shapes);
+                var fieldCount = SafeCollectionCount(() => (object)document.Fields);
+                var footnoteCount = SafeCollectionCount(() => (object)document.Footnotes);
+                var endnoteCount = SafeCollectionCount(() => (object)document.Endnotes);
+                var sectionCount = SafeCollectionCount(() => (object)document.Sections);
+                var totalShapes = shapeCount + Math.Max(0, floatingCount);
+                var heavy = charEnd > AutoLiveDiffCharLimit || totalShapes > AutoLiveDiffImageLimit;
+                long diskTicks = 0, diskLen = 0;
+                if (saved && !String.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    var info = new FileInfo(path);
+                    diskTicks = info.LastWriteTimeUtc.Ticks;
+                    diskLen = info.Length;
+                }
+                var sig = (saved ? "S:" : "U:") + charEnd + ":" + paraCount + ":" + commentCount + ":" +
+                    revCount + ":" + shapeCount + ":" + floatingCount + ":" + tableCount + ":" +
+                    fieldCount + ":" + footnoteCount + ":" + endnoteCount + ":" + sectionCount + ":" +
+                    diskTicks + ":" + diskLen;
+                return new LiveDiffProbe
+                {
+                    Available = true,
+                    Saved = saved,
+                    HeavyForAutoXml = heavy,
+                    Signature = sig
+                };
+            }
+            catch (COMException) { return new LiveDiffProbe(); }
+            catch (InvalidComObjectException) { return new LiveDiffProbe(); }
+            finally
+            {
+                Release(tables); Release(shapes); Release(revisions);
+                Release(comments); Release(paragraphs); Release(content);
+            }
+        }
+        private const int FastPageNumberItemLimit = 24;
+        private const int FastPageNumberCharLimit = 40000;
+        private const int FastPageNumberImageLimit = 12;
+        private const int FastPageNumberFieldLimit = 80;
+        private const int MaxPreviewDisplayChars = 240;
+
+        private static bool ShouldQueryPageNumbers(dynamic document, int totalItems)
+        {
+            if (totalItems <= 0 || totalItems > FastPageNumberItemLimit) return false;
+            dynamic content = null, shapes = null, fields = null;
+            try
+            {
+                content = (object)document.Content;
+                if (content != null && (int)content.End > FastPageNumberCharLimit) return false;
+                shapes = (object)document.InlineShapes;
+                if (shapes != null && (int)shapes.Count > FastPageNumberImageLimit) return false;
+                fields = (object)document.Fields;
+                if (fields != null && (int)fields.Count > FastPageNumberFieldLimit) return false;
+                return true;
+            }
+            catch (COMException) { return false; }
+            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return true; }
+            finally { Release(fields); Release(shapes); Release(content); }
+        }
+
+        private static bool IsFormatRevisionType(int revisionType)
+        {
+            return revisionType == 3 || revisionType == 4 || revisionType == 8 ||
+                (revisionType >= 10 && revisionType <= 13);
+        }
+
+        private static string FormatDisplaySnippet(string text)
+        {
+            if (String.IsNullOrWhiteSpace(text)) return "";
+            var trimmed = text.Trim();
+            return trimmed.Length <= MaxPreviewDisplayChars ? trimmed : trimmed.Substring(0, MaxPreviewDisplayChars) + "…";
+        }
+
+        public static List<DocumentComment> Comments(object value, bool includeReviewStatus = false, bool? includePageNumbers = null,
+            int maxComments = 0, bool excludeResolved = false)
         {
             dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
             var result = new List<DocumentComment>();
             dynamic all = RequireReviewObject((object)document.Comments, UiText.WordObjectCommentList);
             try
             {
-                for (var index = 1; index <= (int)all.Count; index++)
+                var total = (int)all.Count;
+                if (total <= 0) return result;
+                var queryPages = includePageNumbers.HasValue ? includePageNumbers.Value : ShouldQueryPageNumbers(document, total);
+                var scanCeiling = maxComments > 0 ? Math.Max(maxComments * 5, MaxPaneCollectionScan) : 0;
+                var index = 0;
+                foreach (object rawComment in all)
                 {
+                    if ((maxComments > 0 && result.Count >= maxComments) || (scanCeiling > 0 && index >= scanCeiling))
+                    {
+                        Release(rawComment);
+                        break;
+                    }
+                    index++;
                     dynamic comment = null, scope = null, range = null;
                     try
                     {
-                        comment = RequireReviewObject((object)all[index], UiText.WordObjectComment);
+                        comment = RequireReviewObject(rawComment, UiText.WordObjectComment);
+                        var resolved = (includeReviewStatus || excludeResolved) && CommentResolved(comment);
+                        if (excludeResolved && resolved) continue;
                         scope = RequireReviewObject((object)comment.Scope, UiText.WordObjectCommentAnchor);
                         range = RequireReviewObject((object)comment.Range, UiText.WordObjectCommentContent);
                         result.Add(new DocumentComment
                         {
-                            Index = index, Author = (string)comment.Author, Text = ((string)range.Text ?? "").Trim(),
-                            ScopeStart = (int)scope.Start, Page = (int)scope.Information[3],
+                            Index = index, Author = (string)comment.Author, Text = FormatDisplaySnippet((string)range.Text),
+                            ScopeStart = (int)scope.Start, Page = queryPages ? (int)scope.Information[3] : 0,
                             ScopeText = includeReviewStatus ? ((string)scope.Text ?? "").Trim() : null,
                             Date = includeReviewStatus ? (DateTime)comment.Date : default(DateTime),
-                            Resolved = includeReviewStatus && CommentResolved(comment)
+                            Resolved = includeReviewStatus && resolved
                         });
                     }
                     finally { Release(range); Release(scope); Release(comment); }
@@ -260,6 +395,14 @@ namespace WordGit
             catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return false; }
         }
 
+        internal static int DocumentCommentCount(object value)
+        {
+            dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
+            dynamic comments = RequireReviewObject((object)document.Comments, UiText.WordObjectCommentList);
+            try { return (int)comments.Count; }
+            finally { Release(comments); }
+        }
+
         internal static int DocumentRevisionCount(object value)
         {
             dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
@@ -268,20 +411,53 @@ namespace WordGit
             finally { Release(revisions); }
         }
 
-        // Changes whenever comments or revisions are added, removed or resolved, or the text
-        // length changes; cheap enough to poll, unlike ReviewItems, which repaginates.
+        internal static bool HasDocumentRevisions(object value)
+        {
+            return DocumentRevisionCount(value) > 0;
+        }
+
+        // Changes whenever comments or revisions are added/removed, or (for up to 40 comments)
+        // when comment text or resolved state changes. Uses O(1) collection counts on large docs.
         public static string ReviewSignature(object value)
         {
             dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
-            dynamic comments = null, revisions = null, content = null;
+            dynamic comments = null, revisions = null;
             try
             {
                 comments = RequireReviewObject((object)document.Comments, UiText.WordObjectCommentList);
                 revisions = RequireReviewObject((object)document.Revisions, UiText.WordObjectRevisionList);
-                content = RequireReviewObject((object)document.Content, UiText.WordObjectContent);
-                return (int)comments.Count + ":" + (int)revisions.Count + ":" + (int)content.End;
+                var commentCount = (int)comments.Count;
+                var revisionCount = (int)revisions.Count;
+                if (commentCount == 0 || commentCount > 40)
+                    return commentCount + ":" + revisionCount;
+                unchecked
+                {
+                    var hash = 17;
+                    for (var i = 1; i <= commentCount; i++)
+                    {
+                        dynamic comment = null;
+                        dynamic range = null;
+                        try
+                        {
+                            comment = comments[i];
+                            var done = false;
+                            try { done = (bool)comment.Done; } catch { }
+                            var text = "";
+                            try
+                            {
+                                range = (object)comment.Range;
+                                text = (string)range.Text ?? "";
+                            }
+                            catch { }
+                            hash = hash * 31 + (done ? 1 : 0);
+                            hash = hash * 31 + text.GetHashCode();
+                        }
+                        finally { Release(range); Release(comment); }
+                    }
+                    return commentCount + ":" + revisionCount + ":" + hash;
+                }
             }
-            finally { Release(content); Release(revisions); Release(comments); }
+            finally { Release(revisions); Release(comments); }
         }
 
         public void GoToComment(object value, DocumentComment selected)
@@ -290,78 +466,88 @@ namespace WordGit
             if (selected.Index > (int)document.Comments.Count)
                 throw new InvalidOperationException(UiText.DocumentCommentsChanged);
             dynamic comment = document.Comments[selected.Index];
-            if (((string)comment.Range.Text).Trim() != selected.Text || (string)comment.Author != selected.Author)
+            if (FormatDisplaySnippet((string)comment.Range.Text) != selected.Text || (string)comment.Author != selected.Author)
                 throw new InvalidOperationException(UiText.DocumentCommentsChanged);
             ActivateIfNeeded(value);
             dynamic scope = comment.Scope;
             scope.Select();
-            word.ActiveWindow.ScrollIntoView(scope, true);
+            ScrollRangeIntoView(scope);
         }
 
-        public static List<DocumentReviewItem> ReviewItems(object value, bool includeResolvedComments = true, bool includeRevisionDates = false)
+        internal void ScrollRangeIntoView(object range)
+        {
+            try { word.ActiveWindow.ScrollIntoView(range, true); } catch (COMException) { }
+        }
+
+        public static List<DocumentReviewItem> ReviewItems(object value, bool includeResolvedComments = true, bool includeRevisionDates = false,
+            bool? includePageNumbers = null, int maxRevisions = 0, bool includeComments = true, int maxComments = 0)
         {
             dynamic document = RequireReviewObject(value, UiText.WordObjectDocument);
             var result = new List<DocumentReviewItem>();
-            foreach (var comment in Comments(value, !includeResolvedComments))
-                if (includeResolvedComments || !comment.Resolved) result.Add(DocumentReviewItem.ForComment(comment));
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            dynamic stories = RequireReviewObject((object)document.StoryRanges, UiText.WordObjectStories);
-            try
+            var commentCount = includeComments ? DocumentCommentCount(value) : 0;
+            var approxRevisions = DocumentRevisionCount(value);
+            var queryPages = includePageNumbers.HasValue ? includePageNumbers.Value :
+                ShouldQueryPageNumbers(document, commentCount + approxRevisions);
+            if (includeComments && commentCount > 0)
             {
-                foreach (object first in stories)
-                {
-                    dynamic story = RequireReviewObject(first, UiText.WordObjectStory);
-                    try
-                    {
-                        var storyType = (int)story.StoryType;
-                        var storyIndex = 0;
-                        while (story != null)
-                        {
-                            if (storyType != 4) // Comment text is already represented by the comment entry.
-                                CollectRevisions(story, storyType, storyIndex, seen, result, includeRevisionDates);
-                            dynamic next = story.NextStoryRange;
-                            Release(story);
-                            story = next;
-                            storyIndex++;
-                        }
-                    }
-                    finally { Release(story); }
-                }
+                foreach (var comment in Comments(value, !includeResolvedComments, queryPages, maxComments, !includeResolvedComments))
+                    result.Add(DocumentReviewItem.ForComment(comment));
             }
-            finally { Release(stories); }
-            return result;
-        }
-
-        private static void CollectRevisions(dynamic story, int storyType, int storyIndex, HashSet<string> seen,
-            List<DocumentReviewItem> result, bool includeRevisionDates)
-        {
-            dynamic changes = RequireReviewObject((object)story.Revisions, UiText.WordObjectRevisionRange);
+            if (approxRevisions <= 0) return result;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var collectedRevisions = 0;
+            var revisionScanCeiling = maxRevisions > 0 ? Math.Max(maxRevisions * 5, MaxPaneCollectionScan) : 0;
+            // Iterate Document.Revisions directly in a single O(R) pass across all stories instead of
+            // walking Document.StoryRanges (where each Range.Revisions scan re-traverses the piece table).
+            dynamic docRevisions = RequireReviewObject((object)document.Revisions, UiText.WordObjectRevisionList);
             try
             {
-                var count = (int)changes.Count;
-                for (var index = 1; index <= count; index++)
+                var index = 0;
+                foreach (object rawChange in docRevisions)
                 {
+                    if ((maxRevisions > 0 && collectedRevisions >= maxRevisions) ||
+                        (revisionScanCeiling > 0 && index >= revisionScanCeiling))
+                    {
+                        Release(rawChange);
+                        break;
+                    }
+                    index++;
                     dynamic change = null, scope = null, anchor = null;
                     try
                     {
-                        change = RequireReviewObject((object)changes[index], UiText.WordObjectRevision);
+                        change = RequireReviewObject(rawChange, UiText.WordObjectRevision);
                         scope = RequireReviewObject((object)change.Range, UiText.WordObjectRevisionPosition);
-                        anchor = RequireReviewObject((object)scope.Duplicate, UiText.WordObjectRevisionAnchor);
-                        anchor.Collapse(1);
+                        var storyType = (int)scope.StoryType;
+                        if (storyType == 4) continue; // Comment text is already represented by the comment entry.
+                        var revType = (int)change.Type;
+                        var page = 0;
+                        if (queryPages)
+                        {
+                            anchor = RequireReviewObject((object)scope.Duplicate, UiText.WordObjectRevisionAnchor);
+                            anchor.Collapse(1);
+                            page = (int)anchor.Information[3];
+                        }
                         var text = (string)scope.Text ?? "";
-                        var format = (string)change.FormatDescription ?? "";
-                        var description = String.IsNullOrWhiteSpace(format) ? text : format + Environment.NewLine + text;
-                        var entry = new DocumentReviewItem { Index = index, Page = (int)anchor.Information[3],
-                            ScopeStart = (int)scope.Start, ScopeEnd = (int)scope.End, StoryType = storyType, StoryIndex = storyIndex,
-                            RevisionType = (int)change.Type, Author = (string)change.Author, RangeText = text,
+                        var format = IsFormatRevisionType(revType) ? ((string)change.FormatDescription ?? "") : "";
+                        var previewText = FormatDisplaySnippet(text);
+                        var description = String.IsNullOrWhiteSpace(format) ? previewText :
+                            (String.IsNullOrEmpty(previewText) ? format.Trim() : format.Trim() + Environment.NewLine + previewText);
+                        var entry = new DocumentReviewItem { Index = index, Page = page,
+                            ScopeStart = (int)scope.Start, ScopeEnd = (int)scope.End, StoryType = storyType, StoryIndex = 0,
+                            RevisionType = revType, Author = (string)change.Author, RangeText = text,
                             Date = includeRevisionDates ? (DateTime)change.Date : default(DateTime), RevisionFormat = format,
-                            Text = String.IsNullOrWhiteSpace(description) ? UiText.RevisionStructural : description.Trim() };
-                        if (seen.Add(entry.Key)) result.Add(entry);
+                            Text = String.IsNullOrWhiteSpace(description) ? UiText.RevisionStructural : description };
+                        if (seen.Add(entry.Key))
+                        {
+                            result.Add(entry);
+                            collectedRevisions++;
+                        }
                     }
                     finally { Release(anchor); Release(scope); Release(change); }
                 }
             }
-            finally { Release(changes); }
+            finally { Release(docRevisions); }
+            return result;
         }
 
         public void GoToReviewItem(object value, DocumentReviewItem selected)
@@ -375,21 +561,61 @@ namespace WordGit
             word.ActiveWindow.ScrollIntoView(scope, true);
         }
 
+        private static bool MatchesRevision(dynamic change, DocumentReviewItem selected, bool exactRange)
+        {
+            dynamic scope = null;
+            try
+            {
+                if ((int)change.Type != selected.RevisionType || (string)change.Author != selected.Author)
+                    return false;
+                scope = change.Range;
+                if ((int)scope.StoryType != selected.StoryType)
+                    return false;
+                if (((string)scope.Text ?? "") != selected.RangeText)
+                    return false;
+                return !exactRange || ((int)scope.Start == selected.ScopeStart && (int)scope.End == selected.ScopeEnd);
+            }
+            finally { Release(scope); }
+        }
+
         private static object FindRevision(object value, DocumentReviewItem selected)
         {
             if (selected == null || selected.IsComment)
                 throw new InvalidOperationException(UiText.DocumentSelectRevision);
             dynamic document = value;
-            dynamic story = document.StoryRanges[selected.StoryType];
-            for (var index = 0; index < selected.StoryIndex && story != null; index++) story = story.NextStoryRange;
-            if (story == null || selected.Index < 1 || selected.Index > (int)story.Revisions.Count)
-                throw new InvalidOperationException(UiText.RevisionStale);
-            dynamic change = story.Revisions[selected.Index];
-            dynamic scope = change.Range;
-            if ((int)change.Type != selected.RevisionType || (string)change.Author != selected.Author ||
-                ((string)scope.Text ?? "") != selected.RangeText || (int)scope.Start != selected.ScopeStart || (int)scope.End != selected.ScopeEnd)
-                throw new InvalidOperationException(UiText.RevisionStale);
-            return change;
+            dynamic revisions = RequireReviewObject((object)document.Revisions, UiText.WordObjectRevisionList);
+            if (selected.Index >= 1)
+            {
+                dynamic direct = null;
+                try { direct = revisions[selected.Index]; }
+                catch (COMException) { direct = null; }
+                catch (ArgumentOutOfRangeException) { direct = null; }
+                if (direct != null)
+                {
+                    if (MatchesRevision(direct, selected, true)) return direct;
+                    Release((object)direct);
+                }
+            }
+            object best = null;
+            var bestDistance = Int32.MaxValue;
+            foreach (object raw in revisions)
+            {
+                dynamic candidate = raw;
+                if (MatchesRevision(candidate, selected, false))
+                {
+                    var distance = Math.Abs((int)candidate.Range.Start - selected.ScopeStart);
+                    if (distance < bestDistance)
+                    {
+                        if (best != null) Release(best);
+                        best = raw;
+                        bestDistance = distance;
+                    }
+                    else Release(raw);
+                }
+                else Release(raw);
+            }
+            if (best != null) return best;
+            throw new InvalidOperationException(UiText.RevisionStale);
         }
 
         public void ResolveReviewItem(object value, DocumentReviewItem selected, bool accept)
@@ -492,15 +718,131 @@ namespace WordGit
             else
             {
                 rightFile = Path.Combine(folder, "当前稿.xml");
-                File.WriteAllText(rightFile, (string)document.WordOpenXML, new System.Text.UTF8Encoding(false));
+                WriteOpenXmlStream((string)document.WordOpenXML, rightFile);
             }
             return rightFile;
+        }
+
+        internal static void WriteOpenXmlStream(string xml, string destination)
+        {
+            const int chunkChars = 32768;
+            using (var stream = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false), 65536))
+            {
+                if (!String.IsNullOrEmpty(xml))
+                {
+                    for (var offset = 0; offset < xml.Length; offset += chunkChars)
+                        writer.Write(xml.ToCharArray(offset, Math.Min(chunkChars, xml.Length - offset)));
+                }
+            }
         }
 
         internal void BuildVersionReviewFile(string original, string revised, string snapshot, bool merge, string output)
         {
             var review = snapshot == null ? ReviewFiles(original, revised, merge) : CompareSnapshot(original, snapshot);
             SaveReviewToFile(review, output);
+        }
+
+        // Runs a read-only comparison inside the current Word process without spawning a second
+        // WINWORD.EXE (QuietWord). Both inputs are disposable copies in the kernel's session folder:
+        // they are opened hidden, stripped of existing revisions if any, compared into a new
+        // document, saved directly at `resultPath` while still open, and closed before returning.
+        internal object CompareToSessionFile(string originalFile, string revisedFile, string resultPath, string author = null)
+        {
+            dynamic left = null, right = null, result = null;
+            var screenUpdating = (bool)word.ScreenUpdating;
+            word.ScreenUpdating = false;
+            var succeeded = false;
+            try
+            {
+                left = Open(originalFile, false, false);
+                right = Open(revisedFile, false, false);
+                ClearInputRevisions(left);
+                ClearInputRevisions(right);
+                try
+                {
+                    result = RunNativeCompare(left, right, author);
+                }
+                catch (COMException)
+                {
+                    PrepareReviewInput((object)left, false);
+                    PrepareReviewInput((object)right, false);
+                    result = RunNativeCompare(left, right, author);
+                }
+                if (result == null) throw new InvalidOperationException(UiText.DocumentNoRevisionDraft);
+                if (!String.IsNullOrEmpty(resultPath))
+                    result.SaveAs2(FileName: resultPath, FileFormat: 16, AddToRecentFiles: false);
+                succeeded = true;
+                return (object)result;
+            }
+            finally
+            {
+                if (!succeeded && result != null)
+                {
+                    CloseReviewInput((object)result);
+                    Release((object)result);
+                }
+                if (right != null)
+                {
+                    CloseReviewInput((object)right);
+                    Release((object)right);
+                }
+                if (left != null)
+                {
+                    CloseReviewInput((object)left);
+                    Release((object)left);
+                }
+                word.ScreenUpdating = screenUpdating;
+                TryRemove(originalFile);
+                TryRemove(revisedFile);
+            }
+        }
+
+        internal void EnsureVisibleAndActive(object document)
+        {
+            if (document == null) return;
+            dynamic windows = null;
+            try
+            {
+                windows = ((dynamic)document).Windows;
+                if (windows != null && (int)windows.Count > 0)
+                {
+                    dynamic first = windows[1];
+                    try
+                    {
+                        if (!(bool)first.Visible) first.Visible = true;
+                    }
+                    finally { Release((object)first); }
+                }
+            }
+            catch (COMException) { }
+            finally { Release((object)windows); }
+            ActivateIfNeeded(document);
+        }
+
+        private object RunNativeCompare(dynamic left, dynamic right, string author)
+        {
+            return word.CompareDocuments(OriginalDocument: left, RevisedDocument: right, Destination: 2,
+                CompareFormatting: true, CompareTables: true, CompareHeaders: true, CompareFootnotes: true,
+                CompareTextboxes: true, CompareFields: true, CompareComments: true, CompareMoves: true,
+                Granularity: 1, RevisedAuthor: String.IsNullOrEmpty(author) ? "WordGit" : author,
+                IgnoreAllComparisonWarnings: true);
+        }
+
+        private void ClearInputRevisions(dynamic document)
+        {
+            if (document == null) return;
+            document.TrackRevisions = false;
+            if ((int)document.Revisions.Count > 0)
+            {
+                try { document.AcceptAllRevisions(); }
+                catch (COMException)
+                {
+                    document.Windows[1].Visible = true;
+                    ActivateIfNeeded((object)document);
+                    document.AcceptAllRevisions();
+                }
+            }
         }
 
         private static void CopyShared(string source, string destination)
@@ -560,27 +902,50 @@ namespace WordGit
             }
         }
 
-        public object ReviewBranchFiles(MergePlan plan)
+        public object ReviewBranchFiles(MergePlan plan, Action<string> reportProgress = null)
         {
             if (plan.SubmittedBase != null)
-                return ReviewRepeatedReturn(plan);
-            if (plan.BasisIsTarget)
-                return ReviewFiles(plan.Target, plan.Incoming, true);
-            var folder = AppPaths.NewSession();
-            var targetFile = Path.Combine(folder, "分支修订-当前.docx");
-            var sourceFile = Path.Combine(folder, "分支修订-来源.docx");
-            SaveBranchRevisionsToFile(plan.Basis, plan.Target, plan.TargetBranch ?? UiText.CompareCurrentBranch, targetFile);
-            SaveBranchRevisionsToFile(plan.Basis, plan.Incoming, plan.SourceBranch ?? UiText.BranchSourceLabel, sourceFile,
-                plan.SubmittedBase != null || plan.PreserveIncoming);
-            return ReviewStaged(folder, targetFile, sourceFile, true, null);
+                return ReviewRepeatedReturn(plan, reportProgress);
+            var resolvedComments = ReviewCommentStatus.DesiredResolvedForMerge(plan.Basis, plan.Target, plan.Incoming);
+            object result = null;
+            try
+            {
+                if (plan.BasisIsTarget)
+                {
+                    if (reportProgress != null) reportProgress(UiText.MergeStepBranchCombine);
+                    result = ReviewFiles(plan.Target, plan.Incoming, true);
+                }
+                else
+                {
+                    var folder = AppPaths.NewSession();
+                    var targetFile = Path.Combine(folder, "分支修订-当前.docx");
+                    var sourceFile = Path.Combine(folder, "分支修订-来源.docx");
+                    if (reportProgress != null) reportProgress(UiText.MergeStepBranchCurrent);
+                    SaveBranchRevisionsToFile(plan.Basis, plan.Target, plan.TargetBranch ?? UiText.CompareCurrentBranch, targetFile);
+                    if (reportProgress != null) reportProgress(UiText.MergeStepBranchSource);
+                    SaveBranchRevisionsToFile(plan.Basis, plan.Incoming, plan.SourceBranch ?? UiText.BranchSourceLabel, sourceFile,
+                        plan.SubmittedBase != null || plan.PreserveIncoming);
+                    if (reportProgress != null) reportProgress(UiText.MergeStepBranchCombine);
+                    result = ReviewStaged(folder, targetFile, sourceFile, true, null);
+                }
+                if (resolvedComments.Count > 0)
+                    RestoreResolvedReviewComments(ref result, resolvedComments);
+                var draft = result;
+                result = null;
+                return draft;
+            }
+            finally
+            {
+                if (result != null) CloseReviewInput(result);
+            }
         }
 
-        internal void BuildBranchMergeFile(MergePlan plan, string output)
+        internal void BuildBranchMergeFile(MergePlan plan, string output, Action<string> reportProgress = null)
         {
-            SaveReviewToFile(ReviewBranchFiles(plan), output);
+            SaveReviewToFile(ReviewBranchFiles(plan, reportProgress), output);
         }
 
-        private object ReviewRepeatedReturn(MergePlan plan)
+        private object ReviewRepeatedReturn(MergePlan plan, Action<string> reportProgress = null)
         {
             var basis = plan.Basis;
             var target = plan.Target;
@@ -596,19 +961,21 @@ namespace WordGit
             object result = null;
             try
             {
+                if (reportProgress != null) reportProgress(UiText.MergeStepReturnInspect);
                 CopyShared(target, currentFile);
                 List<DocumentComment> comments;
                 bool preserveCurrentRevisions;
                 var current = Open(currentFile, true, false);
                 try
                 {
-                    comments = Comments(current, true);
-                    preserveCurrentRevisions = ReviewItems(current).Any(item => !item.IsComment);
+                    comments = Comments(current, true, false);
+                    preserveCurrentRevisions = HasDocumentRevisions(current);
                 }
                 finally { CloseReviewInput(current); }
 
                 if (plan.BasisIsTarget)
                 {
+                    if (reportProgress != null) reportProgress(UiText.MergeStepReturnCombine);
                     if (preserveCurrentRevisions)
                         result = ReviewFiles(target, incoming, false, plan.IncomingAuthor);
                     else
@@ -629,14 +996,16 @@ namespace WordGit
                         try { currentBody = (string)((dynamic)current).Content.Text; }
                         finally { CloseReviewInput(current); }
                     }
+                    if (reportProgress != null) reportProgress(UiText.MergeStepReturnCurrent);
                     SaveBranchRevisionsToFile(continuedFile, target, currentAuthor, currentRevisions);
+                    if (reportProgress != null) reportProgress(UiText.MergeStepReturnIncoming);
                     var earlier = new List<List<DocumentReviewItem>>();
                     if (continued == null)
                     {
                         foreach (var previous in previousReturns)
                         {
                             var review = ReviewFiles(basis, previous.File, true);
-                            try { earlier.Add(ReviewItems(review, includeRevisionDates: true)); }
+                            try { earlier.Add(ReviewItems(review, includeRevisionDates: true, includePageNumbers: false, includeComments: false)); }
                             finally { CloseReviewInput(review); }
                         }
                     }
@@ -646,7 +1015,7 @@ namespace WordGit
                     try
                     {
                         ReturnReviewDecisions.RemoveRepeated(this, proposal, earlier);
-                        incomingItems = ReviewItems(proposal);
+                        incomingItems = ReviewItems(proposal, includePageNumbers: false, includeComments: false);
                         ((dynamic)proposal).SaveAs2(FileName: incomingRevisions, FileFormat: 16, AddToRecentFiles: false);
                     }
                     finally { CloseReviewInput(proposal); }
@@ -654,6 +1023,7 @@ namespace WordGit
                     // Build the suggested result with native Word combine, then compare it against
                     // the current manuscript when its committed content already contains revisions.
                     // Those revisions belong to the manuscript and must not be offered for rejection.
+                    if (reportProgress != null) reportProgress(UiText.MergeStepReturnCombine);
                     bool hasConflict;
                     var trackedCurrent = Open(currentRevisions, false, true);
                     try
@@ -818,7 +1188,13 @@ namespace WordGit
                         restorePainting = true;
                     }
                 }
-                if (doc != null) { doc.Close(SaveChanges: 0); closed = true; }
+                if (doc != null)
+                {
+                    doc.Close(SaveChanges: 0);
+                    Release((object)doc);
+                    doc = null;
+                    closed = true;
+                }
                 message = ServiceClient.Connect().ApplyPlan(plan);
             }
             catch

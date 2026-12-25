@@ -28,6 +28,8 @@ $WordGitConnectProgId = 'WordGit.Connect'
 $WordGitPaneProgId = 'WordGit.HistoryPane'
 $WordGitWorkspaceClsid = '{0A5CA3F1-133A-4E74-9498-50CD373364BE}'
 $WordGitWorkspaceProgId = 'WordGit.WorkspacePane'
+$WordGitTopTabsClsid = '{7E3B9D42-5C81-4F2A-9B14-6D8E2A41C905}'
+$WordGitTopTabsProgId = 'WordGit.TopTabsPane'
 $WordGitStartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Get-WordGitRegistryViews {
@@ -153,9 +155,9 @@ function Test-WordGitTempWritable([string]$Candidate) {
     if ([string]::IsNullOrWhiteSpace($Candidate)) { return $null }
     try {
         $full = [IO.Path]::GetFullPath($Candidate.Trim())
-        New-Item -ItemType Directory -Path $full -Force -ErrorAction Stop | Out-Null
+        [void][IO.Directory]::CreateDirectory($full)
         $probeDir = Join-Path $full ('WordGit-Probe-' + [Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $probeDir -Force -ErrorAction Stop | Out-Null
+        [void][IO.Directory]::CreateDirectory($probeDir)
         try {
             $probeFile = Join-Path $probeDir 'probe.tmp'
             [IO.File]::WriteAllText($probeFile, 'ok', [Text.Encoding]::ASCII)
@@ -223,7 +225,8 @@ function Register-WordGitClasses($Base, [string]$Assembly, [string]$Version, [st
     Register-WordGitClass $Base $WordGitConnectClsid $WordGitConnectProgId $Assembly $Version $CodeBase 'Both'
     Register-WordGitClass $Base $WordGitPaneClsid $WordGitPaneProgId $Assembly $Version $CodeBase 'Apartment'
     Register-WordGitClass $Base $WordGitWorkspaceClsid $WordGitWorkspaceProgId $Assembly $Version $CodeBase 'Apartment'
-    foreach ($classId in @($WordGitPaneClsid, $WordGitWorkspaceClsid)) {
+    Register-WordGitClass $Base $WordGitTopTabsClsid $WordGitTopTabsProgId $Assembly $Version $CodeBase 'Apartment'
+    foreach ($classId in @($WordGitPaneClsid, $WordGitWorkspaceClsid, $WordGitTopTabsClsid)) {
         $control = $Base.CreateSubKey("Software\Classes\CLSID\$classId\Control")
         $control.Dispose()
     }
@@ -236,7 +239,9 @@ function Remove-WordGitClasses($Base) {
         "Software\Classes\CLSID\$WordGitPaneClsid",
         "Software\Classes\$WordGitPaneProgId",
         "Software\Classes\CLSID\$WordGitWorkspaceClsid",
-        "Software\Classes\$WordGitWorkspaceProgId"
+        "Software\Classes\$WordGitWorkspaceProgId",
+        "Software\Classes\CLSID\$WordGitTopTabsClsid",
+        "Software\Classes\$WordGitTopTabsProgId"
     )) { $Base.DeleteSubKeyTree($path, $false) }
 }
 
@@ -290,6 +295,50 @@ function Test-WordGitElevated {
     finally { $identity.Dispose() }
 }
 
+# Formats a local or UNC assembly path the same way .NET AssemblyName.CodeBase / regasm /codebase
+# does: forward slashes without percent-encoding spaces, '#' or '%'. Windows mscoree.dll looks up
+# InprocServer32\CodeBase without URL-unescaping '%20', so ([Uri]$path).AbsoluteUri fails with
+# 0x80070002 whenever the Windows account name or path contains spaces or URI-reserved characters.
+function ConvertTo-WordGitCodeBase([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    if ($full.StartsWith('\\', [StringComparison]::Ordinal)) {
+        'file://' + $full.Substring(2).Replace('\', '/')
+    } else {
+        'file:///' + $full.Replace('\', '/')
+    }
+}
+
+function ConvertFrom-WordGitCodeBase([string]$CodeBase, [string]$InstallDirectory = '') {
+    if ([string]::IsNullOrWhiteSpace($CodeBase)) { return $null }
+    $trimmed = $CodeBase.Trim()
+    try {
+        if ($trimmed.StartsWith('file:///', [StringComparison]::OrdinalIgnoreCase)) {
+            $raw = $trimmed.Substring(8).Replace('/', '\')
+        } elseif ($trimmed.StartsWith('file://', [StringComparison]::OrdinalIgnoreCase)) {
+            $raw = '\\' + $trimmed.Substring(7).Replace('/', '\')
+        } elseif ([IO.Path]::IsPathRooted($trimmed)) {
+            return [IO.Path]::GetFullPath($trimmed)
+        } else {
+            return $null
+        }
+        $literal = [IO.Path]::GetFullPath($raw)
+        if ($InstallDirectory) {
+            $root = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+            if ($literal.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { return $literal }
+        }
+        if ([IO.File]::Exists($literal)) { return $literal }
+        $parent = [IO.Path]::GetDirectoryName($literal)
+        if ($parent -and [IO.Directory]::Exists($parent)) { return $literal }
+        # Legacy v0.15.2 and older wrote ([Uri]$installed).AbsoluteUri (e.g. Binshuai%20Liu).
+        if ($raw -match '%[0-9A-Fa-f]{2}') {
+            return [IO.Path]::GetFullPath([Uri]::UnescapeDataString($raw))
+        }
+        return $literal
+    } catch {
+        return $null
+    }
+}
+
 function Get-WordGitClassCodeBase($Base) {
     $key = $Base.OpenSubKey("Software\Classes\CLSID\$WordGitConnectClsid\InprocServer32")
     if (-not $key) { return $null }
@@ -297,8 +346,8 @@ function Get-WordGitClassCodeBase($Base) {
 }
 
 function Test-WordGitOwnedCodeBase([string]$CodeBase, [string]$InstallDirectory) {
-    if (-not $CodeBase) { return $false }
-    try { $file = [IO.Path]::GetFullPath(([Uri]$CodeBase).LocalPath) } catch { return $false }
+    $file = ConvertFrom-WordGitCodeBase $CodeBase $InstallDirectory
+    if (-not $file) { return $false }
     $root = [IO.Path]::GetFullPath($InstallDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     $file.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
 }
@@ -339,9 +388,15 @@ function Register-WordGitMachineClasses([string]$InstallDirectory) {
             $key = $user.OpenSubKey("Software\Classes\CLSID\$WordGitConnectClsid\InprocServer32")
             if (-not $key) { continue }
             try { $assembly = [string]$key.GetValue('Assembly'); $codeBase = [string]$key.GetValue('CodeBase') } finally { $key.Dispose() }
+            $dllFile = ConvertFrom-WordGitCodeBase $codeBase $InstallDirectory
             if (-not $assembly -or -not (Test-WordGitOwnedCodeBase $codeBase $InstallDirectory) -or
-                -not (Test-Path -LiteralPath ([Uri]$codeBase).LocalPath -PathType Leaf)) { continue }
+                -not $dllFile -or -not (Test-Path -LiteralPath $dllFile -PathType Leaf)) { continue }
             $version = (New-Object Reflection.AssemblyName($assembly)).Version.ToString()
+            $canonicalCodeBase = ConvertTo-WordGitCodeBase $dllFile
+            if ($codeBase -ne $canonicalCodeBase) {
+                Register-WordGitPlugin $user $assembly $version $canonicalCodeBase
+                $codeBase = $canonicalCodeBase
+            }
             Register-WordGitClasses $machine $assembly $version $codeBase
             # After a failed load Word lowers LoadBehavior to 2; tick the add-in again.
             $addin = $user.OpenSubKey("Software\Microsoft\Office\Word\Addins\$WordGitConnectProgId", $true)
@@ -376,7 +431,7 @@ function Update-WordGitMachineClasses($View, [string]$InstallDirectory, [string]
         $existing = Get-WordGitClassCodeBase $machine
         if ($existing -and -not (Test-WordGitOwnedCodeBase $existing $InstallDirectory)) { return }
         if (Test-WordGitElevated) { Register-WordGitClasses $machine $Assembly $Version $CodeBase; return }
-        if ($existing -and $existing -ne $CodeBase) { [IO.Path]::GetFullPath(([Uri]$existing).LocalPath) }
+        if ($existing -and $existing -ne $CodeBase) { ConvertFrom-WordGitCodeBase $existing $InstallDirectory }
     } finally { $machine.Dispose() }
 }
 
@@ -508,7 +563,7 @@ function Install-WordGitFiles([string]$InstallDirectory, [string]$SourceDirector
     $source = Join-Path $SourceDirectory 'bin\WordGit.dll'
     $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
     $installed = Join-Path $destination ("WordGit." + $Identity.Version.ToString() + "." + $hash.Substring(0,12) + ".dll")
-    New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    [void][IO.Directory]::CreateDirectory($destination)
     Copy-Item -LiteralPath $source -Destination $installed -Force
     if ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -ne $hash) { throw '安装后的插件校验失败。' }
     foreach ($name in @('wordgit.exe','wordgit-launcher.exe')) {
@@ -571,7 +626,7 @@ function Set-WordGitLanguage([string]$InstallDirectory, [string]$Language) {
     $normalized = $Language.Trim()
     if ($normalized -notin @('auto', 'zh-CN', 'en')) { throw "不支持的界面语言：$Language" }
     $root = Split-Path -Parent (Assert-WordGitAppDirectory $InstallDirectory)
-    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    [void][IO.Directory]::CreateDirectory($root)
     $settingsPath = Join-Path $root 'settings.json'
     $settings = [ordered]@{}
     if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
@@ -707,7 +762,7 @@ if ($DataDirectory) {
     }
 }
 $installed = Install-WordGitFiles $installDir $sourceRoot $identity $SetupExecutable
-$codeBase = ([Uri]$installed).AbsoluteUri
+$codeBase = ConvertTo-WordGitCodeBase $installed
 $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)
 try {
     Register-WordGitPlugin $base $identity.FullName $version $codeBase

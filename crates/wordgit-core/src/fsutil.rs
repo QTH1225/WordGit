@@ -131,24 +131,155 @@ pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Atomically moves `source` over `target` (which may or may not exist).
+/// Atomically moves `source` over `target` (which may or may not exist), retrying briefly on
+/// Windows when the editor or OS filter driver is still releasing a recently closed file handle.
 pub fn replace_file(source: &Path, target: &Path) -> std::io::Result<()> {
     // std::fs::rename replaces existing targets atomically on both Unix and Windows
     // (MoveFileExW with MOVEFILE_REPLACE_EXISTING).
-    fs::rename(source, target)
+    retry_transient_lock(target, || fs::rename(source, target))
 }
 
 /// Replaces `target` with `source` and keeps the previous `target` as `backup`, like .NET's
 /// `File.Replace`. `target` is never missing: it is hard-linked (or copied) to the backup first.
 pub fn replace_with_backup(source: &Path, target: &Path, backup: &Path) -> std::io::Result<()> {
+    replace_with_backup_inner(source, target, backup, true)
+}
+
+fn replace_with_backup_inner(source: &Path, target: &Path, backup: &Path, try_hard_link: bool) -> std::io::Result<()> {
     let _ = fs::remove_file(backup);
-    if fs::hard_link(target, backup).is_err() {
-        fs::copy(target, backup)?;
-        File::open(backup)?.sync_all()?;
+    let mut copied = false;
+    if try_hard_link {
+        match retry_transient_lock(target, || fs::hard_link(target, backup)) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(err),
+            Err(_) => {
+                if let Err(err) = copy_and_sync_backup(target, backup) {
+                    remove_copied_backup(backup);
+                    return Err(err);
+                }
+                copied = true;
+            }
+        }
+    } else {
+        if let Err(err) = copy_and_sync_backup(target, backup) {
+            remove_copied_backup(backup);
+            return Err(err);
+        }
+        copied = true;
     }
-    fs::rename(source, target)?;
+    if let Err(err) = retry_transient_lock(target, || fs::rename(source, target)) {
+        if copied {
+            remove_copied_backup(backup);
+        } else {
+            // Never clear read-only on a hard-linked backup: it shares target's attributes.
+            let _ = fs::remove_file(backup);
+        }
+        if is_readonly_access_denied(&err, target) {
+            return Err(std::io::Error::other(format!(
+                "cannot replace read-only file '{}': os error {:?}",
+                target.display(),
+                err.raw_os_error()
+            )));
+        }
+        return Err(err);
+    }
     sync_parent(target);
     Ok(())
+}
+
+fn copy_and_sync_backup(target: &Path, backup: &Path) -> std::io::Result<()> {
+    retry_transient_lock(target, || fs::copy(target, backup))?;
+    sync_backup_file(backup)
+}
+
+/// Flushes a copied backup file using a writable handle. On Windows, `FlushFileBuffers` fails with
+/// `ERROR_ACCESS_DENIED` (os error 5) when given a read-only handle from `File::open`.
+fn sync_backup_file(backup: &Path) -> std::io::Result<()> {
+    let open_rw = || OpenOptions::new().read(true).write(true).open(backup);
+    let file = match open_rw() {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            let cleared = clear_readonly_if_set(backup);
+            if !cleared {
+                return Err(backup_flush_error(backup, &err));
+            }
+            open_rw().map_err(|retry_err| backup_flush_error(backup, &retry_err))?
+        }
+        Err(err) => return Err(err),
+    };
+    file.sync_all().map_err(|err| {
+        if err.kind() == std::io::ErrorKind::PermissionDenied {
+            backup_flush_error(backup, &err)
+        } else {
+            err
+        }
+    })
+}
+
+fn clear_readonly_if_set(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else { return false };
+    let mut perms = meta.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    if perms.readonly() {
+        perms.set_readonly(false);
+        return fs::set_permissions(path, perms).is_ok();
+    }
+    false
+}
+
+fn remove_copied_backup(backup: &Path) {
+    if fs::remove_file(backup).is_err() && backup.exists() {
+        clear_readonly_if_set(backup);
+        let _ = fs::remove_file(backup);
+    }
+}
+
+/// Uses `ErrorKind::Other` and avoids "access is denied" wording so callers do not misclassify a
+/// backup flush failure as `file_locked`.
+fn backup_flush_error(backup: &Path, err: &std::io::Error) -> std::io::Error {
+    std::io::Error::other(format!("cannot flush backup '{}': os error {:?}", backup.display(), err.raw_os_error()))
+}
+
+#[cfg(windows)]
+fn is_readonly_access_denied(err: &std::io::Error, target: &Path) -> bool {
+    err.raw_os_error() == Some(5) && fs::metadata(target).map(|m| m.permissions().readonly()).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn is_readonly_access_denied(_err: &std::io::Error, _target: &Path) -> bool {
+    false
+}
+
+fn retry_transient_lock<T, F>(target: &Path, mut operation: F) -> std::io::Result<T>
+where
+    F: FnMut() -> std::io::Result<T>,
+{
+    const DELAYS_MS: [u64; 10] = [15, 25, 40, 65, 100, 150, 200, 250, 300, 350];
+    let mut attempt = 0usize;
+    loop {
+        match operation() {
+            Ok(value) => return Ok(value),
+            Err(err) if attempt < DELAYS_MS.len() && is_transient_replace_lock(&err, target) => {
+                std::thread::sleep(std::time::Duration::from_millis(DELAYS_MS[attempt]));
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn is_transient_replace_lock(err: &std::io::Error, target: &Path) -> bool {
+    if !matches!(err.raw_os_error(), Some(5) | Some(32) | Some(33)) {
+        return false;
+    }
+    // Fail immediately when the file genuinely carries the read-only attribute rather than a transient handle lock.
+    !fs::metadata(target).map(|m| m.permissions().readonly()).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn is_transient_replace_lock(_err: &std::io::Error, _target: &Path) -> bool {
+    false
 }
 
 /// Flushes a directory entry change (rename, create) on Unix; a no-op on Windows.
@@ -213,6 +344,47 @@ pub fn full_path(path: &Path) -> PathBuf {
     result
 }
 
+/// Clears read-only attributes (such as Git `.pack`/`.idx` and loose-object files on Windows) and
+/// removes a directory tree, retrying briefly if a child `git` process is still releasing handles.
+pub fn remove_dir_force(path: &Path) -> std::io::Result<()> {
+    clear_readonly_recursive(path);
+    let mut last_err = None;
+    for attempt in 0..10 {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < 9 {
+                    clear_readonly_recursive(path);
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("remove_dir_force failed")))
+}
+
+fn clear_readonly_recursive(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else { return };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    let mut perms = meta.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    if perms.readonly() {
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(path, perms);
+    }
+    if meta.is_dir() {
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                clear_readonly_recursive(&entry.path());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +429,101 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(fs::read(&backup).unwrap(), b"old");
         assert!(!source.exists());
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replace_with_backup_waits_for_transient_windows_handle_release() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = std::env::temp_dir().join(format!("wg-replace-retry-{}", crate::random_hex(4)));
+        fs::create_dir_all(&folder).unwrap();
+        let target = folder.join("large.docx");
+        let source = folder.join("new.tmp");
+        let backup = folder.join("large.bak");
+        fs::write(&target, b"old-large-docx").unwrap();
+        fs::write(&source, b"new-large-docx").unwrap();
+
+        // Hold target without FILE_SHARE_DELETE (share_mode = FILE_SHARE_READ = 1) for 70 ms,
+        // reproducing Word/Defender releasing a large file mapping right after Document.Close().
+        let held = OpenOptions::new().read(true).share_mode(1).open(&target).unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(70));
+            drop(held);
+        });
+
+        replace_with_backup(&source, &target, &backup).unwrap();
+        releaser.join().unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-large-docx");
+        assert_eq!(fs::read(&backup).unwrap(), b"old-large-docx");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn replace_with_backup_copy_fallback_syncs_with_write_handle() {
+        let folder = std::env::temp_dir().join(format!("wg-replace-fb-{}", crate::random_hex(4)));
+        fs::create_dir_all(&folder).unwrap();
+        let target = folder.join("doc.docx");
+        let source = folder.join("new.tmp");
+        let backup = folder.join("doc.tmp.bak");
+        fs::write(&target, b"old-copy").unwrap();
+        fs::write(&source, b"new-copy").unwrap();
+
+        replace_with_backup_inner(&source, &target, &backup, false).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-copy");
+        assert_eq!(fs::read(&backup).unwrap(), b"old-copy");
+        assert!(!source.exists());
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn replace_with_backup_copy_fallback_removes_backup_on_failure() {
+        let folder = std::env::temp_dir().join(format!("wg-replace-fail-{}", crate::random_hex(4)));
+        fs::create_dir_all(&folder).unwrap();
+        let target = folder.join("doc.docx");
+        let missing_source = folder.join("missing.tmp");
+        let backup = folder.join("doc.tmp.bak");
+        fs::write(&target, b"keep-old").unwrap();
+
+        let err = replace_with_backup_inner(&missing_source, &target, &backup, false).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert!(!backup.exists());
+        assert_eq!(fs::read(&target).unwrap(), b"keep-old");
+
+        #[cfg(windows)]
+        {
+            let source = folder.join("new.tmp");
+            fs::write(&source, b"new-data").unwrap();
+            let mut perms = fs::metadata(&target).unwrap().permissions();
+            perms.set_readonly(true);
+            fs::set_permissions(&target, perms).unwrap();
+
+            // `fs::copy` propagates read-only onto `backup`; `sync_backup_file` must handle it
+            // cleanly, and failing rename must remove `backup` and avoid `PermissionDenied`.
+            let err = replace_with_backup_inner(&source, &target, &backup, false).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::Other);
+            let msg = err.to_string().to_ascii_lowercase();
+            assert!(!msg.contains("access is denied"), "unexpected message: {msg}");
+            assert!(!backup.exists(), "orphan backup should be removed on failure");
+            assert_eq!(fs::read(&target).unwrap(), b"keep-old");
+            clear_readonly_if_set(&target);
+        }
+
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn sync_backup_file_handles_readonly_copy() {
+        let folder = std::env::temp_dir().join(format!("wg-sync-ro-{}", crate::random_hex(4)));
+        fs::create_dir_all(&folder).unwrap();
+        let backup = folder.join("copy.tmp.bak");
+        fs::write(&backup, b"payload").unwrap();
+        let mut perms = fs::metadata(&backup).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&backup, perms).unwrap();
+
+        sync_backup_file(&backup).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), b"payload");
         let _ = fs::remove_dir_all(&folder);
     }
 

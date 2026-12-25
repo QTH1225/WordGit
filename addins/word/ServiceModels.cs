@@ -774,6 +774,53 @@ namespace WordGit
         }
     }
 
+    internal sealed class DiffSpan
+    {
+        public string Op;
+        public string Text;
+    }
+
+    internal sealed class DiffBlock
+    {
+        public string Kind;
+        // What changed on a "formatted" block ("加粗、字号"); null for the other kinds.
+        public string Detail;
+        public string Section;
+        public DiffSpan[] Spans;
+        public double? Position;
+        public string Anchor;
+        public string CommentAuthor;
+        public string CommentText;
+        public string TargetType;
+        public int? TargetIndex;
+        public int? Page;
+    }
+
+    internal sealed class DiffJumpResult
+    {
+        internal bool Ok;
+        internal bool IsWarning;
+        internal string Message;
+
+        internal static DiffJumpResult Success(string message, bool isWarning = false)
+        {
+            return new DiffJumpResult { Ok = true, IsWarning = isWarning, Message = message };
+        }
+
+        internal static DiffJumpResult Failure(string message)
+        {
+            return new DiffJumpResult { Ok = false, IsWarning = true, Message = message };
+        }
+    }
+
+    internal sealed class LiveDiffProbe
+    {
+        internal bool Available;
+        internal bool Saved;
+        internal bool HeavyForAutoXml;
+        internal string Signature;
+    }
+
     internal sealed class DiffSummary
     {
         public bool HasHead, Unchanged, FormatOnly;
@@ -781,20 +828,88 @@ namespace WordGit
         public int MediaAdded, MediaRemoved, MediaModified;
         public int TablesDelta, CommentsDelta, EquationsDelta;
         public string[] ChangedSections;
+        public DiffBlock[] Blocks;
+        public int OmittedBlocks;
         public string DiffText, SuggestedSubject, SuggestedBody;
-        // The kernel's `view`: window title, heading ("<文件> · 提交 <短号>"), the suggested-subject line and the text.
-        public string Title, Heading, Subtitle, Text;
+        // The kernel's `view`: window title, heading ("<文件> · 提交 <短号>"), the suggested-subject line, glance line and text.
+        public string Title, Heading, Subtitle, Text, Glance;
 
         internal static DiffSummary From(Dictionary<string, object> value)
         {
             if (value == null) throw new InvalidOperationException(UiText.ServiceNoSummary);
             var view = Json.Object(value, "view") ?? new Dictionary<string, object>();
+            var rawBlocks = Json.Array(value, "blocks");
+            var blocks = new DiffBlock[rawBlocks.Length];
+            for (var i = 0; i < rawBlocks.Length; i++)
+            {
+                var blockObj = rawBlocks[i] as Dictionary<string, object>;
+                if (blockObj == null)
+                {
+                    blocks[i] = new DiffBlock { Kind = "note", Spans = new DiffSpan[0] };
+                    continue;
+                }
+                var rawSpans = Json.Array(blockObj, "spans");
+                var spans = new DiffSpan[rawSpans.Length];
+                for (var j = 0; j < rawSpans.Length; j++)
+                {
+                    var spanObj = rawSpans[j] as Dictionary<string, object>;
+                    spans[j] = new DiffSpan
+                    {
+                        Op = Json.String(spanObj, "op") ?? "eq",
+                        Text = Json.String(spanObj, "text") ?? ""
+                    };
+                }
+                double? position = null;
+                object rawPos;
+                if (blockObj.TryGetValue("position", out rawPos) && rawPos != null)
+                {
+                    try { position = Convert.ToDouble(rawPos, System.Globalization.CultureInfo.InvariantCulture); }
+                    catch { position = null; }
+                }
+                int? targetIndex = null;
+                object rawTargetIndex;
+                if (blockObj.TryGetValue("targetIndex", out rawTargetIndex) && rawTargetIndex != null)
+                {
+                    try
+                    {
+                        var parsed = Convert.ToInt32(rawTargetIndex, System.Globalization.CultureInfo.InvariantCulture);
+                        if (parsed > 0) targetIndex = parsed;
+                    }
+                    catch { targetIndex = null; }
+                }
+                int? page = null;
+                object rawPage;
+                if (blockObj.TryGetValue("page", out rawPage) && rawPage != null)
+                {
+                    try
+                    {
+                        var parsed = Convert.ToInt32(rawPage, System.Globalization.CultureInfo.InvariantCulture);
+                        if (parsed > 0) page = parsed;
+                    }
+                    catch { page = null; }
+                }
+                blocks[i] = new DiffBlock
+                {
+                    Kind = Json.String(blockObj, "kind") ?? "note",
+                    Detail = Json.String(blockObj, "detail"),
+                    Section = Json.String(blockObj, "section"),
+                    Spans = spans,
+                    Position = position,
+                    Anchor = Json.String(blockObj, "anchor"),
+                    CommentAuthor = Json.String(blockObj, "commentAuthor"),
+                    CommentText = Json.String(blockObj, "commentText"),
+                    TargetType = Json.String(blockObj, "targetType"),
+                    TargetIndex = targetIndex,
+                    Page = page
+                };
+            }
             return new DiffSummary
             {
                 Title = Json.String(view, "title") ?? "WordGit",
                 Heading = Json.String(view, "heading") ?? "",
                 Subtitle = Json.String(view, "subtitle") ?? "",
                 Text = Json.String(view, "text") ?? "",
+                Glance = Json.String(view, "glance") ?? "",
                 HasHead = Json.Bool(value, "hasHead"),
                 Unchanged = Json.Bool(value, "unchanged"),
                 FormatOnly = Json.Bool(value, "formatOnly"),
@@ -808,6 +923,8 @@ namespace WordGit
                 CommentsDelta = Json.Int(value, "commentsDelta"),
                 EquationsDelta = Json.Int(value, "equationsDelta"),
                 ChangedSections = Json.Strings(value, "changedSections"),
+                Blocks = blocks,
+                OmittedBlocks = Json.Int(value, "omittedBlocks"),
                 DiffText = Json.String(value, "diffText") ?? "",
                 SuggestedSubject = Json.String(value, "suggestedSubject") ?? "",
                 SuggestedBody = Json.String(value, "suggestedBody") ?? "",

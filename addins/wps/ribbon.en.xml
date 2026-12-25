@@ -4,7 +4,7 @@
             <tab id="WordGitTab" label="WordGit">
                 <group id="WordGitVersions" label="Commit &amp; Review">
                     <button id="WordGitCommit" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Save the current document and create a local commit."/>
-                    <button id="WordGitHistory" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Show comments, tracked changes, branches and commits in the side pane; preview or compare past versions."/>
+                    <button id="WordGitHistory" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Show or hide the Commit Graph pane for comments, tracked changes, branches, and commits."/>
                     <button id="WordGitImportReview" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Choose the version sent for review and the returned file to create a merged draft with tracked changes; optionally keep the returned draft as its own branch."/>
                     <button id="WordGitCompare" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Compare one version with the current draft, or select two versions to compare."/>
                 </group>
@@ -24,7 +24,7 @@
                     </box>
                 </group>
                 <group id="WordGitWorkspaceGroup" label="Project">
-                    <button id="WordGitWorkspace" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Browse the project folder and open documents in the left pane."/>
+                    <button id="WordGitWorkspace" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Show or hide the Project Panel to browse the project folder and open documents."/>
                     <button id="WordGitProject" getLabel="GetLabel" size="large" getImage="GetImage" onAction="OnAction" supertip="Make a WordGit project, or see every document's status, commit several at once and sync the whole project."/>
                 </group>
                 <group id="WordGitRemote" label="Collaboration">

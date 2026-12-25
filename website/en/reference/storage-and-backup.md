@@ -24,11 +24,14 @@ WordGit stores version history separately from your working documents. Your docu
 In Word or WPS, click **WordGit → Settings → Storage & Maintenance** to:
 
 - Inspect the current data folder, open it directly in File Explorer (**Open Folder**), or move it to another drive (for example a roomier `D:\WordGitData`). WordGit copies and verifies the whole history before switching to the new location; Word and WPS automatically share the new setting. Review drafts currently open in `sessions` and `settings.json` stay in the original runtime folder;
-- View **live disk usage** across repositories, sessions and logs, and click **Clear Cache** to safely remove temporary preview and comparison files without ever touching version history or active merge drafts.
+- View **live disk usage** across repositories, sessions and logs, and click **Clear Cache** to safely remove temporary preview and comparison files without ever touching version history or active merge drafts;
+- View the local repository status and size of the **active standalone document**, and click **Delete Current Document History…** when you want to reset or purge its local Git history — protected by dual confirmation (**checkbox acknowledgment + typing the exact document file name**). Your `.docx` file on disk is never modified or deleted, and documents inside multi-document projects or with active merge drafts are automatically protected.
 
 ## How Paths Are Associated
 
-- **Standalone documents**: the history repository is associated with the document's full path on disk. After a standalone document is renamed or moved to a new path, it maps to a new history repository (the original history repository is kept intact and is never deleted).
+- **Standalone documents** keep their history when renamed through a WordGit tab. After moving a document elsewhere, open **Settings → Storage & Maintenance → History manager**, find the old path, review the commits and choose **Link to current document**. Copies do not automatically take over the original's history.
+- **Reusing a path** can trigger a replacement warning. In History manager choose **Keep history** for the original document, or **Start fresh** to archive the previous history. Detection depends on how the editor saves files. You can also start fresh manually.
+- **Recovery** lets you search by path or status and review branches and up to 100 recent commits. Missing files may be on disconnected drives. WordGit keeps their histories. Check legacy histories with unknown paths carefully. Archive any existing history before linking another. Linking leaves document contents unchanged.
 - **Inside a multi-document project**: documents are tracked by a stable identifier within the project, so moving or renaming them inside the project automatically reconnects them to their existing history (see [Project Panel & Multi-Document Projects](/en/guide/workspace-and-projects#move-rename-copy-rules)).
 
 ## Chunk-Level Deduplication and Automatic History Compaction
