@@ -4,13 +4,15 @@ This page summarizes the release highlights of WordGit. To download any stable o
 
 ## v0.16.0
 
-- **Flexible panes & top document tab bar**: Support left/right pane docking, drag-to-reorder section headers, a native OfficeTab-style top document tab bar, detach/side-by-side viewing, quitting Word when closing the last or all tabs, and pausing tab polling during modal dialogs
-- **Live diff summary & jump navigation**: Embedded "Current Changes" summary with inline red/green diff, live search and type filters, formatting and empty-paragraph stats (without false alarms on metadata-only edits), and click-to-jump for text, tables, cells, floating captions, grouped images, charts, and page badges ([#12](https://github.com/QTH1225/WordGit/issues/12))
-- **Diff engine & IME typing stability**: Skip `<mc:Fallback>` duplicates, isolate textbox tables from main-story indices, match media by content fingerprint (avoiding renumbering noise and detecting repeated logos), defer background polling while typing or composing with an IME, and keep expand/collapse state across same-document refreshes and transient errors
-- **Project Panel & history management**: Smartly follow the active document with one-click locate, add New/Duplicate/Rename (with history migration)/Trash actions (fixing cross-mount `EXDEV` on Linux and macOS), detect replaced documents at the same path with archive/re-link workflows, and allow deleting an individual document's local history with double confirmation ([#10](https://github.com/QTH1225/WordGit/issues/10))
-- **Performance & complex-document stability**: Run Word version comparison in-process for faster seamless tab handling; add lazy loading, an 80-item cap, and early COM exit for comment-heavy documents; fix hangs on large complex documents, field-code merge conflicts, unsaved snapshots, dialog flicker, and WPS splitter dragging
-- **WPS, macOS & merge reliability**: Auto-clear stuck busy states after lost WPS dialogs ([#11](https://github.com/QTH1225/WordGit/issues/11), [#13](https://github.com/QTH1225/WordGit/issues/13)), clean up temporary compare copies, pause polling when the sidebar is closed or comparing with backoff on comment/revision errors, distinguish merge drafts from busy errors, fix macOS dialog-close lockups, and add LaunchAgent diagnostic logs
-- **Installer & security hardening**: Fix COM registration and uninstall failures for paths with spaces or special characters ([#9](https://github.com/QTH1225/WordGit/issues/9)), cap local ping probe reads, strictly validate `WordOpenXML` namespaces, self-heal local service tokens, upgrade website `vite`/`esbuild` security patches, and add SEO metadata with unified `wordgit.cn` links
+- Added a Word top document tab bar, detach/side-by-side windows, and auto-exit when closing all tabs
+- Added configurable sidebar docking and drag-to-reorder section headers
+- Embedded a "Current Changes" preview in the right pane with inline diffs, search, filters, and jump-to-text ([#12](https://github.com/QTH1225/WordGit/issues/12))
+- Added click-to-jump for tables, images, and charts, plus formatting and empty-paragraph stats ([#12](https://github.com/QTH1225/WordGit/issues/12))
+- Added replaced-document detection, history archive/re-link, and rename history sync ([#10](https://github.com/QTH1225/WordGit/issues/10))
+- Smartly follow the active document in the Project Panel with file actions and confirmed single-document history deletion
+- Faster in-process Word comparison, smoother startup without flicker, and better handling of comment-heavy documents
+- Fixed caption IME interruptions, stuck WPS dialog busy states ([#11](https://github.com/QTH1225/WordGit/issues/11), [#13](https://github.com/QTH1225/WordGit/issues/13)), and unnecessary background polling
+- Fixed installer issues with spaces in paths ([#9](https://github.com/QTH1225/WordGit/issues/9)), macOS WPS dialog lockups, and cross-mount Trash moves
 
 ---
 
