@@ -328,13 +328,17 @@ async function run() {
         delete ctx.win.wps.FileSystem.statSync;
         ctx.win.wps.FileSystem.Exists = () => false;
 
-        // Verify refresh-only i18n keys exist in both zh-CN and en.
+        // Verify refresh-only i18n keys exist in both zh-CN and en and use text Refresh (no ↻ icon).
         ctx.wg.setLanguage("zh-CN");
         assert.ok(ctx.wg.T("pane.changesManualHint").length > 0);
         assert.match(ctx.wg.T("pane.changesRefreshTip"), /页眉页脚/);
+        assert.equal(/↻/.test(ctx.wg.T("pane.changesRefreshTip") + ctx.wg.T("pane.changesHeavyHint") + ctx.wg.T("pane.changesManualHint")), false,
+            "zh-CN changes hints must reference 刷新 text instead of ↻");
         ctx.wg.setLanguage("en");
         assert.ok(ctx.wg.T("pane.changesManualHint").length > 0);
         assert.match(ctx.wg.T("pane.changesRefreshTip"), /headers, footers/i);
+        assert.equal(/↻/.test(ctx.wg.T("pane.changesRefreshTip") + ctx.wg.T("pane.changesHeavyHint") + ctx.wg.T("pane.changesManualHint")), false,
+            "en changes hints must reference Refresh text instead of ↻");
         ctx.wg.setLanguage("zh-CN");
 
         const makeEl = () => {
@@ -548,6 +552,156 @@ async function run() {
         assert.match(list.innerHTML, /图片 2 · image1\.png/);
         assert.doesNotMatch(list.innerHTML, /图片 1 · image1\.png/);
         assert.match(list.innerHTML, /<mark class="diff-hit">第 2 页<\/mark>/);
+    }
+
+    // 12. Floating Text Box caption jump, grouped shapes + textbox InlineShapes, table Select(),
+    //     table cell \r\x07 clamping, footnote fallback, and same-doc refresh expand retention.
+    {
+        const ctx = loadContext(["strings.js", "core.js"]);
+        ctx.wg.setLanguage("zh-CN");
+
+        // Table cell \r\u0007 clamping never lands past visible cell text or splits \r\u0007.
+        assert.equal(ctx.wg.clampParagraphSelectionEnd(10, 15, "abc\r\u0007", 15), 13);
+        assert.equal(ctx.wg.clampParagraphSelectionEnd(10, 15, "abc\r\u0007", 14), 13);
+        assert.equal(ctx.wg.clampParagraphSelectionEnd(10, 15, "abc\r\u0007", 12), 12);
+        assert.equal(ctx.wg.clampParagraphSelectionEnd(20, 22, "\r\u0007", 22), 20);
+        assert.equal(ctx.wg.clampParagraphSelectionEnd(0, 6, "hello\r", 6), 5);
+
+        const actions = [];
+        const makeRange = (start, text, pageNum, opts) => {
+            const o = opts || {};
+            const r = {
+                Start: start,
+                End: start + String(text || "").length,
+                Text: text || "",
+                Fields: { Count: 0 },
+                Find: { ClearFormatting() {}, Execute: () => false },
+                SetRange(s, e) { this.Start = s; this.End = e; },
+                Select() {
+                    if (o.throwSelect) throw new Error("enter edit mode first");
+                    actions.push({ kind: "range", start: this.Start, end: this.End, label: o.label || this.Text });
+                },
+                Information: code => (code === 3 ? pageNum : 0)
+            };
+            r.Duplicate = r;
+            return r;
+        };
+
+        const tblRange = makeRange(50, "cell1\r\u0007", 1, { label: "tblRange" });
+        const grpAnchor = makeRange(100, "", 2, { label: "grpAnchor" });
+        const grpChildImg = {
+            Type: 13,
+            Select() { actions.push({ kind: "shape", label: "groupedImg" }); }
+        };
+        const captionPara = makeRange(0, "图 1 架构图", 2, { label: "captionPara", throwSelect: true });
+        const txAnchor = makeRange(140, "", 2, { label: "txAnchor" });
+        const txInlineImg = {
+            Type: 3,
+            Range: makeRange(0, "", 2, { label: "txInlineImg" }),
+            Select() { actions.push({ kind: "shape", label: "txInlineImg" }); }
+        };
+        const captionShape = {
+            Type: 17,
+            Anchor: txAnchor,
+            TextFrame: {
+                HasText: -1,
+                TextRange: {
+                    Paragraphs: { Count: 1, Item: () => ({ Range: captionPara }) },
+                    InlineShapes: { Count: 1, Item: () => txInlineImg }
+                }
+            },
+            Select() { actions.push({ kind: "shape", label: "captionShape" }); }
+        };
+        const groupShape = {
+            Type: 6,
+            Anchor: grpAnchor,
+            GroupItems: { Count: 1, Item: () => grpChildImg },
+            Select() { actions.push({ kind: "shape", label: "groupShape" }); }
+        };
+        const fnRange = makeRange(200, "脚注说明文字", 3, { label: "fnRange" });
+        const fnRef = makeRange(180, "1", 3, { label: "fnRef" });
+        const doc = {
+            FullName: "D:\\稿件\\caption.docx",
+            Path: "D:\\稿件",
+            Activate() {},
+            Content: {
+                Start: 0,
+                End: 300,
+                Duplicate: { Start: 0, End: 300, SetRange() {}, Find: { ClearFormatting() {}, Execute: () => false } }
+            },
+            Paragraphs: { Count: 0, Item: () => null },
+            Tables: {
+                Count: 1,
+                Item: () => ({
+                    Range: tblRange,
+                    Select() { actions.push({ kind: "table", label: "table1" }); }
+                })
+            },
+            InlineShapes: { Count: 0, Item: () => null },
+            Shapes: {
+                Count: 2,
+                Item: i => (i === 1 ? groupShape : captionShape)
+            },
+            Footnotes: {
+                Count: 1,
+                Item: () => ({ Range: fnRange, Reference: fnRef })
+            }
+        };
+        ctx.win.Application.Documents = { Count: 1, Item: () => doc };
+        ctx.win.Application.ActiveDocument = doc;
+        ctx.win.Application.ActiveWindow = { ScrollIntoView: r => actions.push({ kind: "scroll", start: r.Start }) };
+
+        // Grouped shape image + TextFrame InlineShape are both discovered in outer-anchor Start order.
+        const imgs = ctx.wg.collectDiffObjects(doc, "image");
+        assert.equal(imgs.length, 2, "collectDiffObjects must find grouped picture and textbox inline picture");
+        assert.equal(imgs[0].start, 100);
+        assert.equal(imgs[1].start, 140);
+
+        const rTbl = ctx.wg.jumpToDiffBlock(doc.FullName, { kind: "added", targetType: "table", targetIndex: 1 }, 1);
+        assert.equal(rTbl.ok, true);
+        assert.equal(actions[0].kind, "table", "table jump should prefer table.Select() over range.Select()");
+
+        actions.length = 0;
+        const rGrp = ctx.wg.jumpToDiffBlock(doc.FullName, { kind: "added", targetType: "image", targetIndex: 1 }, 2);
+        assert.equal(rGrp.ok, true);
+        assert.equal(rGrp.message, "已定位到第 2 页（第 2 处）");
+        assert.equal(actions[0].label, "groupedImg");
+
+        actions.length = 0;
+        const rCap = ctx.wg.jumpToDiffBlock(doc.FullName, {
+            kind: "added", spans: [{ op: "ins", text: "图 1 架构图" }], position: 0.5
+        }, 3);
+        assert.equal(rCap.ok, true);
+        assert.equal(rCap.message, "已定位到第 2 页（第 3 处）");
+        assert.equal(actions[0].label, "captionShape", "caption text jump selects outer shape when TextRange.Select throws");
+
+        actions.length = 0;
+        const rFn = ctx.wg.jumpToDiffBlock(doc.FullName, {
+            kind: "modified", section: "脚注 #1", spans: [{ op: "ins", text: "脚注说明文字" }]
+        }, 4);
+        assert.equal(rFn.ok, true);
+        assert.equal(rFn.message, "已定位到第 3 页（第 4 处）");
+        assert.equal(actions[0].label, "fnRange");
+
+        // Verify pane.js keeps expansion state stable across same-document refreshes (no reset on head change).
+        const paneSrc = fs.readFileSync(path.join(__dirname, "..", "js", "pane.js"), "utf8");
+        assert.equal(/lastChangesHead\s*!==\s*nextHead/.test(paneSrc), false,
+            "pane.js must not reset changesUserExpanded when head changes on the same document");
+        assert.match(paneSrc, /changesExpansionInitialized\s*=\s*false/);
+        assert.match(paneSrc, /reviewExpansionInitialized\s*=\s*false/);
+        const visMatch = /function updateChangesVisibility\(view\)\s*\{[\s\S]*?\n    \}/.exec(paneSrc);
+        assert.ok(visMatch, "updateChangesVisibility must exist in pane.js");
+        assert.equal(/setChangesExpanded\(false\)/.test(visMatch[0]), false,
+            "updateChangesVisibility must preserve logical changesExpanded across transient failures");
+        assert.match(paneSrc, /function isEventOnControl\(event,\s*id\)/,
+            "pane.js must hit-test changesRefresh bounds so rapid/disabled clicks never toggle changesToggleBar");
+        assert.match(paneSrc, /if \(diffLoading && diffManualLoading\) return;/,
+            "pane.js must debounce double-clicks on changesRefresh while manual refresh is in flight");
+        const paneHtml = fs.readFileSync(path.join(__dirname, "..", "ui", "pane.html"), "utf8");
+        assert.match(paneHtml, /id="changesRefresh"[^>]*data-text="common\.refresh"/,
+            "pane.html changesRefresh button must render common.refresh text");
+        assert.equal(/>↻<\/button>/.test(paneHtml), false,
+            "pane.html changesRefresh button must not hardcode ↻ icon");
     }
 
     console.log("PASS: WPS dialog close fallback, lost dialog release, paused polling, comparison files and busy lock release.");

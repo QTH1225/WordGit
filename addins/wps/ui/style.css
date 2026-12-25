@@ -290,12 +290,13 @@ body.pane {
 .pane-changes-bar.emphasized { color: var(--pane-ink); }
 .pane-changes-bar #changesTitle { flex: 1; min-width: 0; font-weight: 500; }
 .pane button.pane-changes-refresh {
-    width: 24px;
-    min-width: 24px;
-    height: 22px;
-    padding: 0;
+    width: auto;
+    min-width: 48px;
+    height: 23px;
+    padding: 0 9px;
     line-height: 1;
-    font-size: 13px;
+    font-size: 12px;
+    white-space: nowrap;
     flex-shrink: 0;
     border-radius: 3px;
 }

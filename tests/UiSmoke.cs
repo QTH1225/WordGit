@@ -90,6 +90,7 @@ namespace WordGit
                 VerifyFlexiblePanesAndTopTabs(args[0]);
                 VerifyEmbeddedLiveDiff();
                 VerifyJumpableObjectCards(args[0]);
+                VerifyCaptionImeAndJumpStability();
                 VerifyDarkScrollbars(args[0]);
                 VerifySeamlessWindowSwitch();
                 VerifyMergeDraftPane(args[0], one, three);
@@ -133,6 +134,7 @@ namespace WordGit
                 Console.Error.WriteLine(error.GetType().Name + ": " + error.Message);
                 Environment.ExitCode = 1;
             }
+            UiThread.Shutdown();
             Environment.Exit(Environment.ExitCode);
         }
 
@@ -1267,6 +1269,10 @@ namespace WordGit
                     if (factory.Workspace.DockPosition != 0 || factory.Workspace.DockPositionRestrict != 1 ||
                         factory.Pane.DockPosition != 2 || factory.Pane.DockPositionRestrict != 1)
                         throw new InvalidOperationException("Workspace and history panes did not open on their fixed sides");
+                    var expectedDefaultWidth = TaskPanes.DefaultSidebarWidthFor(window.Hwnd);
+                    if (factory.Workspace.Width != expectedDefaultWidth || factory.Pane.Width != expectedDefaultWidth)
+                        throw new InvalidOperationException("Default workspace and history sidebar widths must match to prevent horizontal document drift (left=" +
+                            factory.Workspace.Width + ", right=" + factory.Pane.Width + ", expected=" + expectedDefaultWidth + ")");
 
                     // Simulate Word restoring the previous docking on window activation.
                     factory.Workspace.RestoreHostDock(2);
@@ -1686,6 +1692,66 @@ namespace WordGit
                         Application.DoEvents();
                         if (barHost.IsVisible || viewMock.Top != 0 || viewMock.Height != 400)
                             throw new InvalidOperationException("WordTopTabBarHost.Hide did not restore view back to (0, 0, w, h)");
+                    }
+
+                    // 6. Early TopTabsPane preload: reserves bar height & offsets view BEFORE WorkspaceHost / sidebars exist,
+                    //    never overwrites a real host once bound, and cleanly hands ownership to TaskPanes.AdoptTopTabHost.
+                    using (var factoryHost = new Form { Opacity = 0, ShowInTaskbar = false })
+                    {
+                        var testFactory = new PaneTestFactory(factoryHost);
+                        using (var adoptPanes = new TaskPanes(testFactory))
+                        {
+                            var preloadedHost = new WordTopTabBarHost(opusMock.Handle, frameClass, viewClass);
+                            var attached = preloadedHost.Preload(@"C:\稿件\预加载.docx", "预加载.docx");
+                            Application.DoEvents();
+                            var barH = preloadedHost.BarHeight;
+                            if (!attached || !preloadedHost.IsAttached || !preloadedHost.IsVisible ||
+                                preloadedHost.Control.OpenTabItems.Length != 1 ||
+                                preloadedHost.Control.OpenTabItems[0].DisplayName != "预加载.docx" ||
+                                viewMock.Top != barH || viewMock.Height != 400 - barH)
+                                throw new InvalidOperationException("WordTopTabBarHost.Preload did not reserve top bar height and offset view early");
+
+                            // Calling SeedInitialActiveTab again or after Configure must not overwrite existing tabs.
+                            preloadedHost.Control.SeedInitialActiveTab(@"C:\稿件\不应覆盖.docx", "不应覆盖.docx");
+                            if (preloadedHost.Control.OpenTabItems[0].DisplayName != "预加载.docx")
+                                throw new InvalidOperationException("SeedInitialActiveTab overwrote an already seeded tab");
+
+                            if (!adoptPanes.AdoptTopTabHost(opusMock.Handle.ToInt32(), preloadedHost) ||
+                                !adoptPanes.IsTopTabsOpen(opusMock.Handle.ToInt32()))
+                                throw new InvalidOperationException("TaskPanes.AdoptTopTabHost did not adopt preloaded top tab bar host");
+
+                            // Adopting a duplicate host for the same hwnd must fail safely and dispose the duplicate.
+                            var dupHost = new WordTopTabBarHost(opusMock.Handle, frameClass, viewClass);
+                            if (adoptPanes.AdoptTopTabHost(opusMock.Handle.ToInt32(), dupHost) || !dupHost.Control.IsDisposed)
+                                throw new InvalidOperationException("TaskPanes.AdoptTopTabHost did not reject and dispose duplicate host");
+
+                            // Binding full WorkspaceHost later replaces placeholder tabs cleanly with zero vertical shift.
+                            adoptPanes.ShowTopTabs(new PaneTestWindow { Hwnd = opusMock.Handle.ToInt32() }, bar =>
+                            {
+                                bar.Configure(@"C:\稿件", new WorkspaceHost
+                                {
+                                    ReadTabs = () => new[] { WorkspaceTab.Placeholder(@"C:\稿件\预加载.docx", "预加载.docx") },
+                                    ActiveFile = () => @"C:\稿件\预加载.docx"
+                                }, @"C:\稿件\预加载.docx");
+                            }, deferReveal: true);
+                            Application.DoEvents();
+                            if (viewMock.Top != barH || viewMock.Height != 400 - barH ||
+                                preloadedHost.Control.OpenTabItems.Length != 1)
+                                throw new InvalidOperationException("Binding WorkspaceHost after Preload shifted the document vertically");
+                        }
+                    }
+
+                    // Placeholder tab respects hideSingleTopTab (collapses height when 1 tab & enabled).
+                    using (var autoHideHost = new WordTopTabBarHost(opusMock.Handle, frameClass, viewClass))
+                    {
+                        File.WriteAllText(settingsFile, "{\"panes\":{\"tabsPosition\":\"top\",\"hideSingleTopTab\":true}}");
+                        SharedSettings.InvalidateCache();
+                        autoHideHost.Preload(@"C:\稿件\单标签.docx", "单标签.docx");
+                        Application.DoEvents();
+                        if (!autoHideHost.IsBarCollapsed || viewMock.Top != 0 || viewMock.Height != 400)
+                            throw new InvalidOperationException("Preload did not collapse single tab when hideSingleTopTab is enabled");
+                        File.Delete(settingsFile);
+                        SharedSettings.InvalidateCache();
                     }
                 }
                 Console.WriteLine("PASS: configurable left/right pane docking, vertical section reordering, splitter ratio persistence, and TopTabsPane.");
@@ -2381,6 +2447,383 @@ namespace WordGit
             finally { PaneTheme.Override = savedTheme; }
 
             Console.WriteLine("PASS: jumpable table/image/chart cards, repeated logos, PickObjectByStart, EnrichBlockPages fast-exit, and page tag layout/search.");
+        }
+
+        private static void VerifyCaptionImeAndJumpStability()
+        {
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var timerField = typeof(HistoryPane).GetField("liveDiffTimer", flags);
+            var onTick = typeof(Timer).GetMethod("OnTick", flags);
+            if (timerField == null || onTick == null)
+                throw new InvalidOperationException("HistoryPane.liveDiffTimer or Timer.OnTick not found");
+
+            // 1. DiffNavigation.ClampParagraphSelectionEnd prevents crossing/splitting table cell \r\u0007 terminators.
+            if (DiffNavigation.ClampParagraphSelectionEnd(10, 17, "单元格内容\r\u0007", 17) != 15 ||
+                DiffNavigation.ClampParagraphSelectionEnd(10, 17, "单元格内容\r\u0007", 16) != 15 ||
+                DiffNavigation.ClampParagraphSelectionEnd(10, 17, "单元格内容\r\u0007", 15) != 15 ||
+                DiffNavigation.ClampParagraphSelectionEnd(10, 17, "单元格内容\r\u0007", 12) != 12 ||
+                DiffNavigation.ClampParagraphSelectionEnd(10, 17, "单元格内容\r\u0007", 5) != 10 ||
+                DiffNavigation.ClampParagraphSelectionEnd(20, 22, "\r\u0007", 22) != 20 ||
+                DiffNavigation.ClampParagraphSelectionEnd(20, 22, "\r\u0007", 21) != 20 ||
+                DiffNavigation.ClampParagraphSelectionEnd(0, 4, "正文\r\n", 4) != 2 ||
+                DiffNavigation.ClampParagraphSelectionEnd(10, 13, "abcdef\r\u0007", 16) != 13 ||
+                DiffNavigation.ClampParagraphSelectionEnd(10, 15, null, 14) != 10)
+                throw new InvalidOperationException("DiffNavigation.ClampParagraphSelectionEnd did not safely clamp table cell selection");
+
+            // 2a. Same-document ReloadAsync (even after transient load failure setting data=null) preserves expansion state.
+            using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(pane);
+                host.Show();
+                var loadCalls = 0;
+                var headId = new string('a', 40);
+                var docPath = @"C:\test\稳定性.docx";
+                var otherPath = @"C:\test\另一稳定性.docx";
+
+                var initialData = new HistoryPaneData
+                {
+                    DocumentPath = docPath,
+                    HistoryPath = docPath,
+                    Head = headId,
+                    View = PaneView("当前分支  main"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => ChangedCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>
+                    {
+                        DocumentReviewItem.ForComment(new DocumentComment { Index = 1, Page = 1, Author = "导师", Text = "核对", ScopeStart = 2 })
+                    },
+                    ProbeLiveDiff = () => new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "stab-1" },
+                    LoadWorkingDiffAsync = allowHeavy =>
+                    {
+                        loadCalls++;
+                        return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = false, Glance = "修改 1 段" });
+                    }
+                };
+                pane.BindAsync(() => System.Threading.Tasks.Task.FromResult(initialData), (p, a, r1, r2) => { });
+                var reload1 = pane.ReloadAsync();
+                PumpUntil(() => reload1.IsCompleted && loadCalls == 1 && pane.IsChangesExpanded && pane.IsReviewExpanded);
+
+                // Simulate a transient load error (sets data = null on the pane).
+                var failed = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
+                failed.SetException(new IOException("临时失败"));
+                pane.BindAsync(() => failed.Task, (p, a, r1, r2) => { });
+                var reloadFail = pane.ReloadAsync();
+                PumpUntil(() => reloadFail.IsCompleted && !pane.CanReuse(docPath));
+
+                // Re-load the SAME DocumentPath with clean diff & zero review items: expansion MUST stay preserved.
+                var sameDocCalls = 0;
+                var sameDocClean = new HistoryPaneData
+                {
+                    DocumentPath = docPath,
+                    HistoryPath = docPath,
+                    Head = headId,
+                    View = PaneView("当前分支  main"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => CleanCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>(),
+                    ProbeLiveDiff = () => new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "stab-2" },
+                    LoadWorkingDiffAsync = allowHeavy =>
+                    {
+                        sameDocCalls++;
+                        return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = true });
+                    }
+                };
+                pane.BindAsync(() => System.Threading.Tasks.Task.FromResult(sameDocClean), (p, a, r1, r2) => { });
+                var reload2 = pane.ReloadAsync();
+                PumpUntil(() => reload2.IsCompleted && sameDocCalls == 1);
+                if (!pane.IsChangesExpanded || !pane.IsReviewExpanded)
+                    throw new InvalidOperationException("Same-document refresh after transient failure flipped expansion state (changes=" +
+                        pane.IsChangesExpanded + ", review=" + pane.IsReviewExpanded + ")");
+
+                var manualRefresh = pane.RefreshWorkingDiffNowAsync(true, true);
+                PumpUntil(() => manualRefresh.IsCompleted && sameDocCalls == 2);
+                if (!pane.IsChangesExpanded)
+                    throw new InvalidOperationException("Manual refresh on same document collapsed expanded changes section");
+
+                // Switching to a DIFFERENT DocumentPath resets expansion initialization cleanly.
+                var otherCalls = 0;
+                var otherDoc = new HistoryPaneData
+                {
+                    DocumentPath = otherPath,
+                    HistoryPath = otherPath,
+                    Head = headId,
+                    View = PaneView("当前分支  main"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => CleanCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>(),
+                    ProbeLiveDiff = () => new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "other-1" },
+                    LoadWorkingDiffAsync = allowHeavy =>
+                    {
+                        otherCalls++;
+                        return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = true });
+                    }
+                };
+                pane.BindAsync(() => System.Threading.Tasks.Task.FromResult(otherDoc), (p, a, r1, r2) => { });
+                var reload3 = pane.ReloadAsync();
+                PumpUntil(() => reload3.IsCompleted && otherCalls == 1);
+                if (pane.IsChangesExpanded || pane.IsReviewExpanded)
+                    throw new InvalidOperationException("Switching to a different clean document did not reset expansion state");
+            }
+
+            // 2b. First-commit (!HasHead) manually expanded keeps expanded across refresh & reload on same document.
+            using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                var loadCalls = 0;
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\首稿稳定.docx",
+                    HistoryPath = @"C:\test\首稿稳定.docx",
+                    Head = null,
+                    View = PaneView("当前分支  main", filter: "[ { 'value': '', 'label': '全部分支' } ]"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => NoCommitCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>(),
+                    ProbeLiveDiff = () => new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "fc-1" },
+                    LoadWorkingDiffAsync = allowHeavy =>
+                    {
+                        loadCalls++;
+                        return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = false, Unchanged = false, Glance = "首稿" });
+                    }
+                }, (p, a, r1, r2) => { });
+                host.Show();
+                pane.Reload();
+                PumpUntil(() => loadCalls == 1 && !pane.IsChangesExpanded);
+                var titleLabel = Named<Label>(pane, "changesTitle");
+                typeof(Control).GetMethod("OnClick", flags).Invoke(titleLabel, new object[] { EventArgs.Empty });
+                Application.DoEvents();
+                if (!pane.IsChangesExpanded)
+                    throw new InvalidOperationException("Manual click did not expand first-commit changes section");
+                var manual = pane.RefreshWorkingDiffNowAsync(true, true);
+                PumpUntil(() => manual.IsCompleted && loadCalls == 2);
+                pane.Reload();
+                PumpUntil(() => loadCalls == 3);
+                if (!pane.IsChangesExpanded)
+                    throw new InvalidOperationException("Refresh or reload on same document collapsed manually expanded first-commit changes section");
+            }
+
+            // 3. UiThread.IsUserActivelyTyping defers PollLiveDiffNow and liveDiffTimer ticks until typing becomes idle.
+            var savedIdle = UiThread.SimulatedTypingIdleMs;
+            try
+            {
+                using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+                using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+                {
+                    var loadCalls = 0;
+                    var probe = new LiveDiffProbe { Available = true, Saved = false, HeavyForAutoXml = false, Signature = "ime-1" };
+                    host.Controls.Add(pane);
+                    pane.Bind(() => new HistoryPaneData
+                    {
+                        DocumentPath = @"C:\test\输入法防打断.docx",
+                        HistoryPath = @"C:\test\输入法防打断.docx",
+                        Head = new string('a', 40),
+                        View = PaneView("当前分支  main"),
+                        Load = b => CommitHistory.Empty,
+                        WorkingState = () => ChangedCopy,
+                        LoadReviewItems = () => new List<DocumentReviewItem>(),
+                        ProbeLiveDiff = () => probe,
+                        LoadWorkingDiffAsync = allowHeavy =>
+                        {
+                            loadCalls++;
+                            return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = false, Glance = "输入法测试" });
+                        }
+                    }, (p, a, r1, r2) => { });
+                    host.Show();
+                    UiThread.SimulatedTypingIdleMs = 5000;
+                    pane.Reload();
+                    PumpUntil(() => loadCalls == 1 && pane.IsChangesExpanded);
+                    var timer = (Timer)timerField.GetValue(pane);
+
+                    // Active typing (< 3000ms): PollLiveDiffNow must not arm timer, and timer tick must defer & restart timer.
+                    UiThread.SimulatedTypingIdleMs = 500;
+                    if (!UiThread.IsUserActivelyTyping(3000))
+                        throw new InvalidOperationException("UiThread.IsUserActivelyTyping did not honor SimulatedTypingIdleMs=500");
+                    probe = new LiveDiffProbe { Available = true, Saved = false, HeavyForAutoXml = false, Signature = "ime-2" };
+                    pane.PollLiveDiffNow();
+                    if (timer.Enabled || loadCalls != 1)
+                        throw new InvalidOperationException("PollLiveDiffNow armed timer or refreshed while user was actively typing");
+                    onTick.Invoke(timer, new object[] { EventArgs.Empty });
+                    Application.DoEvents();
+                    if (loadCalls != 1 || !timer.Enabled)
+                        throw new InvalidOperationException("liveDiffTimer.Tick did not defer and restart while user was actively typing");
+
+                    // Idle (>= 3000ms): PollLiveDiffNow arms timer and timer tick runs refresh.
+                    UiThread.SimulatedTypingIdleMs = 5000;
+                    if (UiThread.IsUserActivelyTyping(3000))
+                        throw new InvalidOperationException("UiThread.IsUserActivelyTyping did not honor SimulatedTypingIdleMs=5000");
+                    pane.PollLiveDiffNow();
+                    if (!timer.Enabled || loadCalls != 1)
+                        throw new InvalidOperationException("PollLiveDiffNow did not arm timer once typing became idle");
+                    onTick.Invoke(timer, new object[] { EventArgs.Empty });
+                    PumpUntil(() => loadCalls == 2);
+                }
+
+                // Verify NotifySimulatedKeystroke flips IsUserActivelyTyping true when override is cleared.
+                UiThread.SimulatedTypingIdleMs = null;
+                UiThread.NotifySimulatedKeystroke();
+                if (!UiThread.IsUserActivelyTyping(3000))
+                    throw new InvalidOperationException("UiThread.NotifySimulatedKeystroke did not mark user as actively typing");
+            }
+            finally { UiThread.SimulatedTypingIdleMs = savedIdle; }
+
+            // 4. changesRefresh shows text "刷新" / "Refresh" (CommonRefresh), is auto-sized without clipping,
+            //    and double-clicking / rapid-clicking changesRefresh never toggles changesExpanded.
+            using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+            using (var pane = new HistoryPane { Dock = DockStyle.Fill })
+            {
+                var loadCalls = 0;
+                System.Threading.Tasks.TaskCompletionSource<DiffSummary> pendingManual = null;
+                host.Controls.Add(pane);
+                pane.Bind(() => new HistoryPaneData
+                {
+                    DocumentPath = @"C:\test\刷新按钮防误触.docx",
+                    HistoryPath = @"C:\test\刷新按钮防误触.docx",
+                    Head = new string('a', 40),
+                    View = PaneView("当前分支  main"),
+                    Load = b => CommitHistory.Empty,
+                    WorkingState = () => ChangedCopy,
+                    LoadReviewItems = () => new List<DocumentReviewItem>(),
+                    ProbeLiveDiff = () => new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "btn-1" },
+                    LoadWorkingDiffAsync = allowHeavy =>
+                    {
+                        loadCalls++;
+                        if (pendingManual != null) return pendingManual.Task;
+                        return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = false, Glance = "修改 1 段" });
+                    }
+                }, (p, a, r1, r2) => { });
+                host.Show();
+                pane.Reload();
+                PumpUntil(() => loadCalls == 1 && pane.IsChangesExpanded);
+
+                var refreshBtn = Named<Button>(pane, "changesRefresh");
+                var titleLabel = Named<Label>(pane, "changesTitle");
+                if (refreshBtn.Text != UiText.CommonRefresh || !refreshBtn.AutoSize || refreshBtn.Width <= refreshBtn.Height)
+                    throw new InvalidOperationException("changesRefresh must render full CommonRefresh text instead of square icon (text=" +
+                        refreshBtn.Text + ", size=" + refreshBtn.Width + "x" + refreshBtn.Height + ")");
+                var refreshCenter = new Point(refreshBtn.Left + refreshBtn.Width / 2, refreshBtn.Top + refreshBtn.Height / 2);
+                var refreshEdge = new Point(Math.Max(0, refreshBtn.Left - 2), refreshBtn.Top + refreshBtn.Height / 2);
+                var titleCenter = new Point(titleLabel.Left + 8, titleLabel.Top + titleLabel.Height / 2);
+                if (pane.ShouldToggleChangesAtClientPoint(refreshCenter) ||
+                    pane.ShouldToggleChangesAtClientPoint(refreshEdge) ||
+                    !pane.ShouldToggleChangesAtClientPoint(titleCenter))
+                    throw new InvalidOperationException("ShouldToggleChangesAtClientPoint did not guard changesRefresh bounds and margin");
+
+                // Simulate double-click on changesRefresh while async refresh is in flight:
+                // 1st click starts async manual refresh; button stays Enabled (no disabled-HWND pass-through),
+                // 2nd click while in flight neither starts duplicate manual load nor collapses changesSection.
+                pendingManual = new System.Threading.Tasks.TaskCompletionSource<DiffSummary>();
+                refreshBtn.PerformClick();
+                Application.DoEvents();
+                if (loadCalls != 2 || !refreshBtn.Enabled || !pane.IsChangesExpanded)
+                    throw new InvalidOperationException("First click on changesRefresh disabled button or altered expansion state");
+                refreshBtn.PerformClick();
+                Application.DoEvents();
+                if (loadCalls != 2 || !pane.IsChangesExpanded)
+                    throw new InvalidOperationException("Second click of double-click on changesRefresh duplicated load or collapsed section");
+                pendingManual.SetResult(new DiffSummary { HasHead = true, Unchanged = false, Glance = "修改 2 段" });
+                PumpUntil(() => pane.ChangesTitleText == UiText.Format(UiText.PaneChangesTitleDetail, "修改 2 段"));
+                if (!pane.IsChangesExpanded)
+                    throw new InvalidOperationException("Completing double-clicked manual refresh collapsed expanded changes section");
+            }
+
+            // 5. Instant preloaded startup & zero-skeleton document switching:
+            //    ShowPreloaded with InitialWorkingDiff + Working renders branch, working state, and expanded
+            //    current-changes section synchronously in 1 pass with PaneLoadingFrame hidden and 0 extra diff calls.
+            using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })
+            {
+                host.Show();
+                var factory = new PaneTestFactory(host);
+                using (var panes = new TaskPanes(factory))
+                {
+                    var window = new PaneTestWindow { Hwnd = host.Handle.ToInt32() };
+                    var extraDiffCalls = 0;
+                    var preloadedPath = @"C:\test\秒开首帧.docx";
+                    var preloadedData = new HistoryPaneData
+                    {
+                        DocumentPath = preloadedPath,
+                        HistoryPath = preloadedPath,
+                        Head = new string('a', 40),
+                        InitialHistory = CommitHistory.Empty,
+                        View = PaneView("当前分支  main"),
+                        Working = ChangedCopy,
+                        IsSaved = () => true,
+                        WorkingState = () => ChangedCopy,
+                        Load = b => CommitHistory.Empty,
+                        LoadReviewItems = () => new List<DocumentReviewItem>(),
+                        DocumentCommentCount = () => 0,
+                        DocumentRevisionCount = () => 0,
+                        ProbeLiveDiff = () => new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "pre-1" },
+                        InitialWorkingDiffProbe = new LiveDiffProbe { Available = true, Saved = true, HeavyForAutoXml = false, Signature = "pre-1" },
+                        InitialWorkingDiff = new DiffSummary { HasHead = true, Unchanged = false, Glance = "新增 7 段" },
+                        LoadWorkingDiffAsync = allowHeavy =>
+                        {
+                            extraDiffCalls++;
+                            return System.Threading.Tasks.Task.FromResult(new DiffSummary { HasHead = true, Unchanged = false, Glance = "额外请求" });
+                        }
+                    };
+                    panes.ShowWorkspace(window, 0, ws => { }, deferReveal: true);
+                    panes.Show(window, preloadedPath, () => System.Threading.Tasks.Task.FromResult(preloadedData),
+                        (p, a, r1, r2) => { }, null, preloadedData, deferReveal: true);
+                    if (factory.Workspace.Visible || factory.Pane.Visible)
+                        throw new InvalidOperationException("deferReveal=true exposed workspace or history pane before RevealDeferredPanes");
+
+                    var pane = factory.Pane.Control;
+                    var frame = Descendants(pane).OfType<PaneLoadingFrame>().Single();
+                    if (frame.Visible || !pane.HasLoadedData || !pane.IsChangesExpanded || extraDiffCalls != 0 ||
+                        pane.ChangesTitleText != UiText.Format(UiText.PaneChangesTitleDetail, "新增 7 段") ||
+                        Named<Label>(pane, "paneWorkingState").Text == UiText.PaneChecking)
+                        throw new InvalidOperationException("ShowPreloaded did not populate full pane state synchronously without loading skeleton");
+
+                    panes.RevealDeferredPanes(window.Hwnd, true, false, true);
+                    if (!factory.Workspace.Visible || !factory.Pane.Visible || frame.Visible)
+                        throw new InvalidOperationException("RevealDeferredPanes did not reveal both panes atomically without skeleton");
+
+                    // Switching documents on an already-loaded pane keeps existing surface instead of flashing skeleton.
+                    var nextPending = new System.Threading.Tasks.TaskCompletionSource<HistoryPaneData>();
+                    panes.Show(window, @"C:\test\切档无骨架.docx", () => nextPending.Task, (p, a, r1, r2) => { });
+                    if (frame.Visible)
+                        throw new InvalidOperationException("Switching documents on an already-loaded pane flashed PaneLoadingFrame skeleton");
+                    nextPending.SetResult(new HistoryPaneData
+                    {
+                        DocumentPath = @"C:\test\切档无骨架.docx",
+                        HistoryPath = @"C:\test\切档无骨架.docx",
+                        Head = new string('b', 40),
+                        InitialHistory = CommitHistory.Empty,
+                        View = PaneView("当前分支  dev"),
+                        Working = CleanCopy,
+                        IsSaved = () => true,
+                        WorkingState = () => CleanCopy,
+                        Load = b => CommitHistory.Empty,
+                        LoadReviewItems = () => new List<DocumentReviewItem>()
+                    });
+                    PumpUntil(() => Named<Label>(pane, "paneBranch").Text == "当前分支  dev");
+                }
+            }
+
+            // 6. UpdateLayeredWindow TransitionFrame uploads GDI bitmap before ShowWindow (zero white flash),
+            //    runs mid-settle + pre-fade prepare callbacks, and smoothly fades CurrentAlpha 255 -> mid -> 0.
+            var prepCalls = 0;
+            byte observedMidAlpha = 255;
+            using (var tf = WorkspaceWindows.TransitionFrame.CreateForTest(new Rectangle(-200, -200, 32, 32)))
+            {
+                tf.Show();
+                if (tf.CurrentAlpha != 255)
+                    throw new InvalidOperationException("TransitionFrame should start at full opacity (255)");
+                tf.ReleaseSoon(150, 140, () => prepCalls++);
+                PumpUntil(() =>
+                {
+                    if (!tf.IsDisposed && tf.CurrentAlpha < 245 && tf.CurrentAlpha > 0)
+                        observedMidAlpha = tf.CurrentAlpha;
+                    return tf.IsDisposed;
+                });
+                if (prepCalls < 2 || observedMidAlpha == 255)
+                    throw new InvalidOperationException("TransitionFrame did not execute two-stage prepare + UpdateLayeredWindow alpha fade (prepCalls=" +
+                        prepCalls + ", midAlpha=" + observedMidAlpha + ")");
+            }
+
+            Console.WriteLine("PASS: IME active-typing deferral, table cell \\r\\u0007 clamping, refresh button double-click guard, smooth layered transition, and same-document expansion retention.");
         }
 
         private static Bitmap CaptureWindow(Control control)

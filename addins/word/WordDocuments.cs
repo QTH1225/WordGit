@@ -163,6 +163,16 @@ namespace WordGit
             this.readState = readState;
         }
 
+        internal void Seed(WorkingView initial, long size, DateTime lastWriteUtc, DateTime creationUtc)
+        {
+            if (initial == null || size < 0) return;
+            cached = initial;
+            length = size;
+            modified = lastWriteUtc;
+            created = creationUtc;
+            read = DateTime.UtcNow;
+        }
+
         public WorkingView State()
         {
             var file = new FileInfo(path);

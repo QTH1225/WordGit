@@ -119,6 +119,7 @@ pub struct TableObject {
     pub anchor: Option<String>,
     pub page: Option<usize>,
     pub fingerprint: u64,
+    in_textbox: bool,
     para_idx: usize,
 }
 
@@ -772,10 +773,11 @@ fn layout_fingerprint(parts: BTreeMap<String, u64>, main: [Option<&str>; 4]) -> 
 fn markup_fingerprint(xml: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     let mut go_back: HashSet<String> = HashSet::new();
+    let mut fallback_depth = 0usize;
     let mut pos = 0usize;
     while let Some(rel) = xml[pos..].find('<') {
         let text = &xml[pos..pos + rel];
-        if !text.trim().is_empty() {
+        if fallback_depth == 0 && !text.trim().is_empty() {
             text.hash(&mut hasher);
         }
         let start = pos + rel;
@@ -785,6 +787,17 @@ fn markup_fingerprint(xml: &str) -> u64 {
         let closing = tag.starts_with('/');
         let body = tag.trim_start_matches('/');
         let name = body.split(|c: char| c.is_ascii_whitespace() || c == '/').next().unwrap_or("");
+        if name == "mc:Fallback" {
+            if closing {
+                fallback_depth = fallback_depth.saturating_sub(1);
+            } else if !tag.ends_with('/') {
+                fallback_depth += 1;
+            }
+            continue;
+        }
+        if fallback_depth > 0 {
+            continue;
+        }
         if name.starts_with("w:rsid") || matches!(name, "w:proofErr" | "w:proofState" | "w:zoom" | "w:lastRenderedPageBreak") {
             continue;
         }
@@ -1197,6 +1210,7 @@ struct TableBuilder {
     cur_row_cols: usize,
     preview: String,
     cur_cell_text: String,
+    in_textbox: bool,
     para_idx: usize,
     page: usize,
     hash: u64,
@@ -1228,6 +1242,7 @@ impl TableBuilder {
             anchor: None,
             page: has_page_hints.then_some(self.page),
             fingerprint: self.hash,
+            in_textbox: self.in_textbox,
             para_idx: self.para_idx,
         }
     }
@@ -1429,6 +1444,9 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
     let mut paragraphs = Vec::new();
     let mut empty_paragraphs = 0usize;
     let mut table_depth = 0usize;
+    let mut txbx_depth = 0usize;
+    let mut txbx_table_depth = 0usize;
+    let mut main_table_count = 0usize;
     // Property containers: `w:pPr` / `w:rPr` being read, and the `*Change` elements inside them that
     // keep the formatting from before a tracked change.
     let mut in_paragraph_props = false;
@@ -1442,6 +1460,7 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
     let mut in_instr_text = false;
     let mut current_section: Option<ActiveSection> = None;
     let mut current_table: Option<TableBuilder> = None;
+    let mut current_txbx_table: Option<TableBuilder> = None;
     let mut table_objects: Vec<TableObject> = Vec::new();
     let mut image_objects: Vec<MediaObject> = Vec::new();
     let mut chart_objects: Vec<MediaObject> = Vec::new();
@@ -1476,7 +1495,11 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                             buf.push_str(cdata);
                         }
                     } else if in_text && skip_depth == 0 {
-                        if let Some(tbl) = current_table.as_mut() {
+                        if txbx_depth > 0 {
+                            if let Some(tbl) = current_txbx_table.as_mut() {
+                                tbl.cur_cell_text.push_str(cdata);
+                            }
+                        } else if let Some(tbl) = current_table.as_mut() {
                             tbl.cur_cell_text.push_str(cdata);
                         }
                         if let Some(buf) = omml_target_buf(&mut omml_stack, &mut stack) {
@@ -1506,8 +1529,11 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
 
             if is_closing {
                 match name {
-                    "w:del" | "w:moveFrom" | "w:delInstrText" | "w:delText" => {
+                    "mc:Fallback" | "w:del" | "w:moveFrom" | "w:delInstrText" | "w:delText" => {
                         skip_depth = skip_depth.saturating_sub(1);
+                    }
+                    "w:txbxContent" => {
+                        txbx_depth = txbx_depth.saturating_sub(1);
                     }
                     "w:instrText" => {
                         in_instr_text = false;
@@ -1581,29 +1607,52 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                                     format: builder.format(),
                                     text: normalized,
                                 });
-                            } else if !builder.has_object && table_depth == 0 && stack.is_empty() {
+                            } else if skip_depth == 0 && !builder.has_object && table_depth == 0 && txbx_depth == 0 && stack.is_empty() {
                                 empty_paragraphs += 1;
                             }
                         }
                     }
-                    "w:tc" if table_depth == 1 => {
-                        if let Some(tbl) = current_table.as_mut() {
+                    "w:tc" => {
+                        let active = if txbx_depth > 0 && txbx_table_depth == 1 {
+                            current_txbx_table.as_mut()
+                        } else if txbx_depth == 0 && table_depth == 1 {
+                            current_table.as_mut()
+                        } else {
+                            None
+                        };
+                        if let Some(tbl) = active {
                             tbl.flush_cell();
                         }
                     }
-                    "w:tr" if table_depth == 1 => {
-                        if let Some(tbl) = current_table.as_mut() {
+                    "w:tr" => {
+                        let active = if txbx_depth > 0 && txbx_table_depth == 1 {
+                            current_txbx_table.as_mut()
+                        } else if txbx_depth == 0 && table_depth == 1 {
+                            current_table.as_mut()
+                        } else {
+                            None
+                        };
+                        if let Some(tbl) = active {
                             tbl.cols = tbl.cols.max(tbl.cur_row_cols);
                             tbl.cur_row_cols = 0;
                         }
                     }
                     "w:tbl" => {
-                        if table_depth == 1 {
-                            if let Some(tbl) = current_table.take() {
-                                table_objects.push(tbl.finish(true));
+                        if txbx_depth > 0 {
+                            if txbx_table_depth == 1 {
+                                if let Some(tbl) = current_txbx_table.take() {
+                                    table_objects.push(tbl.finish(true));
+                                }
                             }
+                            txbx_table_depth = txbx_table_depth.saturating_sub(1);
+                        } else {
+                            if table_depth == 1 {
+                                if let Some(tbl) = current_table.take() {
+                                    table_objects.push(tbl.finish(true));
+                                }
+                            }
+                            table_depth = table_depth.saturating_sub(1);
                         }
-                        table_depth = table_depth.saturating_sub(1);
                     }
                     "w:pPr" if old_props == 0 => in_paragraph_props = false,
                     "w:rPr" if old_props == 0 => in_run_props = false,
@@ -1643,6 +1692,12 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                 _ => {}
             }
             match name {
+                "mc:Fallback" if !is_self_closing => {
+                    skip_depth += 1;
+                }
+                "w:txbxContent" if !is_self_closing => {
+                    txbx_depth += 1;
+                }
                 "w:del" | "w:moveFrom" | "w:delInstrText" | "w:delText" if !is_self_closing => {
                     skip_depth += 1;
                     if let Some(top) = stack.last_mut() {
@@ -1795,40 +1850,84 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                     }
                 }
                 "w:tbl" if !is_self_closing => {
-                    table_depth += 1;
-                    if skip_depth == 0 {
-                        tables += 1;
-                        if table_depth == 1 {
-                            current_table = Some(TableBuilder {
-                                index: table_objects.len() + 1,
-                                rows: 0,
-                                cols: 0,
-                                cur_row_cols: 0,
-                                preview: String::new(),
-                                cur_cell_text: String::new(),
-                                para_idx: paragraphs.len(),
-                                page: page_estimate,
-                                hash: FNV_OFFSET,
-                            });
+                    if txbx_depth > 0 {
+                        txbx_table_depth += 1;
+                        if skip_depth == 0 {
+                            tables += 1;
+                            if txbx_table_depth == 1 {
+                                current_txbx_table = Some(TableBuilder {
+                                    index: 0,
+                                    rows: 0,
+                                    cols: 0,
+                                    cur_row_cols: 0,
+                                    preview: String::new(),
+                                    cur_cell_text: String::new(),
+                                    in_textbox: true,
+                                    para_idx: paragraphs.len(),
+                                    page: page_estimate,
+                                    hash: FNV_OFFSET,
+                                });
+                            }
+                        }
+                    } else {
+                        table_depth += 1;
+                        if skip_depth == 0 {
+                            tables += 1;
+                            if table_depth == 1 {
+                                main_table_count += 1;
+                                current_table = Some(TableBuilder {
+                                    index: main_table_count,
+                                    rows: 0,
+                                    cols: 0,
+                                    cur_row_cols: 0,
+                                    preview: String::new(),
+                                    cur_cell_text: String::new(),
+                                    in_textbox: false,
+                                    para_idx: paragraphs.len(),
+                                    page: page_estimate,
+                                    hash: FNV_OFFSET,
+                                });
+                            }
                         }
                     }
                 }
-                "w:tr" if table_depth == 1 && skip_depth == 0 && !is_self_closing => {
-                    if let Some(tbl) = current_table.as_mut() {
+                "w:tr" if skip_depth == 0 && !is_self_closing => {
+                    let active = if txbx_depth > 0 && txbx_table_depth == 1 {
+                        current_txbx_table.as_mut()
+                    } else if txbx_depth == 0 && table_depth == 1 {
+                        current_table.as_mut()
+                    } else {
+                        None
+                    };
+                    if let Some(tbl) = active {
                         tbl.rows += 1;
                         tbl.cur_row_cols = 0;
                         fnv1a_byte(&mut tbl.hash, 0x01);
                     }
                 }
-                "w:tc" if table_depth == 1 && skip_depth == 0 && !is_self_closing => {
-                    if let Some(tbl) = current_table.as_mut() {
+                "w:tc" if skip_depth == 0 && !is_self_closing => {
+                    let active = if txbx_depth > 0 && txbx_table_depth == 1 {
+                        current_txbx_table.as_mut()
+                    } else if txbx_depth == 0 && table_depth == 1 {
+                        current_table.as_mut()
+                    } else {
+                        None
+                    };
+                    if let Some(tbl) = active {
                         tbl.cur_row_cols += 1;
                         tbl.cur_cell_text.clear();
                     }
                 }
-                "w:gridSpan" if table_depth == 1 && skip_depth == 0 && old_props == 0 => {
+                "w:gridSpan" if skip_depth == 0 && old_props == 0 => {
+                    let active = if txbx_depth > 0 && txbx_table_depth == 1 {
+                        current_txbx_table.as_mut()
+                    } else if txbx_depth == 0 && table_depth == 1 {
+                        current_table.as_mut()
+                    } else {
+                        None
+                    };
                     if let (Some(tbl), Some(span)) = (
-                        current_table.as_mut(),
+                        active,
                         attr_value(tag, "w:val").and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 1),
                     ) {
                         tbl.cur_row_cols += span - 1;
@@ -1869,7 +1968,7 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                     omml_stack.push(OmmlFrame::Pass(other.to_string()));
                 }
                 "w:p" if is_self_closing => {
-                    if table_depth == 0 && stack.is_empty() {
+                    if skip_depth == 0 && table_depth == 0 && txbx_depth == 0 && stack.is_empty() {
                         empty_paragraphs += 1;
                     }
                 }
@@ -1926,7 +2025,11 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                         top.add_run_formats(&run);
                     }
                 }
-                if let Some(tbl) = current_table.as_mut() {
+                if txbx_depth > 0 {
+                    if let Some(tbl) = current_txbx_table.as_mut() {
+                        decode_xml_entities_into(text, &mut tbl.cur_cell_text);
+                    }
+                } else if let Some(tbl) = current_table.as_mut() {
                     decode_xml_entities_into(text, &mut tbl.cur_cell_text);
                 }
                 if let Some(buf) = omml_target_buf(&mut omml_stack, &mut stack) {
@@ -2393,28 +2496,17 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
         .map(|h| (h.section.clone(), h.dels.iter().map(|&(_, s)| s).collect(), h.ins.iter().map(|&(_, s)| s).collect()))
         .collect();
 
-    let mut media_added = 0usize;
-    let mut media_removed = 0usize;
-    let mut media_modified = 0usize;
-    for (name, fp) in &new.media {
-        match old.media.get(name) {
-            None => media_added += 1,
-            Some(old_fp) if old_fp != fp => media_modified += 1,
-            Some(_) => {}
-        }
-    }
-    for name in old.media.keys() {
-        if !new.media.contains_key(name) {
-            media_removed += 1;
-        }
-    }
-
     let mut old_to_new_para: Vec<Option<usize>> = vec![None; old.paragraphs.len()];
     for op in &ops {
         if let DiffOp::Equal(oi, ni) = *op {
             old_to_new_para[oi] = Some(ni);
         }
     }
+
+    let media_diff = diff_media(old, new, &old_to_new_para);
+    let media_added = media_diff.added;
+    let media_removed = media_diff.removed;
+    let media_modified = media_diff.modified;
 
     let tables_delta = new.tables as i64 - old.tables as i64;
     let comments_delta = new.comments.len() as i64 - old.comments.len() as i64;
@@ -2567,7 +2659,7 @@ pub fn summarize(old: Option<&DocContent>, new: &DocContent, bytes_identical: bo
             blocks.push(block);
         }
         append_comment_blocks(&comment_changes, &mut blocks);
-        append_image_blocks(old, new, &old_to_new_para, &mut blocks);
+        blocks.extend(media_diff.blocks);
         append_table_blocks(old, new, tables_delta, &old_to_new_para, &mut blocks);
         blocks.extend(non_body.blocks);
         if !blocks.is_empty() && !equations_stats_line.is_empty() {
@@ -2645,91 +2737,226 @@ fn surviving_anchor(
         .map(|p| truncate_chars(&p.text, MAX_PARAGRAPH_SNIPPET_CHARS))
 }
 
-fn append_image_blocks(old: &DocContent, new: &DocContent, old_to_new_para: &[Option<usize>], blocks: &mut Vec<DiffBlock>) {
-    let mut referenced_new: HashSet<&str> = HashSet::new();
-    let mut referenced_old: HashSet<&str> = HashSet::new();
+struct MediaDiff {
+    added: usize,
+    removed: usize,
+    modified: usize,
+    blocks: Vec<DiffBlock>,
+}
 
-    // Walk every occurrence in document order with NO deduplication so repeated logos get separate cards.
+/// Matches body image occurrences and unreferenced media parts by content fingerprint plus
+/// occurrence count, so `WordOpenXML` path renumbering never creates false-positive diffs while
+/// pasted duplicate logos still produce separate jumpable cards.
+fn diff_media(old: &DocContent, new: &DocContent, old_to_new_para: &[Option<usize>]) -> MediaDiff {
+    let mut blocks = Vec::new();
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    let mut modified = 0usize;
+
+    let old_all_fps: HashSet<u64> = old.media.values().copied().collect();
+    let mut old_body_parts: HashSet<&str> = HashSet::new();
+    let mut new_body_parts: HashSet<&str> = HashSet::new();
+    let mut old_body_fp_counts: HashMap<u64, usize> = HashMap::new();
+    let mut new_body_fp_counts: HashMap<u64, usize> = HashMap::new();
+
+    for obj in &old.image_objects {
+        if let Some(&fp) = old.media.get(&obj.part) {
+            old_body_parts.insert(obj.part.as_str());
+            *old_body_fp_counts.entry(fp).or_insert(0) += 1;
+        }
+    }
     for obj in &new.image_objects {
-        let Some(new_fp) = new.media.get(&obj.part) else { continue };
-        match old.media.get(&obj.part) {
-            None => {
-                referenced_new.insert(obj.part.as_str());
-                blocks.push(DiffBlock::single_target(
-                    "added",
-                    obj.section.clone(),
-                    "ins",
-                    t!("diff.imageAdded", index = obj.index, name = obj.name),
-                    obj.position,
-                    obj.anchor.clone(),
-                    Some("image"),
-                    Some(obj.index),
-                    obj.page,
-                ));
-            }
-            Some(old_fp) if old_fp != new_fp => {
-                referenced_new.insert(obj.part.as_str());
-                blocks.push(DiffBlock::single_target(
-                    "modified",
-                    obj.section.clone(),
-                    "eq",
-                    t!("diff.imageReplaced", index = obj.index, name = obj.name),
-                    obj.position,
-                    obj.anchor.clone(),
-                    Some("image"),
-                    Some(obj.index),
-                    obj.page,
-                ));
-            }
-            Some(_) => {}
+        if let Some(&fp) = new.media.get(&obj.part) {
+            new_body_parts.insert(obj.part.as_str());
+            *new_body_fp_counts.entry(fp).or_insert(0) += 1;
         }
     }
 
-    for obj in &old.image_objects {
-        if !new.media.contains_key(&obj.part) {
-            referenced_old.insert(obj.part.as_str());
-            let anchor = surviving_anchor(obj.para_idx, old_to_new_para, &old.paragraphs, &new.paragraphs);
+    // Collect old body occurrences whose fingerprint has no remaining counterpart in `new`.
+    let mut new_remaining_for_old = new_body_fp_counts;
+    let mut unmatched_old_body: Vec<(usize, &MediaObject)> = Vec::new();
+    for (pos_idx, obj) in old.image_objects.iter().enumerate() {
+        let Some(&fp) = old.media.get(&obj.part) else { continue };
+        if let Some(rem) = new_remaining_for_old.get_mut(&fp) {
+            if *rem > 0 {
+                *rem -= 1;
+                continue;
+            }
+        }
+        unmatched_old_body.push((pos_idx, obj));
+    }
+
+    // Unreferenced old media parts remain available for same-path in-place replacement pairing
+    // when an image was added to the body XML referencing a previously unreferenced part path.
+    let mut consumed_unref_old_parts: HashSet<&str> = HashSet::new();
+    let mut consumed_old_body: HashSet<usize> = HashSet::new();
+    let mut old_body_remaining = old_body_fp_counts;
+
+    for obj in &new.image_objects {
+        let Some(&fp) = new.media.get(&obj.part) else { continue };
+        if let Some(rem) = old_body_remaining.get_mut(&fp) {
+            if *rem > 0 {
+                *rem -= 1;
+                continue;
+            }
+        }
+        if old_all_fps.contains(&fp) {
+            // Pasted extra copy of an already-existing image (same bytes, higher occurrence count).
+            added += 1;
             blocks.push(DiffBlock::single_target(
-                "removed",
+                "added",
                 obj.section.clone(),
-                "del",
-                t!("diff.imageRemoved", index = obj.index, name = obj.name),
+                "ins",
+                t!("diff.imageAdded", index = obj.index, name = obj.name),
                 obj.position,
-                anchor,
-                None,
-                None,
+                obj.anchor.clone(),
+                Some("image"),
+                Some(obj.index),
+                obj.page,
+            ));
+            continue;
+        }
+        // Brand-new bytes: pair with an unmatched removed body occurrence (preferring same part path).
+        let paired_body = unmatched_old_body
+            .iter()
+            .position(|(i, old_obj)| !consumed_old_body.contains(i) && old_obj.part == obj.part)
+            .or_else(|| unmatched_old_body.iter().position(|(i, _)| !consumed_old_body.contains(i)));
+        if let Some(match_idx) = paired_body {
+            let (old_pos_idx, _) = unmatched_old_body[match_idx];
+            consumed_old_body.insert(old_pos_idx);
+            modified += 1;
+            blocks.push(DiffBlock::single_target(
+                "modified",
+                obj.section.clone(),
+                "eq",
+                t!("diff.imageReplaced", index = obj.index, name = obj.name),
+                obj.position,
+                obj.anchor.clone(),
+                Some("image"),
+                Some(obj.index),
+                obj.page,
+            ));
+        } else if !old_body_parts.contains(obj.part.as_str())
+            && !consumed_unref_old_parts.contains(obj.part.as_str())
+            && old.media.get(&obj.part).is_some_and(|&old_fp| old_fp != fp)
+        {
+            consumed_unref_old_parts.insert(obj.part.as_str());
+            modified += 1;
+            blocks.push(DiffBlock::single_target(
+                "modified",
+                obj.section.clone(),
+                "eq",
+                t!("diff.imageReplaced", index = obj.index, name = obj.name),
+                obj.position,
+                obj.anchor.clone(),
+                Some("image"),
+                Some(obj.index),
+                obj.page,
+            ));
+        } else {
+            added += 1;
+            blocks.push(DiffBlock::single_target(
+                "added",
+                obj.section.clone(),
+                "ins",
+                t!("diff.imageAdded", index = obj.index, name = obj.name),
+                obj.position,
+                obj.anchor.clone(),
+                Some("image"),
+                Some(obj.index),
                 obj.page,
             ));
         }
     }
 
-    // Fall back to a concise note only for unreferenced media files (e.g. header/footer images).
-    let mut unref_added = 0usize;
-    let mut unref_modified = 0usize;
-    let mut unref_removed = 0usize;
-    for (part, fp) in &new.media {
-        if referenced_new.contains(part.as_str()) {
+    for (old_pos_idx, obj) in unmatched_old_body {
+        if consumed_old_body.contains(&old_pos_idx) {
             continue;
         }
-        match old.media.get(part) {
-            None => unref_added += 1,
-            Some(old_fp) if old_fp != fp => unref_modified += 1,
-            Some(_) => {}
-        }
+        removed += 1;
+        let anchor = surviving_anchor(obj.para_idx, old_to_new_para, &old.paragraphs, &new.paragraphs);
+        blocks.push(DiffBlock::single_target(
+            "removed",
+            obj.section.clone(),
+            "del",
+            t!("diff.imageRemoved", index = obj.index, name = obj.name),
+            obj.position,
+            anchor,
+            None,
+            None,
+            obj.page,
+        ));
     }
-    for part in old.media.keys() {
-        if !referenced_old.contains(part.as_str()) && !new.media.contains_key(part) {
-            unref_removed += 1;
-        }
+
+    // Compare unreferenced `word/media/*` parts (e.g. header/footer images) by fingerprint multiset
+    // so renumbering identical unreferenced parts produces zero diff.
+    let unref_old: Vec<(&str, u64)> = old
+        .media
+        .iter()
+        .filter(|(part, _)| !old_body_parts.contains(part.as_str()) && !consumed_unref_old_parts.contains(part.as_str()))
+        .map(|(part, &fp)| (part.as_str(), fp))
+        .collect();
+    let unref_new: Vec<(&str, u64)> = new
+        .media
+        .iter()
+        .filter(|(part, _)| !new_body_parts.contains(part.as_str()))
+        .map(|(part, &fp)| (part.as_str(), fp))
+        .collect();
+    let mut new_unref_counts: HashMap<u64, usize> = HashMap::new();
+    for &(_, fp) in &unref_new {
+        *new_unref_counts.entry(fp).or_insert(0) += 1;
     }
+    let mut old_unref_left: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut matched_unref_fps: HashMap<u64, usize> = HashMap::new();
+    for &(part, fp) in &unref_old {
+        if let Some(rem) = new_unref_counts.get_mut(&fp) {
+            if *rem > 0 {
+                *rem -= 1;
+                *matched_unref_fps.entry(fp).or_insert(0) += 1;
+                continue;
+            }
+        }
+        old_unref_left.insert(part, fp);
+    }
+    let mut new_unref_left: BTreeMap<&str, u64> = BTreeMap::new();
+    for &(part, fp) in &unref_new {
+        if let Some(rem) = matched_unref_fps.get_mut(&fp) {
+            if *rem > 0 {
+                *rem -= 1;
+                continue;
+            }
+        }
+        new_unref_left.insert(part, fp);
+    }
+    let mut unref_modified = 0usize;
+    let shared_unref_parts: Vec<&str> = old_unref_left.keys().copied().filter(|p| new_unref_left.contains_key(p)).collect();
+    for part in shared_unref_parts {
+        old_unref_left.remove(part);
+        new_unref_left.remove(part);
+        unref_modified += 1;
+    }
+    let unref_removed = old_unref_left.len();
+    let unref_added = new_unref_left.len();
+
+    added += unref_added;
+    removed += unref_removed;
+    modified += unref_modified;
     let unref_line = format_stats_line(0, 0, 0, unref_added, unref_removed, unref_modified, 0, 0, &CommentChanges::default());
     if !unref_line.is_empty() {
         blocks.push(DiffBlock::note(unref_line));
     }
+
+    MediaDiff { added, removed, modified, blocks }
 }
 
 fn format_table_card(tbl: &TableObject) -> String {
-    if tbl.preview.is_empty() {
+    if tbl.in_textbox {
+        if tbl.preview.is_empty() {
+            t!("diff.textboxTableCard", rows = tbl.rows, cols = tbl.cols)
+        } else {
+            t!("diff.textboxTableCardPreview", rows = tbl.rows, cols = tbl.cols, preview = tbl.preview)
+        }
+    } else if tbl.preview.is_empty() {
         t!("diff.tableCard", index = tbl.index, rows = tbl.rows, cols = tbl.cols)
     } else {
         t!("diff.tableCardPreview", index = tbl.index, rows = tbl.rows, cols = tbl.cols, preview = tbl.preview)
@@ -2763,15 +2990,21 @@ fn append_table_blocks(
                     continue;
                 }
             }
+            let (target_type, target_index, anchor) = if tbl.in_textbox {
+                let text_anchor = (!tbl.preview.is_empty()).then(|| tbl.preview.clone()).or_else(|| tbl.anchor.clone());
+                (None, None, text_anchor)
+            } else {
+                (Some("table"), Some(tbl.index), tbl.anchor.clone())
+            };
             blocks.push(DiffBlock::single_target(
                 "added",
                 tbl.section.clone(),
                 "ins",
                 format_table_card(tbl),
                 tbl.position,
-                tbl.anchor.clone(),
-                Some("table"),
-                Some(tbl.index),
+                anchor,
+                target_type,
+                target_index,
                 tbl.page,
             ));
             emitted += 1;
@@ -5296,5 +5529,159 @@ mod tests {
         assert_eq!(doc.table_objects.len(), 1);
         assert_eq!((doc.table_objects[0].index, doc.table_objects[0].page, doc.table_objects[0].preview.as_str()), (1, Some(2), "OPC表"));
         assert_eq!(doc.chart_embeddings.get("word/embeddings/sheet1.xlsx").map(String::as_str), Some("word/charts/chart1.xml"));
+    }
+
+    #[test]
+    fn skips_mc_fallback_for_floating_captions_and_images() {
+        let rels = br#"<Relationships>
+            <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/fig1.png"/>
+        </Relationships>"#;
+        let v1 = build_docx_parts(&[
+            ("word/document.xml", r#"<w:document><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>"#.as_bytes()),
+            ("word/_rels/document.xml.rels", rels),
+        ]);
+        let v2 = build_docx_parts(&[
+            (
+                "word/document.xml",
+                r#"<w:document><w:body>
+                    <w:p><w:r><w:t>正文</w:t></w:r></w:p>
+                    <w:p><w:r><mc:AlternateContent>
+                        <mc:Choice Requires="wps">
+                            <w:drawing><a:blip r:embed="rIdImg"/><wps:txbx><w:txbxContent><w:p><w:r><w:t>图 1 浮动题注</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing>
+                        </mc:Choice>
+                        <mc:Fallback>
+                            <w:pict><v:imagedata r:id="rIdImg"/><v:textbox><w:txbxContent><w:p><w:r><w:t>图 1 浮动题注</w:t></w:r></w:p></w:txbxContent></v:textbox></w:pict>
+                        </mc:Fallback>
+                    </mc:AlternateContent></w:r></w:p>
+                </w:body></w:document>"#.as_bytes(),
+            ),
+            ("word/_rels/document.xml.rels", rels),
+            ("word/media/fig1.png", b"fig-bytes"),
+        ]);
+        let summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2).unwrap(), false);
+        assert_eq!(summary.added_paragraphs, 1, "mc:Fallback must not duplicate caption paragraph");
+        assert_eq!(summary.empty_paragraphs_delta, 0, "skipped mc:Fallback must not count blank paragraphs");
+        let img_blocks: Vec<&DiffBlock> = summary.blocks.iter().filter(|b| b.target_type == Some("image")).collect();
+        assert_eq!(img_blocks.len(), 1, "mc:Fallback v:imagedata must not duplicate image card");
+        assert_eq!(img_blocks[0].target_index, Some(1));
+        assert_eq!(summary.media_added, 1);
+
+        // Changing only markup inside mc:Fallback keeps layout_fingerprint identical (metadata_only).
+        let v2_fb_only = build_docx_parts(&[
+            (
+                "word/document.xml",
+                r#"<w:document><w:body>
+                    <w:p><w:r><w:t>正文</w:t></w:r></w:p>
+                    <w:p><w:r><mc:AlternateContent>
+                        <mc:Choice Requires="wps">
+                            <w:drawing><a:blip r:embed="rIdImg"/><wps:txbx><w:txbxContent><w:p><w:r><w:t>图 1 浮动题注</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing>
+                        </mc:Choice>
+                        <mc:Fallback>
+                            <w:pict><v:imagedata r:id="rIdImg"/><v:shape style="width:10pt"/><v:textbox><w:txbxContent><w:p><w:r><w:t>图 1 浮动题注</w:t></w:r></w:p></w:txbxContent></v:textbox></w:pict>
+                        </mc:Fallback>
+                    </mc:AlternateContent></w:r></w:p>
+                </w:body></w:document>"#.as_bytes(),
+            ),
+            ("word/_rels/document.xml.rels", rels),
+            ("word/media/fig1.png", b"fig-bytes"),
+        ]);
+        let fb_summary = summarize(Some(&extract_from_bytes(&v2).unwrap()), &extract_from_bytes(&v2_fb_only).unwrap(), false);
+        assert!(fb_summary.metadata_only);
+    }
+
+    #[test]
+    fn textbox_table_does_not_shift_main_story_table_index() {
+        let v1 = build_docx(
+            r#"<w:document><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>"#,
+            None,
+            None,
+            &[],
+        );
+        let v2 = build_docx(
+            r#"<w:document><w:body>
+                <w:p><w:r><w:drawing><wps:txbx><w:txbxContent>
+                    <w:tbl><w:tr><w:tc><w:p><w:r><w:t>框内小表</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                </w:txbxContent></wps:txbx></w:drawing></w:r></w:p>
+                <w:tbl><w:tblPr><w:tblpPr w:leftFromText="180"/></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>主表首格</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            </w:body></w:document>"#,
+            None,
+            None,
+            &[],
+        );
+        let summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2).unwrap(), false);
+        let main_tbl = summary.blocks.iter().find(|b| b.target_type == Some("table")).expect("main table card missing");
+        assert_eq!(main_tbl.target_index, Some(1), "textbox table must not shift main-story doc.Tables index");
+        assert!(main_tbl.spans[0].text.contains("主表首格"));
+        let txbx_tbl = summary.blocks.iter().find(|b| b.kind == "added" && b.target_type.is_none() && b.spans[0].text.contains("文本框表格")).expect("textbox table card missing");
+        assert_eq!(txbx_tbl.target_index, None);
+        assert_eq!(txbx_tbl.anchor.as_deref(), Some("框内小表"));
+        assert!(!txbx_tbl.spans[0].text.contains("表格 0"));
+    }
+
+    #[test]
+    fn media_fingerprint_matching_ignores_renumbering_and_detects_pasted_existing_logo() {
+        let img_a = b"image-alpha-bytes";
+        let img_b = b"image-beta-bytes";
+        let doc_v1 = r#"<w:document><w:body>
+            <w:p><w:r><w:t>旧题注</w:t></w:r></w:p>
+            <w:p><w:drawing><a:blip r:embed="rIdA"/></w:drawing></w:p>
+            <w:p><w:drawing><a:blip r:embed="rIdB"/></w:drawing></w:p>
+        </w:body></w:document>"#.as_bytes();
+        let rels_v1 = br#"<Relationships>
+            <Relationship Id="rIdA" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+            <Relationship Id="rIdB" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image2.png"/>
+        </Relationships>"#;
+        let v1 = build_docx_parts(&[
+            ("word/document.xml", doc_v1),
+            ("word/_rels/document.xml.rels", rels_v1),
+            ("word/media/image1.png", img_a),
+            ("word/media/image2.png", img_b),
+        ]);
+
+        // WordOpenXML swaps media/image2.png -> media/image1.png with identical bytes while caption changes.
+        let doc_renum = r#"<w:document><w:body>
+            <w:p><w:r><w:t>新题注</w:t></w:r></w:p>
+            <w:p><w:drawing><a:blip r:embed="rIdB"/></w:drawing></w:p>
+            <w:p><w:drawing><a:blip r:embed="rIdA"/></w:drawing></w:p>
+        </w:body></w:document>"#.as_bytes();
+        let rels_renum = br#"<Relationships>
+            <Relationship Id="rIdB" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+            <Relationship Id="rIdA" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image2.png"/>
+        </Relationships>"#;
+        let v2_renum = build_docx_parts(&[
+            ("word/document.xml", doc_renum),
+            ("word/_rels/document.xml.rels", rels_renum),
+            ("word/media/image1.png", img_b),
+            ("word/media/image2.png", img_a),
+        ]);
+        let renum_summary = summarize(Some(&extract_from_bytes(&v1).unwrap()), &extract_from_bytes(&v2_renum).unwrap(), false);
+        assert_eq!((renum_summary.media_added, renum_summary.media_removed, renum_summary.media_modified), (0, 0, 0));
+        assert!(!renum_summary.blocks.iter().any(|b| b.target_type == Some("image")));
+        assert_eq!(renum_summary.modified_paragraphs, 1);
+
+        // Pasting a 2nd copy of an already-committed logo onto page 2 emits 1 added card with targetIndex=2, page=2.
+        let doc_logo_v1 = r#"<w:document><w:body>
+            <w:p><w:drawing><a:blip r:embed="rIdLogo"/></w:drawing></w:p>
+            <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+            <w:p><w:r><w:t>第二页</w:t></w:r></w:p>
+        </w:body></w:document>"#.as_bytes();
+        let doc_logo_v2 = r#"<w:document><w:body>
+            <w:p><w:drawing><a:blip r:embed="rIdLogo"/></w:drawing></w:p>
+            <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+            <w:p><w:r><w:t>第二页</w:t></w:r><w:drawing><a:blip r:embed="rIdLogo"/></w:drawing></w:p>
+        </w:body></w:document>"#.as_bytes();
+        let rels_logo = br#"<Relationships>
+            <Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>
+        </Relationships>"#;
+        let l1 = build_docx_parts(&[("word/document.xml", doc_logo_v1), ("word/_rels/document.xml.rels", rels_logo), ("word/media/logo.png", img_a)]);
+        let l2 = build_docx_parts(&[("word/document.xml", doc_logo_v2), ("word/_rels/document.xml.rels", rels_logo), ("word/media/logo.png", img_a)]);
+        let paste_summary = summarize(Some(&extract_from_bytes(&l1).unwrap()), &extract_from_bytes(&l2).unwrap(), false);
+        assert_eq!((paste_summary.media_added, paste_summary.media_removed, paste_summary.media_modified), (1, 0, 0));
+        assert!(!paste_summary.format_only && !paste_summary.metadata_only);
+        let img_cards: Vec<&DiffBlock> = paste_summary.blocks.iter().filter(|b| b.target_type == Some("image")).collect();
+        assert_eq!(img_cards.len(), 1);
+        assert_eq!(img_cards[0].kind, "added");
+        assert_eq!(img_cards[0].target_index, Some(2));
+        assert_eq!(img_cards[0].page, Some(2));
     }
 }

@@ -16,12 +16,12 @@ window.onerror = function (message, source, line) {
     var AUTO_EXPAND_REVISION_LIMIT = 30, FAST_RESOLVE_THRESHOLD = 20;
     var LIVE_DIFF_DEBOUNCE_MS = 2500, CHANGES_HEIGHT_KEY = "wordgit.changesHeight";
     var MIN_CHANGES_HEIGHT = 112, DEFAULT_CHANGES_HEIGHT = 210, MAX_CHANGES_HEIGHT = 420;
-    var reviewUserExpanded = null, reviewExpanded = false;
+    var reviewUserExpanded = null, reviewExpanded = false, reviewExpansionInitialized = false, lastPendingMerge = false;
     var historyOrder = "commits-first", historySplit = 42, suppressReviewToggle = false;
     var observedSave = null, lastChange = "", graphError = "", graphErrorCode = "";
-    var changesSummary = null, changesViewer = null, changesExpanded = false, changesUserExpanded = null;
+    var changesSummary = null, changesViewer = null, changesExpanded = false, changesUserExpanded = null, changesExpansionInitialized = false;
     var changesHeight = readStoredChangesHeight(), changesHeavy = false, changesManualOnly = false, changesSnapshotFailed = false, diffError = "";
-    var diffLoading = false, diffGeneration = 0, lastChangesHead = null;
+    var diffLoading = false, diffManualLoading = false, diffGeneration = 0;
     var loadedDiffSignature = "", pendingDiffSignature = "", pendingDiffTimer = null;
     var cachedSessionsDir = "";
 
@@ -129,21 +129,30 @@ window.onerror = function (message, source, line) {
 
     function updateChangesExpansion() {
         var autoExpand = !!(changesSummary && changesSummary.hasHead && !changesSummary.unchanged);
-        var shouldExpand = changesUserExpanded !== null ? changesUserExpanded : autoExpand;
+        var shouldExpand;
+        if (changesUserExpanded !== null) {
+            shouldExpand = changesUserExpanded;
+        } else if (!changesExpansionInitialized) {
+            changesExpansionInitialized = true;
+            shouldExpand = autoExpand;
+        } else {
+            shouldExpand = changesExpanded;
+        }
         setChangesExpanded(shouldExpand);
     }
 
     function updateChangesVisibility(view) {
         var show = isChangesEligible(view);
         $("changesSection").hidden = !show;
-        $("changesRefresh").disabled = !show || diffLoading;
+        $("changesRefresh").disabled = !show;
         if (!show) {
             clearPendingDiffTimer();
             changesHeavy = false;
             changesManualOnly = false;
             $("changesHeavyHint").hidden = true;
             $("changesSection").classList.remove("has-hint");
-            setChangesExpanded(false);
+            // Keep logical `changesExpanded` intact so a transient load failure on the same doc restores it.
+            setChangesExpanded(changesExpanded);
             return false;
         }
         setChangesExpanded(changesExpanded);
@@ -234,8 +243,9 @@ window.onerror = function (message, source, line) {
         var docKey = view.key;
         var docPath = view.path;
         diffLoading = true;
+        diffManualLoading = manual;
         diffError = "";
-        $("changesRefresh").disabled = true;
+        $("changesRefresh").disabled = false;
         if (!changesSummary) setChangesStatus("", false);
         renderChangesHeader();
 
@@ -268,6 +278,7 @@ window.onerror = function (message, source, line) {
             if (snapshot) WG.removeComparisonSnapshot(snapshot);
             if (gen === diffGeneration) {
                 diffLoading = false;
+                diffManualLoading = false;
                 $("changesRefresh").disabled = !isChangesEligible(currentDocument());
                 renderChangesHeader();
             }
@@ -324,6 +335,7 @@ window.onerror = function (message, source, line) {
     function toggleChangesExpanded() {
         var view = currentDocument();
         if (!isChangesEligible(view)) return;
+        changesExpansionInitialized = true;
         changesUserExpanded = !changesExpanded;
         setChangesExpanded(changesUserExpanded);
         if (changesExpanded && !diffLoading) {
@@ -341,12 +353,29 @@ window.onerror = function (message, source, line) {
         }
     }
 
+    function isEventOnControl(event, id) {
+        if (!event) return false;
+        if (event.target && event.target.closest && event.target.closest("#" + id)) return true;
+        var el = $(id);
+        if (!el || el.hidden || typeof el.getBoundingClientRect !== "function") return false;
+        if (typeof event.clientX === "number" && typeof event.clientY === "number" &&
+            (event.detail > 0 || event.clientX !== 0 || event.clientY !== 0)) {
+            var rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0 &&
+                event.clientX >= rect.left - 3 && event.clientX <= rect.right + 3 &&
+                event.clientY >= rect.top - 4 && event.clientY <= rect.bottom + 4) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     $("changesToggleBar").onclick = function (event) {
-        if (event.target.closest("#changesRefresh")) return;
+        if (isEventOnControl(event, "changesRefresh")) return;
         toggleChangesExpanded();
     };
     $("changesToggleBar").onkeydown = function (event) {
-        if (event.target.closest("#changesRefresh")) return;
+        if (isEventOnControl(event, "changesRefresh")) return;
         if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             toggleChangesExpanded();
@@ -354,7 +383,11 @@ window.onerror = function (message, source, line) {
     };
     $("changesRefresh").onclick = function (event) {
         event.stopPropagation();
+        if (diffLoading && diffManualLoading) return;
         refreshLiveDiff({ force: true, allowHeavy: true });
+    };
+    $("changesRefresh").ondblclick = function (event) {
+        event.stopPropagation();
     };
 
     var changesSplitter = $("changesSplitter"), changesSplitterDragging = false;
@@ -455,14 +488,26 @@ window.onerror = function (message, source, line) {
     }
 
     function updateReviewExpansion() {
+        var merging = pendingMerge();
         var hasItems = items.length > 0 || totalComments > 0 || remaining > 0;
         var hasFeedback = !!$("reviewStatus").textContent;
-        var autoExpand = pendingMerge() || hasFeedback || (hasItems && (totalComments + remaining) <= AUTO_EXPAND_REVISION_LIMIT);
-        var shouldExpand = reviewUserExpanded !== null ? reviewUserExpanded : autoExpand;
+        var autoExpand = merging || hasFeedback || (hasItems && (totalComments + remaining) <= AUTO_EXPAND_REVISION_LIMIT);
+        var enteringMerge = merging && !lastPendingMerge;
+        lastPendingMerge = merging;
+        var shouldExpand;
+        if (reviewUserExpanded !== null) {
+            shouldExpand = reviewUserExpanded;
+        } else if (!reviewExpansionInitialized || enteringMerge) {
+            reviewExpansionInitialized = true;
+            shouldExpand = autoExpand;
+        } else {
+            shouldExpand = reviewExpanded;
+        }
         setReviewExpanded(shouldExpand);
     }
 
     function toggleReviewExpanded() {
+        reviewExpansionInitialized = true;
         reviewUserExpanded = !reviewExpanded;
         setReviewExpanded(reviewUserExpanded);
         if (reviewExpanded && reviewDeferred) {
@@ -471,7 +516,7 @@ window.onerror = function (message, source, line) {
     }
 
     $("reviewToggleBar").onclick = function (event) {
-        if (event.target.closest("#filter")) return;
+        if (isEventOnControl(event, "filter")) return;
         if (suppressReviewToggle) {
             suppressReviewToggle = false;
             return;
@@ -479,7 +524,7 @@ window.onerror = function (message, source, line) {
         toggleReviewExpanded();
     };
     $("reviewToggleBar").onkeydown = function (event) {
-        if (event.target.closest("#filter")) return;
+        if (isEventOnControl(event, "filter")) return;
         if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             toggleReviewExpanded();
@@ -595,7 +640,8 @@ window.onerror = function (message, source, line) {
             var defer = !merging &&
                 ((fastComments === 0 && fastRevisions === 0) ||
                  reviewUserExpanded === false ||
-                 (reviewUserExpanded === null && (fastComments + fastRevisions) > AUTO_EXPAND_REVISION_LIMIT && !$("reviewStatus").textContent));
+                 (reviewUserExpanded === null && !reviewExpansionInitialized && (fastComments + fastRevisions) > AUTO_EXPAND_REVISION_LIMIT && !$("reviewStatus").textContent) ||
+                 (reviewUserExpanded === null && reviewExpansionInitialized && !reviewExpanded));
             if (defer) {
                 items = [];
                 selectedItem = null;
@@ -882,13 +928,16 @@ window.onerror = function (message, source, line) {
         reviewTicks = 0;
         reviewFailures = 0;
         reviewUserExpanded = null;
+        reviewExpansionInitialized = false;
+        lastPendingMerge = false;
         ++diffGeneration;
         clearPendingDiffTimer();
         diffLoading = false;
+        diffManualLoading = false;
         changesSummary = null;
         changesViewer = null;
         changesUserExpanded = null;
-        lastChangesHead = null;
+        changesExpansionInitialized = false;
         loadedDiffSignature = "";
         changesHeavy = false;
         changesManualOnly = false;
@@ -926,9 +975,6 @@ window.onerror = function (message, source, line) {
             var data = await WG.call("status", { document: view.path, unsaved: !view.saved });
             if (view.key !== currentDocument().key) { reloadQueued = true; return; }
             status = data;
-            var nextHead = status && status.head || "";
-            if (lastChangesHead !== null && lastChangesHead !== nextHead) changesUserExpanded = null;
-            lastChangesHead = nextHead;
             lastWorking = Date.now(); // the full status carries the reminder too
             showBranches(remembered ? remembered.branch : null);
             if (status.session) renderGraph([], [], [], WG.T("pane.noHistory"));
