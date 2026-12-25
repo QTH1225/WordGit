@@ -274,6 +274,8 @@
   "diff.imageRemoved": "图片 {index} · {name}",
   "diff.tableCard": "表格 {index}（{rows}×{cols}）",
   "diff.tableCardPreview": "表格 {index}（{rows}×{cols}） · {preview}",
+  "diff.textboxTableCard": "文本框表格（{rows}×{cols}）",
+  "diff.textboxTableCardPreview": "文本框表格（{rows}×{cols}） · {preview}",
   "diff.chartTitlePrefix": "标题：{title}",
   "diff.embeddingAdded": "新增内嵌数据表：{name}",
   "diff.embeddingRemoved": "删除内嵌数据表：{name}",

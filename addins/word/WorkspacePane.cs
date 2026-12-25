@@ -276,7 +276,44 @@ namespace WordGit
             FullPath = "";
         }
 
+        private WorkspaceTab(string key, string displayName, string fullPath, bool opened)
+        {
+            Path = key ?? "";
+            DisplayName = String.IsNullOrEmpty(displayName) ? Path : displayName;
+            FullPath = fullPath ?? "";
+            CanClose = opened;
+            History = !opened;
+        }
+
         internal static WorkspaceTab Section(string label) { return new WorkspaceTab(label); }
+
+        // Pure in-memory placeholder tab used during early preload so TopTabsPane reserves its
+        // bar height and renders the active filename before any File.Exists or kernel call runs.
+        internal static WorkspaceTab Placeholder(string key, string displayName)
+        {
+            var raw = key ?? "";
+            var name = String.IsNullOrEmpty(displayName) ? raw : displayName;
+            var full = "";
+            if (!String.IsNullOrEmpty(raw) && !WorkspaceOpenDoc.IsProtectedKey(raw))
+            {
+                try
+                {
+                    if (raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                        raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                        System.IO.Path.IsPathRooted(raw))
+                    {
+                        full = raw;
+                        if (String.IsNullOrEmpty(displayName))
+                        {
+                            var fileName = System.IO.Path.GetFileName(raw);
+                            if (!String.IsNullOrEmpty(fileName)) name = fileName;
+                        }
+                    }
+                }
+                catch (ArgumentException) { }
+            }
+            return new WorkspaceTab(raw, name, full, true);
+        }
 
         internal WorkspaceTabBadge[] Badges()
         {
@@ -2103,41 +2140,81 @@ namespace WordGit
             catch (Exception) { return null; }
         }
 
+        private int watchGeneration;
+
         private void WatchFolder(string path)
         {
             if (String.Equals(watchedPath, path, StringComparison.OrdinalIgnoreCase)) return;
             watchedPath = path;
+            var generation = ++watchGeneration;
             watchDebounce.Stop();
             if (watcher != null)
             {
-                try { watcher.EnableRaisingEvents = false; } catch { }
-                watcher.Dispose();
+                var old = watcher;
                 watcher = null;
-            }
-            if (String.IsNullOrEmpty(path) || !Directory.Exists(path)) return;
-            try
-            {
-                var created = new FileSystemWatcher(path)
+                Task.Run(() =>
                 {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
-                };
-                created.Created += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Created);
-                created.Deleted += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Deleted);
-                created.Changed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Changed);
-                created.Renamed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Renamed);
-                created.Error += (sender, args) =>
-                {
-                    AppPaths.LogError("watch workspace error: " + args.GetException());
-                    ScheduleWatchRecovery();
-                };
-                created.EnableRaisingEvents = true;
-                watcher = created;
+                    try { old.EnableRaisingEvents = false; } catch { }
+                    try { old.Dispose(); } catch { }
+                });
             }
-            catch (Exception error)
+            if (String.IsNullOrEmpty(path)) return;
+            // Create and arm FileSystemWatcher off the UI thread so recursive OneDrive / network
+            // directory handles never stall Word while mounting or switching the sidebar.
+            Task.Run(() =>
             {
-                AppPaths.LogError("watch workspace folder: " + error);
-            }
+                if (!Directory.Exists(path)) return;
+                FileSystemWatcher created = null;
+                try
+                {
+                    created = new FileSystemWatcher(path)
+                    {
+                        IncludeSubdirectories = true,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
+                    };
+                    created.Created += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Created);
+                    created.Deleted += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Deleted);
+                    created.Changed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Changed);
+                    created.Renamed += (sender, args) => ScheduleWatchRefresh(args.Name, WatcherChangeTypes.Renamed);
+                    created.Error += (sender, args) =>
+                    {
+                        AppPaths.LogError("watch workspace error: " + args.GetException());
+                        ScheduleWatchRecovery();
+                    };
+                    created.EnableRaisingEvents = true;
+                    if (IsDisposed || Disposing)
+                    {
+                        try { created.EnableRaisingEvents = false; } catch { }
+                        created.Dispose();
+                        return;
+                    }
+                    PostToUi(() =>
+                    {
+                        if (IsDisposed || Disposing || generation != watchGeneration ||
+                            !String.Equals(watchedPath, path, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { created.EnableRaisingEvents = false; } catch { }
+                            created.Dispose();
+                            return;
+                        }
+                        if (watcher != null)
+                        {
+                            try { watcher.EnableRaisingEvents = false; } catch { }
+                            watcher.Dispose();
+                        }
+                        watcher = created;
+                    });
+                }
+                catch (Exception error)
+                {
+                    if (created != null)
+                    {
+                        try { created.EnableRaisingEvents = false; } catch { }
+                        try { created.Dispose(); } catch { }
+                    }
+                    AppPaths.LogError("watch workspace folder: " + error);
+                }
+            });
         }
 
         private void ScheduleWatchRecovery()

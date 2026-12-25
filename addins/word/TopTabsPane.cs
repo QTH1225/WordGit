@@ -311,6 +311,16 @@ namespace WordGit
             get { return HasOverflow ? new Rectangle(strip.ClientSize.Width - OverflowZoneWidth / 2, 0, OverflowZoneWidth / 2, strip.ClientSize.Height - 1) : Rectangle.Empty; }
         }
 
+        internal void SeedInitialActiveTab(string key, string displayName)
+        {
+            if (IsDisposed || host != null || openTabs.Count != 0 || String.IsNullOrEmpty(key)) return;
+            activePath = key;
+            openTabs.Add(WorkspaceTab.Placeholder(key, displayName));
+            RecalculateLayout();
+            EnsureActiveVisible();
+            strip.Invalidate();
+        }
+
         internal void Configure(string folder, WorkspaceHost callbacks, string incomingDocument = null)
         {
             RefreshTheme();
@@ -1510,6 +1520,20 @@ namespace WordGit
         internal static bool HasWorkspaceFrame(IntPtr opusWindow, string frameClassName = "_WwF")
         {
             return FindWorkspaceFrame(opusWindow, frameClassName, null) != IntPtr.Zero;
+        }
+
+        internal bool IsAttached
+        {
+            get { return !disposed && wwfHwnd != IntPtr.Zero && IsWindow(wwfHwnd); }
+        }
+
+        internal bool Preload(string key, string displayName)
+        {
+            if (disposed) return false;
+            Control.RefreshTheme();
+            Control.SeedInitialActiveTab(key, displayName);
+            Show();
+            return IsAttached;
         }
 
         internal void Show()

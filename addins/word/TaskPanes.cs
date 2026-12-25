@@ -28,7 +28,22 @@ namespace WordGit
         private const int DockRight = 2;
         private const int DockUnrestricted = 0;
         private const int DockLocked = 1;
+        // Keep left and right sidebars symmetric by default so opening them together preserves the
+        // centered Word page's exact horizontal position (zero left/right drift).
+        internal const int DefaultSidebarWidth = 420;
         private readonly ICTPFactory factory;
+
+        internal static int DefaultSidebarWidthFor(int handle)
+        {
+            if (handle == 0 || !IsWindow(new IntPtr(handle))) return DefaultSidebarWidth;
+            try
+            {
+                var workWidth = System.Windows.Forms.Screen.FromHandle(new IntPtr(handle)).WorkingArea.Width;
+                if (workWidth >= 1500) return DefaultSidebarWidth;
+                return Math.Max(280, Math.Min(DefaultSidebarWidth, workWidth * 28 / 100));
+            }
+            catch (Exception) { return DefaultSidebarWidth; }
+        }
         private readonly Dictionary<int, Pane> panes = new Dictionary<int, Pane>();
         private readonly Dictionary<int, object> workspaces = new Dictionary<int, object>();
         private readonly Dictionary<int, WordTopTabBarHost> topTabHosts = new Dictionary<int, WordTopTabBarHost>();
@@ -58,7 +73,7 @@ namespace WordGit
             catch (InvalidComObjectException) { return false; }
         }
 
-        internal int ShowWorkspace(object window, int previous, Action<WorkspacePane> bind)
+        internal int ShowWorkspace(object window, int previous, Action<WorkspacePane> bind, bool deferReveal = false)
         {
             Prune();
             var dock = WorkspaceDockPosition;
@@ -79,7 +94,7 @@ namespace WordGit
                     dynamic native = workspace;
                     native.Visible = false;
                     PinDock(workspace, dock);
-                    native.Width = 340;
+                    native.Width = DefaultSidebarWidthFor(handle);
                     workspaces.Add(handle, workspace);
                 }
                 catch
@@ -96,8 +111,16 @@ namespace WordGit
                 var width = (int)((dynamic)source).Width;
                 if ((int)target.Width != width) target.Width = width;
             }
-            bind((WorkspacePane)target.ContentControl);
-            ShowDocked(workspace, dock);
+            var control = (WorkspacePane)target.ContentControl;
+            bind(control);
+            control.CreateControl();
+            control.PerformLayout();
+            if (!deferReveal)
+            {
+                ShowDocked(workspace, dock);
+                control.Refresh();
+                control.Update();
+            }
             return handle;
         }
 
@@ -120,7 +143,46 @@ namespace WordGit
             catch (Exception) { }
         }
 
-        internal int ShowTopTabs(object window, Action<TopTabsPane> bind)
+        internal bool AdoptTopTabHost(int handle, WordTopTabBarHost host)
+        {
+            if (host == null) return false;
+            if (handle == 0 || !IsWindow(new IntPtr(handle)) || topTabHosts.ContainsKey(handle))
+            {
+                host.Dispose();
+                return false;
+            }
+            topTabHosts.Add(handle, host);
+            return true;
+        }
+
+        internal bool PreloadTopTabs(int handle, string key, string displayName)
+        {
+            if (handle == 0 || !IsWindow(new IntPtr(handle))) return false;
+            var hwndPtr = new IntPtr(handle);
+            WordTopTabBarHost topHost;
+            if (!topTabHosts.TryGetValue(handle, out topHost))
+            {
+                if (!WordTopTabBarHost.CanHost(hwndPtr)) return false;
+                topHost = new WordTopTabBarHost(hwndPtr);
+                topTabHosts.Add(handle, topHost);
+            }
+            return topHost.Preload(key, displayName);
+        }
+
+        internal void FlushTopTabs(int handle)
+        {
+            if (handle == 0 || !IsWindow(new IntPtr(handle))) return;
+            WordTopTabBarHost topHost;
+            if (topTabHosts.TryGetValue(handle, out topHost) && topHost.IsVisible && !topHost.Control.IsDisposed)
+            {
+                topHost.EnsureAttachedAndLayout();
+                topHost.Control.PerformLayout();
+                topHost.Control.Refresh();
+                topHost.Control.Update();
+            }
+        }
+
+        internal int ShowTopTabs(object window, Action<TopTabsPane> bind, bool deferReveal = false)
         {
             Prune();
             var handle = (int)((dynamic)window).Hwnd;
@@ -134,7 +196,7 @@ namespace WordGit
                     topTabHosts.Add(handle, topHost);
                 }
                 bind(topHost.Control);
-                topHost.Show();
+                if (!deferReveal) topHost.Show();
                 return handle;
             }
 
@@ -168,8 +230,11 @@ namespace WordGit
             dynamic target = topPane;
             var control = (TopTabsPane)target.ContentControl;
             bind(control);
-            ShowDocked(topPane, DockTop);
-            EnsureTopTabsHeight(target, control);
+            if (!deferReveal)
+            {
+                ShowDocked(topPane, DockTop);
+                EnsureTopTabsHeight(target, control);
+            }
             return handle;
         }
 
@@ -405,7 +470,8 @@ namespace WordGit
         public TaskPanes(ICTPFactory factory) { this.factory = factory; }
 
         public void Show(object window, string documentPath, Func<Task<HistoryPaneData>> load,
-            Action<string, HistoryAction, string, string> openVersion, int? width = null)
+            Action<string, HistoryAction, string, string> openVersion, int? width = null,
+            HistoryPaneData preloaded = null, bool deferReveal = false)
         {
             Prune();
             var dock = HistoryDockPosition;
@@ -429,7 +495,7 @@ namespace WordGit
                     catch (COMException) { }
                     var control = (HistoryPane)native.ContentControl;
                     PinDock((object)native, dock);
-                    native.Width = width ?? 420;
+                    native.Width = width ?? DefaultSidebarWidthFor(handle);
                     pane = new Pane { Native = native, Control = control };
                     control.BindAsync(load, openVersion);
                     panes.Add(handle, pane);
@@ -443,17 +509,70 @@ namespace WordGit
             if (width.HasValue && (int)pane.Native.Width != width.Value) pane.Native.Width = width.Value;
             if (!pane.NeedsRefresh && pane.Control.CanReuse(documentPath))
             {
-                ShowDocked((object)pane.Native, dock);
+                if (!deferReveal) ShowDocked((object)pane.Native, dock);
                 return;
             }
+            pane.Control.BindAsync(load, openVersion);
             pane.NeedsRefresh = false;
-            pane.Control.PrepareForShow(documentPath);
-            ShowDocked((object)pane.Native, dock);
-            // Paint the single loading surface before posting the background-load callback.
-            pane.Control.Refresh();
-            pane.Control.Update();
+            if (preloaded != null)
+            {
+                pane.Control.ShowPreloaded(documentPath, preloaded);
+                if (!deferReveal)
+                {
+                    ShowDocked((object)pane.Native, dock);
+                    pane.Control.Refresh();
+                    pane.Control.Update();
+                }
+                return;
+            }
+            pane.Control.PrepareForShow(documentPath, keepLoadedSurface: pane.Control.HasLoadedData);
+            if (!deferReveal)
+            {
+                ShowDocked((object)pane.Native, dock);
+                // Paint the single loading surface before posting the background-load callback.
+                pane.Control.Refresh();
+                pane.Control.Update();
+            }
             // Return to Word's message loop so the docked pane can paint before loading.
             pane.Control.QueueReload();
+        }
+
+        // Reveals all pre-built docked surfaces for `handle` in one contiguous pass and flushes
+        // Win32 / DWM painting immediately, eliminating staggered black boxes and double page reflows.
+        internal void RevealDeferredPanes(int handle, bool revealWorkspace, bool revealTopTabs, bool revealHistory)
+        {
+            if (handle == 0 || !IsWindow(new IntPtr(handle))) return;
+            WorkspaceWindows.SetTransitionsDisabled(handle, true);
+            try
+            {
+                object workspace;
+                if (revealWorkspace && workspaces.TryGetValue(handle, out workspace))
+                    ShowDocked(workspace, WorkspaceDockPosition);
+                if (revealTopTabs)
+                {
+                    WordTopTabBarHost topHost;
+                    if (topTabHosts.TryGetValue(handle, out topHost) && !topHost.Control.IsDisposed)
+                        topHost.Show();
+                    object topPane;
+                    if (topTabPanes.TryGetValue(handle, out topPane))
+                    {
+                        dynamic target = topPane;
+                        var control = target.ContentControl as TopTabsPane;
+                        ShowDocked(topPane, DockTop);
+                        EnsureTopTabsHeight(target, control);
+                    }
+                }
+                Pane pane;
+                if (revealHistory && panes.TryGetValue(handle, out pane) && !pane.Control.IsDisposed)
+                    ShowDocked((object)pane.Native, HistoryDockPosition);
+
+                RestoreDocking(handle);
+                FlushPaint(handle);
+            }
+            finally
+            {
+                WorkspaceWindows.RestoreTransitionsSoon(handle);
+            }
         }
 
         internal int? VisibleHistoryWidth(int handle)
@@ -616,21 +735,37 @@ namespace WordGit
         private static extern bool IsWindow(IntPtr handle);
     }
 
-    // Opens the left Workspace pane and/or right Commit Graph pane once on Word startup when
-    // enabled in settings. Waits for the first visible non-session document window so both
-    // direct .docx launch and launch via Word's Start Screen work smoothly.
+    // Preloads TopTabsPane first (zero kernel or disk wait) so the top bar reserves its strip
+    // inside _WwF before the main document paints and never shoves the page downward later; then
+    // prefetches kernel data in parallel and reveals the left/right sidebars smoothly afterward.
     internal sealed class StartupPaneOpener : IDisposable
     {
+        private static readonly Guid WordEvents = new Guid("00020A00-0000-0000-C000-000000000046");
+        private const int DocumentOpenDispId = 4;
+        private const int NewDocumentDispId = 9;
+        private const int WindowActivateDispId = 10;
+        private const int Stage1VisibleSettleMs = 90;
+        private const int Stage1HiddenSettleMs = 50;
+
         private readonly dynamic application;
         private readonly Func<TaskPanes> panesProvider;
         private readonly Func<WorkspaceController> workspaceProvider;
-        private readonly Action<object> showHistory;
+        private readonly Action<object, bool> showHistory;
         private System.Windows.Forms.Timer timer;
+        private Action<object> docOpenedHandler;
+        private Action<object> newDocHandler;
+        private Action<object, object> winActivatedHandler;
+        private WordTopTabBarHost pendingTopTabHost;
+        private int pendingTopTabHwnd;
+        private int topTabsPreloadedHwnd;
+        private bool topTabsPreloadedWhileHidden;
+        private System.Diagnostics.Stopwatch topTabsPreloadWatch;
         private bool done;
-        private int seenWindowHandle;
+        private bool opening;
+        private bool checkQueued;
 
         internal StartupPaneOpener(object application, Func<TaskPanes> panesProvider,
-            Func<WorkspaceController> workspaceProvider, Action<object> showHistory)
+            Func<WorkspaceController> workspaceProvider, Action<object, bool> showHistory)
         {
             this.application = application;
             this.panesProvider = panesProvider;
@@ -638,29 +773,266 @@ namespace WordGit
             this.showHistory = showHistory;
         }
 
-        internal void Begin()
+        private static bool NeedsAnyStartupSurface(out bool wantWorkspace, out bool wantHistory, out bool wantTopTabs)
         {
-            if (done || application == null) return;
-            bool autoWorkspace, autoHistory;
-            SharedSettings.ReadStartupPanes(out autoWorkspace, out autoHistory);
-            var wantTopTabs = SharedSettings.ReadTabsPosition() == "top";
-            if (!autoWorkspace && !autoHistory && !wantTopTabs)
+            SharedSettings.ReadStartupPanes(out wantWorkspace, out wantHistory);
+            wantTopTabs = SharedSettings.ReadTabsPosition() == "top";
+            return wantWorkspace || wantHistory || wantTopTabs;
+        }
+
+        internal void AttachEarly()
+        {
+            bool wantWorkspace = false, wantHistory = false, wantTopTabs = false;
+            if (done || application == null || !NeedsAnyStartupSurface(out wantWorkspace, out wantHistory, out wantTopTabs))
             {
                 done = true;
                 return;
             }
-            if (timer != null) return;
+            if (Marshal.IsComObject((object)application))
+            {
+                docOpenedHandler = OnEarlyDocument;
+                newDocHandler = OnEarlyDocument;
+                winActivatedHandler = (doc, win) =>
+                {
+                    OnEarlyDocument(doc);
+                    QueueCheck();
+                };
+                try { ComEventsHelper.Combine((object)application, WordEvents, DocumentOpenDispId, docOpenedHandler); }
+                catch (COMException) { docOpenedHandler = null; }
+                try { ComEventsHelper.Combine((object)application, WordEvents, NewDocumentDispId, newDocHandler); }
+                catch (COMException) { newDocHandler = null; }
+                try { ComEventsHelper.Combine((object)application, WordEvents, WindowActivateDispId, winActivatedHandler); }
+                catch (COMException) { winActivatedHandler = null; }
+            }
+            TryKickoffActiveDocumentPrefetch();
+            if (wantTopTabs && topTabsPreloadedHwnd == 0 && timer == null && !done)
+            {
+                // Poll briefly during Word launch so TopTabsPane mounts into _WwF the instant
+                // Word creates the window frame, even before CTPFactoryAvailable / OnStartupComplete.
+                UiThread.EnsureContext();
+                timer = new System.Windows.Forms.Timer { Interval = 20 };
+                timer.Tick += OnTick;
+                timer.Start();
+            }
+        }
+
+        internal void NotifyReady()
+        {
+            if (done || opening) return;
+            var panes = panesProvider();
+            if (panes != null) AdoptPendingTopTabHost(panes);
+            TryKickoffActiveDocumentPrefetch();
+            QueueCheck();
+        }
+
+        internal void Begin()
+        {
+            bool wantWorkspace = false, wantHistory = false, wantTopTabs = false;
+            if (done || application == null || !NeedsAnyStartupSurface(out wantWorkspace, out wantHistory, out wantTopTabs))
+            {
+                done = true;
+                Stop();
+                return;
+            }
+            var panes = panesProvider();
+            if (panes != null) AdoptPendingTopTabHost(panes);
+            TryKickoffActiveDocumentPrefetch();
+            QueueCheck();
+            if (timer == null && !done)
+            {
+                UiThread.EnsureContext();
+                timer = new System.Windows.Forms.Timer { Interval = wantTopTabs && topTabsPreloadedHwnd == 0 ? 20 : 55 };
+                timer.Tick += OnTick;
+                timer.Start();
+            }
+        }
+
+        private void AdoptPendingTopTabHost(TaskPanes panes)
+        {
+            if (panes == null || pendingTopTabHost == null) return;
+            var host = pendingTopTabHost;
+            var hwnd = pendingTopTabHwnd;
+            pendingTopTabHost = null;
+            pendingTopTabHwnd = 0;
+            panes.AdoptTopTabHost(hwnd, host);
+        }
+
+        private void DisposePendingTopTabHost()
+        {
+            if (pendingTopTabHost == null) return;
+            var host = pendingTopTabHost;
+            pendingTopTabHost = null;
+            pendingTopTabHwnd = 0;
+            try { host.Dispose(); }
+            catch (Exception) { }
+        }
+
+        private bool TryPreloadTopTabs(object activeWindow, object document, string fullName, bool isWindowVisible)
+        {
+            if (activeWindow == null || String.IsNullOrEmpty(fullName) || AppPaths.IsSessionFile(fullName))
+                return false;
+            bool wantWorkspace, wantHistory, wantTopTabs;
+            if (!NeedsAnyStartupSurface(out wantWorkspace, out wantHistory, out wantTopTabs) || !wantTopTabs)
+                return false;
+            var hwnd = 0;
+            try { hwnd = (int)((dynamic)activeWindow).Hwnd; }
+            catch (COMException) { return false; }
+            if (hwnd == 0 || !WorkspaceWindows.IsAlive(hwnd)) return false;
+            if (topTabsPreloadedHwnd == hwnd) return true;
+
+            var docName = "";
+            if (document != null)
+            {
+                try { docName = (string)((dynamic)document).Name ?? ""; }
+                catch (COMException) { }
+            }
+            if (String.IsNullOrEmpty(docName))
+            {
+                try { docName = System.IO.Path.GetFileName(fullName); }
+                catch (ArgumentException) { docName = fullName; }
+            }
+
+            var panes = panesProvider();
+            bool attached;
+            if (panes != null)
+            {
+                AdoptPendingTopTabHost(panes);
+                attached = panes.PreloadTopTabs(hwnd, fullName, docName);
+            }
+            else
+            {
+                var hwndPtr = new IntPtr(hwnd);
+                if (pendingTopTabHost != null && pendingTopTabHwnd != hwnd)
+                    DisposePendingTopTabHost();
+                if (pendingTopTabHost == null)
+                {
+                    if (!WordTopTabBarHost.CanHost(hwndPtr)) return false;
+                    pendingTopTabHost = new WordTopTabBarHost(hwndPtr);
+                    pendingTopTabHwnd = hwnd;
+                }
+                attached = pendingTopTabHost.Preload(fullName, docName);
+            }
+
+            if (attached)
+            {
+                topTabsPreloadedHwnd = hwnd;
+                topTabsPreloadedWhileHidden = !isWindowVisible;
+                topTabsPreloadWatch = System.Diagnostics.Stopwatch.StartNew();
+                if (timer != null && timer.Interval < 55) timer.Interval = 55;
+            }
+            return attached;
+        }
+
+        private void OnEarlyDocument(object document)
+        {
+            if (done || document == null) return;
+            object window = null;
+            try
+            {
+                string fullName = null;
+                try { fullName = (string)((dynamic)document).FullName; }
+                catch (Exception) { }
+                if (!String.IsNullOrEmpty(fullName) && !AppPaths.IsSessionFile(fullName))
+                {
+                    try
+                    {
+                        if ((int)application.Windows.Count > 0)
+                        {
+                            window = (object)application.ActiveWindow;
+                            if (window != null)
+                            {
+                                var visible = false;
+                                try { visible = (bool)((dynamic)window).Visible; }
+                                catch (COMException) { }
+                                TryPreloadTopTabs(window, document, fullName, visible);
+                            }
+                        }
+                    }
+                    catch (COMException) { }
+                }
+
+                string localPath;
+                try { localPath = WordDocuments.LocalPath(document); }
+                catch (Exception) { localPath = null; }
+                if (!String.IsNullOrEmpty(localPath) && !AppPaths.IsSessionFile(localPath))
+                {
+                    var saved = true;
+                    try { saved = (bool)((dynamic)document).Saved; }
+                    catch (Exception) { }
+                    StartPrefetchTasks(localPath, saved);
+                }
+            }
+            catch (Exception) { }
+            finally { WordDocuments.Release(window); }
+            QueueCheck();
+        }
+
+        private void TryKickoffActiveDocumentPrefetch()
+        {
+            if (done || application == null) return;
+            object doc = null;
+            try
+            {
+                if ((int)application.Documents.Count == 0) return;
+                doc = (object)application.ActiveDocument;
+                if (doc != null) OnEarlyDocument(doc);
+            }
+            catch (Exception) { }
+            finally { WordDocuments.Release(doc); }
+        }
+
+        private static List<Task> StartPrefetchTasks(string localPath, bool saved)
+        {
+            var tasks = new List<Task>(2);
+            if (String.IsNullOrEmpty(localPath) || AppPaths.IsSessionFile(localPath)) return tasks;
+            bool wantWorkspace, wantHistory, wantTopTabs;
+            if (!NeedsAnyStartupSurface(out wantWorkspace, out wantHistory, out wantTopTabs)) return tasks;
+            if (wantWorkspace)
+            {
+                try
+                {
+                    var folder = System.IO.Path.GetDirectoryName(localPath);
+                    var folderTask = WorkspaceController.BeginPrefetchFolder(folder);
+                    if (folderTask != null) tasks.Add(folderTask);
+                }
+                catch (Exception) { }
+            }
+            if (wantHistory)
+            {
+                var historyTask = HistoryPaneHost.BeginPrefetch(localPath, saved);
+                if (historyTask != null) tasks.Add(historyTask);
+            }
+            return tasks;
+        }
+
+        private void QueueCheck()
+        {
+            if (done || opening || checkQueued) return;
             UiThread.EnsureContext();
-            timer = new System.Windows.Forms.Timer { Interval = 350 };
-            timer.Tick += OnTick;
-            timer.Start();
+            var sync = System.Threading.SynchronizationContext.Current;
+            if (sync == null) return;
+            checkQueued = true;
+            sync.Post(_ =>
+            {
+                checkQueued = false;
+                TryInspectAndOpen();
+            }, null);
         }
 
         private void OnTick(object sender, EventArgs args)
         {
-            if (done || application == null) { Stop(); return; }
+            TryInspectAndOpen();
+        }
+
+        private void TryInspectAndOpen()
+        {
+            if (done || opening || application == null)
+            {
+                if (done) Stop();
+                return;
+            }
             var panes = panesProvider();
-            if (panes == null) return;
+            if (panes != null) AdoptPendingTopTabHost(panes);
 
             object activeWindow = null;
             object activeDocument = null;
@@ -668,29 +1040,41 @@ namespace WordGit
             {
                 if ((int)application.Windows.Count == 0)
                 {
-                    if (timer != null && timer.Interval < 500) timer.Interval = 500;
+                    if (timer != null && timer.Interval < 180) timer.Interval = 180;
                     return;
                 }
                 activeWindow = (object)application.ActiveWindow;
-                if (activeWindow == null || !(bool)((dynamic)activeWindow).Visible) return;
+                if (activeWindow == null) return;
                 var hwnd = (int)((dynamic)activeWindow).Hwnd;
                 if (hwnd == 0) return;
                 activeDocument = (object)((dynamic)activeWindow).Document;
                 if (activeDocument == null) return;
-                var path = (string)((dynamic)activeDocument).FullName;
-                if (String.IsNullOrEmpty(path) || AppPaths.IsSessionFile(path)) return;
+                var fullName = (string)((dynamic)activeDocument).FullName;
+                if (String.IsNullOrEmpty(fullName) || AppPaths.IsSessionFile(fullName)) return;
 
-                // Wait one short UI cycle so a freshly opened window finishes painting before docking CTPs.
-                if (seenWindowHandle != hwnd)
+                var isVisible = false;
+                try { isVisible = (bool)((dynamic)activeWindow).Visible; }
+                catch (COMException) { }
+
+                // Stage 1: preload TopTabsPane immediately (even before activeWindow.Visible or
+                // CTPFactoryAvailable) so _WwB starts offset beneath the tab bar on Frame 1.
+                TryPreloadTopTabs(activeWindow, activeDocument, fullName, isVisible);
+
+                if (panes == null || !isVisible) return;
+
+                string localPath = null;
+                var saved = true;
+                try
                 {
-                    seenWindowHandle = hwnd;
-                    if (timer != null) timer.Interval = 250;
-                    return;
+                    localPath = WordDocuments.LocalPath(activeDocument);
+                    saved = (bool)((dynamic)activeDocument).Saved;
                 }
+                catch (Exception) { }
 
-                done = true;
-                Stop();
-                OpenConfiguredPanes(activeWindow, panes, hwnd);
+                opening = true;
+                if (timer != null) timer.Stop();
+                DetachEarlyEvents();
+                var pending = OpenWithPrefetchAsync(hwnd, localPath, saved);
             }
             catch (COMException)
             {
@@ -714,35 +1098,181 @@ namespace WordGit
             }
         }
 
-        private void OpenConfiguredPanes(object activeWindow, TaskPanes panes, int hwnd)
+        private async Task OpenWithPrefetchAsync(int expectedHwnd, string localPath, bool saved)
         {
-            bool wantWorkspace, wantHistory;
-            SharedSettings.ReadStartupPanes(out wantWorkspace, out wantHistory);
-            var wantTopTabs = SharedSettings.ReadTabsPosition() == "top";
-            var workspace = workspaceProvider();
-            if (wantWorkspace && workspace != null && !workspace.IsVisible)
+            try
             {
-                try { workspace.ShowDefault(); }
-                catch (Exception error) { AppPaths.LogError("startup open workspace: " + error); }
-            }
-            else if (wantTopTabs && workspace != null && !workspace.IsTopTabsVisible)
-            {
-                try { workspace.ShowTopTabsOnly(); }
-                catch (Exception error) { AppPaths.LogError("startup open top tabs: " + error); }
-            }
-            if (wantHistory && showHistory != null && !panes.VisibleHistoryWidth(hwnd).HasValue)
-            {
+                bool wantWorkspace, wantHistory, wantTopTabs;
+                if (!NeedsAnyStartupSurface(out wantWorkspace, out wantHistory, out wantTopTabs))
+                {
+                    done = true;
+                    Stop();
+                    return;
+                }
+
+                // Stage 2: prefetch kernel data while Stage 1's top tab bar settles on screen.
+                var tasks = StartPrefetchTasks(localPath, saved);
+                if (tasks.Count > 0)
+                {
+                    var all = Task.WhenAll(tasks);
+                    if (!all.IsCompleted)
+                        await Task.WhenAny(all, Task.Delay(200));
+                }
+
+                if ((wantWorkspace || wantHistory) && wantTopTabs && topTabsPreloadedHwnd == expectedHwnd && topTabsPreloadWatch != null)
+                {
+                    var targetSettle = topTabsPreloadedWhileHidden ? Stage1HiddenSettleMs : Stage1VisibleSettleMs;
+                    var remainingSettle = targetSettle - (int)topTabsPreloadWatch.ElapsedMilliseconds;
+                    if (remainingSettle > 0)
+                        await Task.Delay(remainingSettle);
+                }
+
+                if (done || application == null) return;
+                var panes = panesProvider();
+                if (panes == null || (int)application.Windows.Count == 0)
+                {
+                    opening = false;
+                    return;
+                }
+                AdoptPendingTopTabHost(panes);
+
+                object activeWindow = null;
                 try
                 {
-                    showHistory(activeWindow);
-                    if (workspace != null && workspace.IsTabConsolidationActive) workspace.CaptureHistoryWidth();
+                    activeWindow = (object)application.ActiveWindow;
+                    if (activeWindow == null || !(bool)((dynamic)activeWindow).Visible)
+                    {
+                        opening = false;
+                        if (timer != null) timer.Start();
+                        return;
+                    }
+                    var hwnd = (int)((dynamic)activeWindow).Hwnd;
+                    if (hwnd == 0)
+                    {
+                        opening = false;
+                        return;
+                    }
+                    done = true;
+                    Stop();
+                    OpenConfiguredPanes(activeWindow, panes, hwnd);
                 }
-                catch (Exception error) { AppPaths.LogError("startup open history: " + error); }
+                finally
+                {
+                    WordDocuments.Release(activeWindow);
+                }
+            }
+            catch (Exception error)
+            {
+                done = true;
+                Stop();
+                AppPaths.LogError("startup auto-open panes async: " + error);
+            }
+            finally
+            {
+                opening = false;
+            }
+        }
+
+        private void OpenConfiguredPanes(object activeWindow, TaskPanes panes, int hwnd)
+        {
+            bool wantWorkspace, wantHistory, wantTopTabs;
+            if (!NeedsAnyStartupSurface(out wantWorkspace, out wantHistory, out wantTopTabs)) return;
+            var workspace = workspaceProvider();
+
+            // When only TopTabsPane is enabled, Stage 1 already mounted and painted it without
+            // moving the document; simply attach full WorkspaceHost callbacks in place.
+            if (!wantWorkspace && !wantHistory)
+            {
+                if (wantTopTabs && workspace != null)
+                {
+                    try { workspace.ShowTopTabsOnly(deferReveal: false); }
+                    catch (Exception error) { AppPaths.LogError("startup wire top tabs: " + error); }
+                }
+                return;
+            }
+
+            var topAlreadyVisible = wantTopTabs && panes.IsTopTabsOpen(hwnd);
+            if (topAlreadyVisible) panes.FlushTopTabs(hwnd);
+
+            var builtWorkspace = false;
+            var builtTopTabs = false;
+            var builtHistory = false;
+
+            // Capture the window surface AFTER TopTabsPane is already mounted and _WwB is offset
+            // at y = barH, so the sidebars smoothly fade in with zero vertical document jump.
+            using (var transition = WorkspaceWindows.CaptureSmoothTransition(hwnd))
+            {
+                if (wantWorkspace && workspace != null && !workspace.IsVisible)
+                {
+                    try
+                    {
+                        workspace.ShowDefault(deferReveal: true);
+                        builtWorkspace = true;
+                        builtTopTabs = wantTopTabs && !topAlreadyVisible;
+                    }
+                    catch (Exception error) { AppPaths.LogError("startup open workspace: " + error); }
+                }
+                else if (wantTopTabs && workspace != null && !workspace.IsTopTabsVisible)
+                {
+                    try
+                    {
+                        workspace.ShowTopTabsOnly(deferReveal: true);
+                        builtTopTabs = !topAlreadyVisible;
+                    }
+                    catch (Exception error) { AppPaths.LogError("startup open top tabs: " + error); }
+                }
+                else if (wantTopTabs && workspace != null)
+                {
+                    try { workspace.ShowTopTabsOnly(deferReveal: true); }
+                    catch (Exception error) { AppPaths.LogError("startup bind top tabs: " + error); }
+                }
+
+                if (wantHistory && showHistory != null && !panes.VisibleHistoryWidth(hwnd).HasValue)
+                {
+                    try
+                    {
+                        showHistory(activeWindow, true);
+                        builtHistory = true;
+                    }
+                    catch (Exception error) { AppPaths.LogError("startup open history: " + error); }
+                }
+
+                if (builtWorkspace || builtTopTabs || builtHistory)
+                {
+                    panes.RevealDeferredPanes(hwnd, builtWorkspace, builtTopTabs, builtHistory);
+                    if (builtHistory && workspace != null && workspace.IsTabConsolidationActive)
+                        workspace.CaptureHistoryWidth();
+                    transition.Complete(180, 220, () => panes.FlushPaint(hwnd));
+                }
+            }
+        }
+
+        private void DetachEarlyEvents()
+        {
+            if (application == null || !Marshal.IsComObject((object)application)) return;
+            if (docOpenedHandler != null)
+            {
+                try { ComEventsHelper.Remove((object)application, WordEvents, DocumentOpenDispId, docOpenedHandler); }
+                catch (COMException) { }
+                docOpenedHandler = null;
+            }
+            if (newDocHandler != null)
+            {
+                try { ComEventsHelper.Remove((object)application, WordEvents, NewDocumentDispId, newDocHandler); }
+                catch (COMException) { }
+                newDocHandler = null;
+            }
+            if (winActivatedHandler != null)
+            {
+                try { ComEventsHelper.Remove((object)application, WordEvents, WindowActivateDispId, winActivatedHandler); }
+                catch (COMException) { }
+                winActivatedHandler = null;
             }
         }
 
         internal void Stop()
         {
+            DetachEarlyEvents();
             if (timer != null)
             {
                 timer.Stop();
@@ -750,8 +1280,13 @@ namespace WordGit
                 timer.Dispose();
                 timer = null;
             }
+            if (done) DisposePendingTopTabHost();
         }
 
-        public void Dispose() { Stop(); }
+        public void Dispose()
+        {
+            Stop();
+            DisposePendingTopTabHost();
+        }
     }
 }

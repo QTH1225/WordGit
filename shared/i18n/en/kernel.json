@@ -273,6 +273,8 @@
   "diff.imageRemoved": "Image {index} · {name}",
   "diff.tableCard": "Table {index} ({rows}×{cols})",
   "diff.tableCardPreview": "Table {index} ({rows}×{cols}) · {preview}",
+  "diff.textboxTableCard": "Text box table ({rows}×{cols})",
+  "diff.textboxTableCardPreview": "Text box table ({rows}×{cols}) · {preview}",
   "diff.chartTitlePrefix": "Title: {title}",
   "diff.embeddingAdded": "Embedded workbook added: {name}",
   "diff.embeddingRemoved": "Embedded workbook removed: {name}",

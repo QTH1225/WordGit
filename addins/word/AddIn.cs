@@ -127,10 +127,15 @@ namespace WordGit
                 action => context.Guard(action), historyPanes.Show, remotes.ShowProjectForFolder);
             context.Workspace.Attach();
             startupPanes = new StartupPaneOpener(app, () => context.Panes, () => context.Workspace,
-                window => historyPanes.Show(window, null, true));
+                (window, deferReveal) => historyPanes.Show(window, null, true, deferReveal));
+            startupPanes.AttachEarly();
         }
 
-        public void CTPFactoryAvailable(ICTPFactory factory) { context.Panes = new TaskPanes(factory); }
+        public void CTPFactoryAvailable(ICTPFactory factory)
+        {
+            context.Panes = new TaskPanes(factory);
+            if (startupPanes != null) startupPanes.NotifyReady();
+        }
 
         public void OnDisconnection(int mode, ref Array custom)
         {
@@ -142,6 +147,7 @@ namespace WordGit
             if (context.App != null) WordDocuments.Release((object)context.App);
             context.App = null;
             context.Word = null;
+            UiThread.Shutdown();
         }
         public void OnAddInsUpdate(ref Array custom) { }
         public void OnStartupComplete(ref Array custom)

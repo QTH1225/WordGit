@@ -66,12 +66,20 @@ namespace WordGit
         private static readonly object Gate = new object();
         private static readonly string DefaultRoot =
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WordGit");
-        private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        private static HttpClient CreateLoopbackClient(TimeSpan timeout)
+        {
+            var handler = new HttpClientHandler { UseProxy = false };
+            var client = new HttpClient(handler, false) { Timeout = timeout };
+            client.DefaultRequestHeaders.ExpectContinue = false;
+            return client;
+        }
+
+        private static readonly HttpClient Http = CreateLoopbackClient(TimeSpan.FromMinutes(10));
         // Long cancellable/network operations (MinGit download, remote sync with 15-minute login wait,
         // slow initial clone, data-directory migration) are bounded by kernel idle timeouts and explicit cancel.
-        private static readonly HttpClient LongRunning = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        private static readonly HttpClient Quick = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
-        private static readonly HttpClient Hinting = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        private static readonly HttpClient LongRunning = CreateLoopbackClient(Timeout.InfiniteTimeSpan);
+        private static readonly HttpClient Quick = CreateLoopbackClient(TimeSpan.FromSeconds(4));
+        private static readonly HttpClient Hinting = CreateLoopbackClient(TimeSpan.FromSeconds(2));
         private static ServiceClient current;
 
         private readonly int port;

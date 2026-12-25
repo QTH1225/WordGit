@@ -1740,6 +1740,7 @@
     }
 
     var MAX_PAGE_ENRICH_OBJECTS = 300;
+    var MAX_SHAPE_GROUP_DEPTH = 3;
 
     function isDiffBlockJumpable(block) {
         return !!(block && (block.kind !== "note" || !!block.targetType));
@@ -1776,23 +1777,73 @@
     function collectDiffObjects(doc, targetType) {
         var items = [], seq = 0;
         var wantChart = targetType === "chart";
-        function scan(collection, isInline) {
-            if (!collection) return;
-            var count = Math.min(Number(collection.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
-            for (var i = 1; i <= count; i++) {
+        function scanShape(shape, outerStart, depth, outerAnchor, outerShape) {
+            if (!shape || seq >= MAX_PAGE_ENRICH_OBJECTS * 2) return;
+            var type = 0;
+            try { type = Number(shape.Type) || 0; } catch (e) { type = 0; }
+            var anchor = outerAnchor || null, start = outerStart;
+            if (start === null) {
+                try { anchor = shape.Anchor || null; } catch (e) { anchor = null; }
+                start = anchor ? (Number(anchor.Start) || 0) : 0;
+            }
+            var rootShape = outerShape || shape;
+            if (type === 6 && depth < MAX_SHAPE_GROUP_DEPTH) {
                 try {
-                    var shape = collection.Item(i);
+                    var groupItems = shape.GroupItems;
+                    var gCount = Math.min(Number(groupItems && groupItems.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+                    for (var g = 1; g <= gCount; g++) {
+                        try { scanShape(groupItems.Item(g), start, depth + 1, anchor, rootShape); } catch (e) { /* skip */ }
+                    }
+                } catch (e) { /* skip */ }
+                return;
+            }
+            var match = wantChart ? isChartObject(shape, false) : isImageObject(shape, false);
+            if (match) {
+                items.push({ start: start, isInline: false, seq: seq++, range: anchor, target: shape, outerShape: rootShape });
+            }
+            try {
+                var tf = shape.TextFrame;
+                if (tf && Number(tf.HasText) !== 0 && tf.TextRange && tf.TextRange.InlineShapes) {
+                    var tInline = tf.TextRange.InlineShapes;
+                    var tiCount = Math.min(Number(tInline.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+                    for (var k = 1; k <= tiCount; k++) {
+                        try {
+                            var ish = tInline.Item(k);
+                            if (!ish) continue;
+                            var iMatch = wantChart ? isChartObject(ish, true) : isImageObject(ish, true);
+                            if (!iMatch) continue;
+                            var iRange = anchor;
+                            if (!iRange) {
+                                try { iRange = ish.Range || null; } catch (e) { iRange = null; }
+                            }
+                            items.push({ start: start, isInline: true, seq: seq++, range: iRange, target: ish, outerShape: rootShape });
+                        } catch (e) { /* skip */ }
+                    }
+                }
+            } catch (e) { /* optional */ }
+        }
+        try {
+            var inline = doc.InlineShapes;
+            var iCount = Math.min(Number(inline && inline.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+            for (var i = 1; i <= iCount; i++) {
+                try {
+                    var shape = inline.Item(i);
                     if (!shape) continue;
-                    var match = wantChart ? isChartObject(shape, isInline) : isImageObject(shape, isInline);
+                    var match = wantChart ? isChartObject(shape, true) : isImageObject(shape, true);
                     if (!match) continue;
-                    var range = isInline ? shape.Range : shape.Anchor;
+                    var range = shape.Range || null;
                     var start = range ? (Number(range.Start) || 0) : 0;
-                    items.push({ start: start, isInline: isInline, seq: seq++, range: range || null, target: shape });
+                    items.push({ start: start, isInline: true, seq: seq++, range: range, target: shape, outerShape: null });
                 } catch (e) { /* skip inaccessible shape */ }
             }
-        }
-        try { scan(doc.InlineShapes, true); } catch (e) { /* optional */ }
-        try { scan(doc.Shapes, false); } catch (e) { /* optional */ }
+        } catch (e) { /* optional */ }
+        try {
+            var shapes = doc.Shapes;
+            var sCount = Math.min(Number(shapes && shapes.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+            for (var s = 1; s <= sCount; s++) {
+                try { scanShape(shapes.Item(s), null, 0, null, null); } catch (e) { /* skip */ }
+            }
+        } catch (e) { /* optional */ }
         items.sort(function (a, b) {
             if (a.start !== b.start) return a.start - b.start;
             if (a.isInline !== b.isInline) return a.isInline ? -1 : 1;
@@ -1800,6 +1851,19 @@
         });
         return items;
     }
+    WG.collectDiffObjects = collectDiffObjects;
+
+    function clampParagraphSelectionEnd(pStart, pEnd, rawText, desiredEnd) {
+        var start = Number(pStart) || 0;
+        var end = Number(pEnd) || start;
+        var raw = String(rawText || "");
+        var trimmedLen = raw.replace(/[\r\n\u0007]+$/, "").length;
+        var maxEnd = raw.length > trimmedLen ? Math.min(end, start + trimmedLen) : end;
+        maxEnd = Math.max(start, maxEnd);
+        var target = typeof desiredEnd === "number" && isFinite(desiredEnd) ? desiredEnd : maxEnd;
+        return Math.max(start, Math.min(maxEnd, target));
+    }
+    WG.clampParagraphSelectionEnd = clampParagraphSelectionEnd;
 
     function activateDocument(doc) {
         try {
@@ -1818,16 +1882,27 @@
                 var count = Number(tables && tables.Count) || 0;
                 if (idx > count) return null;
                 var table = tables.Item(idx);
-                var range = table && table.Range;
-                if (!range) return null;
-                selectAndScrollRange(doc, range);
-                return { ok: true, page: Number(pageOf(range)) || 0 };
+                if (!table) return null;
+                var range = table.Range || null;
+                activateDocument(doc);
+                var tSelected = false;
+                if (typeof table.Select === "function") {
+                    try { table.Select(); tSelected = true; } catch (e) { tSelected = false; }
+                }
+                if (!tSelected) {
+                    if (!range) return null;
+                    range.Select();
+                }
+                if (range) {
+                    try { WG.app().ActiveWindow.ScrollIntoView(range, true); } catch (e) { /* ignore */ }
+                }
+                return { ok: true, page: range ? (Number(pageOf(range)) || 0) : 0 };
             }
             if (type === "image" || type === "chart") {
                 var items = collectDiffObjects(doc, type);
                 if (idx > items.length) return null;
                 var picked = items[idx - 1];
-                if (picked.isInline && picked.range) {
+                if (picked.isInline && !picked.outerShape && picked.range) {
                     selectAndScrollRange(doc, picked.range);
                 } else {
                     activateDocument(doc);
@@ -1835,7 +1910,12 @@
                     if (picked.target && typeof picked.target.Select === "function") {
                         try { picked.target.Select(); selected = true; } catch (e) { selected = false; }
                     }
-                    if (!selected && picked.range) picked.range.Select();
+                    if (!selected && picked.outerShape && typeof picked.outerShape.Select === "function") {
+                        try { picked.outerShape.Select(); selected = true; } catch (e) { selected = false; }
+                    }
+                    if (!selected && picked.range) {
+                        try { picked.range.Select(); } catch (e) { /* ignore */ }
+                    }
                     if (picked.range) {
                         try { WG.app().ActiveWindow.ScrollIntoView(picked.range, true); } catch (e) { /* ignore */ }
                     }
@@ -1998,9 +2078,194 @@
         try { WG.app().ActiveWindow.ScrollIntoView(range, true); } catch (e) { /* ignore */ }
     }
 
+    function buildParagraphSelection(pr2, normTarget, changeStart, changeLen, firstInsert, selectParagraph, minStart, maxEnd) {
+        var pStart = Number(pr2.Start) || 0;
+        var pEnd = Number(pr2.End) || pStart;
+        var raw = String(pr2.Text || "");
+        var lowBound = typeof minStart === "number" ? minStart : pStart;
+        var highBound = typeof maxEnd === "number" ? maxEnd : pEnd;
+        var safeEndLimit = clampParagraphSelectionEnd(pStart, highBound, raw, highBound);
+        var range = pr2.Duplicate;
+        var picked = false;
+        if (!selectParagraph && firstInsert && firstInsert.length <= 80 && firstInsert.indexOf("^") < 0 && firstInsert.indexOf("\r") < 0) {
+            var pNorm2 = normalizeDiffWs(raw);
+            var baseOff = pNorm2.indexOf(normTarget);
+            var hasFields = false;
+            try { hasFields = (Number(pr2.Fields.Count) || 0) > 0; } catch (e) { /* ignore */ }
+            if (!hasFields && baseOff >= 0) {
+                var mapped = mapNormOffsetToRaw(raw, baseOff + changeStart, Math.min(changeLen, 160));
+                if (mapped) {
+                    var rs = Math.max(lowBound, Math.min(safeEndLimit, pStart + mapped.start));
+                    var re = clampParagraphSelectionEnd(pStart, safeEndLimit, raw, rs + mapped.len);
+                    re = Math.max(rs, re);
+                    var exact = pr2.Duplicate;
+                    exact.SetRange(rs, re);
+                    if (normalizeDiffWs(exact.Text) === normalizeDiffWs(firstInsert.slice(0, Math.min(changeLen, 160)))) {
+                        range = exact;
+                        picked = true;
+                    }
+                }
+            }
+            if (!picked) {
+                try {
+                    var sub = pr2.Duplicate, sf = sub.Find;
+                    sf.ClearFormatting();
+                    if (sf.Execute(firstInsert, true, false, false, false, false, true, 0, false) &&
+                        Number(sub.Start) >= pStart && Number(sub.End) <= pEnd) {
+                        var subStart = Number(sub.Start);
+                        var subEnd = Math.max(subStart, clampParagraphSelectionEnd(pStart, pEnd, raw, Number(sub.End)));
+                        sub.SetRange(subStart, subEnd);
+                        range = sub;
+                        picked = true;
+                    }
+                } catch (e) { /* ignore */ }
+            }
+        }
+        if (!picked && !selectParagraph) {
+            var baseOff2 = normalizeDiffWs(raw).indexOf(normTarget);
+            var mapped2 = baseOff2 >= 0 ? mapNormOffsetToRaw(raw, baseOff2 + changeStart, changeLen > 0 ? Math.min(changeLen, 160) : 0) : null;
+            if (mapped2) {
+                var rs2 = Math.max(lowBound, Math.min(safeEndLimit, pStart + mapped2.start));
+                var re2 = Math.max(rs2, clampParagraphSelectionEnd(pStart, safeEndLimit, raw, rs2 + mapped2.len));
+                range = pr2.Duplicate;
+                range.SetRange(rs2, re2);
+                picked = true;
+            }
+        }
+        if (!picked) {
+            range = pr2.Duplicate;
+            var end2 = clampParagraphSelectionEnd(pStart, safeEndLimit, raw, pStart + 160);
+            range.SetRange(pStart, end2);
+        }
+        return range;
+    }
+
+    function tryJumpToShapeText(doc, normTarget, changeStart, changeLen, firstInsert, expectedPos, selectParagraph) {
+        var best = null, scanned = 0;
+        var docLen = 1;
+        try {
+            var content = doc.Content;
+            docLen = Math.max(1, (Number(content.End) || 0) - (Number(content.Start) || 0));
+        } catch (e) { docLen = 1; }
+        var shortTarget = normTarget.length > 36 ? normTarget.slice(0, 36) : normTarget;
+
+        function considerShape(shape, outerShape, outerAnchor, depth) {
+            if (!shape || scanned >= MAX_PAGE_ENRICH_OBJECTS) return;
+            var type = 0;
+            try { type = Number(shape.Type) || 0; } catch (e) { type = 0; }
+            var rootShape = outerShape || shape;
+            var anchor = outerAnchor || null;
+            if (!anchor) {
+                try { anchor = shape.Anchor || null; } catch (e) { anchor = null; }
+            }
+            if (type === 6 && depth < MAX_SHAPE_GROUP_DEPTH) {
+                try {
+                    var groupItems = shape.GroupItems;
+                    var gCount = Math.min(Number(groupItems && groupItems.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+                    for (var g = 1; g <= gCount; g++) {
+                        try { considerShape(groupItems.Item(g), rootShape, anchor, depth + 1); } catch (e) { /* skip */ }
+                    }
+                } catch (e) { /* skip */ }
+                return;
+            }
+            scanned++;
+            try {
+                var tf = shape.TextFrame;
+                if (!tf || Number(tf.HasText) === 0 || !tf.TextRange) return;
+                var paragraphs = tf.TextRange.Paragraphs;
+                var pCount = Math.min(Number(paragraphs && paragraphs.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+                var anchorStart = anchor ? (Number(anchor.Start) || 0) : 0;
+                var dist = typeof expectedPos === "number" ? Math.abs((anchorStart / docLen) - expectedPos) : (anchorStart / docLen);
+                for (var p = 1; p <= pCount; p++) {
+                    var pr = paragraphs.Item(p).Range;
+                    var pn = normalizeDiffWs(pr && pr.Text);
+                    if (!pn) continue;
+                    var score = pn === normTarget ? 4 : (pn.indexOf(normTarget) >= 0 ? 3 : (shortTarget.length >= 4 && pn.indexOf(shortTarget) >= 0 ? 2 : 0));
+                    if (score > 0 && (!best || score > best.score || (score === best.score && dist < best.dist))) {
+                        best = { score: score, dist: dist, pRange: pr.Duplicate || pr, outerShape: rootShape, anchor: anchor };
+                    }
+                }
+            } catch (e) { /* inaccessible textframe */ }
+        }
+
+        try {
+            var shapes = doc.Shapes;
+            var sCount = Math.min(Number(shapes && shapes.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+            for (var i = 1; i <= sCount; i++) {
+                try { considerShape(shapes.Item(i), null, null, 0); } catch (e) { /* skip */ }
+            }
+        } catch (e) { return null; }
+        if (!best) return null;
+
+        var range = buildParagraphSelection(best.pRange, normTarget, changeStart, changeLen, firstInsert, selectParagraph);
+        activateDocument(doc);
+        var selected = false;
+        try { range.Select(); selected = true; } catch (e) { selected = false; }
+        if (!selected && best.outerShape && typeof best.outerShape.Select === "function") {
+            try { best.outerShape.Select(); } catch (e) { /* ignore */ }
+            try { range.Select(); } catch (e) { /* keep outer shape selected */ }
+        }
+        var scrollTarget = best.anchor || range;
+        try { WG.app().ActiveWindow.ScrollIntoView(scrollTarget, true); } catch (e) { /* ignore */ }
+        return { page: Number(pageOf(scrollTarget)) || 0 };
+    }
+
+    function tryJumpToNote(doc, block) {
+        var section = String((block && block.section) || "");
+        var wantEndnote = /尾注|endnote/i.test(section);
+        var wantFootnote = !wantEndnote && /脚注|footnote/i.test(section);
+        if (!wantEndnote && !wantFootnote) return null;
+        var notes = null;
+        try { notes = wantEndnote ? doc.Endnotes : doc.Footnotes; } catch (e) { return null; }
+        var count = Math.min(Number(notes && notes.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+        if (count < 1) return null;
+        var picked = null;
+        var idxMatch = /#\s*(\d+)/.exec(section);
+        if (idxMatch) {
+            var n = Number(idxMatch[1]) || 0;
+            if (n >= 1 && n <= count) {
+                try { picked = notes.Item(n); } catch (e) { picked = null; }
+            }
+        }
+        if (!picked) {
+            var wantText = "";
+            ((block && block.spans) || []).forEach(function (s) {
+                if (s && s.text && s.op !== "del") wantText += s.text;
+            });
+            var normWant = normalizeDiffWs(stripEllipsis(wantText));
+            var shortWant = normWant.length > 24 ? normWant.slice(0, 24) : normWant;
+            for (var i = 1; i <= count; i++) {
+                try {
+                    var note = notes.Item(i);
+                    var nText = normalizeDiffWs(note && note.Range && note.Range.Text);
+                    if (normWant && nText && (nText === normWant || nText.indexOf(normWant) >= 0 || (shortWant.length >= 4 && nText.indexOf(shortWant) >= 0))) {
+                        picked = note;
+                        break;
+                    }
+                } catch (e) { /* skip */ }
+            }
+        }
+        if (!picked) return null;
+        activateDocument(doc);
+        var nRange = picked.Range || null;
+        var refRange = picked.Reference || null;
+        var selected = false;
+        if (nRange) {
+            try { nRange.Select(); selected = true; } catch (e) { selected = false; }
+        }
+        if (!selected && refRange) {
+            try { refRange.Select(); } catch (e) { /* ignore */ }
+        }
+        var scrollTarget = refRange || nRange;
+        if (scrollTarget) {
+            try { WG.app().ActiveWindow.ScrollIntoView(scrollTarget, true); } catch (e) { /* ignore */ }
+        }
+        return { page: scrollTarget ? (Number(pageOf(scrollTarget)) || 0) : 0 };
+    }
+
     function jumpToDiffText(doc, targetText, changeStart, changeLen, firstInsert, expectedPos, selectParagraph) {
         var normTarget = normalizeDiffWs(targetText);
-        if (!normTarget) return false;
+        if (!normTarget) return null;
         var content = doc.Content;
         var docStart = Number(content.Start) || 0;
         var docEnd = Number(content.End) || 0;
@@ -2064,60 +2329,15 @@
                 }
             } catch (e) { /* ignore */ }
         }
-        if (!best) return false;
+        if (!best) {
+            return tryJumpToShapeText(doc, normTarget, changeStart, changeLen, firstInsert, expectedPos, selectParagraph);
+        }
 
-        var range = content.Duplicate;
+        var range;
         if (best.pRange) {
-            var pr2 = best.pRange, pStart = Number(pr2.Start), pEnd = Number(pr2.End), raw = String(pr2.Text || "");
-            var trimmedLen = raw.replace(/[\r\n\u0007]+$/, "").length;
-            var picked = false;
-            if (!selectParagraph && firstInsert && firstInsert.length <= 80 && firstInsert.indexOf("^") < 0 && firstInsert.indexOf("\r") < 0) {
-                var pNorm2 = normalizeDiffWs(raw);
-                var baseOff = pNorm2.indexOf(normTarget);
-                var hasFields = false;
-                try { hasFields = (Number(pr2.Fields.Count) || 0) > 0; } catch (e) { /* ignore */ }
-                if (!hasFields && baseOff >= 0) {
-                    var mapped = mapNormOffsetToRaw(raw, baseOff + changeStart, Math.min(changeLen, 160));
-                    if (mapped) {
-                        var rs = Math.max(docStart, Math.min(docEnd, pStart + mapped.start));
-                        var re = Math.max(rs, Math.min(docEnd, rs + mapped.len));
-                        var exact = pr2.Duplicate;
-                        exact.SetRange(rs, re);
-                        if (normalizeDiffWs(exact.Text) === normalizeDiffWs(firstInsert.slice(0, Math.min(changeLen, 160)))) {
-                            range = exact;
-                            picked = true;
-                        }
-                    }
-                }
-                if (!picked) {
-                    try {
-                        var sub = pr2.Duplicate, sf = sub.Find;
-                        sf.ClearFormatting();
-                        if (sf.Execute(firstInsert, true, false, false, false, false, true, 0, false) &&
-                            Number(sub.Start) >= pStart && Number(sub.End) <= pEnd) {
-                            range = sub;
-                            picked = true;
-                        }
-                    } catch (e) { /* ignore */ }
-                }
-            }
-            if (!picked && !selectParagraph) {
-                var baseOff2 = normalizeDiffWs(raw).indexOf(normTarget);
-                var mapped2 = baseOff2 >= 0 ? mapNormOffsetToRaw(raw, baseOff2 + changeStart, changeLen > 0 ? Math.min(changeLen, 160) : 0) : null;
-                if (mapped2) {
-                    var rs2 = Math.max(docStart, Math.min(docEnd, pStart + mapped2.start));
-                    var re2 = Math.max(rs2, Math.min(docEnd, rs2 + mapped2.len));
-                    range = pr2.Duplicate;
-                    range.SetRange(rs2, re2);
-                    picked = true;
-                }
-            }
-            if (!picked) {
-                range = pr2.Duplicate;
-                var end2 = Math.max(pStart, Math.min(pEnd, pStart + Math.min(trimmedLen, 160)));
-                range.SetRange(pStart, end2 > pStart ? end2 : pEnd);
-            }
+            range = buildParagraphSelection(best.pRange, normTarget, changeStart, changeLen, firstInsert, selectParagraph, docStart, docEnd);
         } else {
+            range = content.Duplicate;
             range.SetRange(best.start, best.end);
         }
         selectAndScrollRange(doc, range);
@@ -2187,6 +2407,9 @@
             var textHit = newText ? jumpToDiffText(doc, newText, changeStart, isMod ? changeLen : 0, firstInsert, block.position, !isMod) : null;
             if (textHit)
                 return { ok: true, warning: false, message: formatJumpSuccess(block, displayIndex, textHit.page) };
+            var noteHit = tryJumpToNote(doc, block);
+            if (noteHit)
+                return { ok: true, warning: false, message: formatJumpSuccess(block, displayIndex, noteHit.page) };
             var fbSec = stripEllipsis(block.section || "");
             if (fbSec && jumpToDiffText(doc, fbSec, 0, 0, "", block.position, true))
                 return { ok: true, warning: true, message: WG.T("summary.jumpedDeletedSection") };

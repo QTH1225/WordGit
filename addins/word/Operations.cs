@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -12,13 +13,156 @@ namespace WordGit
     // controls from the wrong thread. Every entry point re-installs the context first.
     internal static class UiThread
     {
+        private delegate IntPtr KeyboardHookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect { internal int left, top, right, bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GuiThreadInfo
+        {
+            internal int cbSize;
+            internal int flags;
+            internal IntPtr hwndActive;
+            internal IntPtr hwndFocus;
+            internal IntPtr hwndCapture;
+            internal IntPtr hwndMenuOwner;
+            internal IntPtr hwndMoveSize;
+            internal IntPtr hwndCaret;
+            internal NativeRect rcCaret;
+        }
+
+        private const int WhKeyboard = 2;
+        private const int GcsCompReadStr = 0x0001;
+        private const int GcsCompStr = 0x0008;
+
+        // Keep hook delegate in a static readonly field so GC never collects it while installed.
+        private static readonly KeyboardHookProc KeyboardHookDelegate = OnKeyboardHook;
+        private static int lastKeystrokeTick;
+        private static int hasKeystroke;
+
         [ThreadStatic] private static WindowsFormsSynchronizationContext context;
         [ThreadStatic] private static int modalScopeDepth;
+        [ThreadStatic] private static IntPtr keyboardHook;
+        [ThreadStatic] private static bool keyboardHookAttempted;
+
+        // Test override: when set, IsUserActivelyTyping compares this value directly to idleThresholdMs.
+        internal static int? SimulatedTypingIdleMs = null;
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookExW(int idHook, KeyboardHookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetGUIThreadInfo(uint idThread, ref GuiThreadInfo lpgui);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetFocus();
+
+        [DllImport("imm32.dll")]
+        private static extern IntPtr ImmGetContext(IntPtr hWnd);
+
+        [DllImport("imm32.dll")]
+        private static extern int ImmGetCompositionStringW(IntPtr hIMC, int dwIndex, IntPtr lpBuf, int dwBufLen);
+
+        [DllImport("imm32.dll")]
+        private static extern bool ImmReleaseContext(IntPtr hWnd, IntPtr hIMC);
+
+        private static IntPtr OnKeyboardHook(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0)
+                {
+                    Interlocked.Exchange(ref lastKeystrokeTick, Environment.TickCount);
+                    Interlocked.Exchange(ref hasKeystroke, 1);
+                }
+            }
+            catch { }
+            return CallNextHookEx(keyboardHook, nCode, wParam, lParam);
+        }
+
+        private static void EnsureKeyboardHook()
+        {
+            if (keyboardHookAttempted || Thread.CurrentThread.GetApartmentState() != ApartmentState.STA) return;
+            keyboardHookAttempted = true;
+            try
+            {
+                keyboardHook = SetWindowsHookExW(WhKeyboard, KeyboardHookDelegate, IntPtr.Zero, GetCurrentThreadId());
+            }
+            catch { keyboardHook = IntPtr.Zero; }
+        }
+
+        internal static void Shutdown()
+        {
+            var hook = keyboardHook;
+            keyboardHook = IntPtr.Zero;
+            keyboardHookAttempted = false;
+            if (hook != IntPtr.Zero)
+            {
+                try { UnhookWindowsHookEx(hook); }
+                catch { }
+            }
+        }
+
+        internal static void NotifySimulatedKeystroke()
+        {
+            Interlocked.Exchange(ref lastKeystrokeTick, Environment.TickCount);
+            Interlocked.Exchange(ref hasKeystroke, 1);
+        }
+
+        internal static bool IsImeComposing()
+        {
+            try
+            {
+                var info = new GuiThreadInfo();
+                info.cbSize = Marshal.SizeOf(typeof(GuiThreadInfo));
+                var hwnd = IntPtr.Zero;
+                if (GetGUIThreadInfo(0, ref info))
+                    hwnd = info.hwndFocus;
+                if (hwnd == IntPtr.Zero)
+                    hwnd = GetFocus();
+                if (hwnd == IntPtr.Zero)
+                    return false;
+                var hImc = ImmGetContext(hwnd);
+                if (hImc == IntPtr.Zero)
+                    return false;
+                try
+                {
+                    return ImmGetCompositionStringW(hImc, GcsCompStr, IntPtr.Zero, 0) > 0 ||
+                        ImmGetCompositionStringW(hImc, GcsCompReadStr, IntPtr.Zero, 0) > 0;
+                }
+                finally
+                {
+                    ImmReleaseContext(hwnd, hImc);
+                }
+            }
+            catch { return false; }
+        }
+
+        internal static bool IsUserActivelyTyping(int idleThresholdMs = 3000)
+        {
+            if (SimulatedTypingIdleMs.HasValue)
+                return SimulatedTypingIdleMs.Value < idleThresholdMs;
+            if (IsImeComposing()) return true;
+            if (Interlocked.CompareExchange(ref hasKeystroke, 0, 0) == 0) return false;
+            var elapsed = unchecked((uint)Environment.TickCount - (uint)Interlocked.CompareExchange(ref lastKeystrokeTick, 0, 0));
+            return elapsed < (uint)Math.Max(0, idleThresholdMs);
+        }
 
         internal static void EnsureContext()
         {
             // Word's UI thread is STA; never install a WinForms context on a thread-pool (MTA) thread.
             if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA) return;
+            EnsureKeyboardHook();
             if (SynchronizationContext.Current is WindowsFormsSynchronizationContext) return;
             if (context == null) context = new WindowsFormsSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(context);

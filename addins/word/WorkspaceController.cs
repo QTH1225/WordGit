@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace WordGit
@@ -291,6 +292,71 @@ namespace WordGit
         private static readonly string[] WordExtensions = { ".docx", ".doc", ".docm", ".rtf", ".odt" };
         private static readonly string[] ReferenceExtensions = { ".xlsx", ".xls", ".pptx", ".ppt", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".txt", ".md", ".csv" };
 
+        private sealed class FolderPrefetchSlot
+        {
+            public Task<WorkspaceListing> Task;
+            public DateTime StartedUtc;
+        }
+
+        private static readonly object FolderPrefetchGate = new object();
+        private static readonly Dictionary<string, FolderPrefetchSlot> FolderPrefetches =
+            new Dictionary<string, FolderPrefetchSlot>(StringComparer.OrdinalIgnoreCase);
+        private static readonly TimeSpan FolderPrefetchTtl = TimeSpan.FromSeconds(4);
+
+        internal static Task BeginPrefetchFolder(string folder)
+        {
+            if (String.IsNullOrEmpty(folder) || folder.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                return null;
+            string key;
+            try { key = Path.IsPathRooted(folder) ? Path.GetFullPath(folder) : null; }
+            catch (Exception) { return null; }
+            if (key == null) return null;
+            var now = DateTime.UtcNow;
+            lock (FolderPrefetchGate)
+            {
+                FolderPrefetchSlot existing;
+                if (FolderPrefetches.TryGetValue(key, out existing) && existing != null &&
+                    (now - existing.StartedUtc) < FolderPrefetchTtl &&
+                    !existing.Task.IsFaulted && !existing.Task.IsCanceled)
+                {
+                    return existing.Task;
+                }
+                var task = Task.Run(() => ReadListing(key));
+                FolderPrefetches[key] = new FolderPrefetchSlot { Task = task, StartedUtc = now };
+                return task;
+            }
+        }
+
+        private static WorkspaceListing TryConsumePrefetchedFolder(string folder, int waitMs)
+        {
+            if (String.IsNullOrEmpty(folder) || folder.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                return null;
+            string key;
+            try { key = Path.IsPathRooted(folder) ? Path.GetFullPath(folder) : null; }
+            catch (Exception) { return null; }
+            if (key == null) return null;
+            Task<WorkspaceListing> task = null;
+            lock (FolderPrefetchGate)
+            {
+                FolderPrefetchSlot existing;
+                if (FolderPrefetches.TryGetValue(key, out existing) && existing != null &&
+                    (DateTime.UtcNow - existing.StartedUtc) < FolderPrefetchTtl &&
+                    !existing.Task.IsFaulted && !existing.Task.IsCanceled)
+                {
+                    task = existing.Task;
+                }
+            }
+            if (task == null) return null;
+            if (!task.IsCompleted && waitMs > 0)
+            {
+                try { task.Wait(waitMs); }
+                catch (Exception) { }
+            }
+            if (task.Status != TaskStatus.RanToCompletion) return null;
+            lock (FolderPrefetchGate) FolderPrefetches.Remove(key);
+            return task.Result;
+        }
+
         private readonly dynamic application;
         private readonly WordDocuments word;
         private readonly Func<TaskPanes> panesProvider;
@@ -376,7 +442,7 @@ namespace WordGit
             Show(folder ?? workspaceFolder ?? InitialWorkspace());
         }
 
-        internal void ShowTopTabsOnly()
+        internal void ShowTopTabsOnly(bool deferReveal = false)
         {
             var panes = Panes;
             if (panes == null || application == null || (int)application.Windows.Count == 0) return;
@@ -385,9 +451,9 @@ namespace WordGit
             try
             {
                 var target = ResolveAutoFollowWorkspace(ActiveTabKey(), workspaceFolder, folderManuallyPinned) ?? workspaceFolder ?? InitialWorkspace();
-                Bind(target, editor, null, false);
+                Bind(target, editor, null, false, deferReveal);
                 historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
-                UpdateWindows(false);
+                UpdateWindows(false, deferReveal);
             }
             finally { WordDocuments.Release(editor); }
         }
@@ -537,28 +603,58 @@ namespace WordGit
             historyWidth = null;
         }
 
-        internal void ShowDefault()
+        internal void ShowDefault(bool deferReveal = false)
         {
             var target = ResolveAutoFollowWorkspace(ActiveTabKey(), workspaceFolder, folderManuallyPinned) ?? workspaceFolder ?? InitialWorkspace();
-            Show(target);
+            ShowCore(target, false, true, deferReveal);
         }
 
         internal void ToggleDefault()
         {
             var panes = Panes;
+            var activeHwnd = workspaceWindow;
+            if (activeHwnd == 0 && application != null)
+            {
+                object activeWin = null;
+                try
+                {
+                    if ((int)application.Windows.Count > 0)
+                    {
+                        activeWin = (object)application.ActiveWindow;
+                        if (activeWin != null) activeHwnd = (int)((dynamic)activeWin).Hwnd;
+                    }
+                }
+                catch (Exception) { }
+                finally { WordDocuments.Release(activeWin); }
+            }
+
             if (IsVisible && panes != null)
             {
-                if (SharedSettings.ReadTabsPosition() == "top")
+                using (var transition = WorkspaceWindows.CaptureSmoothTransition(activeHwnd))
                 {
-                    sidebarWanted = false;
-                    panes.HideWorkspace(workspaceWindow);
-                    return;
+                    if (SharedSettings.ReadTabsPosition() == "top")
+                    {
+                        sidebarWanted = false;
+                        panes.HideWorkspace(workspaceWindow);
+                    }
+                    else
+                    {
+                        panes.HideWorkspaces();
+                        Stop();
+                    }
+                    transition.Complete(75, 175);
                 }
-                panes.HideWorkspaces();
-                Stop();
                 return;
             }
-            ShowDefault();
+            using (var transition = WorkspaceWindows.CaptureSmoothTransition(activeHwnd))
+            {
+                ShowDefault();
+                var targetHwnd = workspaceWindow != 0 ? workspaceWindow : activeHwnd;
+                transition.Complete(130, 195, () =>
+                {
+                    if (panes != null) panes.FlushPaint(targetHwnd);
+                });
+            }
         }
 
         internal void CaptureHistoryWidth()
@@ -990,10 +1086,10 @@ namespace WordGit
 
         internal void Show(string folder, bool switching = false)
         {
-            ShowCore(folder, switching, true);
+            ShowCore(folder, switching, true, false);
         }
 
-        private void ShowCore(string folder, bool switching, bool showSidebar)
+        private void ShowCore(string folder, bool switching, bool showSidebar, bool deferReveal = false)
         {
             var panes = Panes;
             if (panes == null || application.Windows.Count == 0)
@@ -1002,10 +1098,10 @@ namespace WordGit
             object editor = application.ActiveWindow;
             try
             {
-                Bind(folder, editor, null, showSidebar);
+                Bind(folder, editor, null, showSidebar, deferReveal);
                 if (switching) ApplyHistory(editor);
                 else historyWidth = panes.VisibleHistoryWidth(workspaceWindow);
-                UpdateWindows(switching);
+                UpdateWindows(switching, deferReveal);
             }
             finally { WordDocuments.Release(editor); }
         }
@@ -1015,13 +1111,18 @@ namespace WordGit
             return ServiceClient.Connect().WorkspaceList(path);
         }
 
-        private void Bind(string folder, object editor, string incomingDocument, bool showSidebar)
+        private void Bind(string folder, object editor, string incomingDocument, bool showSidebar, bool deferReveal = false)
         {
             var panes = Panes;
             if (!String.Equals(workspaceFolder, folder, StringComparison.OrdinalIgnoreCase))
             {
                 expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 entries = new Dictionary<string, WorkspaceListing>(StringComparer.OrdinalIgnoreCase);
+            }
+            if (showSidebar && entries != null && !String.IsNullOrEmpty(folder) && !entries.ContainsKey(folder))
+            {
+                var prefetched = TryConsumePrefetchedFolder(folder, deferReveal ? 0 : 35);
+                if (prefetched != null) entries[folder] = prefetched;
             }
             workspaceFolder = folder;
             lastObservedActivePath = incomingDocument ?? ActiveTabKey();
@@ -1094,7 +1195,7 @@ namespace WordGit
             if (showSidebar)
             {
                 workspaceWindow = panes.ShowWorkspace(editor, workspaceWindow,
-                    pane => pane.Configure(folder, expandedFolders, entries, host, incomingDocument));
+                    pane => pane.Configure(folder, expandedFolders, entries, host, incomingDocument), deferReveal);
             }
             else
             {
@@ -1102,20 +1203,27 @@ namespace WordGit
                 panes.HideWorkspace(handle);
             }
             if (SharedSettings.ReadTabsPosition() == "top")
-                panes.ShowTopTabs(editor, top => top.Configure(folder, host, incomingDocument));
+                panes.ShowTopTabs(editor, top => top.Configure(folder, host, incomingDocument), deferReveal);
             else
                 panes.HideTopTabs();
         }
 
-        private void UpdateWindows(bool switching)
+        private void UpdateWindows(bool switching, bool deferReveal = false)
         {
             if (followTimer == null) return;
             var panes = Panes;
+            if (deferReveal)
+            {
+                placement = WorkspacePlacement.Capture(workspaceWindow) ?? placement;
+                closeTrigger.Watch(workspaceWindow);
+                followTimer.Start();
+                return;
+            }
             // Word can apply the destination window's layout again on activation.
             panes.RestoreDocking(workspaceWindow);
+            panes.FlushPaint(workspaceWindow);
             if (switching)
             {
-                panes.FlushPaint(workspaceWindow);
                 WorkspaceWindows.PaintReadyWindow(workspaceWindow);
                 WorkspaceWindows.FlushCompositor();
             }
@@ -1416,6 +1524,12 @@ namespace WordGit
                 }
                 if (selected == null)
                 {
+                    if (!path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        HistoryPaneHost.BeginPrefetch(path, true);
+                        try { BeginPrefetchFolder(Path.GetDirectoryName(path)); }
+                        catch (Exception) { }
+                    }
                     // Open hidden before covering the screen so any Word prompt (password, recovery)
                     // is never hidden behind the transition frame.
                     selected = word.Open(path, readOnly, visible: false);
