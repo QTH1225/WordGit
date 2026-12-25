@@ -21,9 +21,9 @@ If you're not sure which file to download, find your situation in the table belo
 ::: tip Verify the integrity of downloaded files (recommended)
 Every release includes `SHA256SUMS.txt` (Linux and macOS packages also come with separate `.sha256` files). All hashes are generated and verified automatically by the release pipeline:
 
-- **Windows (PowerShell)**: `Get-FileHash .\WordGit-0.15.2-Setup.exe -Algorithm SHA256`
-- **Linux**: `sha256sum -c WordGit-0.15.2-linux-x86_64.tar.gz.sha256`
-- **macOS**: `shasum -a 256 -c WordGit-0.15.2-macos-universal.tar.gz.sha256`
+- **Windows (PowerShell)**: `Get-FileHash .\WordGit-0.16.0-Setup.exe -Algorithm SHA256`
+- **Linux**: `sha256sum -c WordGit-0.16.0-linux-x86_64.tar.gz.sha256`
+- **macOS**: `shasum -a 256 -c WordGit-0.16.0-macos-universal.tar.gz.sha256`
 :::
 
 ---
@@ -113,8 +113,8 @@ WordGit follows a minimal-footprint principle: it writes nothing to system folde
 Make sure `git` and WPS Writer Personal Edition 12.1+ are installed, close WPS, and run the following in your download folder:
 
 ```sh
-tar -xzf WordGit-0.15.2-linux-x86_64.tar.gz
-cd WordGit-0.15.2-linux-x86_64
+tar -xzf WordGit-0.16.0-linux-x86_64.tar.gz
+cd WordGit-0.16.0-linux-x86_64
 ./install.sh
 ```
 

@@ -1,1 +1,1 @@
-window.WORDGIT_VERSION = "0.15.2";
+window.WORDGIT_VERSION = "0.16.0";
