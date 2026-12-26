@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:component-data xmlns:oor="http://openoffice.org/2001/registry" oor:name="Addons" oor:package="org.openoffice.Office">
+  <node oor:name="AddonUI">
+    <node oor:name="OfficeMenuBar">
+      <node oor:name="org.wordgit.Writer.Menu" oor:op="replace">
+        <prop oor:name="Title"><value xml:lang="en-US">WordGit</value></prop>
+        <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
+        <node oor:name="Submenu">
+          <node oor:name="01" oor:op="replace">
+            <prop oor:name="Title">@commit@</prop>
+            <prop oor:name="URL"><value>service:org.wordgit.Writer?commit</value></prop>
+            <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
+          </node>
+          <node oor:name="02" oor:op="replace">
+            <prop oor:name="Title">@history@</prop>
+            <prop oor:name="URL"><value>service:org.wordgit.Writer?history</value></prop>
+            <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
+          </node>
+        </node>
+      </node>
+    </node>
+  </node>
+</oor:component-data>

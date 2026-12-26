@@ -1,0 +1,114 @@
+"""Integration test with a private LibreOffice profile, local pipe and real WordGit."""
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from zipfile import ZipFile
+
+import uno
+from com.sun.star.beans import PropertyValue
+
+
+def exercise(ctx, root, extension):
+    def create(name):
+        return ctx.ServiceManager.createInstanceWithContext("com.sun.star." + name, ctx)
+
+    desktop = create("frame.Desktop")
+    doc = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, ())
+    try:
+        assert ctx.ServiceManager.createInstanceWithContext("org.wordgit.Writer", ctx)
+        module = runpy.run_path(str(extension / "WordGit.py"))
+        writer = module["Writer"](ctx)
+        writer.parent = doc.CurrentController.Frame.ContainerWindow
+        messages = []
+        writer.notify = messages.append
+
+        def rejected(document, key):
+            try:
+                writer.run(document, "commit")
+            except RuntimeError as error:
+                assert str(error) == writer.text[key], str(error)
+            else:
+                raise AssertionError("Commit should have been refused")
+
+        rejected(doc, "document.saveLocalFirst")
+        doc.storeAsURL((root / "example.odt").as_uri(), (PropertyValue(Name="FilterName", Value="writer8"),))
+        rejected(doc, "document.saveLocalFirst")
+        path = root / "稿 件 #1%.docx"
+        doc.Text.String = "Before commit"
+        doc.storeAsURL(path.as_uri(), (PropertyValue(Name="FilterName", Value="Office Open XML Text"),))
+        original = path.read_bytes()
+        doc.Text.String = "First version"
+        writer.prompt = lambda view: "   "
+        rejected(doc, "emptyMessage")
+        writer.prompt = lambda view: None
+        writer.run(doc, "commit")
+        assert doc.isModified() and not messages and path.read_bytes() == original
+        writer.prompt = lambda view: "First"
+        writer.run(doc, "commit")
+        first = path.read_bytes()
+        assert not doc.isModified()
+        doc.Text.String = "Second version"
+        writer.prompt = lambda view: "Second"
+        writer.run(doc, "commit")
+        second = path.read_bytes()
+        state = writer.call("status", document=str(path))
+        assert [r["subject"] for r in state["history"]] == ["Second", "First"]
+        assert len(messages) == 2 and first != second
+        doc.Text.String = "Unsaved changes"
+        writer.choose = lambda title, history: 1
+        writer.run(doc, "history")
+        docs = desktop.Components.createEnumeration()
+        previews = []
+        while docs.hasMoreElements():
+            item = docs.nextElement()
+            if item.URL != doc.URL:
+                previews.append(item)
+        assert len(previews) == 1 and previews[0].isReadonly()
+        assert previews[0].Text.String == "First version"
+        assert Path(uno.fileUrlToSystemPath(previews[0].URL)).read_bytes() == first
+        rejected(previews[0], "document.sessionFile")
+        assert doc.isModified() and doc.Text.String == "Unsaved changes" and path.read_bytes() == second
+        previews[0].close(True)
+    finally:
+        doc.setModified(False)
+        doc.close(True)
+        desktop.terminate()
+
+
+def main(kernel, archive):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        os.environ.update(WORDGIT_HOME=str(root / "home"), WORDGIT_BIN=str(kernel.resolve()))
+        profile = "-env:UserInstallation=" + (root / "profile").as_uri()
+        subprocess.run(["unopkg", profile, "add", str(archive.resolve())], check=True)
+        with ZipFile(archive) as bundle:
+            bundle.extractall(root / "extension")
+        pipe = "wordgit_" + uuid.uuid4().hex
+        address = "pipe,name=" + pipe + ";urp;StarOffice.ComponentContext"
+        local = uno.getComponentContext()
+        resolver = local.ServiceManager.createInstanceWithContext("com.sun.star.bridge.UnoUrlResolver", local)
+        with subprocess.Popen(["soffice", profile, "--headless", "--norestore", "--accept=" + address]) as office:
+            try:
+                for _ in range(100):
+                    try:
+                        ctx = resolver.resolve("uno:" + address)
+                        break
+                    except Exception:
+                        time.sleep(0.1)
+                else:
+                    raise RuntimeError("Writer did not start")
+                exercise(ctx, root, root / "extension")
+                office.wait(timeout=10)
+            finally:
+                if office.poll() is None:
+                    office.terminate()
+        print("PASS: Writer registration, save, cancel, commit, history and read-only preview")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), Path(sys.argv[2]))

@@ -1,0 +1,45 @@
+# LibreOffice Writer on Linux (experimental)
+
+[简体中文](WRITER.md)
+
+Open a local `.docx` in Writer to save and commit changes, browse the current branch and preview earlier versions read-only from the **WordGit** menu. The extension calls the WordGit CLI directly. It shares history with WPS when both editors use the same account and data directory. It works without WPS or a background service.
+
+## Installation
+
+Use a native Linux installation of LibreOffice Writer with Python UNO support, Git and the WordGit executable. On Debian or Ubuntu, the relevant packages are `libreoffice-writer`, `libreoffice-script-provider-python`, `python3-uno` and `git`. Flatpak and Snap sandbox builds are untested.
+
+1. Save your work and quit LibreOffice completely. If your extracted Linux package includes `WordGit-Writer.oxt`, open a terminal in that folder. For older packages without the extension, follow the source build instructions below.
+2. Skip this step if the WordGit executable is already installed for WPS. For Writer alone, install the executable from the extracted folder. If the destination already exists, check that you want to update it first.
+
+   ```sh
+   install -Dm755 ./wordgit "$HOME/.local/bin/wordgit"
+   ```
+
+3. Open the LibreOffice Extension Manager (Ctrl+Alt+E), click **Add**, select `WordGit-Writer.oxt` and restart LibreOffice. Alternatively, with LibreOffice closed, run `unopkg add ./WordGit-Writer.oxt`.
+
+The extension looks for an absolute path in `WORDGIT_BIN`, then `app/wordgit` inside the WordGit runtime directory, then `~/.local/bin/wordgit`, then the system PATH. The runtime directory defaults to `~/.local/share/WordGit` and can be set with `WORDGIT_HOME`. Removing WordGit in the Extension Manager leaves your history intact.
+
+## Try a commit and preview
+
+1. Save a sample document locally in Word 2007–365 format (`.docx`). Back up important originals because saving across editors can change the layout.
+2. Edit the text, choose **WordGit → Save and Commit**, and enter a title and optional details. Cancelling leaves unsaved changes in memory. If the commit fails after a successful save, your edits remain on disk.
+3. Make another edit and commit again. Choose **WordGit → History and Preview**, select the first version and click **Open Preview**. Writer opens a separate read-only window and leaves your current draft untouched.
+
+This first version does not support `.odt`, remote URLs, Calc, Impress, branch switching, merging or remote sync in Writer. Writer waits for local commands to finish, which can take a few seconds for large documents. Commit messages are passed as local command arguments. Keep sensitive information out of them.
+
+## Build and test from source
+
+Run these commands from the repository root using Python 3.11 or newer for packaging.
+
+```sh
+cargo build --locked --release -p wordgit
+python3 scripts/package-writer.py dist/WordGit-Writer.oxt
+install -Dm755 target/release/wordgit "$HOME/.local/bin/wordgit"
+unopkg add dist/WordGit-Writer.oxt
+```
+
+The integration test requires a system Python that can `import uno`, plus `unopkg` and `soffice`. It installs the extension in a temporary profile and drives a real Writer process over a UNO pipe with simulated dialog input.
+
+```sh
+python3 addins/libreoffice/test_writer.py target/release/wordgit dist/WordGit-Writer.oxt
+```

@@ -45,6 +45,28 @@ tar -xzf "$archive" -C "$scratch/first"
 tar -xzf "$archive" -C "$scratch/second"
 first=("$scratch/first"/WordGit-*)
 second=("$scratch/second"/WordGit-*)
+python3 - "$first/WordGit-Writer.oxt" "$("$first/wordgit" version)" <<'PY'
+import json
+import sys
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as extension:
+    descriptor = ElementTree.fromstring(extension.read("description.xml"))
+    assert descriptor.find("{*}version").get("value") == sys.argv[2].split()[1]
+    manifest = ElementTree.fromstring(extension.read("META-INF/manifest.xml"))
+    for item in manifest:
+        assert item.get("{http://openoffice.org/2001/manifest}full-path") in extension.namelist()
+    compile(extension.read("WordGit.py"), "WordGit.py", "exec")
+    menu = ElementTree.fromstring(extension.read("Addons.xcu"))
+    labels = {value.text for value in menu.iter("value")}
+    texts = json.loads(extension.read("strings.json"))
+    for action in ("commit", "history"):
+        assert "service:org.wordgit.Writer?" + action in labels
+        for language in ("zh-CN", "en"):
+            assert texts[language][action] in labels
+print("PASS: Writer extension metadata, Python source and bilingual menu.")
+PY
 storage="$HOME/custom-history"
 wps="$HOME/.local/share/Kingsoft/wps/jsaddons"
 mkdir -p -- "$wps"

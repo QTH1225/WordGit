@@ -15,9 +15,10 @@ trap 'rm -rf -- "$scratch"' EXIT
 payload="$scratch/$name"
 mkdir -p -- "$payload/docs" "$output"
 install -m 755 -- "$kernel" "$payload/wordgit"
+python3 "$root/scripts/package-writer.py" "$payload/WordGit-Writer.oxt"
 cp -R -- "$root/addins/wps" "$payload/addin-wps"
 cp -- "$root/LICENSE" "$root/README.md" "$root/README.en.md" "$payload/"
-cp -- "$root/docs/"{WPS,USAGE,DEVELOPMENT,RELEASING,INSTALL-DISCLAIMER,INSTALL-DISCLAIMER.en}.md "$payload/docs/"
+cp -- "$root/docs/"{WPS,WRITER,WRITER.en,USAGE,DEVELOPMENT,RELEASING,INSTALL-DISCLAIMER,INSTALL-DISCLAIMER.en}.md "$payload/docs/"
 cp -R -- "$root/docs/assets" "$payload/docs/"
 cat > "$payload/install.sh" <<'EOF'
 #!/bin/sh
