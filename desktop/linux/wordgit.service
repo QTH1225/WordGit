@@ -1,0 +1,13 @@
+[Unit]
+Description=WordGit local document service
+ConditionPathExists=!%h/.config/autostart/wordgit.desktop
+
+[Service]
+Type=exec
+ExecStart="%h/.local/share/wordgit-desktop/wordgit" serve
+Restart=on-failure
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

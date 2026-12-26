@@ -1,0 +1,6 @@
+{
+  "available": "可从 GitHub Releases 下载 WordGit {version}。",
+  "current": "WordGit {version} 已是最新版本。",
+  "installed": "下次启动服务时将使用 WordGit {version}。",
+  "failed": "检查或安装更新失败，请查看 WordGit 用户服务日志。"
+}

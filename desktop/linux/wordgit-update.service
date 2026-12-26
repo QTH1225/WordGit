@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for stable WordGit service updates
+ConditionPathExists=!%h/.config/autostart/wordgit.desktop
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 "%h/.local/share/wordgit-desktop/update.py"
+TimeoutStartSec=3min
+UMask=0077
+NoNewPrivileges=yes
