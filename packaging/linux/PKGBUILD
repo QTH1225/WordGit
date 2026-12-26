@@ -1,0 +1,24 @@
+pkgname=wordgit-bin
+pkgver=0.16.0
+pkgrel=1
+pkgdesc='Local document version control for Word and WPS Writer'
+arch=('x86_64')
+url='https://github.com/QTH1225/WordGit'
+license=('GPL-3.0-only')
+depends=('git>=2.46')
+optdepends=('xdg-utils: open documents and directories')
+provides=("wordgit=$pkgver")
+conflicts=('wordgit')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/WordGit-$pkgver-linux-x86_64.tar.gz")
+sha256sums=('05bb1b7cbb679ca34d94da45f5083f9d9233a38d9eef7fce31530ab75eeb9ce2')
+
+package() {
+    cd "WordGit-$pkgver-linux-x86_64"
+    install -Dm755 wordgit "$pkgdir/usr/bin/wordgit"
+    install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/wordgit"
+    install -Dm644 README*.md -t "$pkgdir/usr/share/doc/wordgit"
+    mkdir -p "$pkgdir/usr/share/wordgit"
+    cp -R addin-wps "$pkgdir/usr/share/wordgit/addin"
+    cp -R docs "$pkgdir/usr/share/doc/wordgit/"
+}
