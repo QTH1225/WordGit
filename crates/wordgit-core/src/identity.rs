@@ -67,6 +67,13 @@ fn parse_editor_created(core_xml: &[u8], settings_xml: Option<&[u8]>) -> Option<
 fn editor_created(path: &Path) -> Option<String> {
     let mut file = fsutil::open_shared(path).ok()?;
     let entries = zipread::read_central_directory(&mut file).ok()?;
+    if crate::odt::is_odt(path) {
+        let meta = entries.iter().find(|e| e.name == "meta.xml" && e.compressed_size <= CORE_XML_LIMIT as u64)?;
+        let bytes = diff::read_zip_member(&mut file, meta, CORE_XML_LIMIT).ok()?;
+        let xml = std::str::from_utf8(&bytes).ok()?;
+        let date = xml.split_once("<meta:creation-date>")?.1.split_once('<')?.0.trim();
+        return ((19..=64).contains(&date.len()) && date.contains('T')).then(|| format!("odt/{date}"));
+    }
     let entry = entries.iter().find(|e| e.name.eq_ignore_ascii_case("docProps/core.xml") && e.compressed_size <= CORE_XML_LIMIT as u64)?;
     let core = diff::read_zip_member(&mut file, entry, CORE_XML_LIMIT).ok()?;
     let settings = entries

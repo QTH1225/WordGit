@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<description xmlns="http://openoffice.org/extensions/description/2006">
+  <identifier value="org.wordgit.Writer"/>
+  <version value="@VERSION@"/>
+  <display-name><name lang="en">WordGit for Writer</name><name lang="zh-CN">WordGit 文档版本管理</name></display-name>
+</description>

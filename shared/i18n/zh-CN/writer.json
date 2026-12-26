@@ -1,0 +1,21 @@
+{
+  "document.saveLocalFirst": "请先将文档保存为本地 .docx 或 .odt 文件。",
+  "commit": "保存并提交…",
+  "history": "查看历史与预览…",
+  "missing": "未找到 wordgit 可执行文件。请将它安装到 ~/.local/bin，或将 WORDGIT_BIN 设置为其绝对路径，然后重启 LibreOffice。",
+  "previewFailed": "Writer 无法以只读方式打开该版本。",
+  "compare": "对比正文…",
+  "create": "新建分支…",
+  "switch": "切换分支…",
+  "delete": "删除已合并分支…",
+  "restore": "恢复旧版…",
+  "serve": "请先运行 wordgit serve 再切换分支或恢复旧版。",
+  "clean": "请先保存并提交修改，并关闭该文档的其他窗口。",
+  "noBranches": "没有其他本地分支。",
+  "switchAsk": "关闭文档并在分支“{0}”上重新打开？",
+  "deleteAsk": "删除已合并的分支“{0}”？",
+  "identical": "正文没有差异。",
+  "old": "所选版本",
+  "new": "当前稿",
+  "reopen": "无法重新打开文档，请手动打开 {0}。"
+}

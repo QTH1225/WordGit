@@ -1,0 +1,21 @@
+{
+  "document.saveLocalFirst": "Save this document as a local .docx or .odt first.",
+  "commit": "Save and Commit…",
+  "history": "History and Preview…",
+  "missing": "WordGit could not find the wordgit executable. Install it in ~/.local/bin or set WORDGIT_BIN to its absolute path, then restart LibreOffice.",
+  "previewFailed": "Writer could not open this version as a read-only document.",
+  "compare": "Compare Text…",
+  "create": "Create Branch…",
+  "switch": "Switch Branch…",
+  "delete": "Delete Merged Branch…",
+  "restore": "Restore Version…",
+  "serve": "Start wordgit serve before switching branches or restoring a version.",
+  "clean": "Save and commit your edits first, and close any extra windows for this document.",
+  "noBranches": "No other local branches.",
+  "switchAsk": "Close the document and reopen it on branch “{0}”?",
+  "deleteAsk": "Delete merged branch “{0}”?",
+  "identical": "No differences in the main text.",
+  "old": "Selected version",
+  "new": "Current draft",
+  "reopen": "Unable to reopen the document. Open it manually from {0}."
+}

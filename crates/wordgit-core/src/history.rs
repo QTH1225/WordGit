@@ -1157,7 +1157,11 @@ impl Repo {
     /// retaining chunk content in memory.
     pub fn plan_file(&self, path: &Path) -> Result<FileSnapshot> {
         self.ensure_repository()?;
-        docx::validate_file(path)?;
+        if crate::odt::is_odt(path) {
+            crate::odt::validate_file(path)?;
+        } else {
+            docx::validate_file(path)?;
+        }
         let format = self.object_format()?;
         let before = fsutil::stamp(path)?;
         let plan = snapshot::plan(&mut fsutil::open_shared(path)?, format)?;

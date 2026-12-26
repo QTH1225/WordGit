@@ -1,4 +1,5 @@
 {
+  "odt.invalid": "请选择未加密的 OpenDocument 文本文档（.odt）。",
   "$comment": "WordGit 内核（crates/）的文字，以本文件（zh-CN）为基准，其他语言目录必须有相同的键与 {名称} 占位符。代码中用 t!(\"键\", 名称 = 值) 引用；node scripts/generate-ui.js --check 检查键是否存在、是否被使用。运行时拼出的键在 $dynamic 中列出（可写以 . 结尾的前缀）。",
   "$dynamic": ["hint."],
 
