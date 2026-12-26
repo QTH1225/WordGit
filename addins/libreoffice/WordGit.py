@@ -1,5 +1,7 @@
 """WordGit for LibreOffice Writer. All repository operations use the Rust CLI."""
+import difflib
 import getpass
+import http.client
 import json
 import os
 from pathlib import Path
@@ -11,17 +13,22 @@ import uno
 import unohelper
 from com.sun.star.task import XJobExecutor
 from com.sun.star.beans import PropertyValue
-from com.sun.star.awt.MessageBoxType import ERRORBOX, INFOBOX
+from com.sun.star.awt.MessageBoxType import ERRORBOX, INFOBOX, QUERYBOX
+from com.sun.star.awt.MessageBoxButtons import BUTTONS_YES_NO, DEFAULT_BUTTON_NO
+from com.sun.star.awt.MessageBoxResults import YES
 from com.sun.star.document.MacroExecMode import NEVER_EXECUTE
 from com.sun.star.document.UpdateDocMode import NO_UPDATE
+
+
+def runtime():
+    return Path(os.getenv("WORDGIT_HOME") or Path.home() / ".local/share/WordGit")
 
 
 def executable():
     explicit = os.getenv("WORDGIT_BIN")
     if explicit:
         return explicit if os.path.isabs(explicit) else None
-    home = Path(os.getenv("WORDGIT_HOME") or Path.home() / ".local/share/WordGit")
-    for path in (home / "app/wordgit", Path.home() / ".local/bin/wordgit"):
+    for path in (runtime() / "app/wordgit", Path.home() / ".local/bin/wordgit"):
         if path.is_file() and os.access(path, os.X_OK):
             return str(path)
     return shutil.which("wordgit")
@@ -62,7 +69,7 @@ class Writer(unohelper.Base, XJobExecutor):
             raise RuntimeError(self.text["service.badData"]) from None
 
     def trigger(self, action):
-        if action not in ("commit", "history"):
+        if action not in ("commit", "history", "compare", "create", "switch", "delete", "restore"):
             return
         doc = self.desktop.CurrentComponent
         if not doc or not doc.supportsService("com.sun.star.text.TextDocument"):
@@ -101,26 +108,138 @@ class Writer(unohelper.Base, XJobExecutor):
             result = self.call("commit", document=path, message=message, author=getpass.getuser(),
                                expectedHead=state["head"], expectedBranch=state["branch"])
             self.notify(result["message"])
-        else:
-            history = state["history"]
-            if not history:
-                self.notify(self.text["history.noCommit"])
-                return
-            title = self.text["history.header"].format(Path(path).name, state["branch"])
-            index = self.choose(title, history)
-            if index is not None:
-                preview = self.call("version/preview", document=path, revision=history[index]["id"])
-                self.preview(preview["file"])
+            return
 
-    def preview(self, path):
-        options = (PropertyValue(Name="ReadOnly", Value=True),
+        history = state["history"]
+        if not history:
+            self.notify(self.text["history.noCommit"])
+            return
+        title = self.text["history.header"].format(Path(path).name, state["branch"])
+        if action == "create":
+            name = self.dialog(self.text[action], self.text["common.ok"], 70, [
+                ("label", "FixedText", 8, 7, 284, 10, dict(Label=self.text["branch.nameLabel"])),
+                ("name", "Edit", 8, 21, 284, 15, {}),
+            ], lambda dialog: dialog.getControl("name").Text.strip())
+            if name:
+                self.notify(self.call("branch/create", document=path, name=name, revision=state["head"])["message"])
+            return
+        if action in ("switch", "delete"):
+            deleting = action == "delete"
+            if deleting:
+                names = self.call("branch/deletable", document=path)["branches"]
+            else:
+                names = [name for name in state["branches"]
+                         if name != state["branch"] and not name.startswith("refs/remotes/")]
+            if not names:
+                self.notify(self.text["branch.noneDeletable" if deleting else "noBranches"])
+                return
+            hint = self.text["branch.deleteHint" if deleting else "branch.switchHint"].format(state["branch"])
+            index = self.choose(title, names, hint, self.text[action])
+            if index is None or not self.confirm(self.text[action + "Ask"].format(names[index])):
+                return
+            if deleting:
+                self.notify(self.call("branch/delete", document=path, name=names[index])["message"])
+            else:
+                self.replace(doc, state, "branch/switch", name=names[index])
+            return
+        history = self.call("history", document=path, branch=state["branch"])["history"]
+        if not history or history[0]["id"] != state["head"]:
+            raise RuntimeError(self.text["clean"])
+        hint = self.text["history.hintRestore"] if action == "restore" else self.text[action]
+        ok = self.text["history.openPreview"] if action == "history" else self.text[action]
+        index = self.choose(title, [r["label"] for r in history], hint, ok)
+        if index is None:
+            return
+        revision = history[index]["id"]
+        if action == "restore":
+            if self.confirm(self.text["version.restoreConfirm"]):
+                self.replace(doc, state, "version/restore", revision=revision)
+            return
+        preview = self.call("version/preview", document=path, revision=revision)
+        old = self.preview(preview["file"], hidden=action == "compare")
+        if action == "compare":
+            try:
+                lines = difflib.unified_diff(old.Text.String.splitlines(), doc.Text.String.splitlines(),
+                                             self.text["old"], self.text["new"], lineterm="")
+                text = "\n".join(lines) or self.text["identical"]
+            finally:
+                old.close(True)
+            self.dialog(title, self.text["common.close"], 210, [
+                ("diff", "Edit", 8, 8, 284, 174, dict(Text=text, ReadOnly=True, MultiLine=True, VScroll=True)),
+            ], lambda dialog: None)
+
+    def confirm(self, message):
+        box = self.parent.Toolkit.createMessageBox(
+            self.parent, QUERYBOX, BUTTONS_YES_NO | DEFAULT_BUTTON_NO, "WordGit", message)
+        try:
+            return box.execute() == YES
+        finally:
+            box.dispose()
+
+    def replace(self, doc, state, endpoint, **params):
+        # The service holds the repo lock and staged file across close/apply/reopen.
+        url = doc.URL
+        path = uno.fileUrlToSystemPath(url)
+        controllers = doc.getControllers()
+        controllers.nextElement()
+        if (doc.isModified() or doc.isReadonly() or controllers.hasMoreElements()
+                or state["workingState"] != "clean" or Path(path).is_symlink()):
+            raise RuntimeError(self.text["clean"])
+        try:
+            info = json.loads((runtime() / "service.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise RuntimeError(self.text["serve"]) from None
+
+        def post(action, **body):
+            client = http.client.HTTPConnection("127.0.0.1", int(info["port"]), timeout=60)
+            try:
+                client.request("POST", "/api/v1/" + action, json.dumps(body).encode(),
+                               {"Content-Type": "application/json", "x-wordgit-token": info["token"]})
+                response = client.getresponse()
+                result = json.load(response)
+                if response.status != 200:
+                    raise RuntimeError(result.get("error", self.text["service.badData"]))
+                return result
+            finally:
+                client.close()
+
+        current = post("status", document=path)
+        if any(current.get(k) != state[k] for k in ("branch", "head", "workingState", "repository")):
+            raise RuntimeError(self.text["clean"])
+        plan = post(endpoint, document=path, author=getpass.getuser(), **params)
+        if plan.get("unchanged"):
+            self.notify(plan["message"])
+            return
+        try:
+            if doc.isModified() or doc.URL != url or plan["document"] != path:
+                raise RuntimeError(self.text["clean"])
+            doc.close(False)
+        except Exception:
+            post("plan/cancel", plan=plan["plan"])
+            raise
+        try:
+            result = post("plan/apply", plan=plan["plan"])
+        finally:
+            reopened = self.load(path, False, False)
+            if not reopened:
+                raise RuntimeError(self.text["reopen"].format(path))
+            self.parent = reopened.CurrentController.Frame.ContainerWindow
+        self.notify(result["message"])
+
+    def load(self, path, readonly, hidden):
+        options = (PropertyValue(Name="ReadOnly", Value=readonly),
+                   PropertyValue(Name="Hidden", Value=hidden),
                    PropertyValue(Name="MacroExecutionMode", Value=uno.Any("short", NEVER_EXECUTE)),
                    PropertyValue(Name="UpdateDocMode", Value=uno.Any("short", NO_UPDATE)))
-        doc = self.desktop.loadComponentFromURL(uno.systemPathToFileUrl(path), "_blank", 0, options)
+        return self.desktop.loadComponentFromURL(uno.systemPathToFileUrl(path), "_blank", 0, options)
+
+    def preview(self, path, hidden=False):
+        doc = self.load(path, True, hidden)
         if not doc or not doc.isReadonly():
             if doc:
                 doc.close(True)
             raise RuntimeError(self.text["previewFailed"])
+        return doc
 
     def notify(self, message, kind=INFOBOX):
         box = self.parent.Toolkit.createMessageBox(self.parent, kind, 1, "WordGit", message)
@@ -164,15 +283,15 @@ class Writer(unohelper.Base, XJobExecutor):
             ("details", "Edit", 8, 51, 284, 43, dict(MultiLine=True, VScroll=True)),
         ], read)
 
-    def choose(self, title, history):
+    def choose(self, title, labels, hint, ok):
         def read(dialog):
             index = dialog.getControl("versions").getSelectedItemPos()
             return index if index >= 0 else None
 
-        return self.dialog(title, self.text["history.openPreview"], 185, [
-            ("hint", "FixedText", 8, 7, 284, 11, dict(Label=self.text["history.hintPreview"])),
+        return self.dialog(title, ok, 185, [
+            ("hint", "FixedText", 8, 7, 284, 11, dict(Label=hint)),
             ("versions", "ListBox", 8, 21, 284, 135, dict(
-                StringItemList=tuple(item["label"] for item in history), SelectedItems=(0,), Dropdown=False)),
+                StringItemList=tuple(labels), SelectedItems=(0,), Dropdown=False)),
         ], read)
 
 

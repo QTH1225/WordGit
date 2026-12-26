@@ -12,7 +12,8 @@ UI_KEYS = (
     "common.cancel", "commit.subjectLabel", "commit.detailLabel", "document.saveLocalFirst",
     "document.readOnlySave", "document.notSaved", "document.sessionFile", "document.useOriginalHere",
     "history.header", "history.openPreview", "history.hintPreview", "history.noCommit",
-    "service.timeout", "service.badData",
+    "branch.nameLabel", "branch.switchHint", "branch.noneDeletable", "branch.deleteHint",
+    "version.restoreConfirm", "history.hintRestore", "common.ok", "common.close", "service.timeout", "service.badData",
 )
 
 
@@ -31,7 +32,7 @@ def build(output, version):
     if translations["en"].keys() != translations["zh-CN"].keys():
         raise ValueError("Writer translations must have matching keys")
     menu = (SOURCE / "Addons.xcu").read_text(encoding="utf-8")
-    for action in ("commit", "history"):
+    for action in ("commit", "history", "compare", "create", "switch", "delete", "restore"):
         titles = "".join(f'<value xml:lang="{tag}">{escape(translations[lang][action])}</value>'
                          for lang, tag in LANGUAGES.items())
         menu = menu.replace(f"@{action}@", titles)

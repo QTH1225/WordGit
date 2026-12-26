@@ -16,6 +16,31 @@
             <prop oor:name="URL"><value>service:org.wordgit.Writer?history</value></prop>
             <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
           </node>
+          <node oor:name="03" oor:op="replace">
+            <prop oor:name="Title">@compare@</prop>
+            <prop oor:name="URL"><value>service:org.wordgit.Writer?compare</value></prop>
+            <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
+          </node>
+          <node oor:name="04" oor:op="replace">
+            <prop oor:name="Title">@create@</prop>
+            <prop oor:name="URL"><value>service:org.wordgit.Writer?create</value></prop>
+            <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
+          </node>
+          <node oor:name="05" oor:op="replace">
+            <prop oor:name="Title">@switch@</prop>
+            <prop oor:name="URL"><value>service:org.wordgit.Writer?switch</value></prop>
+            <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
+          </node>
+          <node oor:name="06" oor:op="replace">
+            <prop oor:name="Title">@delete@</prop>
+            <prop oor:name="URL"><value>service:org.wordgit.Writer?delete</value></prop>
+            <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
+          </node>
+          <node oor:name="07" oor:op="replace">
+            <prop oor:name="Title">@restore@</prop>
+            <prop oor:name="URL"><value>service:org.wordgit.Writer?restore</value></prop>
+            <prop oor:name="Context"><value>com.sun.star.text.TextDocument</value></prop>
+          </node>
         </node>
       </node>
     </node>

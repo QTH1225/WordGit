@@ -1,5 +1,6 @@
 """Integration test with a private LibreOffice profile, local pipe and real WordGit."""
 import os
+import socket
 from pathlib import Path
 import runpy
 import subprocess
@@ -60,7 +61,7 @@ def exercise(ctx, root, extension):
         assert [r["subject"] for r in state["history"]] == ["Second", "First"]
         assert len(messages) == 2 and first != second
         doc.Text.String = "Unsaved changes"
-        writer.choose = lambda title, history: 1
+        writer.choose = lambda *args: 1
         writer.run(doc, "history")
         docs = desktop.Components.createEnumeration()
         previews = []
@@ -74,6 +75,49 @@ def exercise(ctx, root, extension):
         rejected(previews[0], "document.sessionFile")
         assert doc.isModified() and doc.Text.String == "Unsaved changes" and path.read_bytes() == second
         previews[0].close(True)
+        diff = []
+        writer.dialog = lambda title, ok, height, controls, read: diff.append(controls[0][-1]["Text"])
+        writer.run(doc, "compare")
+        assert "-First version" in diff[0] and "+Unsaved changes" in diff[0]
+        writer.dialog = lambda *args: "review"
+        writer.run(doc, "create")
+        writer.confirm = lambda text: True
+        writer.choose = lambda *args: 0
+        try:
+            writer.run(doc, "switch")
+        except RuntimeError as error:
+            assert str(error) == writer.text["clean"]
+        else:
+            raise AssertionError("Unsaved changes lost")
+        assert doc.Text.String == "Unsaved changes"
+        doc.Text.String = "Third version"
+        writer.prompt = lambda view: "Third"
+        writer.run(doc, "commit")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        with subprocess.Popen([os.environ["WORDGIT_BIN"], "serve", "--port", str(port)]) as service:
+            try:
+                for _ in range(100):
+                    if (root / "home/service.json").exists():
+                        break
+                    time.sleep(0.05)
+                writer.run(doc, "switch")
+                doc = desktop.CurrentComponent
+                assert doc.Text.String == "Second version" and path.read_bytes() == second
+                assert writer.call("status", document=str(path))["branch"] == "review"
+                writer.choose = lambda *args: 1
+                writer.run(doc, "restore")
+                doc = desktop.CurrentComponent
+                assert doc.Text.String == "First version" and path.read_bytes() == first
+                assert len(writer.call("history", document=str(path), branch="review")["history"]) == 3
+                writer.dialog = lambda *args: "merged"
+                writer.run(doc, "create")
+                writer.choose = lambda *args: 0
+                writer.run(doc, "delete")
+                assert "merged" not in writer.call("status", document=str(path))["branches"]
+            finally:
+                service.terminate()
     finally:
         doc.setModified(False)
         doc.close(True)
@@ -107,7 +151,7 @@ def main(kernel, archive):
             finally:
                 if office.poll() is None:
                     office.terminate()
-        print("PASS: Writer registration, save, cancel, commit, history and read-only preview")
+        print("PASS: Writer registration, save, cancel, commit, history, preview, diff, branches and restore")
 
 
 if __name__ == "__main__":

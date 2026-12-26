@@ -61,7 +61,7 @@ with ZipFile(sys.argv[1]) as extension:
     menu = ElementTree.fromstring(extension.read("Addons.xcu"))
     labels = {value.text for value in menu.iter("value")}
     texts = json.loads(extension.read("strings.json"))
-    for action in ("commit", "history"):
+    for action in ("commit", "history", "compare", "create", "switch", "delete", "restore"):
         assert "service:org.wordgit.Writer?" + action in labels
         for language in ("zh-CN", "en"):
             assert texts[language][action] in labels
