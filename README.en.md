@@ -105,7 +105,7 @@ Download from the [Online Download Center (version selector)](https://wordgit.cn
 | Linux&nbsp;x86_64 | [`WordGit-0.16.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.16.0/WordGit-0.16.0-linux-x86_64.tar.gz) | Extract and run `./install.sh` — see [Linux WPS guide](https://wordgit.cn/en/guide/wps-and-macos#installation-linux) |
 | macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.16.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.16.0/WordGit-0.16.0-macos-universal.tar.gz) | Extract and double-click `Install.command` (or `./install.sh`) — see [macOS guide](https://wordgit.cn/en/guide/wps-and-macos#install-macos) |
 
-**LibreOffice Writer on Linux (experimental)** supports commits, history and read-only previews for local DOCX files. See the [Writer extension guide](docs/WRITER.en.md).
+**LibreOffice Writer on Linux (experimental)** supports commits, history, text comparison, branches and restore for local DOCX and ODT files. See the [Writer extension guide](docs/WRITER.en.md).
 
 ### Windows Requirements
 

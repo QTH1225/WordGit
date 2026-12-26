@@ -23,6 +23,7 @@ pub mod identity;
 pub mod journal;
 pub mod maintenance;
 pub mod mingit;
+pub mod odt;
 pub mod paths;
 pub mod project;
 pub mod remote;

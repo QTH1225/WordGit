@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "addins/libreoffice"
 LANGUAGES = {"en": "en-US", "zh-CN": "zh-CN"}
 UI_KEYS = (
-    "common.cancel", "commit.subjectLabel", "commit.detailLabel", "document.saveLocalFirst",
+    "common.cancel", "commit.subjectLabel", "commit.detailLabel",
     "document.readOnlySave", "document.notSaved", "document.sessionFile", "document.useOriginalHere",
     "history.header", "history.openPreview", "history.hintPreview", "history.noCommit",
     "branch.nameLabel", "branch.switchHint", "branch.noneDeletable", "branch.deleteHint",

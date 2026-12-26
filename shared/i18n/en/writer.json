@@ -1,4 +1,5 @@
 {
+  "document.saveLocalFirst": "Save this document as a local .docx or .odt first.",
   "commit": "Save and Commit…",
   "history": "History and Preview…",
   "missing": "WordGit could not find the wordgit executable. Install it in ~/.local/bin or set WORDGIT_BIN to its absolute path, then restart LibreOffice.",

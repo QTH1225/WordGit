@@ -1,4 +1,5 @@
 {
+  "odt.invalid": "Expected an unencrypted OpenDocument Text (.odt) file.",
   "$comment": "Kernel text (crates/) in English. Keys and {name} placeholders must match shared/i18n/zh-CN/kernel.json.",
 
   "secret.unreadable": "The saved secret could not be read. Enter the API key again in Settings.",

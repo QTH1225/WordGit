@@ -2,7 +2,7 @@
 
 [简体中文](WRITER.md)
 
-Open a local `.docx` in Writer to save and commit changes, browse the current branch and preview earlier versions read-only from the **WordGit** menu. The extension calls the WordGit CLI directly. It shares history with WPS when both editors use the same account and data directory. Commits and previews work without WPS or a background service.
+Open a local `.docx` or `.odt` in Writer to save and commit changes, browse the current branch and preview earlier versions read-only from the **WordGit** menu. The extension calls the WordGit CLI directly. It shares history with WPS when both editors use the same account and data directory. Commits and previews work without WPS or a background service.
 
 ## Installation
 
@@ -21,11 +21,11 @@ The extension looks for an absolute path in `WORDGIT_BIN`, then `app/wordgit` in
 
 ## Try a commit and preview
 
-1. Save a sample document locally in Word 2007–365 format (`.docx`). Back up important originals because saving across editors can change the layout.
+1. Save a sample document locally as `.docx` or `.odt`. Back up important originals because saving across editors can change the layout.
 2. Edit the text, choose **WordGit → Save and Commit**, and enter a title and optional details. Cancelling leaves unsaved changes in memory. If the commit fails after a successful save, your edits remain on disk.
 3. Make another edit and commit again. Choose **WordGit → History and Preview**, select the first version and click **Open Preview**. Writer opens a separate read-only window and leaves your current draft untouched.
 
-This first version does not support `.odt`, remote URLs, Calc, Impress, merging or remote sync in Writer. Writer waits for local commands to finish, which can take a few seconds for large documents. Commit messages are passed as local command arguments. Keep sensitive information out of them.
+Unencrypted ODT files have standalone history, preserving the original bytes without conversion or project registration. Upgrade the kernel alongside the extension. This version does not support remote URLs, Calc, Impress, merging or remote sync in Writer. Writer waits for local commands to finish, which can take a few seconds for large documents. Commit messages are passed as local command arguments. Keep sensitive information out of them.
 
 ## Compare text, manage branches and restore versions
 

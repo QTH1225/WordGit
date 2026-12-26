@@ -86,7 +86,7 @@ class Writer(unohelper.Base, XJobExecutor):
         if location.scheme != "file" or location.netloc not in ("", "localhost"):
             raise RuntimeError(self.text["document.saveLocalFirst"])
         path = uno.fileUrlToSystemPath(url)
-        if not path.lower().endswith(".docx") or not os.path.isfile(path):
+        if not path.lower().endswith((".docx", ".odt")) or not os.path.isfile(path):
             raise RuntimeError(self.text["document.saveLocalFirst"])
         state = self.call("status", document=path)
         if state.get("session"):

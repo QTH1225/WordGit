@@ -105,7 +105,7 @@ WordGit 为 Word 和 WPS 文字的 `.docx` 稿件提供 Git 版本管理。你�
 | Linux&nbsp;x86_64 | [`WordGit-0.16.0-linux-x86_64.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.16.0/WordGit-0.16.0-linux-x86_64.tar.gz) | 解压后运行 `./install.sh`，详见 [Linux WPS 安装](docs/WPS.md#安装linux) |
 | macOS<br>Apple&nbsp;Silicon&nbsp;/&nbsp;Intel | [`WordGit-0.16.0-macos-universal.tar.gz`](https://github.com/QTH1225/WordGit/releases/download/v0.16.0/WordGit-0.16.0-macos-universal.tar.gz) | 解压后双击 `Install.command` 或运行 `./install.sh`，详见 [macOS 安装](docs/MACOS.md) |
 
-**Linux 上的 LibreOffice Writer（实验性）** 支持本地 DOCX 的提交、历史和只读预览。请参阅 [Writer 扩展安装与测试](docs/WRITER.md)。
+**Linux 上的 LibreOffice Writer（实验性）** 支持本地 DOCX 和 ODT 的提交、历史、正文对比、分支与恢复。请参阅 [Writer 扩展安装与测试](docs/WRITER.md)。
 
 ### Windows 安装要求
 

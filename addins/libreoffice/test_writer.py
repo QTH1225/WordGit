@@ -14,7 +14,7 @@ import uno
 from com.sun.star.beans import PropertyValue
 
 
-def exercise(ctx, root, extension):
+def exercise(ctx, root, extension, suffix, file_filter):
     def create(name):
         return ctx.ServiceManager.createInstanceWithContext("com.sun.star." + name, ctx)
 
@@ -37,11 +37,9 @@ def exercise(ctx, root, extension):
                 raise AssertionError("Commit should have been refused")
 
         rejected(doc, "document.saveLocalFirst")
-        doc.storeAsURL((root / "example.odt").as_uri(), (PropertyValue(Name="FilterName", Value="writer8"),))
-        rejected(doc, "document.saveLocalFirst")
-        path = root / "稿 件 #1%.docx"
+        path = root / ("稿 件 #1%." + suffix)
         doc.Text.String = "Before commit"
-        doc.storeAsURL(path.as_uri(), (PropertyValue(Name="FilterName", Value="Office Open XML Text"),))
+        doc.storeAsURL(path.as_uri(), (PropertyValue(Name="FilterName", Value=file_filter),))
         original = path.read_bytes()
         doc.Text.String = "First version"
         writer.prompt = lambda view: "   "
@@ -69,6 +67,7 @@ def exercise(ctx, root, extension):
             item = docs.nextElement()
             if item.URL != doc.URL:
                 previews.append(item)
+        assert previews[0].URL.endswith("." + suffix)
         assert len(previews) == 1 and previews[0].isReadonly()
         assert previews[0].Text.String == "First version"
         assert Path(uno.fileUrlToSystemPath(previews[0].URL)).read_bytes() == first
@@ -124,7 +123,7 @@ def exercise(ctx, root, extension):
         desktop.terminate()
 
 
-def main(kernel, archive):
+def main(kernel, archive, suffix, file_filter):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         os.environ.update(WORDGIT_HOME=str(root / "home"), WORDGIT_BIN=str(kernel.resolve()))
@@ -146,13 +145,14 @@ def main(kernel, archive):
                         time.sleep(0.1)
                 else:
                     raise RuntimeError("Writer did not start")
-                exercise(ctx, root, root / "extension")
+                exercise(ctx, root, root / "extension", suffix, file_filter)
                 office.wait(timeout=10)
             finally:
                 if office.poll() is None:
                     office.terminate()
-        print("PASS: Writer registration, save, cancel, commit, history, preview, diff, branches and restore")
+        print("PASS:", suffix, "Writer registration, save, cancel, commit, history, preview, diff, branches and restore")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    for suffix, file_filter in [("docx", "Office Open XML Text"), ("odt", "writer8")]:
+        main(Path(sys.argv[1]), Path(sys.argv[2]), suffix, file_filter)

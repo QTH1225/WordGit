@@ -1,4 +1,5 @@
 {
+  "document.saveLocalFirst": "请先将文档保存为本地 .docx 或 .odt 文件。",
   "commit": "保存并提交…",
   "history": "查看历史与预览…",
   "missing": "未找到 wordgit 可执行文件。请将它安装到 ~/.local/bin，或将 WORDGIT_BIN 设置为其绝对路径，然后重启 LibreOffice。",

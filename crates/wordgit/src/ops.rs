@@ -21,7 +21,7 @@ use wordgit_core::paths::AppPaths;
 use wordgit_core::project::{self, Project, Resolved};
 use wordgit_core::remote::{self, REMOTE_PREFIX};
 use wordgit_core::review::{self, PendingReview};
-use wordgit_core::{diff, docx, journal, object_id, t, Error, Result};
+use wordgit_core::{diff, docx, journal, object_id, odt, t, Error, Result};
 
 const PLAN_LIFETIME: Duration = Duration::from_secs(600);
 
@@ -494,6 +494,10 @@ fn file_stem(path: &Path) -> String {
 
 /// A saved local `.docx` the service can read.
 fn document_path(document: &str) -> Result<PathBuf> {
+    local_path(document, false)
+}
+
+fn local_path(document: &str, allow_odt: bool) -> Result<PathBuf> {
     if document.trim().is_empty() {
         return Err(Error::invalid(t!("ops.saveLocalFirst")));
     }
@@ -502,7 +506,7 @@ fn document_path(document: &str) -> Result<PathBuf> {
     }
     let path = fsutil::full_path(Path::new(document));
     let is_docx = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"));
-    if !is_docx {
+    if !(is_docx || allow_odt && odt::is_odt(&path)) {
         return Err(Error::invalid(t!("ops.docxOnly")));
     }
     if !path.is_file() {
@@ -558,6 +562,29 @@ impl Opened {
 }
 
 impl Context {
+    /// ODT has standalone local history only. Keep Word projects, merges and remotes DOCX-only.
+    fn open_local(&self, document: &str) -> Result<Opened> {
+        if !odt::is_odt(Path::new(document)) {
+            return self.open(document);
+        }
+        let path = local_path(document, true)?;
+        if self.paths.is_session_file(&path) {
+            return Err(Error::invalid(t!("review.sessionFile")));
+        }
+        odt::validate_file(&path)?;
+        let repo = Repo::for_document(&path, &self.paths.repositories(), self.git_path().as_deref(), Some(self.commit_hook()))?;
+        identity::check(&repo, &path)?;
+        Ok(Opened { history_path: path.clone(), path, repo, review: None, project: None })
+    }
+
+    fn local_original(&self, document: &str, action: &str) -> Result<Opened> {
+        if odt::is_odt(Path::new(document)) {
+            self.open_local(document)
+        } else {
+            self.open_original(document, action)
+        }
+    }
+
     fn open(&self, document: &str) -> Result<Opened> {
         let path = document_path(document)?;
         let review = PendingReview::load(&self.paths, &path)?;
@@ -1060,7 +1087,7 @@ impl Context {
     /// Everything the history pane needs for one document. `workingView` and `view` hold the
     /// pane's display lines (see [`views`]).
     pub fn status(&self, request: &DocumentRequest) -> Result<Value> {
-        let path = document_path(&request.document)?;
+        let path = local_path(&request.document, true)?;
         let review = PendingReview::load(&self.paths, &path)?;
         if review.is_none() && self.paths.is_session_file(&path) {
             return Ok(json!({
@@ -1068,7 +1095,7 @@ impl Context {
                 "workingView": views::session_working(), "view": views::session_status(),
             }));
         }
-        let opened = self.open(&request.document)?;
+        let opened = self.open_local(&request.document)?;
         let pending_merge = opened.review.as_ref().is_some_and(PendingReview::is_pending_merge);
         if request.working_only {
             let head = opened.repo.head()?;
@@ -1133,14 +1160,14 @@ impl Context {
     }
 
     pub fn history(&self, request: &DocumentRequest) -> Result<Value> {
-        let opened = self.open(&request.document)?;
+        let opened = self.open_local(&request.document)?;
         let revisions = opened.repo.history(request.branch.as_deref())?;
         let head = opened.repo.head()?;
         Ok(revisions_json(&opened.repo, &revisions, head.as_deref()))
     }
 
     pub fn commit(&self, request: &CommitRequest) -> Result<Value> {
-        let opened = self.open(&request.document)?;
+        let opened = self.open_local(&request.document)?;
         let repo = &opened.repo;
         let branch = repo.active_branch()?;
         let head = repo.head()?;
@@ -1182,7 +1209,7 @@ impl Context {
     }
 
     pub fn create_branch(&self, request: &BranchRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, &t!("ops.actionCreateBranch"))?;
+        let opened = self.local_original(&request.document, &t!("ops.actionCreateBranch"))?;
         let revision = match &request.revision {
             Some(revision) => revision.clone(),
             None => opened.repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?,
@@ -1193,7 +1220,7 @@ impl Context {
     }
 
     pub fn deletable_branches(&self, request: &DocumentRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, &t!("ops.actionDeleteBranch"))?;
+        let opened = self.local_original(&request.document, &t!("ops.actionDeleteBranch"))?;
         let branch = opened.repo.active_branch()?;
         let head = opened.repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
         let branches: Vec<String> =
@@ -1206,7 +1233,7 @@ impl Context {
     }
 
     pub fn delete_branch(&self, request: &BranchRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, &t!("ops.actionDeleteBranch"))?;
+        let opened = self.local_original(&request.document, &t!("ops.actionDeleteBranch"))?;
         let repo = &opened.repo;
         let current = repo.active_branch()?;
         let head = repo.head()?.ok_or_else(|| Error::invalid(t!("ops.noCommitYet")))?;
@@ -1238,22 +1265,24 @@ impl Context {
 
     /// Restores a revision to a fresh session file for read-only preview.
     pub fn preview(&self, request: &RevisionRequest) -> Result<Value> {
-        let opened = self.open(&request.document)?;
+        let opened = self.open_local(&request.document)?;
         let folder = self.paths.new_session()?;
-        let file = folder.join(format!("{}-{}.docx", file_stem(&opened.history_path), short(&request.revision)));
+        let ext = if odt::is_odt(&opened.path) { "odt" } else { "docx" };
+        let file = folder.join(format!("{}-{}.{ext}", file_stem(&opened.history_path), short(&request.revision)));
         history::extract_to_file(&opened.repo, &request.revision, &file)?;
         Ok(json!({ "file": file }))
     }
 
     /// Saves a revision as a new document next to the original, never overwriting a file.
     pub fn export(&self, request: &RevisionRequest) -> Result<Value> {
-        let opened = self.open(&request.document)?;
+        let opened = self.open_local(&request.document)?;
         let folder = opened.history_path.parent().map(Path::to_path_buf).unwrap_or_default();
         let stem = format!("{}-{}", file_stem(&opened.history_path), short(&request.revision));
-        let mut file = folder.join(format!("{stem}.docx"));
+        let ext = if odt::is_odt(&opened.path) { "odt" } else { "docx" };
+        let mut file = folder.join(format!("{stem}.{ext}"));
         let mut index = 2;
         while file.exists() {
-            file = folder.join(format!("{stem}-{index}.docx"));
+            file = folder.join(format!("{stem}-{index}.{ext}"));
             index += 1;
         }
         history::extract_to_file(&opened.repo, &request.revision, &file)?;
@@ -1351,7 +1380,7 @@ impl Context {
 
     /// Prepares switching the working copy to another branch.
     pub fn switch_prepare(&self, request: &BranchRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, &t!("ops.actionSwitchBranch"))?;
+        let opened = self.local_original(&request.document, &t!("ops.actionSwitchBranch"))?;
         let repo = opened.repo.clone();
         review::ensure_replaceable(&opened.path)?;
         let from = repo.active_branch()?;
@@ -1370,8 +1399,11 @@ impl Context {
                 expected
             }
         };
-        let staged = self.paths.new_session()?.join("切换目标.docx");
+        let staged = self.paths.new_session()?.join(if odt::is_odt(&opened.path) { "切换目标.odt" } else { "切换目标.docx" });
         history::extract_to_file(&repo, &target_tip, &staged)?;
+        if odt::is_odt(&staged) {
+            odt::validate_file(&staged)?;
+        }
         let current_hash = repo.snapshot_checksum(&tip)?;
         let replacement_hash = repo.snapshot_checksum(&target_tip)?;
         let changes_file = current_hash != replacement_hash;
@@ -1391,7 +1423,7 @@ impl Context {
 
     /// Prepares restoring an old version: the current draft is committed first.
     pub fn restore_prepare(&self, request: &RevisionRequest) -> Result<Value> {
-        let opened = self.open_original(&request.document, &t!("ops.actionRestore"))?;
+        let opened = self.local_original(&request.document, &t!("ops.actionRestore"))?;
         let repo = opened.repo.clone();
         review::ensure_replaceable(&opened.path)?;
         let lock = repo.lock()?;
@@ -1406,8 +1438,11 @@ impl Context {
             .commit_file(&opened.path, &t!("ops.saveBeforeRestore"), &request.author, head.as_deref(), Some(&branch), None, None)?
             .or(head);
         let prepared = repo.prepared_from_revision(&request.revision)?;
-        let staged = self.paths.new_session()?.join("恢复版本.docx");
+        let staged = self.paths.new_session()?.join(if odt::is_odt(&opened.path) { "恢复版本.odt" } else { "恢复版本.docx" });
         history::extract_to_file(&repo, &request.revision, &staged)?;
+        if odt::is_odt(&staged) {
+            odt::validate_file(&staged)?;
+        }
         let plan = self.store_plan(ReplacePlan {
             repo,
             document: opened.path.clone(),
