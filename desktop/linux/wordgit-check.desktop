@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Check WordGit for Updates
+Name[zh_CN]=检查 WordGit 更新
+Comment=Check the local WordGit service against stable releases
+Comment[zh_CN]=检查本机 WordGit 服务的稳定版更新
+Icon=software-update-available
+Exec=systemctl --user start wordgit-check.service
+Terminal=false
+Categories=Office;

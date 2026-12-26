@@ -1,0 +1,6 @@
+{
+  "available": "WordGit {version} is available on GitHub Releases.",
+  "current": "WordGit {version} is up to date.",
+  "installed": "WordGit {version} will run at the next service start.",
+  "failed": "Could not check or install updates. See the WordGit user service journal."
+}

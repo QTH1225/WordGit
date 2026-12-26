@@ -1,0 +1,9 @@
+[Unit]
+Description=Manually check the WordGit service version
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 "%h/.local/share/wordgit-desktop/update.py" --manual
+TimeoutStartSec=2min
+UMask=0077
+NoNewPrivileges=yes
