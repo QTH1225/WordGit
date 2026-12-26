@@ -1,0 +1,18 @@
+{
+  "name": "WordGit",
+  "guid": "asc.{2F699BC9-8EA1-4274-9A45-CFD7693F92B0}",
+  "variations": [{
+    "description": "WordGit · Saved versions",
+    "descriptionLocale": {"zh": "WordGit · 已保存的版本"},
+    "url": "index.html",
+    "icons": ["icon.svg", "icon.svg"],
+    "isViewer": true,
+    "EditorsSupport": ["word"],
+    "isVisual": true,
+    "isModal": false,
+    "isInsideMode": true,
+    "initDataType": "none",
+    "initData": "",
+    "buttons": []
+  }]
+}

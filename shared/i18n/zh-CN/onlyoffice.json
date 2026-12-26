@@ -1,0 +1,11 @@
+{
+  "hint": "请先按 Ctrl+S 保存，再为此 DOCX 启动 bridge.py。仅提交磁盘上的版本。",
+  "pairLabel": "终端显示的配对码",
+  "refresh": "连接 / 刷新",
+  "titleLabel": "提交标题",
+  "commit": "提交已保存的版本",
+  "confirm": "已核对路径并保存此文件",
+  "mismatch": "请打开与配对程序相同的本地 DOCX 后刷新。",
+  "offline": "请检查配对码，必要时重启配对程序。",
+  "empty": "请填写提交标题。"
+}
