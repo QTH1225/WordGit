@@ -49,6 +49,8 @@ The install script automatically:
 
 Restart WPS Writer. On the first load, or the first load after an upgrade, WPS asks whether to trust the WordGit add-in; just click **OK** (no need to change the macro security level).
 
+Right-click a document in the Project Panel and choose **Reveal in File Explorer**. WordGit selects the file if `dbus-send` is available and your file manager supports `org.freedesktop.FileManager1.ShowItems`. Otherwise, WordGit opens the containing folder with `xdg-open`.
+
 ::: warning The tab doesn't appear on Linux because of missing system libraries
 WPS's built-in WebView depends on the NSS, ATK, AT-SPI and ALSA libraries. If the WordGit tab doesn't appear and the WPS login page says the page failed to load, install these dependencies and try again:
 

@@ -27,10 +27,16 @@ fn free_port() -> u16 {
 }
 
 fn start() -> Service {
+    start_with(|_, _| {})
+}
+
+fn start_with(configure: impl FnOnce(&mut Command, &std::path::Path)) -> Service {
     let home = std::env::temp_dir().join(format!("wordgit-svc-{}", std::process::id() as u64 * 1000 + free_port() as u64));
     std::fs::create_dir_all(&home).unwrap();
     let port = free_port();
-    let child = Command::new(env!("CARGO_BIN_EXE_wordgit"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_wordgit"));
+    configure(&mut command, &home);
+    let child = command
         .args(["serve", "--port", &port.to_string()])
         .env("WORDGIT_HOME", &home)
         // The assertions read Chinese messages; without this the service follows the system language.
@@ -167,6 +173,63 @@ fn security_checks() {
         let mode = std::fs::metadata(service.home.join("service.json")).unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0);
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn workspace_reveal_selects_file_or_opens_folder() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    // Keep both helpers local to the service so the test never opens a desktop window.
+    let service = start_with(|command, home| {
+        command.env("PATH", home);
+        for (name, script) in [
+            ("dbus-send", r#"printf '%s\n' "$@" > "$WORDGIT_HOME/request" && test ! -f "$WORDGIT_HOME/reject""#),
+            ("xdg-open", r#"printf '%s' "$1" > "$WORDGIT_HOME/opened""#),
+        ] {
+            let helper = home.join(name);
+            fs::write(&helper, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(helper, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    });
+    let home = &service.home;
+    let folder = home.join("my docs");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("稿 #1,50%.docx");
+    fs::write(&file, b"test").unwrap();
+    let reveal = |path: &std::path::Path| {
+        let result = api(&service, "workspace/reveal", serde_json::json!({"path":path}));
+        assert_eq!(result.status, 200, "{:?}", result.body);
+    };
+    let request = home.join("request");
+    let opened = home.join("opened");
+    reveal(&file);
+    let args = fs::read_to_string(&request).expect("file selection should call dbus-send");
+    assert!(args.contains("--dest=org.freedesktop.FileManager1\n/org/freedesktop/FileManager1\n"));
+    assert!(args.contains("org.freedesktop.FileManager1.ShowItems\narray:string:file:///"));
+    assert!(args.ends_with("/my%20docs/%E7%A8%BF%20%231%2C50%25.docx\nstring:\n"));
+    assert!(!opened.exists());
+
+    let expect_folder = |path: &std::path::Path| {
+        reveal(path);
+        let start = Instant::now();
+        while fs::read_to_string(&opened).ok().as_deref() != folder.to_str() {
+            assert!(start.elapsed() < Duration::from_secs(3), "xdg-open did not receive the folder");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::remove_file(&opened).unwrap();
+    };
+    fs::remove_file(&request).unwrap();
+    expect_folder(&folder);
+    expect_folder(&folder.join("missing.docx"));
+    assert!(!request.exists());
+
+    fs::write(home.join("reject"), b"").unwrap();
+    expect_folder(&file);
+    assert!(request.exists());
+    fs::remove_file(home.join("dbus-send")).unwrap();
+    expect_folder(&file);
 }
 
 #[test]

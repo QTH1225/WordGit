@@ -49,6 +49,8 @@ cargo build --release -p wordgit
 
 重启 WPS 文字，首次载入或升级后首次载入时，WPS 会询问「是否信任 WordGit 加载项」，点击 **确定** 即可（无需更改宏安全级别）。
 
+在项目侧栏右键单击文档，选择 **在资源管理器中显示**。如果系统提供 `dbus-send` 且文件管理器支持 `org.freedesktop.FileManager1.ShowItems`，WordGit 会选中该文件。否则会通过 `xdg-open` 打开文档所在的文件夹。
+
 ::: warning Linux 缺少系统库导致选项卡不出现
 WPS 内置 WebView 依赖 NSS、ATK、AT-SPI 与 ALSA 库。如果 WordGit 选项卡未出现且 WPS 登录页提示「页面加载失败」，请安装以下依赖后重试：
 
