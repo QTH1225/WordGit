@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WordGit</title>
+<style>
+:root {color-scheme: light dark; font: 14px/1.5 system-ui}
+body {margin: 16px; overflow-wrap:anywhere}
+input, button {display:block; font:inherit; box-sizing:border-box; width:100%; margin:8px 0 12px; padding:6px}
+input[type=checkbox] {display:inline;width:auto;margin-right:5px}
+button {background:#254f98; color:white; border:0; border-radius:4px; cursor:pointer}
+button:disabled {opacity:.55}
+li {padding:8px 0; border-bottom:1px solid #8886}
+ul {list-style:none; padding:0}
+</style>
+<script src="../v1/plugins.js"></script>
+<script src="strings.js"></script>
+<script defer src="panel.js"></script>
+</head>
+<body>
+<strong>WordGit</strong>
+<p id="hint"></p>
+<label id="pairLabel" for="pair"></label>
+<input type="password" autocomplete="off" id="pair">
+<button id="refresh"></button>
+<p role="status" id="status"></p>
+<section hidden id="document">
+<strong id="path"></strong>
+<p id="branch"></p>
+<label id="titleLabel" for="title"></label>
+<input id="title" maxlength="240">
+<label><input id="checked" type="checkbox"><span id="confirm"></span></label>
+<button disabled id="commit"></button>
+<ul id="history"></ul>
+</section>
+</body>
+</html>

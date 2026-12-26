@@ -1,0 +1,11 @@
+{
+  "hint": "Save with Ctrl+S first. Start bridge.py for this DOCX. Only the saved copy is committed.",
+  "pairLabel": "Pairing code from the terminal",
+  "refresh": "Connect / Refresh",
+  "titleLabel": "Commit title",
+  "commit": "Commit saved version",
+  "confirm": "I checked the path and saved this file",
+  "mismatch": "Open the same local DOCX as the companion, then refresh.",
+  "offline": "Check the pairing code and restart the companion if needed.",
+  "empty": "Please enter a commit title."
+}
