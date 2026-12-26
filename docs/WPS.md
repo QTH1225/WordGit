@@ -42,6 +42,8 @@ cargo build --release -p wordgit
 
 卸载可运行压缩包中的 `./uninstall.sh`，或运行 `~/.local/share/WordGit/app/wordgit uninstall`。卸载会停止服务，移除内核、加载项和自启记录，保留已有历史与审阅稿。
 
+在项目侧栏右键单击文档，选择「在资源管理器中显示」。如果系统提供 `dbus-send` 且文件管理器支持 `org.freedesktop.FileManager1.ShowItems`，WordGit 会选中该文件。否则会通过 `xdg-open` 打开文档所在的文件夹。
+
 WPS 内置浏览器依赖 NSS、ATK、AT-SPI、ALSA 等系统库。桌面发行版一般自带；如果 WordGit 选项卡不出现、WPS 的登录页也显示"页面加载失败"，请安装 `libnss3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libasound2`。
 
 ## 安装（macOS）

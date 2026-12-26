@@ -2297,7 +2297,7 @@ impl Context {
         Ok(json!({ "ok": true }))
     }
 
-    /// Reveals a local file or folder in the operating system's file manager (Explorer / Finder).
+    /// Reveals a local file or folder in the operating system's file manager.
     pub fn workspace_reveal(&self, request: &WorkspacePathRequest) -> Result<Value> {
         if !request.path.is_absolute() {
             return Err(Error::invalid(t!("ops.chooseLocalProjectFolder")));
@@ -2690,7 +2690,44 @@ fn reveal_in_os(path: &Path) -> Result<()> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
+fn encoded_path(path: &Path) -> String {
+    use std::fmt::Write;
+    use std::os::unix::ffi::OsStrExt;
+    let mut encoded = String::new();
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            encoded.push(b as char);
+        } else {
+            write!(encoded, "%{b:02X}").unwrap();
+        }
+    }
+    encoded
+}
+
+#[cfg(target_os = "linux")]
+fn show_in_file_manager(path: &Path) -> bool {
+    use std::process::{Command, Stdio};
+    // Wait for a reply so an unavailable FileManager1 can fall back to xdg-open.
+    Command::new("dbus-send")
+        .args([
+            "--session", "--print-reply", "--reply-timeout=2000",
+            "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1.ShowItems",
+        ])
+        .arg(format!("array:string:file://{}", encoded_path(path)))
+        .arg("string:")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn reveal_in_os(path: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if path.is_file() && show_in_file_manager(path) {
+        return Ok(());
+    }
     let folder = if path.is_dir() {
         path
     } else {
@@ -2838,17 +2875,7 @@ fn move_to_trash(path: &Path) -> Result<()> {
         chosen = format!("{stem}.{seq}{ext}");
         seq += 1;
     }
-    let encoded_path: String = path
-        .to_string_lossy()
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect();
+    let encoded_path = encoded_path(path);
     let stamp = wordgit_core::paths::compact_utc(wordgit_core::paths::now_seconds());
     let iso = format_trashinfo_iso(&stamp);
     let info_body = format!("[Trash Info]\nPath={encoded_path}\nDeletionDate={iso}\n");
