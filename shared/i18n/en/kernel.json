@@ -423,6 +423,7 @@
   "ops.openFailed": "Could not open the file: {error}",
   "ops.invalidItemName": "Invalid name. Avoid \\ / : * ? \" < > | and system reserved names.",
   "ops.targetAlreadyExists": "An item with that name already exists: {name}",
+  "ops.odtHistoryNotMoved": "Rename succeeded, but the ODT history transfer could not be confirmed. Check the history before committing. Original path was {path}.",
   "ops.itemNotFound": "The file or folder could not be found.",
   "ops.protectedWorkspacePath": "This location is protected and cannot be modified here.",
   "ops.copyName": "{stem} - Copy",

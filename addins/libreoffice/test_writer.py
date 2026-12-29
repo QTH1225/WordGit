@@ -70,14 +70,18 @@ def exercise(ctx, root, extension, suffix, file_filter):
         assert previews[0].URL.endswith("." + suffix)
         assert len(previews) == 1 and previews[0].isReadonly()
         assert previews[0].Text.String == "First version"
-        assert Path(uno.fileUrlToSystemPath(previews[0].URL)).read_bytes() == first
+        preview_path = Path(uno.fileUrlToSystemPath(previews[0].URL))
+        assert preview_path.read_bytes() == first
         rejected(previews[0], "document.sessionFile")
         assert doc.isModified() and doc.Text.String == "Unsaved changes" and path.read_bytes() == second
         previews[0].close(True)
         diff = []
         writer.dialog = lambda title, ok, height, controls, read: diff.append(controls[0][-1]["Text"])
+        sessions = root / "home/sessions"
+        before = set(sessions.iterdir())
         writer.run(doc, "compare")
         assert "-First version" in diff[0] and "+Unsaved changes" in diff[0]
+        assert set(sessions.iterdir()) == before and preview_path.read_bytes() == first
         writer.dialog = lambda *args: "review"
         writer.run(doc, "create")
         writer.confirm = lambda text: True

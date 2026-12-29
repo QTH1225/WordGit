@@ -197,6 +197,12 @@ pub struct DocumentRequest {
     pub unsaved: bool,
 }
 
+// A missing field leaves the CLI unconstrained. An explicit null means the editor
+// saw an empty history and must not silently commit on top of another first commit.
+fn deserialize_expected_head<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitRequest {
@@ -205,8 +211,8 @@ pub struct CommitRequest {
     #[serde(default)]
     pub author: String,
     /// The head the user saw; the commit is refused if history moved meanwhile.
-    #[serde(default)]
-    pub expected_head: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_expected_head")]
+    pub expected_head: Option<Option<String>>,
     #[serde(default)]
     pub expected_branch: Option<String>,
 }
@@ -1175,7 +1181,7 @@ impl Context {
             return Err(Error::invalid(t!("ops.branchChanged")));
         }
         if let Some(expected) = &request.expected_head {
-            if head.as_deref() != Some(expected.as_str()) {
+            if &head != expected {
                 return Err(Error::invalid(t!("ops.historyChanged")));
             }
         }
@@ -2236,8 +2242,8 @@ impl Context {
             std::fs::rename(&old_path, &new_path)?;
         }
         fsutil::sync_parent(&new_path);
-        self.migrate_renamed_history(&old_path, &new_path, is_dir);
-        Ok(json!({ "path": new_path, "name": candidate_name }))
+        let warning = self.migrate_renamed_history(&old_path, &new_path, is_dir);
+        Ok(json!({ "path": new_path, "name": candidate_name, "warning": warning }))
     }
 
     /// Migrates WordGit history after the editor renamed an already-open document via `SaveAs`.
@@ -2248,51 +2254,59 @@ impl Context {
         let old_path = fsutil::full_path(&request.from);
         let new_path = fsutil::full_path(&request.to);
         self.ensure_safe_destination(&new_path)?;
-        self.migrate_renamed_history(&old_path, &new_path, false);
-        Ok(json!({ "ok": true }))
+        if odt::is_odt(&new_path) && !std::fs::symlink_metadata(&new_path).is_ok_and(|meta| meta.is_file()) {
+            return Err(Error::invalid(t!("ops.itemNotFound")));
+        }
+        let warning = self.migrate_renamed_history(&old_path, &new_path, false);
+        Ok(json!({ "ok": true, "warning": warning }))
     }
 
-    fn migrate_renamed_history(&self, old_path: &Path, new_path: &Path, is_dir: bool) {
+    fn migrate_renamed_history(&self, old_path: &Path, new_path: &Path, is_dir: bool) -> Option<String> {
         let git = self.git_path();
+        let storage = self.paths.repositories();
+        let mut skipped = Vec::new();
+        let mut migrate = |old: &Path, new: &Path| {
+            self.maintenance.unschedule(&history::repository_for(old, &storage));
+            let moved = history::migrate_standalone_repository(old, new, &storage, git.as_deref());
+            // The file has already moved. Never report a failed rename or overwrite another history.
+            if odt::is_odt(new) && moved.is_err() {
+                skipped.push(t!("ops.odtHistoryNotMoved", path = old.display()));
+            }
+        };
+        // ODT always has its own repository, even below a DOCX project root.
+        if !is_dir && (odt::is_odt(old_path) || odt::is_odt(new_path)) {
+            if odt::is_odt(old_path) && odt::is_odt(new_path) {
+                migrate(old_path, new_path);
+            }
+            return skipped.pop();
+        }
         let probe = if is_dir { new_path.join("新文档.docx") } else { new_path.to_path_buf() };
+        let mut in_project = false;
         if let Ok(Some(project)) = self.find_project(&probe) {
             // If the renamed folder IS the `.wordgit` project root itself, `Project::find` already
             // updated `state.root` via `check_location()`; refresh local identity bindings too.
             if is_dir && fsutil::same_path(project.root(), new_path) {
                 project.rebind_existing_files();
-                return;
-            }
-            if path_is_within(old_path, project.root()) {
+                in_project = true;
+            } else if path_is_within(old_path, project.root()) {
                 let _ = project.update_renamed_entry(old_path, new_path, is_dir);
-                return;
+                in_project = true;
             }
         }
         if !is_dir {
-            if new_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
-            {
-                let old_repo = history::repository_for(old_path, &self.paths.repositories());
-                self.maintenance.unschedule(&old_repo);
-                let _ = history::migrate_standalone_repository(
-                    old_path,
-                    new_path,
-                    &self.paths.repositories(),
-                    git.as_deref(),
-                );
+            if !in_project && new_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("docx")) {
+                migrate(old_path, new_path);
             }
-            return;
+            return None;
         }
-        // Directory outside any enclosing project: walk up to depth 12, refresh any nested
-        // `.wordgit` project roots, and migrate standalone `.docx` repositories.
-        let mut stack = vec![(new_path.to_path_buf(), 0usize)];
-        while let Some((dir, depth)) = stack.pop() {
-            if dir.join(project::MARKER).is_file() {
+        // Keep walking inside projects for standalone ODT files only.
+        let mut stack = vec![(new_path.to_path_buf(), 0usize, in_project)];
+        while let Some((dir, depth, mut in_project)) = stack.pop() {
+            if !in_project && dir.join(project::MARKER).is_file() {
                 if let Ok(Some(nested)) = self.find_project(&dir.join("新文档.docx")) {
                     nested.rebind_existing_files();
                 }
-                continue;
+                in_project = true;
             }
             if depth >= 12 {
                 continue;
@@ -2306,22 +2320,15 @@ impl Context {
                 let child = entry.path();
                 let Ok(ft) = entry.file_type() else { continue };
                 if ft.is_dir() {
-                    stack.push((child, depth + 1));
-                } else if ft.is_file() && name.to_ascii_lowercase().ends_with(".docx") {
+                    stack.push((child, depth + 1, in_project));
+                } else if ft.is_file() && (odt::is_odt(&child) || (!in_project && name.to_ascii_lowercase().ends_with(".docx"))) {
                     if let Ok(rel) = child.strip_prefix(new_path) {
-                        let old_doc = old_path.join(rel);
-                        let old_repo = history::repository_for(&old_doc, &self.paths.repositories());
-                        self.maintenance.unschedule(&old_repo);
-                        let _ = history::migrate_standalone_repository(
-                            &old_doc,
-                            &child,
-                            &self.paths.repositories(),
-                            git.as_deref(),
-                        );
+                        migrate(&old_path.join(rel), &child);
                     }
                 }
             }
         }
+        (!skipped.is_empty()).then(|| skipped.join("\n"))
     }
 
     /// Moves a local file or subfolder to the operating system's Recycle Bin / Trash while
@@ -3161,7 +3168,7 @@ mod tests {
                 document: doc_str.clone(),
                 message: "修订引言".into(),
                 author: "Tester".into(),
-                expected_head: Some(rev1),
+                expected_head: Some(Some(rev1)),
                 expected_branch: None,
             })
             .unwrap();
@@ -3281,7 +3288,7 @@ mod tests {
             document: doc_str.clone(),
             message: "二稿".into(),
             author: "Tester".into(),
-            expected_head: Some(rev1.clone()),
+            expected_head: Some(Some(rev1.clone())),
             expected_branch: None,
         })
         .unwrap();
@@ -3424,6 +3431,44 @@ mod tests {
         assert!(status_after["head"].is_null());
         assert_eq!(status_after["workingState"], "noCommit");
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_rename_preserves_standalone_odt_inside_projects() {
+        let (root, ctx) = test_context("ws-odt");
+        let storage = ctx.paths.repositories();
+        let work = root.join("work");
+        let project = work.join("project");
+        let chapter = project.join("chapter");
+        std::fs::create_dir_all(&chapter).unwrap();
+        let original = chapter.join("draft.ODT");
+        std::fs::write(&original, b"draft").unwrap();
+        // Bind the file identity before renaming it through a project hierarchy.
+        let repo = history::repository_for(&original, &storage);
+        std::fs::create_dir_all(&repo).unwrap();
+        let head = "ref: refs/heads/draft\n";
+        std::fs::write(repo.join("HEAD"), head).unwrap();
+        identity::bind(&Repo::open(repo, None, None).unwrap(), &original).unwrap();
+        let rename = |path: &Path, name: &str, expected: &Path| {
+            ctx.workspace_rename(&WorkspaceRenameRequest { path: path.to_owned(), new_name: name.into() }).unwrap();
+            let moved = history::repository_for(expected, &storage);
+            assert_eq!(std::fs::read_to_string(moved.join("HEAD")).unwrap(), head);
+        };
+        rename(&original, "first", &chapter.join("first.ODT"));
+        Project::create(&project, &storage, None, None).unwrap();
+        rename(&chapter.join("first.ODT"), "draft.odt", &chapter.join("draft.odt"));
+        rename(&chapter, "part", &project.join("part/draft.odt"));
+        rename(&project, "renamed", &work.join("renamed/part/draft.odt"));
+        rename(&work, "archive", &root.join("archive/renamed/part/draft.odt"));
+        let current = root.join("archive/renamed/part/draft.odt");
+        let other = history::repository_for(&current.with_file_name("taken.odt"), &storage);
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("HEAD"), "other").unwrap();
+        let result = ctx.workspace_rename(&WorkspaceRenameRequest { path: current.clone(), new_name: "taken.odt".into() }).unwrap();
+        assert!(result["warning"].as_str().unwrap().contains("draft.odt"));
+        assert_eq!(std::fs::read_to_string(other.join("HEAD")).unwrap(), "other");
+        assert_eq!(std::fs::read_to_string(history::repository_for(&current, &storage).join("HEAD")).unwrap(), head);
         let _ = std::fs::remove_dir_all(&root);
     }
 

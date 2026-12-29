@@ -2210,40 +2210,30 @@
         return { page: Number(pageOf(scrollTarget)) || 0 };
     }
 
-    function tryJumpToNote(doc, block) {
-        var section = String((block && block.section) || "");
-        var wantEndnote = /尾注|endnote/i.test(section);
-        var wantFootnote = !wantEndnote && /脚注|footnote/i.test(section);
-        if (!wantEndnote && !wantFootnote) return null;
+    function tryJumpToNote(doc, section, newText) {
+        var normWant = normalizeDiffWs(newText);
+        if (!normWant) return null;
+        // Rust appends an ellipsis after 1200 Unicode scalars only for longer notes.
+        var truncated = normWant.slice(-1) === "…" && Array.from(normWant).length === 1201;
+        if (truncated) normWant = normWant.slice(0, -1);
+        var wantEndnote = /^(尾注|endnote)/i.test(section);
         var notes = null;
         try { notes = wantEndnote ? doc.Endnotes : doc.Footnotes; } catch (e) { return null; }
-        var count = Math.min(Number(notes && notes.Count) || 0, MAX_PAGE_ENRICH_OBJECTS);
+        var count = Number(notes && notes.Count) || 0;
         if (count < 1) return null;
         var picked = null;
-        var idxMatch = /#\s*(\d+)/.exec(section);
-        if (idxMatch) {
-            var n = Number(idxMatch[1]) || 0;
-            if (n >= 1 && n <= count) {
-                try { picked = notes.Item(n); } catch (e) { picked = null; }
-            }
-        }
-        if (!picked) {
-            var wantText = "";
-            ((block && block.spans) || []).forEach(function (s) {
-                if (s && s.text && s.op !== "del") wantText += s.text;
-            });
-            var normWant = normalizeDiffWs(stripEllipsis(wantText));
-            var shortWant = normWant.length > 24 ? normWant.slice(0, 24) : normWant;
-            for (var i = 1; i <= count; i++) {
-                try {
-                    var note = notes.Item(i);
-                    var nText = normalizeDiffWs(note && note.Range && note.Range.Text);
-                    if (normWant && nText && (nText === normWant || nText.indexOf(normWant) >= 0 || (shortWant.length >= 4 && nText.indexOf(shortWant) >= 0))) {
-                        picked = note;
-                        break;
-                    }
-                } catch (e) { /* skip */ }
-            }
+        // The section suffix is the OOXML w:id, not a WPS collection index.
+        for (var i = 1; i <= count; i++) {
+            try {
+                var note = notes.Item(i);
+                var rawText = note.Range.Text;
+                if (rawText == null) return null;
+                var nText = normalizeDiffWs(rawText).replace(/^\u0002\s*/, "");
+                var match = truncated ? nText.length > normWant.length && nText.indexOf(normWant) === 0 : nText === normWant;
+                if (!match) continue;
+                if (picked) return null;
+                picked = note;
+            } catch (e) { return null; }
         }
         if (!picked) return null;
         activateDocument(doc);
@@ -2254,8 +2244,9 @@
             try { nRange.Select(); selected = true; } catch (e) { selected = false; }
         }
         if (!selected && refRange) {
-            try { refRange.Select(); } catch (e) { /* ignore */ }
+            try { refRange.Select(); selected = true; } catch (e) { /* ignore */ }
         }
+        if (!selected) return null;
         var scrollTarget = refRange || nRange;
         if (scrollTarget) {
             try { WG.app().ActiveWindow.ScrollIntoView(scrollTarget, true); } catch (e) { /* ignore */ }
@@ -2402,14 +2393,16 @@
                 }
                 newText += s.text;
             });
+            if (block.position == null && /^(脚注|尾注|footnote|endnote)( #\d+)?$/i.test(block.section || "")) {
+                var noteHit = tryJumpToNote(doc, block.section, newText);
+                if (!noteHit) return { ok: false, warning: true, message: WG.T("summary.jumpNotFound") };
+                return { ok: true, warning: false, message: formatJumpSuccess(block, displayIndex, noteHit.page) };
+            }
             if (newText.length >= 1200 && newText.slice(-1) === "…") newText = newText.slice(0, -1);
             var isMod = block.kind === "modified";
             var textHit = newText ? jumpToDiffText(doc, newText, changeStart, isMod ? changeLen : 0, firstInsert, block.position, !isMod) : null;
             if (textHit)
                 return { ok: true, warning: false, message: formatJumpSuccess(block, displayIndex, textHit.page) };
-            var noteHit = tryJumpToNote(doc, block);
-            if (noteHit)
-                return { ok: true, warning: false, message: formatJumpSuccess(block, displayIndex, noteHit.page) };
             var fbSec = stripEllipsis(block.section || "");
             if (fbSec && jumpToDiffText(doc, fbSec, 0, 0, "", block.position, true))
                 return { ok: true, warning: true, message: WG.T("summary.jumpedDeletedSection") };

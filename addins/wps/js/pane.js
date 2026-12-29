@@ -192,16 +192,30 @@ window.onerror = function (message, source, line) {
         }
     }
 
-    async function captureLiveDiffSnapshot(doc) {
+    async function callLiveDiff(endpoint, body, timeout) {
+        // WG.call aborts fetch where supported. Older WPS hosts still need a deadline
+        // so the pane can release its loading flags and ignore a late response.
+        var timer;
+        try {
+            var deadline = new Promise(function (_, reject) {
+                timer = setTimeout(function () {
+                    var error = new Error(WG.T("service.timeout"));
+                    error.code = "timeout";
+                    reject(error);
+                }, timeout);
+            });
+            return await Promise.race([WG.call(endpoint, body, { timeout: timeout }), deadline]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    function captureLiveDiffSnapshot(doc) {
         if (!doc || doc.Saved) {
             changesSnapshotFailed = false;
             return null;
         }
         try {
-            if (!cachedSessionsDir) {
-                var info = await WG.call("info", {});
-                if (info && info.sessions) cachedSessionsDir = String(info.sessions).replace(/[\\/]+$/, "");
-            }
             if (!cachedSessionsDir) {
                 changesSnapshotFailed = true;
                 return null;
@@ -211,6 +225,7 @@ window.onerror = function (message, source, line) {
             changesSnapshotFailed = false;
             return candidate;
         } catch (e) {
+            if (candidate) WG.removeComparisonSnapshot(candidate);
             cachedSessionsDir = "";
             changesSnapshotFailed = true;
             return null;
@@ -252,13 +267,22 @@ window.onerror = function (message, source, line) {
         var snapshot = null;
         try {
             if (!view.saved) {
-                snapshot = await captureLiveDiffSnapshot(view.doc);
-                if (gen !== diffGeneration || currentDocument().key !== docKey || currentKey !== docKey) return;
+                if (!cachedSessionsDir) {
+                    var info = null;
+                    try { info = await callLiveDiff("info", {}, 10000); }
+                    catch (error) {
+                        if (error && error.code === "timeout") throw error;
+                        // Only the snapshot needs a sessions directory. Keep the saved-file fallback.
+                    }
+                    if (gen !== diffGeneration || currentDocument().key !== docKey || currentKey !== docKey) return;
+                    if (info && info.sessions) cachedSessionsDir = String(info.sessions).replace(/[\\/]+$/, "");
+                }
+                snapshot = captureLiveDiffSnapshot(view.doc);
             }
-            var data = await WG.call("version/diff-summary", {
+            var data = await callLiveDiff("version/diff-summary", {
                 document: docPath,
                 currentSnapshot: snapshot
-            });
+            }, 60000);
             var activeDoc = currentDocument();
             if (gen !== diffGeneration || activeDoc.key !== docKey || currentKey !== docKey) return;
             if (WG.enrichDiffBlockPages && activeDoc.doc && Array.isArray(data.blocks)) {
@@ -286,7 +310,9 @@ window.onerror = function (message, source, line) {
     }
 
     function scheduleDebouncedLiveDiff(view) {
-        if (document.hidden || WG.pollingPaused("wordgit.pane") || loading || resolving || !isChangesEligible(view)) {
+        // Leave the current generation intact until the kernel replies. The next poll
+        // will pick up any edits made while that request was in flight.
+        if (diffLoading || document.hidden || WG.pollingPaused("wordgit.pane") || loading || resolving || !isChangesEligible(view)) {
             clearPendingDiffTimer();
             return;
         }
@@ -315,7 +341,7 @@ window.onerror = function (message, source, line) {
         pendingDiffTimer = setTimeout(function () {
             pendingDiffTimer = null;
             pendingDiffSignature = "";
-            if (document.hidden || WG.pollingPaused("wordgit.pane") || loading || resolving || !changesExpanded) return;
+            if (diffLoading || document.hidden || WG.pollingPaused("wordgit.pane") || loading || resolving || !changesExpanded) return;
             var active = currentDocument();
             if (active.key !== docKey || !isChangesEligible(active)) return;
             var nowProbe = WG.probeLiveDiff ? WG.probeLiveDiff(active.doc, status && status.head || "", active.path) : { available: false };

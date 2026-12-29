@@ -452,9 +452,11 @@ namespace WordGit
             return Json.String(Call("workspace/duplicate", Args("path", path)), "path");
         }
 
-        internal string WorkspaceRename(string path, string newName)
+        internal string WorkspaceRename(string path, string newName, out string warning)
         {
-            return Json.String(Call("workspace/rename", Args("path", path, "newName", newName)), "path");
+            var result = Call("workspace/rename", Args("path", path, "newName", newName));
+            warning = Json.String(result, "warning");
+            return Json.String(result, "path");
         }
 
         internal void WorkspaceMigrateHistory(string from, string to)

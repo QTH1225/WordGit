@@ -301,7 +301,6 @@ namespace WordGit
         private static readonly object FolderPrefetchGate = new object();
         private static readonly Dictionary<string, FolderPrefetchSlot> FolderPrefetches =
             new Dictionary<string, FolderPrefetchSlot>(StringComparer.OrdinalIgnoreCase);
-        private static readonly TimeSpan FolderPrefetchTtl = TimeSpan.FromSeconds(4);
 
         internal static Task BeginPrefetchFolder(string folder)
         {
@@ -316,11 +315,12 @@ namespace WordGit
             {
                 FolderPrefetchSlot existing;
                 if (FolderPrefetches.TryGetValue(key, out existing) && existing != null &&
-                    (now - existing.StartedUtc) < FolderPrefetchTtl &&
+                    (now - existing.StartedUtc) < PanePrefetch.Ttl &&
                     !existing.Task.IsFaulted && !existing.Task.IsCanceled)
                 {
                     return existing.Task;
                 }
+                PanePrefetch.MakeRoom(FolderPrefetches, now, slot => slot.StartedUtc);
                 var task = Task.Run(() => ReadListing(key));
                 FolderPrefetches[key] = new FolderPrefetchSlot { Task = task, StartedUtc = now };
                 return task;
@@ -340,7 +340,7 @@ namespace WordGit
             {
                 FolderPrefetchSlot existing;
                 if (FolderPrefetches.TryGetValue(key, out existing) && existing != null &&
-                    (DateTime.UtcNow - existing.StartedUtc) < FolderPrefetchTtl &&
+                    (DateTime.UtcNow - existing.StartedUtc) < PanePrefetch.Ttl &&
                     !existing.Task.IsFaulted && !existing.Task.IsCanceled)
                 {
                     task = existing.Task;
@@ -1526,8 +1526,17 @@ namespace WordGit
                 {
                     if (!path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                     {
-                        HistoryPaneHost.BeginPrefetch(path, true);
-                        try { BeginPrefetchFolder(Path.GetDirectoryName(path)); }
+                        if (historyWidth.HasValue) HistoryPaneHost.BeginPrefetch(path, true);
+                        try
+                        {
+                            if (IsVisible)
+                            {
+                                var root = ResolveAutoFollowWorkspace(path, folder, folderManuallyPinned);
+                                if (!String.IsNullOrEmpty(root) && (!String.Equals(root, workspaceFolder, StringComparison.OrdinalIgnoreCase) ||
+                                    !entries.ContainsKey(root)))
+                                    BeginPrefetchFolder(root);
+                            }
+                        }
                         catch (Exception) { }
                     }
                     // Open hidden before covering the screen so any Word prompt (password, recovery)
@@ -1971,6 +1980,15 @@ namespace WordGit
             return copiedPath;
         }
 
+        private string RenameOnDisk(string path, string name)
+        {
+            string warning;
+            var renamed = ServiceClient.Connect().WorkspaceRename(path, name, out warning);
+            if (!String.IsNullOrEmpty(warning))
+                ThemedMessageBox.Show(word.Owner, warning, UiText.WorkspaceRenameTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return renamed;
+        }
+
         private string RenameTreeItem(string itemPath, bool isDirectory)
         {
             if (String.IsNullOrEmpty(itemPath) || itemPath.Contains("://") || !Path.IsPathRooted(itemPath) || AppPaths.IsSessionFile(itemPath))
@@ -2001,7 +2019,7 @@ namespace WordGit
                 foreach (var doc in matchingOpen)
                     if (!CloseFile(doc.Key)) return null;
 
-                var renamedFile = ServiceClient.Connect().WorkspaceRename(itemPath, inputName.Trim());
+                var renamedFile = RenameOnDisk(itemPath, inputName.Trim());
                 if (!String.IsNullOrEmpty(renamedFile))
                 {
                     tabTracker.RemoveHistory(itemPath);
@@ -2027,7 +2045,7 @@ namespace WordGit
             foreach (var doc in openInside)
                 if (!CloseFile(doc.Key)) return null;
 
-            var renamedFolder = ServiceClient.Connect().WorkspaceRename(trimmedFolder, folderInput.Trim());
+            var renamedFolder = RenameOnDisk(trimmedFolder, folderInput.Trim());
             if (!String.IsNullOrEmpty(renamedFolder))
             {
                 RemapExpandedFolders(trimmedFolder, renamedFolder);

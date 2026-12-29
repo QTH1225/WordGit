@@ -26,6 +26,8 @@ Word 加载项依赖 Windows 自带的 .NET Framework 编译器和桌面版 Word
 
 ### Linux 开发容器
 
+从 Windows 挂载源码到 Linux 容器时，Git 按 `.gitattributes` 将桌面入口、systemd 单元、`PKGBUILD` 和 RPM 的 `.spec` 文件检出为 LF。已有工作区可用 `git ls-files --eol desktop/linux packaging/linux` 确认这些文件显示 `w/lf`。
+
 需要 Docker（Windows 上为 Docker Desktop 的 Linux 容器模式）。镜像由 `docker/dev/Dockerfile` 在本地构建，不推送到任何镜像仓库；标签取自 Dockerfile 与三个版本文件的哈希，版本文件一改，下次运行自动重建并清理旧镜像。
 
 ```powershell
@@ -61,7 +63,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Tes
 | 参数 | 测试 | 需要 |
 | --- | --- | --- |
 | `-Test` | UpdatesSmoke（更新检查） | — |
-| `-UiTest` | UiSmoke（功能区、对话框、侧栏布局与交互） | 桌面会话 |
+| `-UiTest` | UiSmoke（功能区、对话框、侧栏布局与交互） | 桌面会话。使用 `-NoRust` 时需已有 `bin/wordgit.exe` 或设置 `WORDGIT_SERVICE_EXE` |
 | `-PaneTest` | PaneProbe（侧栏首帧先于读取、空历史状态行不折行） | 桌面会话 |
 | `-KernelTest` | KernelSmoke（经内核完成提交、预览、恢复、分支合并与多版本合并） | 桌面版 Word |
 | `cargo test --workspace --release` | 内核单元与集成测试（存储格式、分支、返稿冲突、崩溃恢复、双客户端远程、服务安全） | Rust 工具链 |
@@ -164,6 +166,8 @@ Word（`addins/word/`）与 WPS（`addins/wps/`）两套界面只负责渲染：
 替换：C# `Diagnostics.ActionableHint`、`Diagnostics.FormatUserError`（改用 `ServiceClient` 解析出的 `code`/`hint`，客户端异常调用 `ui/hint`）、`GitSetup.IsMissingGit`（改判 `code == "git_missing"`）；JS `core.js` 的 `WG.errorHint`、`WG.formatError`（`WG.call` 抛出的错误带上 `code`/`hint`）、`flows.js` 的 `WG.isMissingGit`。唯一保留在界面的规则是“连不上内核”：此时内核无法应答，C# 仍匹配“无法连接 WordGit 内核 / 内核没有运行 / 内核响应超时”提示重开 Word，WPS 仍对 `WG.serviceMissing()` 提示重启 WPS 或重新安装。
 
 ### 文档状态（`status`）
+
+编辑器提交时，将打开提交窗口时读到的 `status.head` 原样传给 `commit.expectedHead`。显式传入 `null` 表示当时还没有提交。若其他客户端已经先行提交，内核返回 `stale`，请刷新后再确认。省略该字段时，内核以收到请求时的版本为准。传入 `expectedBranch` 时还会核对当前分支。
 
 完整响应新增 `workingView`、`view`，`project` 新增 `name`（项目文件夹名，替换 `flows.js` 的 `WG.projectName` 与 C# `ProjectInfo.Name`）：
 
@@ -302,6 +306,8 @@ Word 与 WPS 共用一份设置，由内核保存在 `<数据根目录>/settings
 | `storage/delete-document-history` | `{ document, confirmName, acknowledged }` | 仅永久删除当前独立文档的本地历史。身份待确认时拒绝操作 |
 | `storage/clean-cache` | — | `{ removedCount, message, stats }`（仅清理非进行中合并的会话临时目录） |
 | `diagnostics/export` | `{ report, clientLog?, client: "word"\|"wps", target? }` | `{ file, folder, entries }` |
+| `workspace/rename` | `{ path, newName }` | `{ path, name, warning? }`。改名成功但无法确认 ODT 历史迁移成功时显示 `warning`，继续按返回的新路径更新工作区 |
+| `workspace/migrate-history` | `{ from, to }` | `{ ok, warning? }`。编辑器已完成改名后调用。ODT 目标必须是已存在的普通文件，否则拒绝请求。原文件仍在或身份冲突时不迁移独立历史，`warning` 同上 |
 | `project/commit` | `{ document \| folder, paths: [项目相对路径或绝对路径], message, author }` | `{ committed: [{ path, commit, branch }], unchanged: [{ path }], failed: [{ path, error }], message, project }` |
 
 - **密钥**：`crates/wordgit-core/src/secret.rs` 在 Windows 上用 DPAPI（当前用户）加密，保存为 `dpapi:<base64>`；其他系统没有免依赖的统一密钥环，保存为 `plain:<base64>`，靠设置文件 0600 权限保护（`secretProtection` 为 `file`，界面显示对应的隐私说明）。`settings/get` 从不返回密钥。

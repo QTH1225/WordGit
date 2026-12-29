@@ -161,23 +161,40 @@ pub fn migrate_standalone_repository(
 ) -> Result<bool> {
     let old_repo = repository_for(old_document, storage);
     let new_repo = repository_for(new_document, storage);
-    if fsutil::same_path(&old_repo, &new_repo) {
-        if new_repo.join("HEAD").is_file() {
-            if let Ok(repo) = Repo::open(new_repo, executable, None) {
-                let _ = crate::identity::bind(&repo, new_document);
-            }
+    let same = fsutil::same_path(&old_repo, &new_repo);
+    if !old_repo.join("HEAD").is_file() {
+        return Ok(false);
+    }
+    let odt = crate::odt::is_odt(new_document);
+    if !same && new_repo.try_exists()? {
+        return if odt { Err(Error::invalid(t!("binding.conflict"))) } else { Ok(false) };
+    }
+    if odt {
+        if !std::fs::symlink_metadata(new_document)?.is_file() || (!same && old_document.try_exists()?) {
+            return Err(Error::invalid(t!("binding.conflict")));
         }
-        return Ok(false);
+        let source = Repo::open(old_repo.clone(), executable, None)?;
+        if crate::identity::conflict_at(&source, new_document, old_document)? {
+            return Err(Error::invalid(t!("binding.conflict")));
+        }
     }
-    if !old_repo.join("HEAD").is_file() || new_repo.exists() {
-        return Ok(false);
+    if !same {
+        std::fs::rename(&old_repo, &new_repo)?;
+        fsutil::sync_parent(&new_repo);
     }
-    std::fs::rename(&old_repo, &new_repo)?;
-    fsutil::sync_parent(&new_repo);
-    if let Ok(repo) = Repo::open(new_repo, executable, None) {
-        let _ = crate::identity::bind(&repo, new_document);
+    let binding = Repo::open(new_repo.clone(), executable, None).and_then(|repo| crate::identity::bind(&repo, new_document));
+    // DOCX historically refreshes its binding best-effort. An ODT migration must
+    // leave the original repository in place if the new binding cannot be saved.
+    if odt {
+        if let Err(error) = binding {
+            if !same {
+                std::fs::rename(&new_repo, &old_repo)?;
+                fsutil::sync_parent(&old_repo);
+            }
+            return Err(error);
+        }
     }
-    Ok(true)
+    Ok(!same)
 }
 
 /// Checks whether a single file or folder leaf name is safe across Windows, macOS and Linux.

@@ -166,12 +166,18 @@ fn save(repo: &Repo, record: &Binding) -> Result<()> {
 /// Skip large-file hashing on normal status polls. Never accept different content
 /// solely because it happens to occupy a known path after a file replacement.
 pub fn conflict(repo: &Repo, document: &Path) -> Result<bool> {
+    conflict_at(repo, document, document)
+}
+
+// After a rename the bytes and file identity live at the new path, while the
+// repository's binding still records the old path.
+pub(crate) fn conflict_at(repo: &Repo, document: &Path, bound_path: &Path) -> Result<bool> {
     if !repo.exists() {
         return Ok(false);
     }
     let old = load(repo)?;
     if let Some(b) = &old {
-        if (b.stamp.created.is_some() || b.stamp.file.is_some()) && b.stamp == identity(document)? && fsutil::same_path(&b.path, document) {
+        if (b.stamp.created.is_some() || b.stamp.file.is_some()) && b.stamp == identity(document)? && fsutil::same_path(&b.path, bound_path) {
             return Ok(false);
         }
         if b.created_in_editor.is_some() && b.created_in_editor == editor_created(document) {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace WordGit
 {
@@ -632,7 +633,8 @@ namespace WordGit
 
         // Reconstructs the paragraph text expected in the NEW document from eq + ins spans and locates
         // the first inline change so Word selects the exact edit (e.g. inserted "222") rather than only the paragraph.
-        internal static void BuildNewParagraphTarget(DiffBlock block, out string newText, out int changeStart, out int changeLen, out string firstInsert)
+        internal static void BuildNewParagraphTarget(DiffBlock block, out string newText, out int changeStart, out int changeLen, out string firstInsert,
+            bool keepEllipsis = false)
         {
             newText = "";
             changeStart = 0;
@@ -668,7 +670,7 @@ namespace WordGit
             }
 
             var text = sb.ToString();
-            if (text.Length >= 1200 && text.EndsWith("…", StringComparison.Ordinal))
+            if (!keepEllipsis && text.Length >= 1200 && text.EndsWith("…", StringComparison.Ordinal))
                 text = text.Substring(0, text.Length - 1);
             newText = text;
             if (changeStart > newText.Length) changeStart = newText.Length;
@@ -795,12 +797,17 @@ namespace WordGit
 
                 string newText, firstInsert;
                 int changeStart, changeLen;
-                BuildNewParagraphTarget(block, out newText, out changeStart, out changeLen, out firstInsert);
+                var isNote = !block.Position.HasValue && Regex.IsMatch(block.Section ?? "", @"^(脚注|尾注|footnote|endnote)( #\d+)?$",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                BuildNewParagraphTarget(block, out newText, out changeStart, out changeLen, out firstInsert, keepEllipsis: isNote);
+                if (isNote)
+                {
+                    if (TryJumpToNoteText(word, doc, block.Section, newText, out resolvedPage))
+                        return FormatJumpSuccess(block, displayIndex, resolvedPage);
+                    return DiffJumpResult.Failure(UiText.SummaryJumpNotFound);
+                }
                 var highlightSpan = String.Equals(block.Kind, "modified", StringComparison.Ordinal);
                 if (newText.Length > 0 && TryJumpToText(word, doc, newText, changeStart, highlightSpan ? changeLen : 0, firstInsert, block.Position, !highlightSpan, out resolvedPage))
-                    return FormatJumpSuccess(block, displayIndex, resolvedPage);
-
-                if (TryJumpToNoteText(word, doc, block.Section, newText.Length > 0 ? newText : StripTrailingEllipsis(block.Anchor), out resolvedPage))
                     return FormatJumpSuccess(block, displayIndex, resolvedPage);
 
                 // Fallback: jump to the owning section heading if the exact text changed after opening the summary.
@@ -1127,32 +1134,41 @@ namespace WordGit
             }
         }
 
-        private static int ParseNoteNumber(string section)
+        internal static int FindUniqueNoteIndex(string targetText, int count, Func<int, string> readText)
         {
-            if (String.IsNullOrEmpty(section)) return 0;
-            var hash = section.IndexOf('#');
-            if (hash < 0 || hash + 1 >= section.Length) return 0;
-            var end = hash + 1;
-            while (end < section.Length && Char.IsDigit(section[end])) end++;
-            if (end <= hash + 1) return 0;
-            int num;
-            return Int32.TryParse(section.Substring(hash + 1, end - hash - 1),
-                System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out num) && num > 0
-                ? num : 0;
+            var target = NormalizeWhitespace(targetText);
+            if (target.Length == 0) return 0;
+            // Rust appends an ellipsis after 1200 Unicode scalars only for longer notes.
+            var truncated = false;
+            if (target.Length > 1200 && target.EndsWith("…", StringComparison.Ordinal))
+            {
+                var chars = 0;
+                for (var i = 0; i < target.Length - 1; i++, chars++)
+                    if (Char.IsSurrogatePair(target, i)) i++;
+                truncated = chars == 1200;
+                if (truncated) target = target.Substring(0, target.Length - 1);
+            }
+            var picked = 0;
+            for (var i = 1; i <= count; i++)
+            {
+                var rawText = readText(i);
+                if (rawText == null) return 0;
+                var text = NormalizeWhitespace(rawText).TrimStart('\u0002').TrimStart();
+                var match = truncated
+                    ? text.Length > target.Length && text.StartsWith(target, StringComparison.Ordinal)
+                    : String.Equals(text, target, StringComparison.Ordinal);
+                if (!match) continue;
+                if (picked != 0) return 0;
+                picked = i;
+            }
+            return picked;
         }
 
         private static bool TryJumpToNoteText(WordDocuments word, dynamic doc, string section, string targetText, out int resolvedPage)
         {
             resolvedPage = 0;
-            if (String.IsNullOrEmpty(section)) return false;
-            var isFootnote = section.IndexOf("脚注", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                section.IndexOf("footnote", StringComparison.OrdinalIgnoreCase) >= 0;
-            var isEndnote = section.IndexOf("尾注", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                section.IndexOf("endnote", StringComparison.OrdinalIgnoreCase) >= 0;
-            if (!isFootnote && !isEndnote) return false;
-
-            var noteNum = ParseNoteNumber(section);
-            var normTarget = NormalizeWhitespace(targetText);
+            var isFootnote = section.StartsWith("脚注", StringComparison.Ordinal) ||
+                section.StartsWith("footnote", StringComparison.OrdinalIgnoreCase);
             object notesObj = null;
             object noteObj = null;
             object noteRangeObj = null;
@@ -1165,40 +1181,25 @@ namespace WordGit
                 var count = (int)notes.Count;
                 if (count <= 0) return false;
 
-                if (noteNum > 0 && noteNum <= count)
+                // The section suffix is the OOXML w:id, not a Word collection index.
+                var picked = FindUniqueNoteIndex(targetText, count, i =>
                 {
-                    noteObj = (object)notes[noteNum];
-                }
-                else if (normTarget.Length > 0)
-                {
-                    for (var i = 1; i <= count; i++)
+                    object cand = null;
+                    object candRange = null;
+                    try
                     {
-                        object cand = null;
-                        object candRange = null;
-                        var matched = false;
-                        try
-                        {
-                            cand = (object)notes[i];
-                            candRange = cand == null ? null : (object)((dynamic)cand).Range;
-                            var text = NormalizeWhitespace(candRange == null ? "" : (string)((dynamic)candRange).Text ?? "");
-                            if (text.Length > 0 && (String.Equals(text, normTarget, StringComparison.Ordinal) ||
-                                text.IndexOf(normTarget, StringComparison.Ordinal) >= 0 ||
-                                normTarget.IndexOf(text, StringComparison.Ordinal) >= 0))
-                            {
-                                noteObj = cand;
-                                matched = true;
-                            }
-                        }
-                        catch (COMException) { }
-                        catch (InvalidComObjectException) { }
-                        finally
-                        {
-                            WordDocuments.Release(candRange);
-                            if (!matched) WordDocuments.Release(cand);
-                        }
-                        if (matched) break;
+                        cand = (object)notes[i];
+                        candRange = cand == null ? null : (object)((dynamic)cand).Range;
+                        return candRange == null ? null : (string)((dynamic)candRange).Text;
                     }
-                }
+                    finally
+                    {
+                        WordDocuments.Release(candRange);
+                        WordDocuments.Release(cand);
+                    }
+                });
+                if (picked == 0) return false;
+                noteObj = (object)notes[picked];
                 if (noteObj == null) return false;
                 noteRangeObj = (object)((dynamic)noteObj).Range;
                 try { refRangeObj = (object)((dynamic)noteObj).Reference; }

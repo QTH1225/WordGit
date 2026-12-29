@@ -133,6 +133,8 @@ pub struct MediaObject {
     pub anchor: Option<String>,
     pub page: Option<usize>,
     para_idx: usize,
+    /// Image-only paragraphs borrow a nearby text index for navigation, not for matching.
+    in_text_paragraph: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1114,6 +1116,7 @@ fn heading_level_from_style(style_id: &str, heading_styles: &HashSet<String>) ->
 #[derive(Default)]
 struct ParagraphBuilder {
     text: String,
+    image_indices: Vec<usize>,
     heading: bool,
     level: u8,
     /// Holds something other than text (picture, field, page break, tracked deletion): not blank.
@@ -1601,6 +1604,10 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                         if let Some(builder) = stack.pop() {
                             let normalized = normalize_whitespace(&builder.text);
                             if !normalized.is_empty() {
+                                for &i in &builder.image_indices {
+                                    image_objects[i].para_idx = paragraphs.len();
+                                    image_objects[i].in_text_paragraph = true;
+                                }
                                 paragraphs.push(Paragraph {
                                     heading: builder.heading,
                                     level: builder.level,
@@ -1714,10 +1721,18 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                     page_estimate += 1;
                     has_page_hints = true;
                 }
-                "a:blip" if skip_depth == 0 => {
-                    if let Some(rid) = attr_value(tag, "r:embed").or_else(|| attr_value(tag, "r:link")) {
+                "a:blip" | "v:imagedata" if skip_depth == 0 => {
+                    let rid = if name == "a:blip" {
+                        attr_value(tag, "r:embed").or_else(|| attr_value(tag, "r:link"))
+                    } else {
+                        attr_value(tag, "r:id").or_else(|| attr_value(tag, "o:relid"))
+                    };
+                    if let Some(rid) = rid {
                         if let Some(target) = document_rels.get(rid.trim()) {
                             if target.starts_with("word/media/") {
+                                if let Some(top) = stack.last_mut() {
+                                    top.image_indices.push(image_objects.len());
+                                }
                                 let name = target.rsplit('/').next().unwrap_or(target).to_string();
                                 image_objects.push(MediaObject {
                                     index: image_objects.len() + 1,
@@ -1728,25 +1743,7 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                                     anchor: None,
                                     page: Some(page_estimate),
                                     para_idx: paragraphs.len(),
-                                });
-                            }
-                        }
-                    }
-                }
-                "v:imagedata" if skip_depth == 0 => {
-                    if let Some(rid) = attr_value(tag, "r:id").or_else(|| attr_value(tag, "o:relid")) {
-                        if let Some(target) = document_rels.get(rid.trim()) {
-                            if target.starts_with("word/media/") {
-                                let name = target.rsplit('/').next().unwrap_or(target).to_string();
-                                image_objects.push(MediaObject {
-                                    index: image_objects.len() + 1,
-                                    part: target.clone(),
-                                    name,
-                                    section: None,
-                                    position: None,
-                                    anchor: None,
-                                    page: Some(page_estimate),
-                                    para_idx: paragraphs.len(),
+                                    in_text_paragraph: false,
                                 });
                             }
                         }
@@ -1766,6 +1763,7 @@ fn parse_document_xml_with_rels(xml: &str, heading_styles: &HashSet<String>, doc
                                     anchor: None,
                                     page: Some(page_estimate),
                                     para_idx: paragraphs.len(),
+                                    in_text_paragraph: false,
                                 });
                             }
                         }
@@ -2744,6 +2742,52 @@ struct MediaDiff {
     blocks: Vec<DiffBlock>,
 }
 
+fn body_images(doc: &DocContent) -> Vec<(u64, &MediaObject)> {
+    doc.image_objects.iter().filter_map(|obj| doc.media.get(&obj.part).map(|&fp| (fp, obj))).collect()
+}
+
+// Reserve copies in aligned text paragraphs and pair standalone images with each
+// other before falling back to page hints and document order.
+fn match_body_images(
+    old: &[(u64, &MediaObject)],
+    new: &[(u64, &MediaObject)],
+    old_to_new_para: &[Option<usize>],
+) -> (Vec<bool>, Vec<bool>) {
+    let mut matched_old = vec![false; old.len()];
+    let mut matched_new = vec![false; new.len()];
+    for (by_para, by_page) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut candidates: HashMap<_, Vec<usize>> = HashMap::new();
+        // Push in reverse so popping preserves document order for identical copies.
+        for (i, &(fp, obj)) in old.iter().enumerate().rev() {
+            if matched_old[i] || (by_page && obj.page.is_none()) {
+                continue;
+            }
+            let para = if by_para && obj.in_text_paragraph {
+                let Some(&Some(ni)) = old_to_new_para.get(obj.para_idx) else { continue };
+                Some(ni)
+            } else {
+                None
+            };
+            let key = (fp, para, if by_page { obj.page } else { None });
+            candidates.entry(key).or_default().push(i);
+        }
+        if candidates.is_empty() {
+            continue;
+        }
+        for (i, &(fp, obj)) in new.iter().enumerate() {
+            if matched_new[i] {
+                continue;
+            }
+            let key = (fp, (by_para && obj.in_text_paragraph).then_some(obj.para_idx), if by_page { obj.page } else { None });
+            if let Some(oi) = candidates.get_mut(&key).and_then(Vec::pop) {
+                matched_old[oi] = true;
+                matched_new[i] = true;
+            }
+        }
+    }
+    (matched_old, matched_new)
+}
+
 /// Matches body image occurrences and unreferenced media parts by content fingerprint plus
 /// occurrence count, so `WordOpenXML` path renumbering never creates false-positive diffs while
 /// pasted duplicate logos still produce separate jumpable cards.
@@ -2754,51 +2798,25 @@ fn diff_media(old: &DocContent, new: &DocContent, old_to_new_para: &[Option<usiz
     let mut modified = 0usize;
 
     let old_all_fps: HashSet<u64> = old.media.values().copied().collect();
-    let mut old_body_parts: HashSet<&str> = HashSet::new();
-    let mut new_body_parts: HashSet<&str> = HashSet::new();
-    let mut old_body_fp_counts: HashMap<u64, usize> = HashMap::new();
-    let mut new_body_fp_counts: HashMap<u64, usize> = HashMap::new();
-
-    for obj in &old.image_objects {
-        if let Some(&fp) = old.media.get(&obj.part) {
-            old_body_parts.insert(obj.part.as_str());
-            *old_body_fp_counts.entry(fp).or_insert(0) += 1;
+    let old_body = body_images(old);
+    let new_body = body_images(new);
+    let old_body_parts: HashSet<&str> = old_body.iter().map(|(_, obj)| obj.part.as_str()).collect();
+    let new_body_parts: HashSet<&str> = new_body.iter().map(|(_, obj)| obj.part.as_str()).collect();
+    let (mut matched_old, matched_new) = match_body_images(&old_body, &new_body, old_to_new_para);
+    let mut by_part: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, &(_, obj)) in old_body.iter().enumerate().rev() {
+        if !matched_old[i] {
+            by_part.entry(&obj.part).or_default().push(i);
         }
     }
-    for obj in &new.image_objects {
-        if let Some(&fp) = new.media.get(&obj.part) {
-            new_body_parts.insert(obj.part.as_str());
-            *new_body_fp_counts.entry(fp).or_insert(0) += 1;
-        }
-    }
-
-    // Collect old body occurrences whose fingerprint has no remaining counterpart in `new`.
-    let mut new_remaining_for_old = new_body_fp_counts;
-    let mut unmatched_old_body: Vec<(usize, &MediaObject)> = Vec::new();
-    for (pos_idx, obj) in old.image_objects.iter().enumerate() {
-        let Some(&fp) = old.media.get(&obj.part) else { continue };
-        if let Some(rem) = new_remaining_for_old.get_mut(&fp) {
-            if *rem > 0 {
-                *rem -= 1;
-                continue;
-            }
-        }
-        unmatched_old_body.push((pos_idx, obj));
-    }
+    let mut remaining = 0..old_body.len();
 
     // Unreferenced old media parts remain available for same-path in-place replacement pairing
     // when an image was added to the body XML referencing a previously unreferenced part path.
     let mut consumed_unref_old_parts: HashSet<&str> = HashSet::new();
-    let mut consumed_old_body: HashSet<usize> = HashSet::new();
-    let mut old_body_remaining = old_body_fp_counts;
-
-    for obj in &new.image_objects {
-        let Some(&fp) = new.media.get(&obj.part) else { continue };
-        if let Some(rem) = old_body_remaining.get_mut(&fp) {
-            if *rem > 0 {
-                *rem -= 1;
-                continue;
-            }
+    for (i, &(fp, obj)) in new_body.iter().enumerate() {
+        if matched_new[i] {
+            continue;
         }
         if old_all_fps.contains(&fp) {
             // Pasted extra copy of an already-existing image (same bytes, higher occurrence count).
@@ -2817,13 +2835,12 @@ fn diff_media(old: &DocContent, new: &DocContent, old_to_new_para: &[Option<usiz
             continue;
         }
         // Brand-new bytes: pair with an unmatched removed body occurrence (preferring same part path).
-        let paired_body = unmatched_old_body
-            .iter()
-            .position(|(i, old_obj)| !consumed_old_body.contains(i) && old_obj.part == obj.part)
-            .or_else(|| unmatched_old_body.iter().position(|(i, _)| !consumed_old_body.contains(i)));
-        if let Some(match_idx) = paired_body {
-            let (old_pos_idx, _) = unmatched_old_body[match_idx];
-            consumed_old_body.insert(old_pos_idx);
+        let paired_body = by_part.get(obj.part.as_str()).and_then(|indices| indices.last().copied())
+            .or_else(|| remaining.find(|&oi| !matched_old[oi]));
+        if let Some(oi) = paired_body {
+            // Both paths choose the earliest unmatched occurrence of its part.
+            by_part.get_mut(old_body[oi].1.part.as_str()).unwrap().pop();
+            matched_old[oi] = true;
             modified += 1;
             blocks.push(DiffBlock::single_target(
                 "modified",
@@ -2869,8 +2886,8 @@ fn diff_media(old: &DocContent, new: &DocContent, old_to_new_para: &[Option<usiz
         }
     }
 
-    for (old_pos_idx, obj) in unmatched_old_body {
-        if consumed_old_body.contains(&old_pos_idx) {
+    for (i, &(_, obj)) in old_body.iter().enumerate() {
+        if matched_old[i] {
             continue;
         }
         removed += 1;
@@ -5683,5 +5700,87 @@ mod tests {
         assert_eq!(img_cards[0].kind, "added");
         assert_eq!(img_cards[0].target_index, Some(2));
         assert_eq!(img_cards[0].page, Some(2));
+
+        // The same two-page result, but this time the original logo was on page 2.
+        let original = r#"<w:document><w:body>
+            <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+            <w:p><w:r><w:t>第二页</w:t></w:r><w:drawing><a:blip r:embed="rIdLogo"/></w:drawing></w:p>
+        </w:body></w:document>"#.as_bytes();
+        let before = build_docx_parts(&[("word/document.xml", original), ("word/_rels/document.xml.rels", rels_logo), ("word/media/logo.png", img_a)]);
+        let summary = summarize(Some(&extract_from_bytes(&before).unwrap()), &extract_from_bytes(&l2).unwrap(), false);
+        let card = summary.blocks.iter().find(|b| b.target_type == Some("image")).unwrap();
+        assert_eq!((card.kind, card.target_index, card.page), ("added", Some(1), Some(1)));
+    }
+
+    #[test]
+    fn media_standalone_logo_does_not_match_the_following_text_paragraph() {
+        let doc = |body: &str| {
+            let xml = format!("<w:document><w:body>{body}</w:body></w:document>");
+            let rels = br#"<Relationships><Relationship Id="logo" Target="media/logo.png"/></Relationships>"#;
+            extract_from_bytes(&build_docx_parts(&[
+                ("word/document.xml", xml.as_bytes()),
+                ("word/_rels/document.xml.rels", rels),
+                ("word/media/logo.png", b"logo"),
+            ])).unwrap()
+        };
+        let logo = r#"<w:p><w:drawing><a:blip r:embed="logo"/></w:drawing></w:p>"#;
+        let page_break = r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#;
+        let inline = r#"<w:p><w:pict><v:imagedata r:id="logo"/></w:pict><w:r><w:t>正文</w:t></w:r></w:p>"#;
+        // Adding a caption after the original must not move the addition from page 2 to page 1.
+        let old = doc(&format!("{logo}{page_break}<w:p><w:r><w:t>正文</w:t></w:r></w:p>"));
+        let new = doc(&format!("{logo}<w:p><w:r><w:t>题注</w:t></w:r></w:p>{page_break}{inline}"));
+        let summary = summarize(Some(&old), &new, false);
+        let card = summary.blocks.iter().find(|b| b.target_type == Some("image")).unwrap();
+        assert_eq!((card.kind, card.target_index, card.page), ("added", Some(2), Some(2)));
+
+        // Without page hints, prepending either kind must keep the original match.
+        for (original, inserted) in [(inline, logo), (logo, inline)] {
+            let summary = summarize(Some(&doc(original)), &doc(&format!("{inserted}{original}")), false);
+            let card = summary.blocks.iter().find(|b| b.target_type == Some("image")).unwrap();
+            assert_eq!((card.kind, card.target_index), ("added", Some(1)));
+        }
+    }
+
+    #[test]
+    fn media_prepend_uses_aligned_paragraph_even_when_pages_shift() {
+        let doc = |prefix: &str| {
+            let xml = format!(r#"<w:document><w:body>{prefix}
+                <w:p><w:r><w:t>原图</w:t></w:r><w:drawing><a:blip r:embed="logo"/></w:drawing></w:p>
+            </w:body></w:document>"#);
+            let rels = br#"<Relationships><Relationship Id="logo" Target="media/logo.png"/></Relationships>"#;
+            extract_from_bytes(&build_docx_parts(&[
+                ("word/document.xml", xml.as_bytes()),
+                ("word/_rels/document.xml.rels", rels),
+                ("word/media/logo.png", b"logo"),
+            ])).unwrap()
+        };
+        let old = doc("");
+        let new = doc(r#"<w:p><w:r><w:t>新图</w:t></w:r><w:drawing><a:blip r:embed="logo"/></w:drawing></w:p>
+            <w:p><w:r><w:br w:type="page"/></w:r></w:p>"#);
+        let summary = summarize(Some(&old), &new, false);
+        assert_eq!((summary.media_added, summary.media_removed, summary.media_modified), (1, 0, 0));
+        let card = summary.blocks.iter().find(|b| b.target_type == Some("image")).unwrap();
+        assert_eq!((card.target_index, card.anchor.as_deref()), (Some(1), Some("新图")));
+    }
+
+    #[test]
+    fn media_batch_replacement_consumes_each_old_occurrence_once() {
+        let mut old = DocContent::default();
+        let mut new = DocContent::default();
+        for i in 0..256 {
+            let part = format!("word/media/{i}.png");
+            old.media.insert(part.clone(), i as u64);
+            old.image_objects.push(MediaObject { index: i + 1, page: Some(i + 1), part, ..Default::default() });
+        }
+        // Match the last part first, then consume part 0 via fallback. Replacing part 0
+        // must now consume part 1, leaving only part 2 as a removal.
+        for i in (3..256).rev().chain([256, 0]) {
+            let part = format!("word/media/{i}.png");
+            new.media.insert(part.clone(), 1000 + i as u64);
+            new.image_objects.push(MediaObject { index: new.image_objects.len() + 1, part, ..Default::default() });
+        }
+        let diff = diff_media(&old, &new, &[]);
+        assert_eq!((diff.added, diff.removed, diff.modified), (0, 1, 255));
+        assert_eq!(diff.blocks.last().unwrap().page, Some(3));
     }
 }

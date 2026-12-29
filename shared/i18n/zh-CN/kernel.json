@@ -424,6 +424,7 @@
   "ops.openFailed": "无法打开文件：{error}",
   "ops.invalidItemName": "名称无效，不能包含 \\ / : * ? \" < > | 等特殊字符或系统保留名称。",
   "ops.targetAlreadyExists": "目标已存在：{name}",
+  "ops.odtHistoryNotMoved": "已改名，但未能确认 ODT 历史迁移成功。请核对历史后再提交。原路径为 {path}",
   "ops.itemNotFound": "找不到指定的文件或文件夹。",
   "ops.protectedWorkspacePath": "该位置受系统或 WordGit 保护，无法在此执行此操作。",
   "ops.copyName": "{stem} - 副本",

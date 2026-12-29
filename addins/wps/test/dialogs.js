@@ -683,6 +683,46 @@ async function run() {
         assert.equal(rFn.message, "已定位到第 3 页（第 4 处）");
         assert.equal(actions[0].label, "fnRange");
 
+        // w:id can differ from collection order. Neither a similar note nor the body is a substitute.
+        const wrong = makeRange(202, "脚注说明文字补充", 4, { label: "wrongNote" });
+        doc.Footnotes = doc.Endnotes = { Count: 2, Item: i => ({ Range: i === 1 ? wrong : fnRange }) };
+        doc.Paragraphs = { Count: 1, Item: () => ({ Range: makeRange(0, "脚注说明文字", 1, { label: "body" }) }) };
+        fnRange.Text = "\u0002\t脚注说明文字\r";
+        for (const section of ["脚注 #1", "Endnote #1"]) {
+            actions.length = 0;
+            const block = { kind: "modified", section, spans: [{ op: "del", text: "旧" }, { op: "ins", text: "脚注说明文字" }] };
+            assert.equal(ctx.wg.jumpToDiffBlock(doc.FullName, block, 4).ok, true);
+            assert.equal(actions[0].label, "fnRange");
+            actions.length = 0;
+            block.spans[1].text = "脚注说明";
+            assert.equal(ctx.wg.jumpToDiffBlock(doc.FullName, block, 4).ok, false);
+            assert.equal(actions.length, 0);
+        }
+
+        const noteLimit = "字".repeat(1200);
+        const unicodeNote = "字".repeat(1198) + "😀…";
+        for (const [target, first, second, unique] of [
+            ["重复", "重复", "\u0002\t重复\r", false],
+            [noteLimit, noteLimit + "甲", noteLimit, true],
+            [unicodeNote, unicodeNote + "甲", unicodeNote, true],
+            [unicodeNote + "…", unicodeNote, unicodeNote + "乙", true],
+            [noteLimit + "…", noteLimit + "甲", noteLimit + "乙", false]
+        ]) {
+            actions.length = 0;
+            wrong.Text = first;
+            fnRange.Text = second;
+            const block = { kind: "modified", section: "脚注 #2", spans: [{ op: "ins", text: target }] };
+            assert.equal(ctx.wg.jumpToDiffBlock(doc.FullName, block, 4).ok, unique);
+            if (unique) assert.equal(actions[0].label, "fnRange");
+            else assert.equal(actions.length, 0);
+        }
+        actions.length = 0;
+        doc.Footnotes = { Count: 301, Item: i => ({ Range: i === 1 || i === 301 ? fnRange : wrong }) };
+        const duplicate = { kind: "added", section: "脚注", spans: [{ op: "ins", text: "重复" }] };
+        fnRange.Text = "重复";
+        assert.equal(ctx.wg.jumpToDiffBlock(doc.FullName, duplicate, 4).ok, false);
+        assert.equal(actions.length, 0, "an identical note beyond the page enrichment cap is still ambiguous");
+
         // Verify pane.js keeps expansion state stable across same-document refreshes (no reset on head change).
         const paneSrc = fs.readFileSync(path.join(__dirname, "..", "js", "pane.js"), "utf8");
         assert.equal(/lastChangesHead\s*!==\s*nextHead/.test(paneSrc), false,
@@ -697,6 +737,91 @@ async function run() {
             "pane.js must hit-test changesRefresh bounds so rapid/disabled clicks never toggle changesToggleBar");
         assert.match(paneSrc, /if \(diffLoading && diffManualLoading\) return;/,
             "pane.js must debounce double-clicks on changesRefresh while manual refresh is in flight");
+        // A poll during a slow diff must not invalidate the request by starting another generation.
+        const view = { key: "doc" }, timers = [];
+        let requests = 0;
+        const poll = {
+            document: {}, WG: { pollingPaused: () => false, probeLiveDiff: () => ({ available: true, signature: "new" }) },
+            loading: false, resolving: false, diffLoading: true, changesExpanded: true, status: {},
+            changesHeavy: false, changesManualOnly: false, loadedDiffSignature: "old",
+            pendingDiffSignature: "", pendingDiffTimer: null, LIVE_DIFF_DEBOUNCE_MS: 2500,
+            isChangesEligible: () => true, currentDocument: () => view, clearPendingDiffTimer() {},
+            setTimeout: fn => timers.push(fn), refreshLiveDiff: () => { requests++; }
+        };
+        vm.runInNewContext(paneSrc.match(/function scheduleDebouncedLiveDiff\(view\)\s*\{[\s\S]*?\n    \}/)[0], poll);
+        poll.scheduleDebouncedLiveDiff(view);
+        assert.equal(timers.length, 0);
+        poll.diffLoading = false;
+        poll.scheduleDebouncedLiveDiff(view);
+        poll.diffLoading = true; // A manual refresh started before the timer fired.
+        timers.shift()();
+        assert.equal(requests, 0);
+        poll.diffLoading = false;
+        poll.scheduleDebouncedLiveDiff(view);
+        timers.shift()();
+        assert.equal(requests, 1, "polling must resume after a slow request completes");
+
+        // A host without AbortController must release both loading flags even if fetch never settles.
+        const manual = { force: true, allowHeavy: true }, removed = [], replies = [], shown = [];
+        Object.assign(view, { doc: { Saved: false }, path: "test.docx", saved: false });
+        Object.assign(poll, {
+            currentKey: view.key, cachedSessionsDir: "", changesSummary: null, diffGeneration: 0,
+            $: () => ({}), updateChangesVisibility: () => true, setChangesStatus() {}, renderChangesHeader() {},
+            mountOrUpdateChangesViewer: data => shown.push(data.id), updateChangesExpansion() {},
+            setTimeout: fn => { timers.push(fn); return fn; },
+            clearTimeout: fn => { if (timers.includes(fn)) timers.splice(timers.indexOf(fn), 1); }
+        });
+        Object.assign(poll.WG, {
+            T: key => key, errorText: e => e.message, newOperationId: () => "id", writeComparisonSnapshot() {},
+            removeComparisonSnapshot: path => removed.push(path),
+            call: (endpoint, body, options) => {
+                assert.ok(options.timeout > 0);
+                return new Promise(resolve => replies.push(resolve));
+            }
+        });
+        vm.runInNewContext(paneSrc.slice(paneSrc.indexOf("async function callLiveDiff("),
+            paneSrc.indexOf("function scheduleDebouncedLiveDiff(")), poll);
+        for (const sessions of ["", "/tmp"]) {
+            poll.cachedSessionsDir = sessions;
+            const pending = poll.refreshLiveDiff(manual);
+            assert.equal(poll.diffManualLoading, true);
+            timers.shift()();
+            await pending;
+            assert.equal(poll.diffError, "service.timeout");
+            assert.equal(poll.diffLoading || poll.diffManualLoading, false);
+        }
+        assert.deepEqual(removed, ["/tmp/diff-id.xml"]);
+        const retry = poll.refreshLiveDiff(manual);
+        replies.pop()({ id: "retried" });
+        await retry;
+        replies.forEach(resolve => resolve({ sessions: "/stale", id: "late" }));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(shown, ["retried"]);
+        assert.equal(poll.cachedSessionsDir, "/tmp");
+        assert.equal(timers.length, 0);
+
+        // A failed sessions lookup can still show the on-disk diff for this document.
+        const lookupCalls = [];
+        poll.cachedSessionsDir = "";
+        poll.WG.call = async (endpoint, body) => {
+            lookupCalls.push(endpoint);
+            if (endpoint === "info") throw new Error("no sessions directory");
+            assert.equal(body.currentSnapshot, null);
+            return { id: "disk" };
+        };
+        await poll.refreshLiveDiff(manual);
+        assert.deepEqual(lookupCalls, ["info", "version/diff-summary"]);
+        assert.equal(poll.changesSnapshotFailed, true);
+        assert.equal(poll.diffError, "");
+        assert.deepEqual(shown, ["retried", "disk"]);
+
+        poll.changesSnapshotFailed = false;
+        const staleLookup = poll.refreshLiveDiff(manual);
+        ++poll.diffGeneration;
+        await staleLookup;
+        assert.deepEqual(lookupCalls, ["info", "version/diff-summary", "info"]);
+        assert.equal(poll.changesSnapshotFailed, false);
+        assert.equal(timers.length, 0);
         const paneHtml = fs.readFileSync(path.join(__dirname, "..", "ui", "pane.html"), "utf8");
         assert.match(paneHtml, /id="changesRefresh"[^>]*data-text="common\.refresh"/,
             "pane.html changesRefresh button must render common.refresh text");

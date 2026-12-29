@@ -151,8 +151,10 @@
             check(locked.indexOf("\n\n排查建议：请确认没有其他窗口") > 0, "客户端错误应经 ui/hint 得到建议：" + locked);
             var unknown = await WG.errorDetails(new Error("普通的提示"));
             check(unknown.code === "unknown" && unknown.hint === "", "未命中规则");
-            var missing = await WG.formatError(WG.serviceMissing());
-            check(missing.indexOf("排查建议：请重启 WPS") > 0, "连不上内核的提示留在本地");
+            var missing = WG.serviceMissing();
+            check(missing.code === "unreachable" && missing.hint === WG.T("error.unreachableHint") &&
+                (await WG.formatError(missing)) === missing.message + "\n\n" + WG.T("error.hint", missing.hint),
+                "连不上内核时应使用本地排查建议");
             check(WG.isMissingGit({ code: "git_missing" }) && !WG.isMissingGit(stale), "isMissingGit 按 code 判断");
             return { stale: stale.code, locked: locked.split("\n").pop() };
         });

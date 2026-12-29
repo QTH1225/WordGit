@@ -15,6 +15,8 @@ python3 addins/onlyoffice/bridge.py "/absolute/path/to/document.docx"
 2. 核对完整路径和分支，填写标题，勾选确认后提交。部分版本无法向插件提供当前路径，**配对程序指定的磁盘文件**始终是提交目标。另存为后请重新启动配对程序。
 3. 配对程序仅监听本机随机端口。配对码允许读取该稿件的历史标题和提交新版本，请勿分享。提交标题会出现在本机命令行参数中。按 Ctrl+C 结束会话。卸载时退出编辑器，移除上述插件目录，历史保留。
 
+如果提交结果已显示，但提示历史刷新失败，请点击「连接 / 刷新」重新加载历史，无需再次提交。
+
 ## English
 
 The Linux desktop panel shows the current branch and up to 100 recent commits and commits a saved local DOCX. Tested with native Desktop Editors 10.0.0. Requires Python 3, the WordGit CLI and Git 2.46+. Web and sandbox builds, projects, review, restore and remote operations are outside this scope.
@@ -24,6 +26,8 @@ Quit the editor, back up any previous plugin directory and run the commands abov
 1. Open that DOCX, press Ctrl+S and wait for the save to finish. Enter the terminal pairing code in Plugins → WordGit and select Connect / Refresh.
 2. Check the full path and branch, enter a title, confirm and commit. Some builds do not supply a path to plugins. **The companion's file on disk** is always the commit target. Restart the companion after Save As.
 3. The companion listens on a random loopback port. Keep the code private as it grants access to history titles and new commits for that file. Titles appear in local process arguments. Stop with Ctrl+C. To uninstall, quit and remove the plugin directory above. History is kept.
+
+If the panel shows the commit result but reports a history refresh failure, click **Connect / Refresh** to reload the history. You do not need to commit again.
 
 ## 开发测试 / Development
 

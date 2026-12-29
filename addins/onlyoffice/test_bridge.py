@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+from subprocess import CompletedProcess, TimeoutExpired
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -49,6 +50,17 @@ class PanelTest(unittest.TestCase):
         self.send("/status", 403, pair="wrong")
         self.send("/other", 403)
         self.send("/status", 409, {"path": "other.docx"})
+
+    def test_refresh_timeout_preserves_commit(self):
+        state = dict(head=None, branch="main", history=[])
+        committed = dict(commit="abc123", message="已提交 abc123")
+        responses = [CompletedProcess([], 0, json.dumps(value)) for value in (state, committed)]
+        responses.append(TimeoutExpired("status", 60))
+        request = dict(path=str(self.doc), title="初稿", head=None, branch="main")
+        with patch("bridge.subprocess.run", side_effect=responses) as run:
+            result = self.send("/commit", 200, request)
+            self.assertEqual([c.args[0][2] for c in run.call_args_list], ["status", "commit", "status"])
+        self.assertEqual(result, dict(committed, path=str(self.doc), refreshFailed=True))
 
     def test_commit(self):
         before = self.doc.read_bytes()

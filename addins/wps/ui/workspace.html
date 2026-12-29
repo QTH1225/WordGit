@@ -843,6 +843,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     await waitFile;
                     await revealFileInTree(renamedFile, genFile);
                 }
+                if (fileRes && fileRes.warning) note(fileRes.warning);
                 return;
             }
             var openInside = openOrder.filter(function (k) {
@@ -874,6 +875,7 @@ body.tab-dragging, body.tab-dragging * { cursor: ns-resize !important; user-sele
                     await revealFileInTree(renamedDir, genDir);
                 }
             }
+            if (dirRes && dirRes.warning) note(dirRes.warning);
         } catch (error) { note(WG.errorText(error)); }
     }
     async function deleteTreeItem(itemPath, isDir, displayName) {

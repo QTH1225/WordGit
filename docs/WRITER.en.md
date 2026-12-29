@@ -27,9 +27,11 @@ The extension looks for an absolute path in `WORDGIT_BIN`, then `app/wordgit` in
 
 Unencrypted ODT files have standalone history, preserving the original bytes without conversion or project registration. Upgrade the kernel alongside the extension. This version does not support remote URLs, Calc, Impress, merging or remote sync in Writer. Writer waits for local commands to finish, which can take a few seconds for large documents. Commit messages are passed as local command arguments. Keep sensitive information out of them.
 
+When you rename an ODT file or its containing folder in the WordGit workspace, WordGit checks the document identity before moving its standalone history. Folder scans cover up to 12 levels and skip names starting with a dot or `~$`. If another document replaced the original or the destination already has history, the rename succeeds and the original history stays at its old path. Check the history before committing again if you see this warning.
+
 ## Compare text, manage branches and restore versions
 
-**Compare Text** shows line changes between a selected revision and the main text in Writer, including unsaved edits. It excludes formatting, images and comments. **Create Branch** branches from the current commit. **Delete Merged Branch** lists only branches already merged into the active one.
+**Compare Text** shows line changes between a selected revision and the main text in Writer, including unsaved edits. The extension removes the temporary comparison copy when it finishes and keeps separately opened previews. It excludes formatting, images and comments. **Create Branch** branches from the current commit. **Delete Merged Branch** lists only branches already merged into the active one.
 
 **Switch Branch** and **Restore Version** require the WordGit service using the same data directory. Reuse an existing WPS service or run `~/.local/bin/wordgit serve` in a terminal first. Save and commit your changes and close other windows for this document. After confirmation Writer closes the document, the service applies its replacement plan with the existing recovery journal, and Writer reopens the document. Restoring creates a new commit and clears the editor undo stack.
 

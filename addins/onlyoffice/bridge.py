@@ -60,7 +60,7 @@ class Panel(BaseHTTPRequestHandler):
             state = call("status")
             if state.get("session") or state.get("review") or state.get("project"):
                 return self.reply(409)
-            message = ""
+            result = None
             if self.path == "/commit":
                 title = request.get("title")
                 if request.get("path") != str(path):
@@ -69,14 +69,23 @@ class Panel(BaseHTTPRequestHandler):
                     return self.reply(400)
                 if any(k not in request or state[k] != request[k] for k in ("head", "branch")):
                     return self.reply(409)
-                message = call("commit", message=title.strip(), author=getpass.getuser(),
-                               expectedBranch=state["branch"], expectedHead=state["head"])["message"]
-                state = call("status")
-            self.reply(200, path=str(path), head=state["head"], branch=state["branch"], message=message,
-                       labels=[r["label"] for r in state["history"][:100]])
+                result = call("commit", message=title.strip(), author=getpass.getuser(),
+                              expectedBranch=state["branch"], expectedHead=state["head"])
+            try:
+                if result is not None:
+                    state = call("status")
+                view = dict(head=state["head"], branch=state["branch"],
+                            labels=[r["label"] for r in state["history"][:100]])
+            except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+                if result is None:
+                    raise
+                # The commit already finished. Do not invite a retry with a stale panel.
+                return self.reply(200, path=str(path), message=result["message"],
+                                  commit=result["commit"], refreshFailed=True)
+            self.reply(200, path=str(path), message=result["message"] if result else "", **view)
         except subprocess.CalledProcessError as error:
             self.reply(422, error=error.stderr.strip())
-        except (KeyError, ValueError, OSError, subprocess.TimeoutExpired):
+        except (KeyError, TypeError, ValueError, OSError, subprocess.TimeoutExpired):
             self.reply(400)
 
 

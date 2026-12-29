@@ -23,14 +23,16 @@ namespace WordGit
         [STAThread]
         public static void Main(string[] args)
         {
+            ServiceClient kernel = null;
             try
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 PaneTheme.Override = PaneTheme.Light;
-                // The pane talks to the core; keep it away from real history.
-                if (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WORDGIT_HOME")))
-                    Environment.SetEnvironmentVariable("WORDGIT_HOME", Path.Combine(Path.GetTempPath(), "wordgit-ui-" + Guid.NewGuid().ToString("N")));
+                // Own the service before any pane can start one implicitly.
+                if (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WORDGIT_SERVICE_EXE")))
+                    Environment.SetEnvironmentVariable("WORDGIT_SERVICE_EXE", Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wordgit.exe"));
+                kernel = TestKernel.Start();
                 var day = DateTimeOffset.Now;
                 var one = new string('a', 40);
                 var two = new string('b', 40);
@@ -134,7 +136,11 @@ namespace WordGit
                 Console.Error.WriteLine(error.GetType().Name + ": " + error.Message);
                 Environment.ExitCode = 1;
             }
-            UiThread.Shutdown();
+            finally
+            {
+                UiThread.Shutdown();
+                TestKernel.Stop(kernel);
+            }
             Environment.Exit(Environment.ExitCode);
         }
 
@@ -2469,6 +2475,32 @@ namespace WordGit
                 DiffNavigation.ClampParagraphSelectionEnd(10, 13, "abcdef\r\u0007", 16) != 13 ||
                 DiffNavigation.ClampParagraphSelectionEnd(10, 15, null, 14) != 10)
                 throw new InvalidOperationException("DiffNavigation.ClampParagraphSelectionEnd did not safely clamp table cell selection");
+
+            Func<string, string, string, int> findNote = (target, first, second) =>
+                DiffNavigation.FindUniqueNoteIndex(target, 2, index => index == 1 ? first : second);
+            var noteLimit = new string('字', 1200);
+            var unicodeNote = new string('字', 1198) + "\U0001F600…";
+            if (findNote("脚注 说明", "另一条脚注", "\u0002\t脚注\r说明\r") != 2 ||
+                findNote("脚注", "另一条脚注", "脚注 说明") != 0 ||
+                findNote("脚注", "脚注", "\u0002\t脚注\r") != 0 ||
+                findNote(noteLimit, noteLimit + "甲", noteLimit) != 2 ||
+                findNote(unicodeNote, unicodeNote + "甲", unicodeNote) != 2 ||
+                findNote(unicodeNote + "…", unicodeNote, unicodeNote + "乙") != 2 ||
+                findNote(noteLimit + "…", noteLimit + "甲", noteLimit + "乙") != 0)
+                throw new InvalidOperationException("Note navigation must identify one exact or genuinely truncated note");
+
+            var prefetchNow = DateTime.UtcNow;
+            var slots = new Dictionary<string, DateTime> { { "expired", prefetchNow - PanePrefetch.Ttl }, { "fresh", prefetchNow } };
+            PanePrefetch.MakeRoom(slots, prefetchNow, started => started);
+            if (slots.Count != 1 || !slots.ContainsKey("fresh"))
+                throw new InvalidOperationException("Unconsumed pane results must expire");
+            for (var i = 1; i <= PanePrefetch.Capacity; i++)
+            {
+                PanePrefetch.MakeRoom(slots, prefetchNow.AddMilliseconds(i), started => started);
+                slots.Add("doc" + i, prefetchNow.AddMilliseconds(i));
+            }
+            if (slots.Count != PanePrefetch.Capacity || slots.ContainsKey("fresh"))
+                throw new InvalidOperationException("Pane prefetch must evict the oldest result at capacity");
 
             // 2a. Same-document ReloadAsync (even after transient load failure setting data=null) preserves expansion state.
             using (var host = new Form { ClientSize = new Size(420, 680), Opacity = 0, ShowInTaskbar = false })

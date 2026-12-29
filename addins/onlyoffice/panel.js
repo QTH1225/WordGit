@@ -39,6 +39,12 @@
                 ui("status").textContent = data.error || (result.ok || result.status === 409 ? text.mismatch : text.offline);
                 return;
             }
+            if (commit && data.refreshFailed) {
+                reset();
+                ui("title").value = "";
+                ui("status").textContent = data.message + " " + text.refreshFailed;
+                return;
+            }
             current = data;
             ui("checked").checked = false;
             ui("document").hidden = false;

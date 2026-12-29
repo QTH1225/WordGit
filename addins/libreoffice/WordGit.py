@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from urllib.parse import urlsplit
@@ -22,6 +23,21 @@ from com.sun.star.document.UpdateDocMode import NO_UPDATE
 
 def runtime():
     return Path(os.getenv("WORDGIT_HOME") or Path.home() / ".local/share/WordGit")
+
+
+def discard_comparison(filename, revision):
+    path = Path(filename)
+    folder = path.parent
+    # Only unlink the requested snapshot in its own kernel-created session.
+    if (folder.parent != runtime() / "sessions" or not re.fullmatch("[0-9a-f]{32}", folder.name)
+            or path.suffix not in (".docx", ".odt") or not path.stem.endswith("-" + revision[:8])):
+        return
+    try:
+        if not folder.is_symlink() and not path.is_symlink():
+            path.unlink()
+            folder.rmdir()
+    except OSError:
+        pass  # A busy file or nonempty folder can be collected by the service later.
 
 
 def executable():
@@ -155,18 +171,23 @@ class Writer(unohelper.Base, XJobExecutor):
             if self.confirm(self.text["version.restoreConfirm"]):
                 self.replace(doc, state, "version/restore", revision=revision)
             return
-        preview = self.call("version/preview", document=path, revision=revision)
-        old = self.preview(preview["file"], hidden=action == "compare")
-        if action == "compare":
-            try:
-                lines = difflib.unified_diff(old.Text.String.splitlines(), doc.Text.String.splitlines(),
-                                             self.text["old"], self.text["new"], lineterm="")
-                text = "\n".join(lines) or self.text["identical"]
-            finally:
+        filename = self.call("version/preview", document=path, revision=revision)["file"]
+        if action == "history":
+            self.preview(filename)
+            return
+        old = None
+        try:
+            old = self.preview(filename, hidden=True)
+            lines = difflib.unified_diff(old.Text.String.splitlines(), doc.Text.String.splitlines(),
+                                         self.text["old"], self.text["new"], lineterm="")
+            text = "\n".join(lines) or self.text["identical"]
+        finally:
+            if old is not None:
                 old.close(True)
-            self.dialog(title, self.text["common.close"], 210, [
-                ("diff", "Edit", 8, 8, 284, 174, dict(Text=text, ReadOnly=True, MultiLine=True, VScroll=True)),
-            ], lambda dialog: None)
+            discard_comparison(filename, revision)
+        self.dialog(title, self.text["common.close"], 210, [
+            ("diff", "Edit", 8, 8, 284, 174, dict(Text=text, ReadOnly=True, MultiLine=True, VScroll=True)),
+        ], lambda dialog: None)
 
     def confirm(self, message):
         box = self.parent.Toolkit.createMessageBox(

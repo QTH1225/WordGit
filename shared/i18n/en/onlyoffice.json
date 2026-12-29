@@ -7,5 +7,6 @@
   "confirm": "I checked the path and saved this file",
   "mismatch": "Open the same local DOCX as the companion, then refresh.",
   "offline": "Check the pairing code and restart the companion if needed.",
+  "refreshFailed": "History could not be refreshed. Click Connect / Refresh. You do not need to commit again.",
   "empty": "Please enter a commit title."
 }

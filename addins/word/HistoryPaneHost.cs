@@ -1,11 +1,27 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 namespace WordGit
 {
+    internal static class PanePrefetch
+    {
+        internal static readonly TimeSpan Ttl = TimeSpan.FromSeconds(4);
+        internal const int Capacity = 8;
+
+        // Called under the cache lock. A cancelled document switch may leave a result unconsumed.
+        internal static void MakeRoom<T>(Dictionary<string, T> cache, DateTime now, Func<T, DateTime> started)
+        {
+            var stale = cache.OrderByDescending(pair => started(pair.Value))
+                .Where((pair, index) => index >= Capacity - 1 || now - started(pair.Value) >= Ttl)
+                .Select(pair => pair.Key).ToArray();
+            foreach (var key in stale) cache.Remove(key);
+        }
+    }
+
     // The history pane of each Word window: loads what it shows from the kernel and runs the
     // actions its buttons send back through the workflows.
     internal sealed class HistoryPaneHost
@@ -30,7 +46,6 @@ namespace WordGit
         private static readonly object PrefetchGate = new object();
         private static readonly Dictionary<string, PrefetchSlot> Prefetches =
             new Dictionary<string, PrefetchSlot>(StringComparer.OrdinalIgnoreCase);
-        private static readonly TimeSpan PrefetchTtl = TimeSpan.FromSeconds(4);
 
         private readonly AddInContext context;
         private readonly VersionWorkflow versions;
@@ -65,11 +80,12 @@ namespace WordGit
             {
                 PrefetchSlot existing;
                 if (!forceFresh && Prefetches.TryGetValue(key, out existing) && existing != null &&
-                    existing.Saved == saved && (now - existing.StartedUtc) < PrefetchTtl &&
+                    existing.Saved == saved && (now - existing.StartedUtc) < PanePrefetch.Ttl &&
                     !existing.Task.IsFaulted && !existing.Task.IsCanceled)
                 {
                     return existing.Task;
                 }
+                PanePrefetch.MakeRoom(Prefetches, now, slot => slot.StartedUtc);
                 var task = Task.Run(() => FetchKernelBundle(key, saved));
                 Prefetches[key] = new PrefetchSlot { Task = task, StartedUtc = now, Saved = saved };
                 return task;
@@ -84,7 +100,7 @@ namespace WordGit
             {
                 PrefetchSlot existing;
                 if (Prefetches.TryGetValue(key, out existing) && existing != null &&
-                    existing.Saved == saved && (DateTime.UtcNow - existing.StartedUtc) < PrefetchTtl &&
+                    existing.Saved == saved && (DateTime.UtcNow - existing.StartedUtc) < PanePrefetch.Ttl &&
                     !existing.Task.IsFaulted && !existing.Task.IsCanceled)
                 {
                     return existing.Task;

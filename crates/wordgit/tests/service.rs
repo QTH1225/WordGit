@@ -96,11 +96,21 @@ fn api(service: &Service, endpoint: &str, body: serde_json::Value) -> Reply {
 
 /// Minimal valid DOCX (stored members) built without extra crates.
 fn docx(text: &str) -> Vec<u8> {
-    let parts: [(&str, String); 2] =
-        [("[Content_Types].xml", "<Types/>".into()), ("word/document.xml", format!("<w:document><w:t>{text}</w:t></w:document>"))];
+    stored_zip(&[("[Content_Types].xml", "<Types/>".into()), ("word/document.xml", format!("<w:document><w:t>{text}</w:t></w:document>"))])
+}
+
+fn odt(text: &str) -> Vec<u8> {
+    stored_zip(&[
+        ("mimetype", "application/vnd.oasis.opendocument.text".into()),
+        ("content.xml", format!("<doc>{text}</doc>")),
+        ("META-INF/manifest.xml", "<manifest>content.xml</manifest>".into()),
+    ])
+}
+
+fn stored_zip(parts: &[(&str, String)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
-    for (name, body) in &parts {
+    for (name, body) in parts {
         let offset = out.len() as u32;
         let crc = crc32(body.as_bytes());
         let mut header = Vec::new();
@@ -127,7 +137,9 @@ fn docx(text: &str) -> Vec<u8> {
     let directory = out.len() as u32;
     out.extend_from_slice(&central);
     out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&[0, 0, 0, 0, 2, 0, 2, 0]);
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&(parts.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(parts.len() as u16).to_le_bytes());
     out.extend_from_slice(&(central.len() as u32).to_le_bytes());
     out.extend_from_slice(&directory.to_le_bytes());
     out.extend_from_slice(&[0, 0]);
@@ -258,6 +270,82 @@ fn replacement_history_round_trip() {
     assert_eq!(api(&service, "storage/bindings", link).status, 200);
     assert_eq!(api(&service, "status", doc).body["head"], first.body["commit"]);
     assert_eq!(std::fs::read(path).unwrap(), new);
+}
+
+#[test]
+fn odt_rename_checks_identity_and_destination_before_moving_history() {
+    use serde_json::json;
+    use std::fs;
+    // Workspace operations reject paths inside WORDGIT_HOME.
+    struct Workspace(PathBuf);
+    impl Drop for Workspace {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let service = start();
+    let root = service.home.with_extension("odt");
+    fs::create_dir(&root).unwrap();
+    let _cleanup = Workspace(root.clone());
+    let folder = root.join("drafts");
+    fs::create_dir(&folder).unwrap();
+    let doc = folder.join("original.odt");
+    let original = odt("first");
+    fs::write(&doc, &original).unwrap();
+    let commit = api(&service, "commit", json!({"document":doc, "message":"first"}));
+    assert_eq!(commit.status, 200, "{:?}", commit.body);
+    let head = &commit.body["commit"];
+    let missing = folder.join("missing.odt");
+    let stale = api(&service, "workspace/migrate-history", json!({"from":doc, "to":missing}));
+    assert_eq!(stale.status, 400);
+    assert_eq!(api(&service, "status", json!({"document":doc})).body["head"], *head);
+
+    // Unsaved-to-history edits in the same file must follow a genuine rename.
+    fs::write(&doc, odt("edited")).unwrap();
+    let edited = folder.join("edited.odt");
+    fs::rename(&doc, &edited).unwrap();
+    let moved = api(&service, "workspace/migrate-history", json!({"from":doc, "to":edited}));
+    assert_eq!(moved.status, 200, "{:?}", moved.body);
+    assert!(moved.body["warning"].is_null());
+    let status = api(&service, "status", json!({"document":edited}));
+    assert_eq!(status.body["head"], *head);
+    assert_eq!(status.body["workingState"], "changed");
+
+    // A different file reusing the same path must not inherit that binding.
+    let parked = root.join("parked.odt");
+    fs::rename(&edited, &parked).unwrap();
+    fs::write(&edited, odt("unrelated")).unwrap();
+    assert_eq!(api(&service, "status", json!({"document":edited})).body["code"], "binding_conflict");
+    let rename = api(&service, "workspace/rename", json!({"path":folder, "newName":"other"}));
+    assert_eq!(rename.status, 200, "{:?}", rename.body);
+    assert!(rename.body["warning"].as_str().unwrap().contains("edited.odt"));
+    let replacement = root.join("other/edited.odt");
+    let status = api(&service, "status", json!({"document":replacement}));
+    assert_eq!(status.status, 200);
+    assert_eq!(status.body["workingState"], "noCommit");
+    fs::create_dir(&folder).unwrap();
+    fs::rename(&parked, &edited).unwrap();
+    let preview = api(&service, "version/preview", json!({"document":edited, "revision":head}));
+    assert_eq!(fs::read(preview.body["file"].as_str().unwrap()).unwrap(), original);
+}
+
+#[test]
+fn first_commit_rejects_a_stale_empty_head() {
+    use serde_json::json;
+    let service = start();
+    let path = service.home.join("first.docx");
+    std::fs::write(&path, docx("初稿")).unwrap();
+    let request = json!({"document": path, "message": "初稿", "expectedHead": null});
+    let first = api(&service, "commit", request.clone());
+    assert_eq!(first.status, 200, "{:?}", first.body);
+    std::fs::write(&path, docx("并行修改")).unwrap();
+    let stale = api(&service, "commit", request);
+    assert_eq!(stale.status, 400);
+    assert_eq!(stale.body["code"], "stale");
+    assert_eq!(api(&service, "status", json!({"document": path})).body["head"], first.body["commit"]);
+    let next = api(&service, "commit", json!({"document": path, "message": "未指定版本"}));
+    assert_eq!(next.status, 200, "{:?}", next.body);
+    assert_ne!(next.body["commit"], first.body["commit"]);
 }
 
 #[test]
