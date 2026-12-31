@@ -7,7 +7,7 @@
 
 use crate::{data_directory, diagnostics, hints, ops::{self, Context}, settings};
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -173,6 +173,9 @@ macro_rules! route {
 
 pub fn router(state: AppState) -> Router {
     let mut api = Router::new()
+        // The Word for Mac add-in's task pane is served from this same origin (see `word_addin`).
+        .route("/word-addin/", get(crate::word_addin::serve))
+        .route("/word-addin/{*path}", get(crate::word_addin::serve))
         .route("/api/v1/ping", get(ping))
         .route(
             "/api/v1/info",
@@ -254,6 +257,25 @@ pub fn router(state: AppState) -> Router {
                 match key { Ok(key) => Json(json!({ "apiKey": key })).into_response(), Err(error) => error_response(&error) }
             }),
         )
+        // The Word for Mac pane uploads a returned draft chosen in a file picker: the web view only
+        // has the bytes, not a local path. Base64 of a 96 MB draft needs a larger body limit than
+        // the 2 MB default.
+        .route(
+            "/api/v1/review/upload",
+            post(|State(state): State<AppState>, Json(body): Json<ops::UploadReviewRequest>| async move {
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let running = state.read()?;
+                    running.ctx.upload_review(&body)
+                })
+                .await;
+                match outcome {
+                    Ok(Ok(value)) => Json(value).into_response(),
+                    Ok(Err(error)) => error_response(&error),
+                    Err(_) => error_response(&Error::invalid(t!("service.internalError"))),
+                }
+            })
+            .layer(DefaultBodyLimit::max(132 * 1024 * 1024)),
+        )
         .route(
             "/api/v1/diagnostics/export",
             post(|State(state): State<AppState>, Json(body): Json<diagnostics::ExportRequest>| async move {
@@ -270,6 +292,7 @@ pub fn router(state: AppState) -> Router {
             }),
         );
     route!(api, "/api/v1/status", Context::status);
+    route!(api, "/api/v1/document/stamp", Context::document_stamp);
     route!(api, "/api/v1/history", Context::history);
     route!(api, "/api/v1/commit", Context::commit);
     route!(api, "/api/v1/branch/create", Context::create_branch);
@@ -311,6 +334,7 @@ pub fn router(state: AppState) -> Router {
     route!(api, "/api/v1/workspace/migrate-history", Context::workspace_migrate_history);
     route!(api, "/api/v1/workspace/trash", Context::workspace_trash);
     route!(api, "/api/v1/workspace/reveal", Context::workspace_reveal);
+    route!(api, "/api/v1/workspace/choose", Context::workspace_choose);
     route!(api, "/api/v1/project/create", Context::project_create);
     route!(api, "/api/v1/project/status", Context::project_status);
     route!(api, "/api/v1/project/commit", Context::project_commit);
@@ -326,9 +350,16 @@ async fn ping() -> Json<Value> {
     Json(json!({ "ok": true, "service": "wordgit", "version": env!("CARGO_PKG_VERSION"), "api": 1 }))
 }
 
-/// The add-in's pages load from `file://`; Chromium reports their origin as `file://` or `null`.
-fn origin_allowed(origin: &str) -> bool {
-    origin == "file://" || origin == "null"
+/// Origins that may call the service from a browser context:
+/// - the WPS add-in's pages load from `file://`; Chromium reports their origin as `file://` or `null`,
+/// - the Word for Mac task pane is served by this service at `http://localhost:<port>/` (or
+///   `127.0.0.1:<port>`), so its same-origin calls arrive with that origin.
+fn origin_allowed(origin: &str, port: u16) -> bool {
+    if origin == "file://" || origin == "null" {
+        return true;
+    }
+    let allowed = [format!("http://localhost:{port}"), format!("http://127.0.0.1:{port}")];
+    allowed.iter().any(|candidate| origin.eq_ignore_ascii_case(candidate))
 }
 
 fn cors(headers: &mut HeaderMap, origin: Option<&HeaderValue>) {
@@ -354,7 +385,7 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
     }
     let origin = request.headers().get(header::ORIGIN).cloned();
     if let Some(origin) = &origin {
-        if !origin_allowed(origin.to_str().unwrap_or("")) {
+        if !origin_allowed(origin.to_str().unwrap_or(""), state.port) {
             return refuse(StatusCode::FORBIDDEN, "forbidden", "origin not allowed");
         }
     }
@@ -364,7 +395,10 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
         cors(response.headers_mut(), origin.as_ref());
         return response;
     }
-    let public = request.uri().path() == "/api/v1/ping";
+    // The pane's own files (including `config.js`, which carries the token for that page) are
+    // served without a token: they are readable only by the allowed origins above on loopback.
+    let path = request.uri().path();
+    let public = path == "/api/v1/ping" || (request.method() == Method::GET && path.starts_with(crate::word_addin::PREFIX));
     let token_ok = request
         .headers()
         .get(TOKEN_HEADER)
@@ -554,9 +588,15 @@ mod tests {
 
     #[test]
     fn origins_and_tokens() {
-        assert!(origin_allowed("file://"));
-        assert!(origin_allowed("null"));
-        assert!(!origin_allowed("http://evil.example"));
+        assert!(origin_allowed("file://", 47821));
+        assert!(origin_allowed("null", 47821));
+        assert!(origin_allowed("http://localhost:47821", 47821));
+        assert!(origin_allowed("http://127.0.0.1:47821", 47821));
+        assert!(origin_allowed("HTTP://LOCALHOST:47821", 47821));
+        assert!(!origin_allowed("http://localhost:47900", 47821));
+        assert!(!origin_allowed("https://localhost:47821", 47821));
+        assert!(!origin_allowed("http://localhost:47821.evil.example", 47821));
+        assert!(!origin_allowed("http://evil.example", 47821));
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"ab"));

@@ -405,6 +405,89 @@ pub fn uninstall_executable(paths: &AppPaths) -> Result<()> {
     }
 }
 
+/// Where Microsoft Word for Mac sideloads add-in manifests: the `wef` folder inside Word's
+/// sandbox container. Word picks up every `*.manifest.xml` (and `manifest.xml`) found there.
+pub fn word_wef_dir() -> PathBuf {
+    home_dir().join("Library/Containers/com.microsoft.Word/Data/Documents/wef")
+}
+
+fn osascript_quote(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn finder_delete(path: &Path) {
+    let _ = Command::new("osascript")
+        .arg("-e")
+        .arg(format!("tell application \"Finder\" to delete (POSIX file \"{}\" as alias)", osascript_quote(path)))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn finder_duplicate(source: &Path, folder: &Path) -> bool {
+    Command::new("osascript")
+        .arg("-e")
+        .arg(format!(
+            "tell application \"Finder\" to duplicate (POSIX file \"{}\" as alias) to (POSIX file \"{}\" as alias)",
+            osascript_quote(source),
+            osascript_quote(folder)
+        ))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Installs the Office.js task pane add-in for Microsoft Word for Mac: renders the manifest
+/// (`{{PORT}}` → the service port) and copies it into Word's `wef` folder.
+///
+/// A process started from Terminal is refused by macOS privacy protection when writing into
+/// another app's container, so when the direct copy fails Finder is asked to do it; if that is
+/// refused too, the staged manifest is revealed in Finder and the user copies it by hand.
+pub fn install_word_addin(source: &Path, paths: &AppPaths, port: u16) -> Result<()> {
+    let manifest = source.join("manifest.xml");
+    if !manifest.is_file() {
+        return Err(Error::invalid(t!("install.addinMissing", path = source.display())));
+    }
+    let text = fs::read_to_string(&manifest)?;
+    let rendered = text.replace("{{PORT}}", &port.to_string());
+    let staged_dir = paths.root.join("word-addin");
+    fs::create_dir_all(&staged_dir)?;
+    let staged = staged_dir.join("WordGit.manifest.xml");
+    fs::write(&staged, rendered)?;
+
+    let wef = word_wef_dir();
+    // Only create `wef` inside an existing Word container; otherwise Word has never run.
+    if wef.parent().is_some_and(|documents| documents.parent().is_some_and(|data| data.is_dir())) {
+        let _ = fs::create_dir_all(&wef);
+    }
+    if wef.is_dir() {
+        let target = wef.join("WordGit.manifest.xml");
+        if fs::copy(&staged, &target).is_ok() {
+            println!("{}", t!("cli.wordAddinInstalled", path = target.display()));
+            return Ok(());
+        }
+        // `fs::metadata` on the protected container is usually denied as well, so Finder's exit
+        // status is the only reliable confirmation that the copy happened.
+        finder_delete(&target);
+        if finder_duplicate(&staged, &wef) {
+            println!("{}", t!("cli.wordAddinInstalled", path = target.display()));
+            return Ok(());
+        }
+    }
+    let _ = Command::new("open").arg("-R").arg(&staged).status();
+    println!("{}", t!("cli.wordAddinManual", staged = staged.display(), wef = wef.display()));
+    Ok(())
+}
+
+/// Removes the Word add-in manifest (best effort; Finder is used when the container is protected).
+pub fn uninstall_word_addin() {
+    let target = word_wef_dir().join("WordGit.manifest.xml");
+    if fs::remove_file(&target).is_err() {
+        finder_delete(&target);
+    }
+}
+
 pub fn xml_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")

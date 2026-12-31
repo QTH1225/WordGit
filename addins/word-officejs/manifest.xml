@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
+           xsi:type="TaskPaneApp">
+  <Id>9b0c7d1e-4f52-4c1a-9d3e-6a7b8c9d0e11</Id>
+  <Version>0.16.0.0</Version>
+  <ProviderName>WordGit</ProviderName>
+  <DefaultLocale>zh-CN</DefaultLocale>
+  <DisplayName DefaultValue="WordGit"/>
+  <Description DefaultValue="为 Word 文档提供 Git 版本管理：提交版本、查看提交图、预览/导出/恢复旧版、分支与远程同步、项目侧栏、导入返稿并合并。" />
+  <IconUrl DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/icon-80.png"/>
+  <SupportUrl DefaultValue="https://github.com/QTH1225/WordGit"/>
+  <AppDomains>
+    <AppDomain>http://localhost:{{PORT}}</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Document"/>
+  </Hosts>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html"/>
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Requirements>
+      <bt:Sets DefaultMinVersion="1.1">
+        <bt:Set Name="WordApi"/>
+      </bt:Sets>
+    </Requirements>
+    <Hosts>
+      <Host xsi:type="Document">
+        <DesktopFormFactor>
+          <FunctionFile resid="Commands.Url"/>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <CustomTab id="WordGit.Tab">
+              <Group id="WordGit.Group.CommitReview">
+                <Label resid="Group.CommitReview.Label"/>
+                <Icon>
+                  <bt:Image size="16" resid="Icon.Ribbon.Graph.16"/>
+                  <bt:Image size="32" resid="Icon.Ribbon.Graph.32"/>
+                  <bt:Image size="80" resid="Icon.Ribbon.Graph.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="WordGit.Btn.CommitGraph">
+                  <Label resid="Btn.CommitGraph.Label"/>
+                  <Supertip><Title resid="Btn.CommitGraph.Label"/><Description resid="Btn.CommitGraph.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Graph.16"/><bt:Image size="32" resid="Icon.Ribbon.Graph.32"/><bt:Image size="80" resid="Icon.Ribbon.Graph.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.ViewGraph"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.Compare">
+                  <Label resid="Btn.Compare.Label"/>
+                  <Supertip><Title resid="Btn.Compare.Label"/><Description resid="Btn.Compare.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Compare.16"/><bt:Image size="32" resid="Icon.Ribbon.Compare.32"/><bt:Image size="80" resid="Icon.Ribbon.Compare.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.Compare"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.ImportReview">
+                  <Label resid="Btn.ImportReview.Label"/>
+                  <Supertip><Title resid="Btn.ImportReview.Label"/><Description resid="Btn.ImportReview.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.ImportReview.16"/><bt:Image size="32" resid="Icon.Ribbon.ImportReview.32"/><bt:Image size="80" resid="Icon.Ribbon.ImportReview.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.ImportReview"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.CommitVersion">
+                  <Label resid="Btn.CommitVersion.Label"/>
+                  <Supertip><Title resid="Btn.CommitVersion.Label"/><Description resid="Btn.CommitVersion.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Commit.16"/><bt:Image size="32" resid="Icon.Ribbon.Commit.32"/><bt:Image size="80" resid="Icon.Ribbon.Commit.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.FocusCommit"/></Action>
+                </Control>
+              </Group>
+              <Group id="WordGit.Group.Branch">
+                <Label resid="Group.Branch.Label"/>
+                <Icon><bt:Image size="16" resid="Icon.Ribbon.BranchNew.16"/><bt:Image size="32" resid="Icon.Ribbon.BranchNew.32"/><bt:Image size="80" resid="Icon.Ribbon.BranchNew.80"/></Icon>
+                <Control xsi:type="Button" id="WordGit.Btn.BranchNew">
+                  <Label resid="Btn.BranchNew.Label"/>
+                  <Supertip><Title resid="Btn.BranchNew.Label"/><Description resid="Btn.BranchNew.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.BranchNew.16"/><bt:Image size="32" resid="Icon.Ribbon.BranchNew.32"/><bt:Image size="80" resid="Icon.Ribbon.BranchNew.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.BranchNew"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.BranchSwitch">
+                  <Label resid="Btn.BranchSwitch.Label"/>
+                  <Supertip><Title resid="Btn.BranchSwitch.Label"/><Description resid="Btn.BranchSwitch.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.BranchSwitch.16"/><bt:Image size="32" resid="Icon.Ribbon.BranchSwitch.32"/><bt:Image size="80" resid="Icon.Ribbon.BranchSwitch.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.BranchDialog"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.BranchMerge">
+                  <Label resid="Btn.MergeBranch.Label"/>
+                  <Supertip><Title resid="Btn.MergeBranch.Label"/><Description resid="Btn.MergeBranch.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Merge.16"/><bt:Image size="32" resid="Icon.Ribbon.Merge.32"/><bt:Image size="80" resid="Icon.Ribbon.Merge.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.MergeBranch"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.BranchDelete">
+                  <Label resid="Btn.BranchDelete.Label"/>
+                  <Supertip><Title resid="Btn.BranchDelete.Label"/><Description resid="Btn.BranchDelete.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.BranchDelete.16"/><bt:Image size="32" resid="Icon.Ribbon.BranchDelete.32"/><bt:Image size="80" resid="Icon.Ribbon.BranchDelete.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.BranchDialog"/></Action>
+                </Control>
+              </Group>
+              <Group id="WordGit.Group.History">
+                <Label resid="Group.History.Label"/>
+                <Icon><bt:Image size="16" resid="Icon.Ribbon.Restore.16"/><bt:Image size="32" resid="Icon.Ribbon.Restore.32"/><bt:Image size="80" resid="Icon.Ribbon.Restore.80"/></Icon>
+                <Control xsi:type="Button" id="WordGit.Btn.PreviewOld">
+                  <Label resid="Btn.PreviewOld.Label"/>
+                  <Supertip><Title resid="Btn.PreviewOld.Label"/><Description resid="Btn.PreviewOld.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Preview.16"/><bt:Image size="32" resid="Icon.Ribbon.Preview.32"/><bt:Image size="80" resid="Icon.Ribbon.Preview.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.FocusHistory"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.ExportOld">
+                  <Label resid="Btn.ExportOld.Label"/>
+                  <Supertip><Title resid="Btn.ExportOld.Label"/><Description resid="Btn.ExportOld.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Export.16"/><bt:Image size="32" resid="Icon.Ribbon.Export.32"/><bt:Image size="80" resid="Icon.Ribbon.Export.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.FocusHistory"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.RestoreOld">
+                  <Label resid="Btn.RestoreOld.Label"/>
+                  <Supertip><Title resid="Btn.RestoreOld.Label"/><Description resid="Btn.RestoreOld.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Restore.16"/><bt:Image size="32" resid="Icon.Ribbon.Restore.32"/><bt:Image size="80" resid="Icon.Ribbon.Restore.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.FocusHistory"/></Action>
+                </Control>
+              </Group>
+              <Group id="WordGit.Group.Project">
+                <Label resid="Group.Project.Label"/>
+                <Icon><bt:Image size="16" resid="Icon.Ribbon.Project.16"/><bt:Image size="32" resid="Icon.Ribbon.Project.32"/><bt:Image size="80" resid="Icon.Ribbon.Project.80"/></Icon>
+                <Control xsi:type="Button" id="WordGit.Btn.ProjectSidebar">
+                  <Label resid="Btn.ProjectSidebar.Label"/>
+                  <Supertip><Title resid="Btn.ProjectSidebar.Label"/><Description resid="Btn.ProjectSidebar.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Project.16"/><bt:Image size="32" resid="Icon.Ribbon.Project.32"/><bt:Image size="80" resid="Icon.Ribbon.Project.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.ViewProject"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.ProjectOverview">
+                  <Label resid="Btn.ProjectOverview.Label"/>
+                  <Supertip><Title resid="Btn.ProjectOverview.Label"/><Description resid="Btn.ProjectOverview.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Overview.16"/><bt:Image size="32" resid="Icon.Ribbon.Overview.32"/><bt:Image size="80" resid="Icon.Ribbon.Overview.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.ViewOverview"/></Action>
+                </Control>
+              </Group>
+              <Group id="WordGit.Group.Remote">
+                <Label resid="Group.Remote.Label"/>
+                <Icon><bt:Image size="16" resid="Icon.Ribbon.Push.16"/><bt:Image size="32" resid="Icon.Ribbon.Push.32"/><bt:Image size="80" resid="Icon.Ribbon.Push.80"/></Icon>
+                <Control xsi:type="Button" id="WordGit.Btn.Pull">
+                  <Label resid="Btn.Pull.Label"/>
+                  <Supertip><Title resid="Btn.Pull.Label"/><Description resid="Btn.Pull.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Pull.16"/><bt:Image size="32" resid="Icon.Ribbon.Pull.32"/><bt:Image size="80" resid="Icon.Ribbon.Pull.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.Pull"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.Push">
+                  <Label resid="Btn.Push.Label"/>
+                  <Supertip><Title resid="Btn.Push.Label"/><Description resid="Btn.Push.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Push.16"/><bt:Image size="32" resid="Icon.Ribbon.Push.32"/><bt:Image size="80" resid="Icon.Ribbon.Push.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.Push"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.Fetch">
+                  <Label resid="Btn.Fetch.Label"/>
+                  <Supertip><Title resid="Btn.Fetch.Label"/><Description resid="Btn.Fetch.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Fetch.16"/><bt:Image size="32" resid="Icon.Ribbon.Fetch.32"/><bt:Image size="80" resid="Icon.Ribbon.Fetch.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.Fetch"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.LinkRemote">
+                  <Label resid="Btn.LinkRemote.Label"/>
+                  <Supertip><Title resid="Btn.LinkRemote.Label"/><Description resid="Btn.LinkRemote.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Link.16"/><bt:Image size="32" resid="Icon.Ribbon.Link.32"/><bt:Image size="80" resid="Icon.Ribbon.Link.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.LinkRemote"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.CloneRepo">
+                  <Label resid="Btn.CloneRepo.Label"/>
+                  <Supertip><Title resid="Btn.CloneRepo.Label"/><Description resid="Btn.CloneRepo.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Clone.16"/><bt:Image size="32" resid="Icon.Ribbon.Clone.32"/><bt:Image size="80" resid="Icon.Ribbon.Clone.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.CloneRepo"/></Action>
+                </Control>
+              </Group>
+              <Group id="WordGit.Group.Settings">
+                <Label resid="Group.Settings.Label"/>
+                <Icon><bt:Image size="16" resid="Icon.Ribbon.Settings.16"/><bt:Image size="32" resid="Icon.Ribbon.Settings.32"/><bt:Image size="80" resid="Icon.Ribbon.Settings.80"/></Icon>
+                <Control xsi:type="Button" id="WordGit.Btn.Settings">
+                  <Label resid="Btn.Settings.Label"/>
+                  <Supertip><Title resid="Btn.Settings.Label"/><Description resid="Btn.Settings.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Settings.16"/><bt:Image size="32" resid="Icon.Ribbon.Settings.32"/><bt:Image size="80" resid="Icon.Ribbon.Settings.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.ViewSettings"/></Action>
+                </Control>
+                <Control xsi:type="Button" id="WordGit.Btn.CleanCache">
+                  <Label resid="Btn.CleanCache.Label"/>
+                  <Supertip><Title resid="Btn.CleanCache.Label"/><Description resid="Btn.CleanCache.Tip"/></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.Ribbon.Clean.16"/><bt:Image size="32" resid="Icon.Ribbon.Clean.32"/><bt:Image size="80" resid="Icon.Ribbon.Clean.80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>WordGit.Taskpane</TaskpaneId><SourceLocation resid="Url.CleanCache"/></Action>
+                </Control>
+              </Group>
+              <Label resid="Tab.Label"/>
+            </CustomTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Icon.16x16" DefaultValue="http://localhost:{{PORT}}/word-addin/icon-16.png"/>
+        <bt:Image id="Icon.32x32" DefaultValue="http://localhost:{{PORT}}/word-addin/icon-32.png"/>
+        <bt:Image id="Icon.80x80" DefaultValue="http://localhost:{{PORT}}/word-addin/icon-80.png"/>
+        <bt:Image id="Icon.Ribbon.Commit.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/commit-16.png"/>
+        <bt:Image id="Icon.Ribbon.Commit.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/commit-32.png"/>
+        <bt:Image id="Icon.Ribbon.Commit.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/commit-80.png"/>
+        <bt:Image id="Icon.Ribbon.Graph.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/graph-16.png"/>
+        <bt:Image id="Icon.Ribbon.Graph.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/graph-32.png"/>
+        <bt:Image id="Icon.Ribbon.Graph.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/graph-80.png"/>
+        <bt:Image id="Icon.Ribbon.Compare.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/compare-16.png"/>
+        <bt:Image id="Icon.Ribbon.Compare.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/compare-32.png"/>
+        <bt:Image id="Icon.Ribbon.Compare.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/compare-80.png"/>
+        <bt:Image id="Icon.Ribbon.ImportReview.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/import-review-16.png"/>
+        <bt:Image id="Icon.Ribbon.ImportReview.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/import-review-32.png"/>
+        <bt:Image id="Icon.Ribbon.ImportReview.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/import-review-80.png"/>
+        <bt:Image id="Icon.Ribbon.Merge.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/merge-16.png"/>
+        <bt:Image id="Icon.Ribbon.Merge.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/merge-32.png"/>
+        <bt:Image id="Icon.Ribbon.Merge.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/merge-80.png"/>
+        <bt:Image id="Icon.Ribbon.BranchNew.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-new-16.png"/>
+        <bt:Image id="Icon.Ribbon.BranchNew.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-new-32.png"/>
+        <bt:Image id="Icon.Ribbon.BranchNew.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-new-80.png"/>
+        <bt:Image id="Icon.Ribbon.BranchSwitch.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-switch-16.png"/>
+        <bt:Image id="Icon.Ribbon.BranchSwitch.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-switch-32.png"/>
+        <bt:Image id="Icon.Ribbon.BranchSwitch.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-switch-80.png"/>
+        <bt:Image id="Icon.Ribbon.BranchDelete.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-delete-16.png"/>
+        <bt:Image id="Icon.Ribbon.BranchDelete.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-delete-32.png"/>
+        <bt:Image id="Icon.Ribbon.BranchDelete.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/branch-delete-80.png"/>
+        <bt:Image id="Icon.Ribbon.Preview.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/preview-16.png"/>
+        <bt:Image id="Icon.Ribbon.Preview.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/preview-32.png"/>
+        <bt:Image id="Icon.Ribbon.Preview.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/preview-80.png"/>
+        <bt:Image id="Icon.Ribbon.Export.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/export-16.png"/>
+        <bt:Image id="Icon.Ribbon.Export.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/export-32.png"/>
+        <bt:Image id="Icon.Ribbon.Export.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/export-80.png"/>
+        <bt:Image id="Icon.Ribbon.Restore.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/restore-16.png"/>
+        <bt:Image id="Icon.Ribbon.Restore.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/restore-32.png"/>
+        <bt:Image id="Icon.Ribbon.Restore.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/restore-80.png"/>
+        <bt:Image id="Icon.Ribbon.Project.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/project-16.png"/>
+        <bt:Image id="Icon.Ribbon.Project.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/project-32.png"/>
+        <bt:Image id="Icon.Ribbon.Project.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/project-80.png"/>
+        <bt:Image id="Icon.Ribbon.Overview.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/overview-16.png"/>
+        <bt:Image id="Icon.Ribbon.Overview.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/overview-32.png"/>
+        <bt:Image id="Icon.Ribbon.Overview.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/overview-80.png"/>
+        <bt:Image id="Icon.Ribbon.Pull.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/pull-16.png"/>
+        <bt:Image id="Icon.Ribbon.Pull.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/pull-32.png"/>
+        <bt:Image id="Icon.Ribbon.Pull.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/pull-80.png"/>
+        <bt:Image id="Icon.Ribbon.Push.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/push-16.png"/>
+        <bt:Image id="Icon.Ribbon.Push.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/push-32.png"/>
+        <bt:Image id="Icon.Ribbon.Push.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/push-80.png"/>
+        <bt:Image id="Icon.Ribbon.Fetch.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/fetch-16.png"/>
+        <bt:Image id="Icon.Ribbon.Fetch.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/fetch-32.png"/>
+        <bt:Image id="Icon.Ribbon.Fetch.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/fetch-80.png"/>
+        <bt:Image id="Icon.Ribbon.Link.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/link-16.png"/>
+        <bt:Image id="Icon.Ribbon.Link.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/link-32.png"/>
+        <bt:Image id="Icon.Ribbon.Link.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/link-80.png"/>
+        <bt:Image id="Icon.Ribbon.Clone.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/clone-16.png"/>
+        <bt:Image id="Icon.Ribbon.Clone.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/clone-32.png"/>
+        <bt:Image id="Icon.Ribbon.Clone.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/clone-80.png"/>
+        <bt:Image id="Icon.Ribbon.Settings.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/settings-16.png"/>
+        <bt:Image id="Icon.Ribbon.Settings.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/settings-32.png"/>
+        <bt:Image id="Icon.Ribbon.Settings.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/settings-80.png"/>
+        <bt:Image id="Icon.Ribbon.Clean.16" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/clean-16.png"/>
+        <bt:Image id="Icon.Ribbon.Clean.32" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/clean-32.png"/>
+        <bt:Image id="Icon.Ribbon.Clean.80" DefaultValue="https://motawa-zeng.github.io/WordGit/addins/word-officejs/ribbon-icons/clean-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="Commands.Url" DefaultValue="http://localhost:{{PORT}}/word-addin/commands.html"/>
+        <bt:Url id="Taskpane.Url" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html"/>
+        <bt:Url id="Url.ViewGraph" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph"/>
+        <bt:Url id="Url.ViewProject" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=project"/>
+        <bt:Url id="Url.ViewOverview" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=overview"/>
+        <bt:Url id="Url.ViewSettings" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=settings"/>
+        <bt:Url id="Url.Compare" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=compare"/>
+        <bt:Url id="Url.ImportReview" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=review&amp;action=import-review"/>
+        <bt:Url id="Url.MergeBranch" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=merge-branch"/>
+        <bt:Url id="Url.BranchNew" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=new-branch"/>
+        <bt:Url id="Url.BranchDialog" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=branch-dialog"/>
+        <bt:Url id="Url.FocusHistory" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=focus-history"/>
+        <bt:Url id="Url.FocusCommit" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=focus-commit"/>
+        <bt:Url id="Url.Pull" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=pull"/>
+        <bt:Url id="Url.Push" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=push"/>
+        <bt:Url id="Url.Fetch" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=fetch"/>
+        <bt:Url id="Url.LinkRemote" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=graph&amp;action=link-remote"/>
+        <bt:Url id="Url.CloneRepo" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=project&amp;action=clone"/>
+        <bt:Url id="Url.CleanCache" DefaultValue="http://localhost:{{PORT}}/word-addin/taskpane.html?view=settings&amp;action=clean-cache"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Tab.Label" DefaultValue="WordGit"/>
+        <bt:String id="Group.CommitReview.Label" DefaultValue="提交与审阅"/>
+        <bt:String id="Group.Branch.Label" DefaultValue="分支"/>
+        <bt:String id="Group.History.Label" DefaultValue="历史旧版"/>
+        <bt:String id="Group.Project.Label" DefaultValue="项目管理"/>
+        <bt:String id="Group.Remote.Label" DefaultValue="远程协作"/>
+        <bt:String id="Group.Settings.Label" DefaultValue="设置"/>
+        <bt:String id="Btn.CommitGraph.Label" DefaultValue="提交图"/>
+        <bt:String id="Btn.CommitVersion.Label" DefaultValue="提交版本"/>
+        <bt:String id="Btn.Compare.Label" DefaultValue="对比版本"/>
+        <bt:String id="Btn.ImportReview.Label" DefaultValue="返稿合并"/>
+        <bt:String id="Btn.MergeBranch.Label" DefaultValue="合并分支"/>
+        <bt:String id="Btn.BranchNew.Label" DefaultValue="新建分支"/>
+        <bt:String id="Btn.BranchSwitch.Label" DefaultValue="切换分支"/>
+        <bt:String id="Btn.BranchDelete.Label" DefaultValue="删除分支"/>
+        <bt:String id="Btn.PreviewOld.Label" DefaultValue="预览旧版"/>
+        <bt:String id="Btn.ExportOld.Label" DefaultValue="另存旧版"/>
+        <bt:String id="Btn.RestoreOld.Label" DefaultValue="恢复旧版"/>
+        <bt:String id="Btn.ProjectSidebar.Label" DefaultValue="项目侧栏"/>
+        <bt:String id="Btn.ProjectOverview.Label" DefaultValue="项目概览"/>
+        <bt:String id="Btn.Pull.Label" DefaultValue="拉取"/>
+        <bt:String id="Btn.Push.Label" DefaultValue="推送"/>
+        <bt:String id="Btn.Fetch.Label" DefaultValue="获取"/>
+        <bt:String id="Btn.LinkRemote.Label" DefaultValue="关联仓库"/>
+        <bt:String id="Btn.CloneRepo.Label" DefaultValue="克隆仓库"/>
+        <bt:String id="Btn.Settings.Label" DefaultValue="设置"/>
+        <bt:String id="Btn.CleanCache.Label" DefaultValue="清理缓存"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Btn.CommitGraph.Tip" DefaultValue="打开 WordGit 提交图：提交版本、查看历史、预览/另存/恢复旧版。"/>
+        <bt:String id="Btn.CommitVersion.Tip" DefaultValue="打开提交图并聚焦到提交说明输入框，写一句说明即可提交当前版本。"/>
+        <bt:String id="Btn.Compare.Tip" DefaultValue="对比当前稿与最新提交，查看段落、格式、批注和媒体差异摘要。"/>
+        <bt:String id="Btn.ImportReview.Tip" DefaultValue="导入他人返回的带批注/修订的 .docx 返稿并合并回当前文档。"/>
+        <bt:String id="Btn.MergeBranch.Tip" DefaultValue="把其他分支的修改合并到当前分支。"/>
+        <bt:String id="Btn.BranchNew.Tip" DefaultValue="打开分支面板：新建分支、切换分支。"/>
+        <bt:String id="Btn.BranchSwitch.Tip" DefaultValue="打开分支面板，选择要切换到的分支。"/>
+        <bt:String id="Btn.BranchDelete.Tip" DefaultValue="打开分支面板，删除不需要的分支。"/>
+        <bt:String id="Btn.PreviewOld.Tip" DefaultValue="定位到提交历史，选择要预览的旧版本。"/>
+        <bt:String id="Btn.ExportOld.Tip" DefaultValue="定位到提交历史，把旧版本另存为副本。"/>
+        <bt:String id="Btn.RestoreOld.Tip" DefaultValue="定位到提交历史，选择要恢复的旧版本。"/>
+        <bt:String id="Btn.ProjectSidebar.Tip" DefaultValue="打开项目侧栏：浏览项目文件夹、文件树、最近打开和新建文档。"/>
+        <bt:String id="Btn.ProjectOverview.Tip" DefaultValue="查看项目概览：批量提交、获取/推送项目和接收新稿件。"/>
+        <bt:String id="Btn.Pull.Tip" DefaultValue="从关联的远程仓库拉取并合并更新。"/>
+        <bt:String id="Btn.Push.Tip" DefaultValue="把本地提交推送到关联的远程仓库。"/>
+        <bt:String id="Btn.Fetch.Tip" DefaultValue="获取远程仓库的最新状态，不合并本地内容。"/>
+        <bt:String id="Btn.LinkRemote.Tip" DefaultValue="为当前文档或项目关联远程 Git 仓库。"/>
+        <bt:String id="Btn.CloneRepo.Tip" DefaultValue="从远程仓库克隆一个 WordGit 项目到本地文件夹。"/>
+        <bt:String id="Btn.Settings.Tip" DefaultValue="查看服务信息、存储缓存、清理缓存和删除本文档历史。"/>
+        <bt:String id="Btn.CleanCache.Tip" DefaultValue="清理临时预览/比较副本等缓存文件。"/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

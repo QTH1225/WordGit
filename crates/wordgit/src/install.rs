@@ -37,6 +37,15 @@ pub fn bundled_addin() -> Option<PathBuf> {
         .find(|candidate| candidate.join("ribbon.xml").is_file())
 }
 
+/// Default location of the Word for Mac (Office.js) add-in shipped with the binary.
+pub fn bundled_word_addin() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let folder = exe.parent()?;
+    [folder.join("addin-word"), folder.join("addin-word-officejs"), folder.join("../../addins/word-officejs")]
+        .into_iter()
+        .find(|candidate| candidate.join("manifest.xml").is_file())
+}
+
 fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(target)?;
     for entry in std::fs::read_dir(source)? {

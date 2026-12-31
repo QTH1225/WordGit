@@ -26,7 +26,8 @@ impl AppPaths {
     /// - Windows: `%LOCALAPPDATA%\WordGit`, shared with the original Word add-in.
     /// - Linux: `~/.local/share/WordGit`; deliberately not `$XDG_DATA_HOME`, because the WPS
     ///   add-in cannot read environment variables and must find the service file by itself.
-    /// - macOS: inside the WPS sandbox container so WPS can open session files directly.
+    /// - macOS: `~/Library/Application Support/WordGit`; a data root left inside the WPS sandbox
+    ///   container by earlier builds is reused when it already holds history or a service file.
     pub fn from_environment() -> Self {
         if let Some(home) = std::env::var_os("WORDGIT_HOME").filter(|v| !v.is_empty()) {
             return AppPaths::new(home);
@@ -107,7 +108,14 @@ fn default_root() -> PathBuf {
     }
     #[cfg(target_os = "macos")]
     {
-        home_dir().join("Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit")
+        // Word for Mac runs outside the WPS sandbox, so history lives in the ordinary user
+        // Application Support folder. A data root created by earlier builds inside WPS's container
+        // is kept in use when it already holds history or a running service.
+        let legacy = home_dir().join("Library/Containers/com.kingsoft.wpsoffice.mac/Data/WordGit");
+        if legacy.join("repositories").is_dir() || legacy.join("service.json").is_file() {
+            return legacy;
+        }
+        home_dir().join("Library/Application Support/WordGit")
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

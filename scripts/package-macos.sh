@@ -43,8 +43,9 @@ payload="$scratch/$name"
 mkdir -p -- "$payload/docs" "$output"
 install -m 755 -- "$kernel" "$payload/wordgit"
 cp -R -- "$root/addins/wps" "$payload/addin-wps"
+cp -R -- "$root/addins/word-officejs" "$payload/addin-word-officejs"
 cp -- "$root/LICENSE" "$root/README.md" "$root/README.en.md" "$payload/"
-cp -- "$root/docs/WPS.md" "$root/docs/MACOS.md" "$root/docs/USAGE.md" \
+cp -- "$root/docs/WPS.md" "$root/docs/MACOS.md" "$root/docs/WORD-MAC.md" "$root/docs/USAGE.md" \
       "$root/docs/DEVELOPMENT.md" "$root/docs/RELEASING.md" "$root/docs/INSTALL-DISCLAIMER.md" \
       "$root/docs/INSTALL-DISCLAIMER.en.md" "$payload/docs/"
 cp -R -- "$root/docs/assets" "$payload/docs/"
@@ -54,6 +55,40 @@ cat > "$payload/install.sh" <<'EOF'
 set -eu
 package_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 exec "$package_dir/wordgit" install --addin "$package_dir/addin-wps" "$@"
+EOF
+
+cat > "$payload/install-word.sh" <<'EOF'
+#!/bin/sh
+set -eu
+package_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec "$package_dir/wordgit" install --addin "$package_dir/addin-word-officejs" "$@"
+EOF
+
+cat > "$payload/Install-Word.command" <<'EOF'
+#!/bin/sh
+set -eu
+package_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+echo "=============================================="
+echo "  WordGit for macOS (Microsoft Word) 安装程序"
+echo "=============================================="
+echo ""
+if command -v xattr >/dev/null 2>&1; then
+    xattr -dr com.apple.quarantine "$package_dir" 2>/dev/null || true
+fi
+status=0
+"$package_dir/install-word.sh" "$@" || status=$?
+echo ""
+if [ "$status" -eq 0 ]; then
+    echo "安装完成！请完全退出并重新打开 Microsoft Word。"
+    echo "若 Word 的 wef 目录受系统保护，请按提示把 word-addin/WordGit.manifest.xml"
+    echo "手动复制到 ~/Library/Containers/com.microsoft.Word/Data/Documents/wef/ 后重启 Word。"
+    echo "打开文档后，在「开始」功能区点「WordGit 版本管理」，或在「加载项」中选择 WordGit。"
+else
+    echo "安装未完成（退出码：$status）。请检查上方提示。"
+fi
+printf "按回车键关闭窗口..."
+read -r _
+exit "$status"
 EOF
 
 cat > "$payload/uninstall.sh" <<'EOF'
@@ -73,6 +108,7 @@ set -eu
 package_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 echo "=========================================="
 echo "  WordGit for macOS (WPS 文字) 安装程序"
+echo "  使用 Microsoft Word for Mac？请改用同目录的 Install-Word.command"
 echo "=========================================="
 echo ""
 if command -v xattr >/dev/null 2>&1; then
@@ -107,7 +143,8 @@ read -r _
 exit "$status"
 EOF
 
-chmod 755 "$payload/install.sh" "$payload/uninstall.sh" "$payload/Install.command" "$payload/Uninstall.command"
+chmod 755 "$payload/install.sh" "$payload/install-word.sh" "$payload/uninstall.sh" \
+    "$payload/Install.command" "$payload/Install-Word.command" "$payload/Uninstall.command"
 COPYFILE_DISABLE=1 tar -C "$scratch" -czf "$output/$name.tar.gz" "$name"
 (
     cd "$output"

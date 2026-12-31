@@ -20,6 +20,7 @@ mod ops;
 mod service;
 mod settings;
 mod views;
+mod word_addin;
 
 use ops::Context;
 use serde_json::{json, Value};
@@ -248,15 +249,22 @@ fn serve(args: &[String]) -> Result<(), String> {
 
 fn install(args: &[String]) -> Result<(), String> {
     let paths = AppPaths::from_environment();
-    let source = option(args, "--addin").map(PathBuf::from).or_else(install::bundled_addin).ok_or_else(|| t!("cli.addinNotFound"))?;
+    let source = option(args, "--addin")
+        .map(PathBuf::from)
+        .or_else(install::bundled_addin)
+        .or_else(install::bundled_word_addin)
+        .ok_or_else(|| t!("cli.addinNotFound"))?;
     let autostart = !args.iter().any(|a| a == "--no-autostart");
+    // A `manifest.xml` (without `ribbon.xml`) marks the Office.js task pane add-in for Word on
+    // macOS; `ribbon.xml` marks the WPS Writer add-in.
+    let word_addin = !source.join("ribbon.xml").is_file() && source.join("manifest.xml").is_file();
     #[cfg(target_os = "linux")]
     use install::linux as platform;
     #[cfg(target_os = "macos")]
     use install::macos as platform;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let _installation = {
-        if !source.join("ribbon.xml").is_file() {
+        if !source.join("ribbon.xml").is_file() && !word_addin {
             return Err(t!("install.addinMissing", path = source.display()));
         }
         let lock = platform::lock_installation(&paths).map_err(|error| error.to_string())?;
@@ -272,10 +280,17 @@ fn install(args: &[String]) -> Result<(), String> {
     if let Some(directory) = option(args, "--data-directory") {
         configure_directory(&[directory])?;
     }
-    let folder = install::install_addin(&source, &paths, env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
-    // The installed ribbon.xml follows the configured interface language.
-    settings::SettingsStore::open(&paths.root).apply_language();
-    println!("{}", t!("cli.addinInstalled", path = folder.display()));
+    if word_addin {
+        #[cfg(target_os = "macos")]
+        install::macos::install_word_addin(&source, &paths, service::DEFAULT_PORT).map_err(|error| error.to_string())?;
+        #[cfg(not(target_os = "macos"))]
+        return Err(t!("cli.wordAddinMacOnly").to_string());
+    } else {
+        let folder = install::install_addin(&source, &paths, env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+        // The installed ribbon.xml follows the configured interface language.
+        settings::SettingsStore::open(&paths.root).apply_language();
+        println!("{}", t!("cli.addinInstalled", path = folder.display()));
+    }
     if autostart {
         let executable = std::env::current_exe().map_err(|e| e.to_string())?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -330,7 +345,11 @@ fn install(args: &[String]) -> Result<(), String> {
             println!("{}", t!("cli.serviceStarted"));
         }
     }
-    println!("{}", t!("cli.restartWps"));
+    if word_addin {
+        println!("{}", t!("cli.restartWord"));
+    } else {
+        println!("{}", t!("cli.restartWps"));
+    }
     Ok(())
 }
 
@@ -347,6 +366,8 @@ fn uninstall() -> Result<(), String> {
         (paths, lock)
     };
     install::uninstall_addin().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    install::macos::uninstall_word_addin();
     install::disable_autostart().map_err(|e| e.to_string())?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     platform::uninstall_executable(&paths).map_err(|error| error.to_string())?;
@@ -389,6 +410,7 @@ pub fn dispatch(ctx: &Context, endpoint: &str, mut body: Value) -> Result<Value,
         "merge/register" => ctx.register_review(&parse(body)?),
         "merge/finish" => ctx.finish_merge_prepare(&parse(body)?),
         "review/import" => ctx.import_review(&parse(body)?),
+        "review/upload" => ctx.upload_review(&parse(body)?),
         "plan/apply" => ctx.apply_plan(&parse(body)?),
         "plan/cancel" => Ok(ctx.cancel_plan(&parse(body)?)),
         "remote/link" => ctx.remote_link(&parse(body)?),

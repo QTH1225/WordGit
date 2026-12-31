@@ -617,4 +617,28 @@ mod tests {
         assert_eq!(repo.history(None).unwrap().len(), 1);
         fsutil::remove_dir_force(&root).unwrap();
     }
+
+    #[test]
+    fn completed_merge_draft_does_not_block_binding_changes() {
+        let (root, ctx) = test_context("completed-merge-draft");
+        let dir = root.join("docs");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("draft.docx");
+        fs::write(&path, make_test_docx("old")).unwrap();
+        let head = commit(&ctx, &path).unwrap()["commit"].as_str().unwrap().to_owned();
+
+        // 合并写回成功后的审阅稿记录留在 sessions 里（source_branch / 标记已清空），不应再阻塞重新绑定历史。
+        let session = ctx.paths.new_session().unwrap();
+        let merge_draft = session.join("draft-分支合并稿.docx");
+        fs::write(&merge_draft, make_test_docx("merge")).unwrap();
+        PendingReview { original: path.clone(), branch: "main".into(), ..Default::default() }
+            .save(&merge_draft, &head)
+            .unwrap();
+
+        assert!(!PendingReview::load(&ctx.paths, &merge_draft).unwrap().unwrap().is_pending_merge());
+        assert!(ctx.pending_reviews_for(&path).is_empty());
+        let list = request(&ctx, &path, "list", "", "").unwrap();
+        request(&ctx, &path, "inherit", "", list["token"].as_str().unwrap()).unwrap();
+        fsutil::remove_dir_force(&root).unwrap();
+    }
 }

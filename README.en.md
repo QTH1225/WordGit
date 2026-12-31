@@ -35,6 +35,9 @@ WordGit brings native Git version control to `.docx` documents in Microsoft Word
 - **Remote Collaboration**: Link a document (or an entire project) to a remote Git repository. When both sides diverge, review changes visually in a merged draft before committing.
 - **Multi-Document Project Management**: Turn a folder into a WordGit project so multiple `.docx` files across subfolders share one deduplicated local repository and one remote repository while keeping independent branches — with batch commit, fetch, and push.
 
+> [!NOTE]
+> **Microsoft Word for Mac**: Besides WPS Writer, WordGit also ships an Office.js task-pane add-in (`addins/word-officejs/`) for **Microsoft Word on macOS**. A dedicated **WordGit** ribbon tab (6 groups, 20 icon buttons) and a Word-styled single task pane with five icon-tabbed views (Versions / Project / Overview / Review / Settings) let you commit versions, browse the commit graph and diff summaries, filter and compare commits, preview / export / restore revisions, create / switch / delete / merge branches, sync remotes, browse the project tree and batch-commit documents, read comments and accept / reject tracked changes, import a reviewer's returned `.docx` (archived as-is, tracked changes and comments kept, then written back as the merged result) and merge branches. Word for Mac has no document-compare API, so when both sides changed, the merge takes one whole side (use source / keep current). See [docs/WORD-MAC.md](docs/WORD-MAC.md) for installation and limitations.
+
 > [!CAUTION]
 > You are the **sole owner** of your documents and projects.<br>Always **back up** important revisions and milestones in advance to avoid loss caused by software issues.<br>The developer is not liable for document corruption, data loss, or history damage caused by software bugs, unexpected crashes, system environment issues, or user error.
 

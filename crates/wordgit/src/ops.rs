@@ -285,6 +285,15 @@ pub struct ImportRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UploadReviewRequest {
+    /// File name the user picked (a `.docx`).
+    pub name: String,
+    /// Base64 of the file, optionally as a `data:...;base64,` URL.
+    pub data: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MergeBranchRequest {
     pub document: String,
     pub source: String,
@@ -450,6 +459,15 @@ pub struct WorkspaceOpenRequest {
 #[serde(rename_all = "camelCase")]
 pub struct WorkspacePathRequest {
     pub path: PathBuf,
+}
+
+/// Native macOS open dialog for the Word for Mac task pane (a web view cannot read a local
+/// folder path by itself). `kind` is `folder` or `file`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChooseRequest {
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1012,7 +1030,8 @@ impl Context {
                 return false;
             }
             match PendingReview::load(paths, &draft_path) {
-                Ok(Some(review)) => same_doc_path(&review.original, original),
+                // 只有真正未完成的合并稿才阻塞绑定变更；已写回成功的审阅稿记录保留在 sessions 里备查，不再拦截。
+                Ok(Some(review)) => review.is_pending_merge() && same_doc_path(&review.original, original),
                 _ => false,
             }
         }
@@ -1696,6 +1715,34 @@ impl Context {
         Ok((basis_file, target_file, incoming_file, same))
     }
 
+    /// Saves a returned draft picked in the Word for Mac task pane (the web view can hand over
+    /// bytes, not a path) into a session folder and returns its path for `review/import`.
+    pub fn upload_review(&self, request: &UploadReviewRequest) -> Result<Value> {
+        let name = Path::new(request.name.trim()).file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !name.to_ascii_lowercase().ends_with(".docx") {
+            return Err(Error::invalid(t!("ops.uploadBadFormat")));
+        }
+        let payload = match request.data.split_once(',') {
+            Some((head, rest)) if head.starts_with("data:") => rest,
+            _ => request.data.as_str(),
+        };
+        const UPLOAD_LIMIT: usize = 96 * 1024 * 1024;
+        if payload.len() > UPLOAD_LIMIT / 3 * 4 + 16 {
+            return Err(Error::invalid(t!("ops.uploadTooLarge")));
+        }
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(payload.trim())
+            .map_err(|_| Error::invalid(t!("ops.uploadBadData")))?;
+        if bytes.len() > UPLOAD_LIMIT {
+            return Err(Error::invalid(t!("ops.uploadTooLarge")));
+        }
+        let file = self.paths.new_session()?.join(name);
+        std::fs::write(&file, &bytes)?;
+        docx::validate_file(&file)?;
+        Ok(json!({ "file": file }))
+    }
+
     /// Preserves the original return as a commit, optionally exposes it as a local branch, and
     /// prepares a merge for clients that request the combined operation.
     pub fn import_review(&self, request: &ImportRequest) -> Result<Value> {
@@ -2354,6 +2401,80 @@ impl Context {
         }
         reveal_in_os(&target)?;
         Ok(json!({ "ok": true }))
+    }
+
+    /// Pops a native macOS choose-folder / choose-file dialog for the task pane and returns the
+    /// chosen POSIX path. A cancelled dialog is a normal result, not an error.
+    pub fn workspace_choose(&self, request: &ChooseRequest) -> Result<Value> {
+        #[cfg(target_os = "macos")]
+        {
+            let folder = request.kind.as_deref() != Some("file");
+            let script = if folder {
+                format!("POSIX path of (choose folder with prompt \"{}\")", t!("ops.chooseFolderPrompt"))
+            } else {
+                format!("POSIX path of (choose file with prompt \"{}\")", t!("ops.chooseFilePrompt"))
+            };
+            let output = std::process::Command::new("/usr/bin/osascript")
+                .arg("-e")
+                .arg(script)
+                .output()
+                .map_err(|error| Error::invalid(t!("ops.chooseFailed", error = error)))?;
+            if output.status.success() {
+                let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if raw.is_empty() {
+                    return Ok(json!({ "cancelled": true }));
+                }
+                let path = if raw == "/" { raw } else { raw.trim_end_matches('/').to_string() };
+                return Ok(json!({ "path": path }));
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("-128") || stderr.to_ascii_lowercase().contains("cancel") {
+                return Ok(json!({ "cancelled": true }));
+            }
+            Err(Error::invalid(t!("ops.chooseFailed", error = stderr.trim())))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = request;
+            Err(Error::invalid(t!("ops.chooseUnsupported")))
+        }
+    }
+
+    /// The on-disk identity of `request.document` without opening any repository or hashing the
+    /// content. The Word for Mac task pane polls this around `Word.Document.save()`: Word
+    /// replaces the saved file asynchronously after the Office.js call resolves, so the pane
+    /// waits for this stamp to change and settle before asking the kernel to commit or restore.
+    pub fn document_stamp(&self, request: &DocumentRequest) -> Result<Value> {
+        let raw = request.document.trim();
+        if raw.is_empty() {
+            return Err(Error::invalid(t!("ops.saveLocalFirst")));
+        }
+        if raw.contains("://") {
+            return Err(Error::invalid(t!("ops.cloudDocument")));
+        }
+        let path = fsutil::full_path(Path::new(raw));
+        let is_docx = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"));
+        if !is_docx {
+            return Err(Error::invalid(t!("ops.docxOnly")));
+        }
+        let meta = match std::fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(_) => return Ok(json!({ "exists": false })),
+        };
+        let modified_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        #[cfg(unix)]
+        let (device, ino) = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.dev(), meta.ino())
+        };
+        #[cfg(not(unix))]
+        let (device, ino) = (0u64, 0u64);
+        Ok(json!({ "exists": true, "size": meta.len(), "modifiedNs": modified_ns, "device": device, "ino": ino }))
     }
 
     // ---- projects ----------------------------------------------------------------------------
@@ -3028,6 +3149,22 @@ mod tests {
         assert!(document_path("").is_err());
         assert!(document_path("https://x/y.docx").is_err());
         assert!(document_path("/tmp/a.doc").is_err());
+    }
+
+    #[test]
+    fn document_stamp_reports_disk_identity() {
+        let (root, ctx) = test_context("stamp");
+        let doc = root.join("paper.docx");
+        let request = |path: &Path| serde_json::from_value::<DocumentRequest>(json!({ "document": path })).unwrap();
+        assert_eq!(ctx.document_stamp(&request(&doc)).unwrap()["exists"], json!(false));
+        std::fs::write(&doc, b"one").unwrap();
+        let first = ctx.document_stamp(&request(&doc)).unwrap();
+        assert_eq!(first["exists"], json!(true));
+        assert_eq!(first["size"], json!(3));
+        assert!(first["modifiedNs"].as_u64().unwrap() > 0);
+        assert!(ctx.document_stamp(&request(Path::new("https://x/y.docx"))).is_err());
+        assert!(ctx.document_stamp(&request(Path::new("/tmp/a.doc"))).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

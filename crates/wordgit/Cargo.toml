@@ -13,6 +13,7 @@ publish = false
 wordgit-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+base64.workspace = true
 axum.workspace = true
 tokio.workspace = true
 
